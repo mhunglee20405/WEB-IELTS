@@ -168,6 +168,42 @@ export class UsersService {
     return { items: sanitizedItems as any, total, page, limit };
   }
 
+  async listActiveTeachers(search?: string): Promise<PaginatedUsers> {
+    const filter: Record<string, unknown> = {
+      role: { $in: [UserRole.TEACHER, UserRole.ADMIN] },
+      status: UserStatus.ACTIVE,
+    };
+    if (search && search.trim()) {
+      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter['$or'] = [
+        { fullName: { $regex: escaped, $options: 'i' } },
+        { email: { $regex: escaped, $options: 'i' } },
+      ];
+    }
+
+    const items = await this.userModel
+      .find(filter)
+      .select('-passwordHash')
+      .limit(100)
+      .sort({ fullName: 1 })
+      .exec();
+
+    const sanitizedItems = items.map((u) => {
+      const obj = u.toObject() as unknown as Record<string, unknown>;
+      delete obj['passwordHash'];
+      obj['id'] = (u._id as Types.ObjectId).toHexString();
+      obj['roles'] = [obj['role']];
+      return obj;
+    });
+
+    return {
+      items: sanitizedItems as any,
+      total: sanitizedItems.length,
+      page: 1,
+      limit: 100,
+    };
+  }
+
   async findById(id: string): Promise<UserDocument> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException('User not found');

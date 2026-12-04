@@ -9,6 +9,8 @@ import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { RedisHealthIndicator } from './indicators/redis.health';
 
+const APP_VERSION = process.env.npm_package_version || '0.1.0';
+
 @ApiTags('Health')
 @Controller('health')
 export class HealthController {
@@ -30,10 +32,15 @@ export class HealthController {
     summary: 'Liveness probe (verifies process event-loop responsiveness, independent of transient heap)',
   })
   @HealthCheck()
-  live() {
-    return this.health.check([
+  async live() {
+    const res = await this.health.check([
       () => Promise.resolve({ process: { status: 'up' } }),
     ]);
+    return {
+      ...res,
+      version: APP_VERSION,
+      timestamp: new Date().toISOString(),
+    };
   }
 
   @Get('ready')
@@ -41,11 +48,16 @@ export class HealthController {
     summary: 'Readiness probe (verifies critical external dependencies: MongoDB & Redis readiness)',
   })
   @HealthCheck()
-  ready() {
-    return this.health.check([
+  async ready() {
+    const res = await this.health.check([
       () => this.mongooseHealth.pingCheck('mongodb'),
       () => this.redisHealth.isHealthy('redis'),
     ]);
+    return {
+      ...res,
+      version: APP_VERSION,
+      timestamp: new Date().toISOString(),
+    };
   }
 
   @Get('memory')

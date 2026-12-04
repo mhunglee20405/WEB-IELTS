@@ -33,5 +33,7 @@ Thumbs.db
 .env
 .env*.local
 AGENTS.md
+.agents/
+skills-lock.json
 
 

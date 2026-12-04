@@ -2,9 +2,9 @@ import { getMonthKeyInTimezone, getVnDailyWindowSync, getZonedDateParts } from "
 import { ApiError } from "../error";
 import type { BootstrapAdminPayload } from "../endpoints/system";
 import {
-  MAX_EXTENSIONS_PER_MONTH,
   PASS_SCORE_THRESHOLD,
   type AdminResetPasswordRequest,
+  type CourseStatus,
   type CreateAssignmentRequest,
   type CreateCourseRequest,
   type CreateExerciseRequest,
@@ -12,18 +12,22 @@ import {
   type CreateLessonRequest,
   type CreateUserRequest,
   type ExtensionDecisionRequest,
+  type ExtensionRequestItem,
   type FeedbackCategory,
   type FeedbackCreateRequest,
   type FeedbackItem,
   type FeedbackStatus,
   type LoginRequest,
   type PaginatedResponse,
+  type QuestionOption,
+  type QuestionType,
   type ReversePenaltyRequest,
   type ReviewTranslationRequest,
   type StudyHeartbeatRequest,
   type SubmissionResult,
   type SubmitAnswersRequest,
   type SubmitTranslationRequest,
+  type UpdateAcademicPolicyRequest,
   type UpdateAssignmentRequest,
   type UpdateCourseRequest,
   type UpdateExerciseRequest,
@@ -171,6 +175,75 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     } as T;
   }
 
+  if (method === "GET" && pathname === "/system/settings") {
+    return { ...mockState.academicSettings } as T;
+  }
+
+  if (method === "PATCH" && pathname === "/system/settings") {
+    const body = (options.body ?? {}) as UpdateAcademicPolicyRequest;
+    if (body.dailyOpenTimeHm !== undefined) {
+      if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(body.dailyOpenTimeHm.trim())) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "VALIDATION_ERROR",
+          message: "Giờ mở bài hằng ngày phải theo định dạng HH:mm (00:00–23:59).",
+          requestId: `mock-sys-400-${Date.now()}`,
+        });
+      }
+      mockState.academicSettings.dailyOpenTimeHm = body.dailyOpenTimeHm.trim();
+    }
+    if (body.dailyWindowHours !== undefined) {
+      const val = Number(body.dailyWindowHours);
+      if (!Number.isInteger(val) || val < 1 || val > 168) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "VALIDATION_ERROR",
+          message: "Thời lượng cửa sổ bài tập phải từ 1 đến 168 giờ.",
+          requestId: `mock-sys-400-${Date.now()}`,
+        });
+      }
+      mockState.academicSettings.dailyWindowHours = val;
+    }
+    if (body.passScorePercent !== undefined) {
+      const val = Number(body.passScorePercent);
+      if (!Number.isInteger(val) || val < 1 || val > 100) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "VALIDATION_ERROR",
+          message: "Ngưỡng qua bài phải từ 1% đến 100%.",
+          requestId: `mock-sys-400-${Date.now()}`,
+        });
+      }
+      mockState.academicSettings.passScorePercent = val;
+    }
+    if (body.maxExtensionsPerMonth !== undefined) {
+      const val = Number(body.maxExtensionsPerMonth);
+      if (!Number.isInteger(val) || val < 0 || val > 20) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "VALIDATION_ERROR",
+          message: "Hạn mức gia hạn mỗi tháng phải từ 0 đến 20 lượt.",
+          requestId: `mock-sys-400-${Date.now()}`,
+        });
+      }
+      mockState.academicSettings.maxExtensionsPerMonth = val;
+    }
+    if (body.overduePenaltyPoints !== undefined) {
+      const val = Number(body.overduePenaltyPoints);
+      if (!Number.isInteger(val) || val < 0 || val > 10) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "VALIDATION_ERROR",
+          message: "Điểm phạt quá hạn phải từ 0 đến 10 điểm.",
+          requestId: `mock-sys-400-${Date.now()}`,
+        });
+      }
+      mockState.academicSettings.overduePenaltyPoints = val;
+    }
+    mockState.academicSettings.updatedAt = new Date().toISOString();
+    return { ...mockState.academicSettings } as T;
+  }
+
   if (method === "GET" && pathname === "/auth/me") {
     const token = options.accessToken;
     if (!token) {
@@ -209,7 +282,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       enrolledCoursesCount: mockState.courses.length,
       activePenaltiesCount,
       extensionsUsedThisMonth,
-      maxExtensionsPerMonth: MAX_EXTENSIONS_PER_MONTH,
+      maxExtensionsPerMonth: mockState.academicSettings.maxExtensionsPerMonth,
     } as T;
   }
 
@@ -265,7 +338,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       recentScores,
       activePenaltiesCount: mockState.penalties.filter((p) => !p.reversed).length,
       extensionsUsedThisMonth,
-      maxExtensionsPerMonth: MAX_EXTENSIONS_PER_MONTH,
+      maxExtensionsPerMonth: mockState.academicSettings.maxExtensionsPerMonth,
       unreadNotificationsCount: mockState.notifications.filter((n) => !n.read).length,
     } as T;
   }
@@ -279,12 +352,29 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       ).length,
       overdueStudentsCount: mockState.studentAssignments.filter((sa) => sa.status === "overdue")
         .length,
+      unreadNotificationsCount: mockState.notifications.filter((n) => !n.read).length,
       recentAssignments: mockState.assignments,
       upcomingLessons: mockState.lessons,
     } as T;
   }
 
   // Users
+  if (method === "GET" && pathname === "/users/teachers") {
+    const search = sp.get("search")?.trim().toLowerCase();
+    let list = mockState.users.filter(
+      (u) =>
+        u.status === "active" &&
+        (u.roles.includes("teacher") || u.roles.includes("admin")),
+    );
+    if (search) {
+      list = list.filter(
+        (u) =>
+          u.fullName.toLowerCase().includes(search) ||
+          u.email.toLowerCase().includes(search),
+      );
+    }
+    return paginate(list, sp) as T;
+  }
   if (method === "GET" && pathname === "/users") {
     const role = sp.get("role");
     const status = sp.get("status");
@@ -431,16 +521,67 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       targetBand: body.targetBand,
       teacherId: body.teacherId,
       teacherName: mockState.users.find((u) => u.id === body.teacherId)?.fullName,
-      status: (body.status ?? "active") as any,
+      status: (body.status ?? "active") as CourseStatus,
       timezone: body.timezone ?? "Asia/Ho_Chi_Minh",
       studentCount: 0,
       startDate: body.startDate,
       endDate: body.endDate,
+      defaultMeetUrl: body.defaultMeetUrl,
+      weeklySchedule: body.weeklySchedule ?? [],
       createdAt: new Date().toISOString(),
     };
     mockState.courses.unshift(created);
     mockState.courseStudents[created.id] = [];
+
+    if (created.weeklySchedule && created.weeklySchedule.length > 0) {
+      const todayKey = getZonedDateParts(new Date()).dateKey;
+      const startKey =
+        created.startDate && created.startDate.slice(0, 10) > todayKey
+          ? created.startDate.slice(0, 10)
+          : todayKey;
+      const dayLabels = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
+      for (let d = 0; d < 28; d += 1) {
+        const dateKey = new Date(Date.parse(`${startKey}T00:00:00Z`) + d * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+        if (created.endDate && dateKey > created.endDate.slice(0, 10)) break;
+        const dow = new Date(`${dateKey}T00:00:00Z`).getUTCDay();
+        for (const slot of created.weeklySchedule) {
+          if (slot.dayOfWeek !== dow) continue;
+          const startIso = new Date(`${dateKey}T${slot.startTimeHm}:00+07:00`).toISOString();
+          const endIso = new Date(`${dateKey}T${slot.endTimeHm}:00+07:00`).toISOString();
+          const meetUrl = slot.meetUrl || created.defaultMeetUrl;
+          mockState.lessons.push({
+            id: `les-auto-${created.id}-${dateKey}-${slot.startTimeHm}`,
+            courseId: created.id,
+            courseTitle: created.title,
+            teacherName: created.teacherName,
+            title: slot.title
+              ? `${slot.title} (${created.code})`
+              : `Buổi học ${dayLabels[dow]} — ${created.title}`,
+            type: meetUrl ? "live_meet" : "workshop",
+            status: "scheduled",
+            startAt: startIso,
+            endAt: endIso,
+            startTime: startIso,
+            endTime: endIso,
+            timezone: "Asia/Ho_Chi_Minh",
+            meetUrl,
+          });
+        }
+      }
+    }
+
     return created as T;
+  }
+  const courseApproveMatch = /^\/courses\/([^/]+)\/approve$/.exec(pathname);
+  if (courseApproveMatch && method === "POST") {
+    const course = mockState.courses.find((c) => c.id === courseApproveMatch[1]);
+    if (!course) notFound("Không tìm thấy khóa học.");
+    const todayKey = getZonedDateParts(new Date()).dateKey;
+    const startKey = course.startDate?.slice(0, 10);
+    course.status = startKey && startKey > todayKey ? "upcoming" : "active";
+    return course as T;
   }
   const courseStudentsMatch = /^\/courses\/([^/]+)\/students(?:\/([^/]+))?$/.exec(pathname);
   if (courseStudentsMatch) {
@@ -485,7 +626,9 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     }
     if (method === "DELETE" && studentId) {
       mockState.courseStudents[courseId] = list.filter((s) => s.studentId !== studentId);
-      course.studentCount = mockState.courseStudents[courseId].length;
+      course.studentCount = mockState.courseStudents[courseId].filter(
+        (s) => s.status === "active",
+      ).length;
       return { ok: true } as T;
     }
   }
@@ -584,6 +727,12 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     });
     return lesson as T;
   }
+  if (lessonMatch && method === "DELETE") {
+    const idx = mockState.lessons.findIndex((l) => l.id === lessonMatch[1]);
+    if (idx === -1) notFound("Không tìm thấy buổi học.");
+    const [removed] = mockState.lessons.splice(idx, 1);
+    return { deleted: true, id: removed?.id ?? lessonMatch[1] } as T;
+  }
 
   // Exercises
   if (method === "GET" && pathname === "/exercises") {
@@ -623,10 +772,12 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
           ? Math.round(body.audioAssets[0].durationSeconds / 60)
           : 20),
       passThreshold: PASS_SCORE_THRESHOLD,
-      questions: body.questions.map((q: any, idx: number) => ({
+      questions: body.questions.map((q, idx) => ({
         ...q,
         id: q.id || q.questionId || `q-${Date.now()}-${idx}`,
         orderIndex: q.orderIndex ?? idx + 1,
+        type: q.type as QuestionType,
+        options: q.options as QuestionOption[] | undefined,
         correctAnswer:
           q.correctAnswer ??
           q.answerSpecification?.correctKey ??
@@ -669,10 +820,12 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       if (body.audioAssets?.[0]?.objectKey !== undefined)
         exercise.audioAssetId = body.audioAssets[0].objectKey;
       if (body.questions) {
-        exercise.questions = body.questions.map((q: any, idx: number) => ({
+        exercise.questions = body.questions.map((q, idx) => ({
           ...q,
           id: q.id || q.questionId || `q-${exercise.id}-${idx + 1}`,
           orderIndex: q.orderIndex ?? idx + 1,
+          type: q.type as QuestionType,
+          options: q.options as QuestionOption[] | undefined,
           correctAnswer:
             q.correctAnswer ??
             q.answerSpecification?.correctKey ??
@@ -782,7 +935,11 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     }
     const course = mockState.courses.find((c) => c.id === body.courseId);
     if (!course) notFound("Không tìm thấy khóa học.");
-    const windowBounds = getVnDailyWindowSync(body.assignedDate);
+    const windowBounds = getVnDailyWindowSync(
+      body.assignedDate,
+      mockState.academicSettings.dailyOpenTimeHm,
+      mockState.academicSettings.dailyWindowHours,
+    );
     const derivedSkillType = examTest
       ? examTest.skill === "LISTENING"
         ? ("listening" as const)
@@ -805,7 +962,8 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         Date.parse(body.openAt ?? windowBounds.startUtcIso) > Date.now()
           ? ("scheduled" as const)
           : ("active" as const),
-      passThreshold: exercise?.passThreshold ?? PASS_SCORE_THRESHOLD,
+      passThreshold:
+        exercise?.passThreshold ?? mockState.academicSettings.passScorePercent,
       examTestId: body.examTestId,
       requiredScope: body.requiredScope,
       requiredPartId: body.requiredPartId ?? null,
@@ -924,7 +1082,9 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
             q.correctAnswer.trim().toLowerCase(),
         ).length;
         const score = Math.round((correctCount / totalQuestions) * 100);
-        const passed = score >= PASS_SCORE_THRESHOLD;
+        const targetThreshold =
+          assignment?.passThreshold ?? mockState.academicSettings.passScorePercent;
+        const passed = score >= targetThreshold;
 
         const list = (mockState.submissions[saId] ??= []);
         const attemptNo = list.length + 1;
@@ -1122,6 +1282,9 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         workspace.draftText = body.translatedText;
         workspace.status = "submitted";
         workspace.submittedAt = new Date().toISOString();
+        workspace.sampleTranslationUnlocked = true;
+        workspace.sampleTranslationHtml =
+          scopedParts[0]?.sampleTranslationHtml ?? null;
         sa.translationStatus = "submitted";
         return workspace as T;
       }
@@ -1137,18 +1300,23 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
           timestamp: new Date().toISOString(),
         });
       }
-      const existingPending = mockState.extensions.some(
-        (ext) => ext.studentAssignmentId === saId && ext.status === "pending",
-      );
-      if (existingPending) {
+      const body = options.body as CreateExtensionRequest;
+      const requestedMs = Date.parse(body.requestedDueAt);
+      const currentDueMs = Date.parse(sa.effectiveDueAt);
+      if (
+        Number.isNaN(requestedMs) ||
+        (!Number.isNaN(currentDueMs) && requestedMs <= currentDueMs) ||
+        requestedMs <= Date.now()
+      ) {
         throw new ApiError({
-          statusCode: 409,
-          code: "EXTENSION_ALREADY_PENDING",
-          message: "Bài tập này đang có một yêu cầu gia hạn chờ giáo viên duyệt.",
-          requestId: `mock-ext-pending-${Date.now()}`,
+          statusCode: 400,
+          code: "INVALID_REQUESTED_DUE_AT",
+          message: "Hạn nộp mới đề xuất phải sau hạn nộp hiện tại và ở tương lai.",
+          requestId: `mock-ext-date-${Date.now()}`,
           timestamp: new Date().toISOString(),
         });
       }
+
       const userId = getCurrentUser().id;
       const monthKey = getMonthKeyInTimezone(new Date());
       const usedThisMonth = mockState.extensions.filter(
@@ -1157,18 +1325,36 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
           getMonthKeyInTimezone(ext.createdAt) === monthKey,
       ).length;
 
-      if (usedThisMonth >= MAX_EXTENSIONS_PER_MONTH) {
+      const maxExtLimit = mockState.academicSettings.maxExtensionsPerMonth;
+      if (usedThisMonth >= maxExtLimit) {
         throw new ApiError({
           statusCode: 400,
           code: "EXTENSION_MONTHLY_LIMIT_REACHED",
-          message: "Bạn đã đạt giới hạn 3 lần xin gia hạn trong tháng.",
+          message: `Bạn đã sử dụng hết ${maxExtLimit}/${maxExtLimit} lượt xin gia hạn trong tháng này.`,
           requestId: `mock-ext-limit-${Date.now()}`,
           timestamp: new Date().toISOString(),
         });
       }
 
-      const body = options.body as CreateExtensionRequest;
-      const created = {
+      const nowIso = new Date().toISOString();
+      const usedSlot = usedThisMonth + 1;
+      const previousDueAt = sa.effectiveDueAt;
+      if (!sa.originalDueAt) {
+        sa.originalDueAt = sa.dueAt || sa.effectiveDueAt;
+      }
+      sa.effectiveDueAt = body.requestedDueAt;
+      sa.status = "extended";
+
+      for (const pen of mockState.penalties) {
+        if (pen.studentAssignmentId === saId && !pen.reversed) {
+          pen.reversed = true;
+          pen.reversedAt = nowIso;
+          pen.reversedBy = "Hệ thống";
+          pen.reversalReason = "Tự động hoàn tác điểm phạt khi học viên gia hạn hợp lệ.";
+        }
+      }
+
+      const created: ExtensionRequestItem = {
         id: `ext-${Date.now()}`,
         studentAssignmentId: saId,
         assignmentTitle: sa.title,
@@ -1176,12 +1362,26 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         studentId: userId,
         studentName: getCurrentUser().fullName,
         reason: body.reason,
-        currentDueAt: sa.effectiveDueAt,
+        currentDueAt: previousDueAt,
         requestedDueAt: body.requestedDueAt,
-        status: "pending" as const,
-        createdAt: new Date().toISOString(),
+        grantedDueAt: body.requestedDueAt,
+        status: "approved",
+        decisionNote: `Hệ thống tự động duyệt (${usedSlot}/${maxExtLimit} lượt trong tháng)`,
+        decidedAt: nowIso,
+        createdAt: nowIso,
       };
       mockState.extensions.unshift(created);
+
+      mockState.notifications.unshift({
+        id: `notif-ext-${Date.now()}`,
+        type: "extension_reviewed",
+        title: `Học viên tự gia hạn bài tập (${usedSlot}/${maxExtLimit} lượt tháng)`,
+        message: `${getCurrentUser().fullName} đã gia hạn bài "${sa.title}". Lý do: "${body.reason}"`,
+        read: false,
+        targetUrl: `/teacher/assignments/${sa.assignmentId}/results`,
+        createdAt: nowIso,
+      });
+
       return created as T;
     }
   }
@@ -1208,6 +1408,13 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
   }
 
   // Extensions
+  if (method === "GET" && pathname === "/extensions") {
+    const statusFilter = sp.get("status");
+    const list = statusFilter
+      ? mockState.extensions.filter((e) => e.status === statusFilter)
+      : mockState.extensions;
+    return paginate(list, sp) as T;
+  }
   if (method === "GET" && pathname === "/extensions/mine") {
     const userId = getCurrentUser().id;
     return paginate(
@@ -1321,6 +1528,16 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
           ? mockState.notifications.filter((n) => !n.read)
           : mockState.notifications;
     return paginate(items, sp) as T;
+  }
+  if (method === "PATCH" && pathname === "/notifications/read-all") {
+    let modifiedCount = 0;
+    for (const n of mockState.notifications) {
+      if (!n.read) {
+        n.read = true;
+        modifiedCount += 1;
+      }
+    }
+    return { modifiedCount } as T;
   }
   const notifReadMatch = /^\/notifications\/([^/]+)\/read$/.exec(pathname);
   if (notifReadMatch && method === "PATCH") {

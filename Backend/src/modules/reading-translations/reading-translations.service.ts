@@ -43,6 +43,8 @@ import {
 } from './dto/reading-translation.dto';
 import { extractObjectId } from 'src/modules/exam-tests/mappers/exam-test.mapper';
 import { gradeQuestion } from 'src/common/utils/exam-grading.util';
+import { leanIfAvailable } from 'src/common/utils/mongoose.util';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 
 @Injectable()
 export class ReadingTranslationsService {
@@ -72,6 +74,19 @@ export class ReadingTranslationsService {
     return typeof query.exec === 'function' ? await query.exec() : await query;
   }
 
+  private resolveMinTranslationWords(part: { minTranslationWords?: number }): number {
+    return typeof part?.minTranslationWords === 'number' && part.minTranslationWords >= 1
+      ? part.minTranslationWords
+      : 30;
+  }
+
+  private countWords(text: string): number {
+    return text
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean).length;
+  }
+
   private assertTranslationEditable(sub: TranslationSubmissionDocument): void {
     const normalizedStatus = String(sub.status || '').toLowerCase();
     if (
@@ -87,7 +102,7 @@ export class ReadingTranslationsService {
     test: ExamTestDocument,
     studentAssignmentId?: string,
   ): Promise<number> {
-    const fallback = test.passScore ?? 70;
+    const fallback = test.passScore ?? getRuntimeAcademicSettings().passScorePercent;
     if (
       !studentAssignmentId ||
       !Types.ObjectId.isValid(studentAssignmentId) ||
@@ -98,7 +113,7 @@ export class ReadingTranslationsService {
     }
 
     const sa = await this.execQuery<any>(
-      this.studentAssignmentModel.findById(studentAssignmentId),
+      leanIfAvailable(this.studentAssignmentModel.findById(studentAssignmentId)),
     );
     if (!sa) {
       return fallback;
@@ -118,7 +133,7 @@ export class ReadingTranslationsService {
         'exerciseId' in sa.assignmentId)
         ? sa.assignmentId
         : await this.execQuery<AssignmentDocument | null>(
-            this.assignmentModel.findById(sa.assignmentId),
+            leanIfAvailable(this.assignmentModel.findById(sa.assignmentId)),
           );
 
     if (!assignment) {
@@ -151,10 +166,12 @@ export class ReadingTranslationsService {
 
     let test: ExamTestDocument | null = null;
     if (testId && Types.ObjectId.isValid(testId)) {
-      test = await this.examTestModel.findById(testId).exec();
+      test = await leanIfAvailable(this.examTestModel.findById(testId)).exec();
     }
     if (!test) {
-      test = await this.examTestModel.findOne({ 'parts._id': passageId }).exec();
+      test = await leanIfAvailable(
+        this.examTestModel.findOne({ 'parts._id': passageId }),
+      ).exec();
     }
     if (!test) {
       throw new NotFoundException('Exam test not found');
@@ -177,14 +194,14 @@ export class ReadingTranslationsService {
     }
 
     if (sub.testId) {
-      const test = await this.examTestModel.findById(sub.testId).exec();
+      const test = await leanIfAvailable(this.examTestModel.findById(sub.testId)).exec();
       if (test && extractObjectId(test.createdBy) === extractObjectId(teacher._id)) {
         return;
       }
     }
 
     const teacherCourses = this.courseModel
-      ? await this.courseModel.find({ teacherId: teacher._id }).exec()
+      ? await leanIfAvailable(this.courseModel.find({ teacherId: teacher._id })).exec()
       : [];
     const teacherCourseIds = teacherCourses.map((c) => c._id as Types.ObjectId);
 
@@ -198,12 +215,12 @@ export class ReadingTranslationsService {
       }
 
       if (assignmentOr.length > 0) {
-        const matchedAssignments = await this.assignmentModel
-          .find({
+        const matchedAssignments = await leanIfAvailable(
+          this.assignmentModel.find({
             courseId: { $in: teacherCourseIds },
             $or: assignmentOr,
-          })
-          .exec();
+          }),
+        ).exec();
 
         if (matchedAssignments.length > 0) {
           if (
@@ -220,13 +237,13 @@ export class ReadingTranslationsService {
           }
 
           const matchedCourseIds = matchedAssignments.map((a) => a.courseId);
-          const enrollment = await this.enrollmentModel
-            .findOne({
+          const enrollment = await leanIfAvailable(
+            this.enrollmentModel.findOne({
               courseId: { $in: matchedCourseIds },
               studentId: sub.studentId,
               status: EnrollmentStatus.ACTIVE,
-            })
-            .exec();
+            }),
+          ).exec();
 
           if (enrollment) {
             return;
@@ -253,14 +270,15 @@ export class ReadingTranslationsService {
       (await this.resolvePassThreshold(studentId, test, studentAssignmentId));
 
     // Find all submitted attempts for this student and test
-    const attempts = await this.examAttemptModel
-      .find({
-        studentId,
-        testId: test._id,
-        status: { $in: [AttemptStatus.SUBMITTED, AttemptStatus.AUTO_SUBMITTED] },
-      })
-      .sort({ submittedAt: -1 })
-      .exec();
+    const attempts = await leanIfAvailable(
+      this.examAttemptModel
+        .find({
+          studentId,
+          testId: test._id,
+          status: { $in: [AttemptStatus.SUBMITTED, AttemptStatus.AUTO_SUBMITTED] },
+        })
+        .sort({ submittedAt: -1 }),
+    ).exec();
 
     // Map questions in test
     const questionMap = new Map<string, any>();
@@ -322,7 +340,7 @@ export class ReadingTranslationsService {
     if (!Types.ObjectId.isValid(testId)) {
       throw new NotFoundException('Exam test not found');
     }
-    const test = await this.examTestModel.findById(testId).exec();
+    const test = await leanIfAvailable(this.examTestModel.findById(testId)).exec();
     if (!test) {
       throw new NotFoundException('Exam test not found');
     }
@@ -337,53 +355,57 @@ export class ReadingTranslationsService {
       studentAssignmentId,
     );
 
-    const passageStatuses: any[] = [];
+    const passageStatuses = await Promise.all(
+      (test.parts || []).map(async (part) => {
+        const partId = extractObjectId((part as any)._id);
+        const existingFilter: Record<string, any> = {
+          studentId: student._id,
+          testId: test._id,
+          passageId: partId,
+        };
 
-    for (const part of test.parts || []) {
-      const partId = extractObjectId((part as any)._id);
-      const unlockInfo = await this.checkPassageUnlockStatus(
-        student._id as Types.ObjectId,
-        test,
-        partId,
-        studentAssignmentId,
-        passThresholdPercent,
-      );
+        const [unlockInfo, existingSub] = await Promise.all([
+          this.checkPassageUnlockStatus(
+            student._id as Types.ObjectId,
+            test,
+            partId,
+            studentAssignmentId,
+            passThresholdPercent,
+          ),
+          this.execQuery<any>(leanIfAvailable(this.translationModel.findOne(existingFilter))),
+        ]);
 
-      // Check if there is an existing translation submission
-      const existingFilter: Record<string, any> = {
-        studentId: student._id,
-        testId: test._id,
-        passageId: partId,
-      };
+        let status = 'LOCKED';
+        if (unlockInfo.unlocked) {
+          status = existingSub ? existingSub.status.toUpperCase() : 'DRAFT';
+        }
 
-      const existingSub = await this.translationModel.findOne(existingFilter).exec();
-
-      let status = 'LOCKED';
-      if (unlockInfo.unlocked) {
-        status = existingSub ? existingSub.status.toUpperCase() : 'DRAFT';
-      }
-
-      passageStatuses.push({
-        passageId: partId,
-        ordinal: part.ordinal,
-        partNumber: part.ordinal,
-        title: part.title,
-        passageTitle: part.title,
-        unlocked: unlockInfo.unlocked,
-        eligible: unlockInfo.unlocked,
-        sourceAttemptId: unlockInfo.sourceAttemptId,
-        unlockedByAttemptId: unlockInfo.sourceAttemptId,
-        status,
-        lockReason: unlockInfo.unlocked
-          ? null
-          : `Cần đạt từ ${passThresholdPercent}% trở lên cho Passage này để mở khóa dịch.`,
-        hasSubmission: Boolean(existingSub),
-        submissionStatus: existingSub?.status || null,
-        updatedAt: existingSub?.updatedAt ? existingSub.updatedAt.toISOString() : null,
-        submittedAt: existingSub?.submittedAt ? existingSub.submittedAt.toISOString() : null,
-        reviewedAt: existingSub?.reviewedAt ? existingSub.reviewedAt.toISOString() : null,
-      });
-    }
+        return {
+          passageId: partId,
+          ordinal: part.ordinal,
+          partNumber: part.ordinal,
+          title: part.title,
+          passageTitle: part.title,
+          unlocked: unlockInfo.unlocked,
+          eligible: unlockInfo.unlocked,
+          sourceAttemptId: unlockInfo.sourceAttemptId,
+          unlockedByAttemptId: unlockInfo.sourceAttemptId,
+          status,
+          lockReason: unlockInfo.unlocked
+            ? null
+            : `Cần đạt từ ${passThresholdPercent}% trở lên cho Passage này để mở khóa dịch.`,
+          hasSubmission: Boolean(existingSub),
+          submissionStatus: existingSub?.status || null,
+          updatedAt: existingSub?.updatedAt ? new Date(existingSub.updatedAt).toISOString() : null,
+          submittedAt: existingSub?.submittedAt
+            ? new Date(existingSub.submittedAt).toISOString()
+            : null,
+          reviewedAt: existingSub?.reviewedAt
+            ? new Date(existingSub.reviewedAt).toISOString()
+            : null,
+        };
+      }),
+    );
 
     const fullTestPassed = (passageStatuses.length > 0 && passageStatuses.every((p) => p.unlocked)) || false;
 
@@ -406,23 +428,28 @@ export class ReadingTranslationsService {
   ) {
     const { test, part } = await this.resolveTestAndPassage(passageId, testId);
 
-    const unlockInfo = await this.checkPassageUnlockStatus(
-      student._id as Types.ObjectId,
-      test,
-      passageId,
-      studentAssignmentId,
-    );
-
-    const existing = await this.translationModel
-      .findOne({
-        studentId: student._id,
-        testId: test._id,
+    const [unlockInfo, existing] = await Promise.all([
+      this.checkPassageUnlockStatus(
+        student._id as Types.ObjectId,
+        test,
         passageId,
-      })
-      .exec();
+        studentAssignmentId,
+      ),
+      this.execQuery<any>(
+        leanIfAvailable(
+          this.translationModel.findOne({
+            studentId: student._id,
+            testId: test._id,
+            passageId,
+          }),
+        ),
+      ),
+    ]);
 
     const id = existing ? extractObjectId(existing._id) : undefined;
     const status = unlockInfo.unlocked ? (existing ? existing.status.toUpperCase() : 'DRAFT') : 'LOCKED';
+    const isCompleted = status === 'SUBMITTED' || status === 'REVIEWED';
+    const minTranslationWords = this.resolveMinTranslationWords(part);
 
     return {
       id,
@@ -440,12 +467,15 @@ export class ReadingTranslationsService {
       revision: (existing as any)?.version || (existing as any)?.__v || 1,
       textVi: existing?.translatedText || '',
       translatedText: existing?.translatedText || '',
+      minTranslationWords,
+      sampleTranslationUnlocked: isCompleted,
+      sampleTranslationHtml: isCompleted ? (part.sampleTranslationHtml || null) : null,
       teacherFeedback: existing?.teacherComment || null,
       teacherComment: existing?.teacherComment || null,
       reviewedBy: existing?.reviewedBy ? extractObjectId(existing.reviewedBy) : null,
-      reviewedAt: existing?.reviewedAt ? existing.reviewedAt.toISOString() : null,
-      updatedAt: existing?.updatedAt ? existing.updatedAt.toISOString() : null,
-      submittedAt: existing?.submittedAt ? existing.submittedAt.toISOString() : null,
+      reviewedAt: existing?.reviewedAt ? new Date(existing.reviewedAt).toISOString() : null,
+      updatedAt: existing?.updatedAt ? new Date(existing.updatedAt).toISOString() : null,
+      submittedAt: existing?.submittedAt ? new Date(existing.submittedAt).toISOString() : null,
       studentAssignmentId: studentAssignmentId || null,
     };
   }
@@ -453,13 +483,23 @@ export class ReadingTranslationsService {
   async saveDraft(passageId: string, dto: SaveTranslationDraftDto, student: UserDocument) {
     const { test } = await this.resolveTestAndPassage(passageId, dto.testId);
 
-    // STRICT UNLOCK CHECK: Student must have a passed attempt covering this passage
-    const unlockInfo = await this.checkPassageUnlockStatus(
-      student._id as Types.ObjectId,
-      test,
+    const filter: Record<string, any> = {
+      studentId: student._id,
+      testId: test._id,
       passageId,
-      dto.studentAssignmentId,
-    );
+    };
+
+    // Keep full Mongoose document (no .lean()) because sub.save() is called below
+    const [unlockInfo, existingSub] = await Promise.all([
+      this.checkPassageUnlockStatus(
+        student._id as Types.ObjectId,
+        test,
+        passageId,
+        dto.studentAssignmentId,
+      ),
+      this.execQuery<TranslationSubmissionDocument | null>(this.translationModel.findOne(filter)),
+    ]);
+
     if (!unlockInfo.unlocked) {
       throw new ForbiddenException({
         statusCode: 403,
@@ -469,13 +509,7 @@ export class ReadingTranslationsService {
       });
     }
 
-    const filter: Record<string, any> = {
-      studentId: student._id,
-      testId: test._id,
-      passageId,
-    };
-
-    let sub = await this.translationModel.findOne(filter).exec();
+    let sub = existingSub;
 
     if (sub) {
       this.assertTranslationEditable(sub);
@@ -511,15 +545,25 @@ export class ReadingTranslationsService {
   }
 
   async submitTranslation(passageId: string, dto: SubmitReadingTranslationDto, student: UserDocument) {
-    const { test } = await this.resolveTestAndPassage(passageId, dto.testId);
+    const { test, part } = await this.resolveTestAndPassage(passageId, dto.testId);
 
-    // STRICT UNLOCK CHECK: Student must have a passed attempt covering this passage
-    const unlockInfo = await this.checkPassageUnlockStatus(
-      student._id as Types.ObjectId,
-      test,
+    const filter: Record<string, any> = {
+      studentId: student._id,
+      testId: test._id,
       passageId,
-      dto.studentAssignmentId,
-    );
+    };
+
+    // Keep full Mongoose document (no .lean()) because sub.save() is called below
+    const [unlockInfo, existingSub] = await Promise.all([
+      this.checkPassageUnlockStatus(
+        student._id as Types.ObjectId,
+        test,
+        passageId,
+        dto.studentAssignmentId,
+      ),
+      this.execQuery<TranslationSubmissionDocument | null>(this.translationModel.findOne(filter)),
+    ]);
+
     if (!unlockInfo.unlocked) {
       throw new ForbiddenException({
         statusCode: 403,
@@ -529,18 +573,20 @@ export class ReadingTranslationsService {
       });
     }
 
-    const filter: Record<string, any> = {
-      studentId: student._id,
-      testId: test._id,
-      passageId,
-    };
-
-    let sub = await this.translationModel.findOne(filter).exec();
+    let sub = existingSub;
 
     const submittedAt = new Date();
+    const minTranslationWords = this.resolveMinTranslationWords(part);
+    const finalText = dto.textVi !== undefined ? dto.textVi : sub?.translatedText || '';
+    const wordCount = this.countWords(finalText);
 
     if (sub) {
       this.assertTranslationEditable(sub);
+      if (wordCount < minTranslationWords) {
+        throw new BadRequestException(
+          `Bài dịch cần tối thiểu ${minTranslationWords} từ để hoàn thành và mở bài dịch mẫu (hiện có ${wordCount} từ).`,
+        );
+      }
       if (dto.textVi !== undefined) {
         sub.translatedText = dto.textVi;
       }
@@ -550,6 +596,11 @@ export class ReadingTranslationsService {
     } else {
       if (!dto.textVi) {
         throw new BadRequestException('translatedText is required when submitting a translation');
+      }
+      if (wordCount < minTranslationWords) {
+        throw new BadRequestException(
+          `Bài dịch cần tối thiểu ${minTranslationWords} từ để hoàn thành và mở bài dịch mẫu (hiện có ${wordCount} từ).`,
+        );
       }
       sub = new this.translationModel({
         studentId: student._id,
@@ -574,6 +625,9 @@ export class ReadingTranslationsService {
       status: sub.status.toUpperCase(),
       textVi: sub.translatedText,
       translatedText: sub.translatedText,
+      minTranslationWords,
+      sampleTranslationUnlocked: true,
+      sampleTranslationHtml: part.sampleTranslationHtml || null,
       submittedAt: sub.submittedAt ? sub.submittedAt.toISOString() : new Date().toISOString(),
       revision: (sub as any).version || (sub as any).__v || 1,
     };
@@ -600,9 +654,12 @@ export class ReadingTranslationsService {
     }
     if (sharedAssignedTestIds.length > 0 && courseIds.length > 0) {
       if (this.enrollmentModel) {
-        const enrollments = await this.enrollmentModel
-          .find({ courseId: { $in: courseIds }, status: EnrollmentStatus.ACTIVE })
-          .exec();
+        const enrollments = await leanIfAvailable(
+          this.enrollmentModel.find({
+            courseId: { $in: courseIds },
+            status: EnrollmentStatus.ACTIVE,
+          }),
+        ).exec();
         const enrolledStudentIds = enrollments.map((e) => e.studentId);
         if (enrolledStudentIds.length > 0) {
           scopeOr.push({
@@ -645,9 +702,15 @@ export class ReadingTranslationsService {
       if (!Types.ObjectId.isValid(query.courseId)) {
         throw new BadRequestException('Invalid courseId');
       }
-      const course = this.courseModel
-        ? await this.courseModel.findById(query.courseId).exec()
-        : null;
+      const courseObjId = new Types.ObjectId(query.courseId);
+      const [course, assignments] = await Promise.all([
+        this.courseModel
+          ? leanIfAvailable(this.courseModel.findById(query.courseId)).exec()
+          : Promise.resolve(null),
+        this.assignmentModel
+          ? leanIfAvailable(this.assignmentModel.find({ courseId: courseObjId })).exec()
+          : Promise.resolve([]),
+      ]);
       if (actor.role === UserRole.TEACHER) {
         if (!course || extractObjectId(course.teacherId) !== extractObjectId(actor._id)) {
           throw new ForbiddenException('You do not teach this course');
@@ -656,10 +719,6 @@ export class ReadingTranslationsService {
         throw new NotFoundException('Course not found');
       }
 
-      const courseObjId = new Types.ObjectId(query.courseId);
-      const assignments = this.assignmentModel
-        ? await this.assignmentModel.find({ courseId: courseObjId }).exec()
-        : [];
       const courseAssignmentIds = assignments.map((a) => a._id as Types.ObjectId);
       const courseTestIds = assignments
         .flatMap((a) => [a.examTestId, a.exerciseId])
@@ -680,15 +739,19 @@ export class ReadingTranslationsService {
       filter.$or = courseScopeOr;
     } else if (actor.role === UserRole.TEACHER) {
       const [ownedTests, teacherCourses] = await Promise.all([
-        this.examTestModel.find({ createdBy: actor._id }).exec(),
-        this.courseModel ? this.courseModel.find({ teacherId: actor._id }).exec() : Promise.resolve([]),
+        leanIfAvailable(this.examTestModel.find({ createdBy: actor._id })).exec(),
+        this.courseModel
+          ? leanIfAvailable(this.courseModel.find({ teacherId: actor._id })).exec()
+          : Promise.resolve([]),
       ]);
       const ownedTestIds = ownedTests.map((t) => t._id as Types.ObjectId);
       const teacherCourseIds = teacherCourses.map((c) => c._id as Types.ObjectId);
 
       const teacherAssignments =
         teacherCourseIds.length > 0 && this.assignmentModel
-          ? await this.assignmentModel.find({ courseId: { $in: teacherCourseIds } }).exec()
+          ? await leanIfAvailable(
+              this.assignmentModel.find({ courseId: { $in: teacherCourseIds } }),
+            ).exec()
           : [];
       const teacherAssignmentIds = teacherAssignments.map((a) => a._id as Types.ObjectId);
       const assignedTestIds = teacherAssignments
@@ -709,14 +772,15 @@ export class ReadingTranslationsService {
     }
 
     const [docs, total] = await Promise.all([
-      this.translationModel
-        .find(filter)
-        .populate('studentId', 'fullName name email')
-        .populate('testId', 'title parts')
-        .sort({ submittedAt: -1, createdAt: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .exec(),
+      leanIfAvailable(
+        this.translationModel
+          .find(filter)
+          .populate('studentId', 'fullName name email')
+          .populate('testId', 'title parts')
+          .sort({ submittedAt: -1, createdAt: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit),
+      ).exec(),
       this.translationModel.countDocuments(filter).exec(),
     ]);
 

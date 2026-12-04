@@ -23,6 +23,11 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
+  compress: true,
+  experimental: {
+    optimizePackageImports: ["lucide-react", "@tanstack/react-query"],
+  },
   async headers() {
     return [
       {
@@ -43,4 +48,3 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
-

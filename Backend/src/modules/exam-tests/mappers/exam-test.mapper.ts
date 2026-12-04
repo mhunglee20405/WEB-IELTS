@@ -280,6 +280,8 @@ export class ExamTestMapper {
         passageTitle: p.title,
         contentHtml: p.contentHtml,
         passageHtml: p.contentHtml || '',
+        sampleTranslationHtml: p.sampleTranslationHtml || '',
+        minTranslationWords: p.minTranslationWords ?? 30,
         audioAssetId: p.audioAssetId ? extractObjectId(p.audioAssetId) : undefined,
         audioPlaybackUrl: p.audioPlaybackUrl,
         transcript: p.transcript,

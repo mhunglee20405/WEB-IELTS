@@ -26,6 +26,7 @@ import { UpdateExerciseDto } from './dto/update-exercise.dto';
 import { ExerciseQueryDto } from './dto/exercise-query.dto';
 import { QuestionDto } from './dto/question.dto';
 import { ExerciseMapper, FullExercise, SanitizedExercise } from './mappers/exercise.mapper';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 
 export function validateQuestionSpecs(questions: QuestionDto[]): void {
   if (!questions || questions.length === 0) {
@@ -138,7 +139,7 @@ export class ExercisesService {
       passage: dto.passage,
       audioAssets: dto.audioAssets,
       questions: preparedQuestions,
-      passScore: dto.passScore ?? 70,
+      passScore: dto.passScore ?? getRuntimeAcademicSettings().passScorePercent,
       version: 1,
       status: dto.status ?? ExerciseStatus.DRAFT,
       createdBy: actor._id,

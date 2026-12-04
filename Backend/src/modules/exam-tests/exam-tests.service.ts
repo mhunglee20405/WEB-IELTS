@@ -35,6 +35,7 @@ import {
   ExamTestQueryDto,
 } from './dto/exam-test.dto';
 import { ExamTestMapper, extractObjectId } from './mappers/exam-test.mapper';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 
 @Injectable()
 export class ExamTestsService {
@@ -93,7 +94,7 @@ export class ExamTestsService {
       examPreset: dto.examPreset,
       allowedModes:
         dto.allowedModes || (isQuizSkill ? [ExamMode.FULL] : [ExamMode.PART, ExamMode.FULL]),
-      passScore: dto.passScore ?? 70,
+      passScore: dto.passScore ?? getRuntimeAcademicSettings().passScorePercent,
       fullDurationSeconds:
         dto.fullDurationSeconds !== undefined && dto.fullDurationSeconds !== null
           ? dto.fullDurationSeconds
@@ -335,6 +336,8 @@ export class ExamTestsService {
       ordinal: dto.ordinal,
       title: dto.title,
       contentHtml: dto.contentHtml,
+      sampleTranslationHtml: dto.sampleTranslationHtml,
+      minTranslationWords: dto.minTranslationWords ?? 30,
       audioAssetId: resolvedAudioAssetId,
       audioPlaybackUrl: resolvedPlaybackUrl,
       transcript: dto.transcript,
@@ -369,6 +372,12 @@ export class ExamTestsService {
     if (dto.title !== undefined) part.title = dto.title;
     if (dto.ordinal !== undefined) part.ordinal = dto.ordinal;
     if (dto.contentHtml !== undefined) part.contentHtml = dto.contentHtml;
+    if (dto.sampleTranslationHtml !== undefined) {
+      part.sampleTranslationHtml = dto.sampleTranslationHtml;
+    }
+    if (dto.minTranslationWords !== undefined) {
+      part.minTranslationWords = dto.minTranslationWords;
+    }
     if (dto.audioAssetId !== undefined) {
       if (dto.audioAssetId && Types.ObjectId.isValid(dto.audioAssetId)) {
         part.audioAssetId = new Types.ObjectId(dto.audioAssetId);

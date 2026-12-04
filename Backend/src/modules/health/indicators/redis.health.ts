@@ -12,6 +12,8 @@ export class RedisHealthIndicator extends HealthIndicator {
   }
 
   async isHealthy(key: string): Promise<HealthIndicatorResult> {
+    const nodeEnv = this.configService.get<string>('nodeEnv', 'development');
+    const redisRequired = process.env.REDIS_REQUIRED === 'true' || nodeEnv === 'production';
     const host = this.configService.get<string>('redis.host', 'localhost');
     const port = this.configService.get<number>('redis.port', 6379);
     const password = this.configService.get<string>('redis.password', '') || undefined;
@@ -22,9 +24,14 @@ export class RedisHealthIndicator extends HealthIndicator {
         host,
         port,
         password,
-        connectTimeout: 2000,
+        connectTimeout: 1500,
         maxRetriesPerRequest: 1,
+        enableOfflineQueue: false,
+        retryStrategy: () => null,
         lazyConnect: true,
+      });
+      client.on('error', () => {
+        // Handled explicitly via connect()/ping() try-catch below
       });
 
       await client.connect();
@@ -43,6 +50,17 @@ export class RedisHealthIndicator extends HealthIndicator {
           // ignore
         }
       }
+
+      if (!redisRequired) {
+        this.logger.debug(
+          `Redis optional in ${nodeEnv} mode (offline: ${err.message}); reporting degraded-ready.`,
+        );
+        return this.getStatus(key, true, {
+          mode: 'optional_offline',
+          message: err.message,
+        });
+      }
+
       this.logger.warn(`Redis readiness check failed: ${err.message}`);
       throw new HealthCheckError(
         'Redis ping failed',
@@ -51,4 +69,3 @@ export class RedisHealthIndicator extends HealthIndicator {
     }
   }
 }
-

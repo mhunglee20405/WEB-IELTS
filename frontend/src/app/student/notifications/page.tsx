@@ -130,10 +130,10 @@ export default function StudentNotificationsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Thông báo"
-        subtitle="Theo dõi thông báo giao bài tập, cảnh báo quá hạn, ghi danh lớp và quyết định gia hạn."
+        subtitle="Thông báo giao bài tập, cảnh báo quá hạn, ghi danh lớp và kết quả gia hạn."
       />
 
       <Toolbar
@@ -148,7 +148,7 @@ export default function StudentNotificationsPage() {
         }
       />
 
-      <TabPanel idPrefix={tabsPrefix} value={filter} activeValue={filter} className="space-y-4">
+      <TabPanel idPrefix={tabsPrefix} value={filter} activeValue={filter} className="space-y-3">
         <QueryState
           isLoading={notificationsQuery.isLoading}
           isError={notificationsQuery.isError}
@@ -163,7 +163,7 @@ export default function StudentNotificationsPage() {
               : "Chưa có thông báo nào được ghi nhận trong mục này."
           }
         >
-          <ul className="space-y-3">
+          <ul className="space-y-2">
             {items.map((item) => {
               const typeConfig = NOTIFICATION_META[item.type] ?? {
                 label: "Thông báo",
@@ -181,11 +181,11 @@ export default function StudentNotificationsPage() {
                 <li key={item.id}>
                   <article
                     className={cn(
-                      "lms-card lms-card-split",
+                      "lms-card lms-card-split gap-3 px-4 py-3",
                       !item.read && "border-blue-300 bg-blue-50/30",
                     )}
                   >
-                    <div className="space-y-2">
+                    <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={cn(
@@ -197,34 +197,34 @@ export default function StudentNotificationsPage() {
                           {typeConfig.label}
                         </span>
                         {!item.read ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-300 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-900">
-                            <span className="h-2 w-2 rounded-full bg-blue-700" aria-hidden={true} />
+                          <span className="inline-flex items-center gap-1 rounded-full border border-blue-300 bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-900">
+                            <span className="h-1.5 w-1.5 rounded-full bg-blue-700" aria-hidden={true} />
                             Chưa đọc
                           </span>
                         ) : (
-                          <span className="text-xs font-medium text-slate-700">Đã đọc</span>
+                          <span className="text-xs font-medium text-slate-600">Đã đọc</span>
                         )}
                         <time
                           dateTime={item.createdAt}
-                          className="text-xs text-slate-700"
+                          className="text-xs text-slate-600"
                         >
                           {formatVnDateTime(item.createdAt)}
                         </time>
                       </div>
 
-                      <h2 className="text-base font-semibold text-slate-900">{item.title}</h2>
-                      <p className="text-sm text-slate-700">{item.message}</p>
+                      <h2 className="text-sm font-semibold text-slate-900">{item.title}</h2>
+                      <p className="text-xs text-slate-700">{item.message}</p>
                     </div>
 
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {!item.read ? (
                         <button
                           type="button"
                           disabled={isMarkingThis}
                           onClick={() => markReadMutation.mutate(item.id)}
-                          className={buttonVariants({ variant: "secondary", size: "sm" })}
+                          className={buttonVariants({ variant: "secondary", size: "sm", className: "min-h-8" })}
                         >
-                          <Check className="h-4 w-4 text-emerald-700" aria-hidden={true} />
+                          <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden={true} />
                           {isMarkingThis ? "Đang cập nhật..." : "Đánh dấu đã đọc"}
                           <span className="sr-only">: {item.title}</span>
                         </button>
@@ -233,10 +233,10 @@ export default function StudentNotificationsPage() {
                       {safeTargetPath ? (
                         <Link
                           href={safeTargetPath}
-                          className={buttonVariants({ variant: "soft", size: "sm" })}
+                          className={buttonVariants({ variant: "soft", size: "sm", className: "min-h-8" })}
                         >
                           Xem chi tiết
-                          <ArrowRight className="h-4 w-4" aria-hidden={true} />
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden={true} />
                           <span className="sr-only">: {item.title}</span>
                         </Link>
                       ) : null}

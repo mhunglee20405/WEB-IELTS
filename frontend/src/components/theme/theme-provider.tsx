@@ -28,7 +28,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 const themeListeners = new Set<() => void>();
 const systemListeners = new Set<() => void>();
-let fallbackStoredTheme: ThemePreference = "light";
+let fallbackStoredTheme: ThemePreference = "dark";
 let activeMediaQueryMatch: boolean | null = null;
 let teardownSystemMedia: (() => void) | null = null;
 
@@ -38,7 +38,7 @@ function isValidThemePreference(value: unknown): value is ThemePreference {
 
 function readStoredTheme(): ThemePreference {
   if (typeof window === "undefined") {
-    return "light";
+    return "dark";
   }
   try {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -46,7 +46,7 @@ function readStoredTheme(): ThemePreference {
       fallbackStoredTheme = raw;
       return raw;
     }
-    return "light";
+    return "dark";
   } catch {
     return fallbackStoredTheme;
   }
@@ -115,7 +115,7 @@ function getThemeSnapshot(): ThemePreference {
 }
 
 function getThemeServerSnapshot(): ThemePreference {
-  return "light";
+  return "dark";
 }
 
 function subscribeSystemTheme(listener: () => void): () => void {
@@ -249,9 +249,9 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
       )}
     >
       {isDark ? (
-        <Sun className="h-5 w-5 text-amber-400" aria-hidden={true} />
+        <Sun className="h-4 w-4 text-[#CCFF00]" aria-hidden={true} />
       ) : (
-        <Moon className="h-5 w-5" aria-hidden={true} />
+        <Moon className="h-4 w-4" aria-hidden={true} />
       )}
     </button>
   );

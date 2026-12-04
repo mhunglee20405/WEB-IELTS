@@ -68,6 +68,14 @@ export class UsersController {
     return this.usersService.findAll(page, limit, effectiveRole, status, search);
   }
 
+  @Get('teachers')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'List active teachers and admins for course assignment cards' })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  async listTeachers(@Query('search') search?: string) {
+    return this.usersService.listActiveTeachers(search);
+  }
+
   @Get('me')
   @ApiOperation({ summary: 'Get own profile' })
   async getMe(@CurrentUser() user: UserDocument) {

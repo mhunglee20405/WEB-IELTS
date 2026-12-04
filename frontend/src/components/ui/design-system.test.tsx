@@ -63,8 +63,9 @@ describe("LMS Design System UI Primitives", () => {
     expect(screen.getByText("C01-IELTS").className).toContain("rounded-md");
     expect(screen.getByText("Lớp nhóm").className).toContain("rounded-md");
     expect(screen.getByText("Đang hoạt động").parentElement?.className).toContain("rounded-full");
-    expect(screen.getByRole("button", { name: "Tạo mới" }).className).toContain("bg-blue-700");
-    expect(screen.getByRole("button", { name: "Quản lý học viên" }).className).toContain("bg-blue-50");
+    expect(screen.getByRole("button", { name: "Tạo mới" }).className).toContain("bg-[#0A0A0A]");
+    expect(screen.getByRole("button", { name: "Tạo mới" }).className).toContain("rise-btn-diagonal");
+    expect(screen.getByRole("button", { name: "Quản lý học viên" }).className).toContain("rounded-md");
   });
 });
 

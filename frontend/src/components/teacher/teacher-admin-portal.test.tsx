@@ -19,14 +19,18 @@ import {
   normalizeUiQuestionTypeToBackend,
 } from "./exercise-authoring-form";
 import TeacherExtensionsPage from "@/app/teacher/extensions/page";
+import TeacherNotificationsPage from "@/app/teacher/notifications/page";
 import TeacherTranslationsPage from "@/app/teacher/translations/page";
+import { getPortalNavItems } from "@/lib/auth/roles";
 import {
   coursesApi,
   exercisesApi,
   extensionsApi,
   mediaApi,
+  notificationsApi,
   penaltiesApi,
   studentAssignmentsApi,
+  systemApi,
   usersApi,
 } from "@/lib/api/endpoints";
 import { resetMockStore } from "@/lib/api/mocks/router";
@@ -88,15 +92,20 @@ describe("Phase 5 Teacher & Admin Portals", () => {
     mockRefresh.mockReset();
   });
 
-  it("renders /teacher/dashboard with KPI counters, links, and upcoming lessons", async () => {
+  it("renders /teacher/dashboard with KPI counters, notification link, and upcoming lessons without manual extension approval", async () => {
+    expect(
+      getPortalNavItems("teacher").some((item) => item.href === "/teacher/extensions"),
+    ).toBe(false);
+
     renderWithQuery(<TeacherDashboardPage />);
 
     expect(
       screen.getByRole("heading", { name: /Tổng quan Giảng viên/i }),
     ).toBeInTheDocument();
     expect(await screen.findByText(/Khóa học hoạt động/i)).toBeInTheDocument();
-    expect(screen.getByText(/Gia hạn chờ duyệt/i)).toBeInTheDocument();
-    expect(screen.getByText(/Bài dịch chờ chấm/i)).toBeInTheDocument();
+    expect(screen.getByText(/Thông báo chưa đọc/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Gia hạn chờ duyệt/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Bài dịch chờ chấm/i)).not.toBeInTheDocument();
     expect(
       await screen.findByRole("heading", {
         name: /Chiến lược True \/ False \/ Not Given nâng cao/i,
@@ -222,7 +231,7 @@ describe("Phase 5 Teacher & Admin Portals", () => {
 
     const { unmount: unmountNew } = renderWithQuery(<TeacherNewAssignmentPage />);
     expect(await screen.findByText(/Khung mở\/đóng bài tự động theo giờ Việt Nam/i)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/Chọn khóa học/i), { target: { value: "crs-01" } });
+    fireEvent.click(screen.getAllByRole("checkbox")[0]!);
     fireEvent.change(screen.getByLabelText(/Chọn đề đã xuất bản/i), { target: { value: "ex-read-01" } });
     fireEvent.change(screen.getByLabelText(/Tiêu đề bài giao cho học viên/i), {
       target: { value: "Reading Bài Tập Mới K12" },
@@ -240,16 +249,13 @@ describe("Phase 5 Teacher & Admin Portals", () => {
     unmountRes();
 
     const { unmount: unmountExt } = renderWithQuery(<TeacherExtensionsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: /Phê duyệt/i }));
-    fireEvent.change(await screen.findByLabelText(/Ghi chú phản hồi gửi học viên/i), {
-      target: { value: "Đồng ý gia hạn thêm 24h để học viên hoàn thành bài." },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /Xác nhận phê duyệt/i }));
-    expect(await screen.findByText(/Đã phê duyệt gia hạn/i)).toBeInTheDocument();
-    expect(decideSpy).toHaveBeenCalledWith("ext-01", {
-      decision: "approved",
-      decisionNote: "Đồng ý gia hạn thêm 24h để học viên hoàn thành bài.",
-    });
+    expect(await screen.findByText("Khổng Phú Cường")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Hệ thống tự động duyệt \(1\/3 lượt trong tháng\)/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Phê duyệt/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Từ chối/i })).not.toBeInTheDocument();
+    expect(decideSpy).not.toHaveBeenCalled();
     unmountExt();
 
     renderWithQuery(<TeacherTranslationsPage />);
@@ -334,5 +340,155 @@ describe("Phase 5 Teacher & Admin Portals", () => {
     expect(normalizeBackendQuestionTypeToUi("matching")).toBe("matching");
     expect(normalizeBackendQuestionTypeToUi("fill_blank")).toBe("fill_blank");
     expect(normalizeBackendQuestionTypeToUi("short_answer")).toBe("short_answer");
+  });
+
+  it("renders TeacherNotificationsPage with extension notifications, marks as read, and strips cross-portal/external targetUrls", async () => {
+    const listSpy = vi.spyOn(notificationsApi, "list").mockResolvedValueOnce({
+      items: [
+        {
+          id: "tn-1",
+          type: "extension_reviewed",
+          title: "Học viên tự gia hạn bài tập (2/3 lượt tháng)",
+          message:
+            'Khổng Phú Cường đã gia hạn bài "Reading Urban Microclimates". Lý do: "Em bị cảm sốt"',
+          read: false,
+          targetUrl: "/teacher/assignments/asg-01/results",
+          createdAt: "2026-12-04T07:00:00.000Z",
+        },
+        {
+          id: "tn-2",
+          type: "other",
+          title: "Thông báo có link ngoài cổng",
+          message: "Link không thuộc cổng giảng viên sẽ bị lọc bỏ.",
+          read: false,
+          targetUrl: "/admin/users",
+          createdAt: "2026-12-04T06:00:00.000Z",
+        },
+      ],
+      page: 1,
+      limit: 20,
+      total: 2,
+      totalPages: 1,
+    });
+    const markReadSpy = vi.spyOn(notificationsApi, "markAsRead").mockResolvedValueOnce({
+      id: "tn-1",
+      type: "extension_reviewed",
+      title: "Học viên tự gia hạn bài tập (2/3 lượt tháng)",
+      message: "Đã đọc",
+      read: true,
+      createdAt: "2026-12-04T07:00:00.000Z",
+    });
+
+    renderWithQuery(<TeacherNotificationsPage />);
+
+    expect(
+      await screen.findByRole("heading", {
+        name: /Học viên tự gia hạn bài tập \(2\/3 lượt tháng\)/i,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Khổng Phú Cường đã gia hạn bài/i)).toBeInTheDocument();
+
+    const detailLinks = screen.getAllByRole("link", { name: /Xem chi tiết/i });
+    expect(detailLinks).toHaveLength(1);
+    expect(detailLinks[0]).toHaveAttribute("href", "/teacher/assignments/asg-01/results");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Đánh dấu đã đọc: Học viên tự gia hạn bài tập/i,
+      }),
+    );
+    await waitFor(() => {
+      expect(markReadSpy).toHaveBeenCalledWith("tn-1");
+    });
+
+    listSpy.mockRestore();
+    markReadSpy.mockRestore();
+  });
+
+  it("allows Teacher to create a pending_approval course with weekly schedule and Admin to approve it in 1 click", async () => {
+    const createCourseSpy = vi.spyOn(coursesApi, "create");
+    const approveCourseSpy = vi.spyOn(coursesApi, "approve");
+
+    const { unmount: unmountTeacherCreate } = renderWithQuery(<TeacherNewCoursePage />);
+    expect(await screen.findByText("Lê Mạnh Hùng")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Mã khóa học/i), {
+      target: { value: "IELTS-PEND-K18" },
+    });
+    fireEvent.change(screen.getByLabelText(/Tên khóa học/i), {
+      target: { value: "Lớp IELTS 6.5 Chờ Duyệt K18" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Thêm buổi dạy trong tuần/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Tạo khóa học/i }));
+
+    await waitFor(() => {
+      expect(createCourseSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          code: "IELTS-PEND-K18",
+          status: "pending_approval",
+          teacherId: "tch-01",
+          weeklySchedule: expect.arrayContaining([
+            expect.objectContaining({
+              startTimeHm: "19:30",
+              endTimeHm: "21:00",
+            }),
+          ]),
+        }),
+      );
+    });
+    unmountTeacherCreate();
+
+    renderWithQuery(<AdminCoursesPage />);
+    expect(await screen.findByText("Lớp IELTS 6.5 Chờ Duyệt K18")).toBeInTheDocument();
+    expect(screen.getAllByText(/Chờ quản trị phê duyệt/i).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Phê duyệt khóa IELTS-PEND-K18/i }));
+    expect(await screen.findByText(/Đã phê duyệt khóa học/i)).toBeInTheDocument();
+    expect(approveCourseSpy).toHaveBeenCalledTimes(1);
+
+    createCourseSpy.mockRestore();
+    approveCourseSpy.mockRestore();
+  });
+
+  it("allows Admin to edit and save the 4 core academic policy settings on /admin/settings", async () => {
+    renderWithQuery(<AdminSettingsPage />);
+
+    expect(await screen.findByLabelText(/Giờ mở bài hằng ngày/i)).toHaveValue("06:00");
+    expect(screen.getByLabelText(/Thời lượng làm bài \(giờ\)/i)).toHaveValue(24);
+    expect(screen.getByLabelText(/Ngưỡng qua bài & mở đáp án \(%\)/i)).toHaveValue(70);
+    expect(screen.getByLabelText(/Hạn mức xin gia hạn \(lượt\/tháng\)/i)).toHaveValue(3);
+    expect(screen.getByLabelText(/Điểm phạt quá hạn/i)).toHaveValue(1);
+
+    // Read-only invariants remain displayed
+    expect(screen.getByText(/Asia\/Ho_Chi_Minh \(GMT\+7\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Tối đa 1 học viên hoạt động/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Giờ mở bài hằng ngày/i), {
+      target: { value: "08:00" },
+    });
+    fireEvent.change(screen.getByLabelText(/Ngưỡng qua bài & mở đáp án \(%\)/i), {
+      target: { value: "80" },
+    });
+    fireEvent.change(screen.getByLabelText(/Hạn mức xin gia hạn \(lượt\/tháng\)/i), {
+      target: { value: "5" },
+    });
+    fireEvent.change(screen.getByLabelText(/Điểm phạt quá hạn/i), {
+      target: { value: "2" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Lưu quy chế học vụ/i }));
+
+    expect(
+      await screen.findByText(/Đã lưu cấu hình quy chế học vụ thành công/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Từ 80% trở lên/i)).toBeInTheDocument();
+
+    const persisted = await (systemApi as unknown as { getSettings: () => Promise<Record<string, unknown>> }).getSettings();
+    expect(persisted).toMatchObject({
+      dailyOpenTimeHm: "08:00",
+      passScorePercent: 80,
+      maxExtensionsPerMonth: 5,
+      overduePenaltyPoints: 2,
+    });
   });
 });

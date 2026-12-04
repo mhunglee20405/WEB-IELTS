@@ -63,7 +63,7 @@ export function ReadingSplitWorkspace({
             {leftHeaderActions}
           </div>
           {leftSubheader}
-          {leftContent}
+          <div className="font-reading reading-measure">{leftContent}</div>
         </section>
 
         <div

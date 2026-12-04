@@ -4,7 +4,9 @@ import {
   getZonedDateParts,
 } from "@/lib/time/vn-time";
 import {
+  MAX_EXTENSIONS_PER_MONTH,
   PASS_SCORE_THRESHOLD,
+  type AcademicPolicySettings,
   type Assignment,
   type AuthUser,
   type Course,
@@ -49,6 +51,7 @@ export interface MockStoreState {
   feedbackDailyCounts: Record<string, number>;
   studyProfiles: Record<string, StudySummary>;
   lastHeartbeatAtMs: Record<string, number>;
+  academicSettings: AcademicPolicySettings;
   examV2: ExamV2MockState;
 }
 
@@ -692,8 +695,11 @@ export function createInitialMockState(): MockStoreState {
       studentName: "Khổng Phú Cường",
       reason: "Em bị ốm sốt và cần thêm 24 giờ để hoàn thành bài Reading và bản dịch.",
       currentDueAt: todayWindow.endExclusiveUtcIso,
-      requestedDueAt: getVnDailyWindowSync("2026-11-13").endExclusiveUtcIso,
-      status: "pending",
+      requestedDueAt: tomorrowWindow.endExclusiveUtcIso,
+      grantedDueAt: tomorrowWindow.endExclusiveUtcIso,
+      status: "approved",
+      decisionNote: "Hệ thống tự động duyệt (1/3 lượt trong tháng)",
+      decidedAt: todayWindow.startUtcIso,
       createdAt: todayWindow.startUtcIso,
     },
   ];
@@ -858,6 +864,15 @@ export function createInitialMockState(): MockStoreState {
     feedbackDailyCounts: {},
     studyProfiles,
     lastHeartbeatAtMs: {},
+    academicSettings: {
+      timezone: "Asia/Ho_Chi_Minh",
+      dailyOpenTimeHm: "06:00",
+      dailyWindowHours: 24,
+      passScorePercent: PASS_SCORE_THRESHOLD,
+      maxExtensionsPerMonth: MAX_EXTENSIONS_PER_MONTH,
+      overduePenaltyPoints: 1,
+      oneOnOneMaxStudents: 1,
+    },
     examV2: createInitialExamV2MockState(),
   };
 }

@@ -48,6 +48,7 @@ import {
 } from './dto/exam-attempt.dto';
 import { extractObjectId } from 'src/modules/exam-tests/mappers/exam-test.mapper';
 import { gradeQuestion } from 'src/common/utils/exam-grading.util';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
 
 @Injectable()
@@ -764,7 +765,10 @@ export class ExamAttemptsService {
 
     const linkedAsn = await this.resolveLinkedAssignment(attempt);
     const rawScore = totalPoints > 0 ? (earnedPoints / totalPoints) * 100 : 0;
-    const passScore = linkedAsn?.targetScorePercent ?? test.passScore ?? 70;
+    const passScore =
+      linkedAsn?.targetScorePercent ??
+      test.passScore ??
+      getRuntimeAcademicSettings().passScorePercent;
     const isPassed = rawScore >= passScore;
     const scorePercent = Math.round(rawScore * 100) / 100;
 
@@ -1140,7 +1144,10 @@ export class ExamAttemptsService {
     let passScore = preCalculated?.passScore;
     const linkedAsn = await this.resolveLinkedAssignment(attempt);
     if (passScore === undefined) {
-      passScore = linkedAsn?.targetScorePercent ?? test.passScore ?? 70;
+      passScore =
+        linkedAsn?.targetScorePercent ??
+        test.passScore ??
+        getRuntimeAcademicSettings().passScorePercent;
     }
 
     if (earnedPoints === undefined) {

@@ -320,7 +320,11 @@ function PassageTranslationReviewPane({
             </div>
           ) : (
             <SafeHtml
-              html={item.passageHtml || (item as any).contentHtml || "<p>Nội dung đoạn văn đang được cập nhật...</p>"}
+              html={
+                item.passageHtml ||
+                (item as TeacherReadingTranslationItem & { contentHtml?: string }).contentHtml ||
+                "<p>Nội dung đoạn văn đang được cập nhật...</p>"
+              }
               lang="en"
               preset="richText"
             />

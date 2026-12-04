@@ -48,7 +48,7 @@ export default function TeacherStudentsPage() {
       renderCell: (row) => (
         <Link
           href={`/teacher/students/${encodeURIComponent(row.studentId)}`}
-          className="font-semibold text-blue-800 hover:underline"
+          className="font-semibold text-blue-800 hover:underline dark:text-blue-400"
         >
           {row.fullName}
         </Link>
@@ -80,11 +80,11 @@ export default function TeacherStudentsPage() {
       key: "studyTime",
       header: "Thời gian học",
       renderCell: (row) => (
-        <div>
-          <p className="font-semibold text-slate-950 tabular-nums">
+        <div className="leading-tight">
+          <p className="font-semibold text-slate-950 tabular-nums dark:text-slate-100">
             {formatStudyDuration(row.totalStudySeconds)}
           </p>
-          <p className="text-xs text-slate-600 tabular-nums">
+          <p className="text-xs text-slate-600 tabular-nums dark:text-slate-400">
             7 ngày: {formatStudyDuration(row.last7DaysStudySeconds)}
           </p>
         </div>
@@ -111,10 +111,10 @@ export default function TeacherStudentsPage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Danh sách học viên phụ trách"
-        subtitle="Tổng hợp học viên từ các khóa học của bạn để theo dõi tiến độ và điểm phạt."
+        subtitle="Theo dõi tiến độ, thời gian học trực tuyến và điểm phạt của học viên."
       />
 
       <Toolbar>

@@ -122,7 +122,7 @@ export function ReadingExamView({
   return (
     <div className="mx-auto flex h-full max-h-full w-full max-w-[1440px] min-h-0 flex-1 flex-col gap-3 px-4 pt-3 pb-2 sm:px-6 overflow-hidden">
       {/* Passage Tabs & Controls Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-2xs">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-2">
         <div
           role="tablist"
           aria-label="Danh sách bài đọc"
@@ -148,19 +148,19 @@ export function ReadingExamView({
                 aria-selected={isSelected}
                 onClick={() => onSelectPart(part.id)}
                 className={cn(
-                  "inline-flex min-h-10 items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
+                  "inline-flex min-h-9 items-center gap-2 rounded-md border px-3 py-1 text-xs font-bold tracking-wider uppercase transition-colors",
                   isSelected
-                    ? "bg-blue-600 text-white"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200",
+                    ? "border-[var(--border-strong)] bg-[var(--text-primary)] text-[var(--surface-card)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
                 )}
               >
                 <span>Passage {part.partNumber}</span>
                 <span
                   className={cn(
-                    "rounded px-1.5 py-0.5 text-[11px] tabular-nums",
+                    "rounded-xs border px-1.5 py-0.5 font-mono text-[11px] tabular-nums",
                     isSelected
-                      ? "bg-blue-800 text-white"
-                      : "bg-white text-slate-700",
+                      ? "border-current/30 bg-transparent"
+                      : "border-[var(--border-subtle)] bg-[var(--surface-page)]",
                   )}
                 >
                   {answeredInPart}/{totalInPart}
@@ -218,18 +218,18 @@ export function ReadingExamView({
             {largeFont ? "Cỡ chữ chuẩn" : "Chữ lớn hơn"}
           </button>
 
-          <div className="hidden items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5 lg:inline-flex">
-            <Columns2 className="ml-1.5 h-3.5 w-3.5 text-slate-500" />
+          <div className="hidden items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-page)] p-0.5 lg:inline-flex">
+            <Columns2 className="ml-1.5 h-3.5 w-3.5 text-[var(--text-primary)]" />
             {(["45/55", "50/50", "60/40"] as const).map((ratio) => (
               <button
                 key={ratio}
                 type="button"
                 onClick={() => setSplitRatio(ratio)}
                 className={cn(
-                  "rounded-md px-2 py-1 text-[11px] font-semibold",
+                  "rounded-xs px-2 py-1 font-mono text-[11px] font-bold",
                   splitRatio === ratio
-                    ? "bg-white text-blue-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900",
+                    ? "bg-[var(--text-primary)] text-[var(--surface-card)]"
+                    : "text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
                 )}
               >
                 {ratio}
@@ -284,19 +284,19 @@ export function ReadingExamView({
         <article
           aria-label={activePart.passageTitle ?? activePart.title}
           className={cn(
-            "h-full min-h-0 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-5 shadow-xs scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden",
+            "h-full min-h-0 overflow-y-auto overscroll-contain rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)] scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden",
             mobileTab === "passage" ? "block" : "hidden lg:block",
           )}
         >
-          <header className="mb-4 border-b border-slate-100 pb-3">
-            <p className="text-xs font-bold tracking-wide text-blue-700 uppercase">
+          <header className="mb-5 max-w-[68ch] border-b border-[var(--border-subtle)] pb-3.5">
+            <p className="text-[12px] font-semibold tracking-[0.15em] text-[var(--text-secondary)] uppercase">
               {activePart.title}
             </p>
-            <h2 className="mt-1 text-lg font-bold text-slate-900">
+            <h2 className="mt-1 text-xl font-bold tracking-tight text-[var(--text-primary)] sm:text-2xl">
               {activePart.passageTitle ?? activePart.title}
             </h2>
             {activePart.instructions && (
-              <p className="mt-1.5 text-xs text-slate-600">{activePart.instructions}</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-primary)]">{activePart.instructions}</p>
             )}
           </header>
 
@@ -320,23 +320,23 @@ export function ReadingExamView({
               }
             }}
             className={cn(
-              "select-text space-y-4 leading-relaxed text-slate-800 pb-28",
-              largeFont ? "text-base leading-7" : "text-[15px] leading-7",
+              "font-reading reading-measure select-text space-y-4 text-[var(--text-primary)] pb-28",
+              largeFont ? "!text-[18px] !leading-[1.75]" : "",
             )}
           >
             {activePart.paragraphs && activePart.paragraphs.length > 0 ? (
               activePart.paragraphs.map((para) => (
                 <div key={para.label} className="flex items-start gap-3">
-                  <span className="mt-1 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded bg-slate-100 px-1.5 text-xs font-bold text-slate-700">
+                  <span className="mt-1 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-xs border border-[var(--border-subtle)] bg-[var(--surface-page)] px-1.5 font-sans text-xs font-bold text-[var(--text-primary)]">
                     {para.label}
                   </span>
                   <p className="flex-1">{para.text}</p>
                 </div>
               ))
             ) : activePart.passageHtml ? (
-              <SafeHtml html={activePart.passageHtml} preset="richText" />
+              <SafeHtml html={activePart.passageHtml} preset="richText" className="font-reading reading-measure" />
             ) : (
-              <p className="text-sm text-slate-500">Chưa có nội dung bài đọc.</p>
+              <p className="text-sm text-[var(--text-secondary)]">Chưa có nội dung bài đọc.</p>
             )}
           </div>
         </article>

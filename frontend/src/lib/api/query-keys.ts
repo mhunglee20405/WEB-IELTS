@@ -49,7 +49,12 @@ export const teacherKeys = {
     ["teacher", "assignments", "course", courseId] as const,
   assignmentResults: (assignmentId: string, page = 1) =>
     ["teacher", "assignment", assignmentId, "students", page] as const,
+  notificationsRoot: ["teacher", "notifications"] as const,
+  notificationsUnreadCount: ["teacher", "notifications", "unread-count"] as const,
+  notificationsList: (readFilter: "all" | "unread" | "read", page = 1) =>
+    ["teacher", "notifications", "list", readFilter, page] as const,
   extensionsPending: (page = 1) => ["teacher", "extensions", "pending", page] as const,
+  extensionsAll: (page = 1) => ["teacher", "extensions", "all", page] as const,
   translationsQueue: ["teacher", "translations", "queue"] as const,
   translationWorkspace: (studentAssignmentId: string) =>
     ["teacher", "translation", studentAssignmentId] as const,
@@ -67,6 +72,11 @@ export const adminKeys = {
   feedbacks: (status?: string, category?: string, search?: string, page = 1) =>
     ["admin", "feedbacks", status ?? "all", category ?? "all", search ?? "", page] as const,
   health: ["admin", "health"] as const,
+  systemSettings: ["system", "settings"] as const,
+};
+
+export const systemKeys = {
+  settings: ["system", "settings"] as const,
 };
 
 export const examKeys = {
@@ -103,4 +113,3 @@ export const vocabKeys = {
   notebookList: (search?: string, passageId?: string, status?: string, page = 1) =>
     ["vocabulary", "notebook", search ?? "", passageId ?? "ALL", status ?? "ALL", page] as const,
 };
-

@@ -2,6 +2,7 @@ import { ApiError } from "../error";
 import {
   PASS_SCORE_THRESHOLD,
   type CreateTeacherExamTestRequest,
+  type CreateUserVocabRequest,
   type ExamAnswerValue,
   type ExamAttemptDetail,
   type ExamAttemptStatus,
@@ -33,11 +34,14 @@ import {
   type SubmitReadingTranslationRequest,
   type TeacherReadingTranslationItem,
   type UpdateTeacherExamTestRequest,
+  type UpdateUserVocabRequest,
   type UpsertExamPartInput,
   type UpsertExamQuestionGroupInput,
+  type UpsertPassageVocabInput,
   type UserVocabNotebookEntry,
   type ValidateExamTestIssue,
   type ValidateExamTestResponse,
+  type VocabReviewStatus,
 } from "../types";
 
 export interface StoredMockExamAttempt {
@@ -1631,7 +1635,6 @@ function finalizeMockAttemptSubmission(
   const totalQuestions = Math.max(1, allQuestions.length);
   const scorePercent = Math.round((totalCorrect / totalQuestions) * 100);
   const passed = scorePercent >= PASS_SCORE_THRESHOLD;
-  const answerReviewAvailable = true;
   const submittedAt = attempt.submittedAt ?? new Date().toISOString();
 
   // Unlock translation passages strictly on backend threshold rule (>= 70% Reading)
@@ -2022,7 +2025,7 @@ export function dispatchExamV2MockRequest<T>(
 
     if (subRoute === "review" && method === "GET") {
       if (!attempt.result) mockNotFound("Chưa có kết quả cho lượt làm bài này.");
-      const test = (state.tests as Record<string, any>)[attempt.testId];
+      const test = state.tests.find((t) => t.id === attempt.testId);
       return {
         handled: true,
         data: {
@@ -2033,7 +2036,7 @@ export function dispatchExamV2MockRequest<T>(
           answerReviewAvailable: true,
           items: attempt.reviewItems ?? [],
           parts: test
-            ? (test.parts as any[]).map((p: any) => ({
+            ? test.parts.map((p) => ({
                 id: p.id,
                 partNumber: p.partNumber,
                 title: p.title,
@@ -2686,7 +2689,7 @@ export function dispatchExamV2MockRequest<T>(
       };
     }
     if (method === "POST") {
-      const req = (body ?? {}) as any;
+      const req = (body ?? {}) as Partial<UpsertPassageVocabInput>;
       const list = state.passageVocabs[passageId] ?? [];
       const created: PassageVocabItem = {
         id: `pvoc-${Date.now()}`,
@@ -2714,7 +2717,7 @@ export function dispatchExamV2MockRequest<T>(
     const idx = list.findIndex((v) => v.id === vocabId);
     if (idx === -1) mockNotFound("Không tìm thấy từ vựng.");
     if (method === "PATCH") {
-      list[idx] = { ...list[idx]!, ...(body as any) };
+      list[idx] = { ...list[idx]!, ...((body ?? {}) as Partial<PassageVocabItem>) };
       return { handled: true, data: list[idx] as T };
     }
     if (method === "DELETE") {
@@ -2807,7 +2810,7 @@ export function dispatchExamV2MockRequest<T>(
   }
 
   if (pathname === "/vocabulary/notebook" && method === "POST") {
-    const req = (body ?? {}) as any;
+    const req = (body ?? {}) as Partial<CreateUserVocabRequest>;
     const normalized = String(req.word || "").trim().replace(/\s+/g, " ").toLowerCase();
     const dup = state.userVocabNotebooks.find(
       (n) =>
@@ -2847,9 +2850,15 @@ export function dispatchExamV2MockRequest<T>(
   }
 
   if (pathname === "/vocabulary/notebook/bulk" && method === "POST") {
-    const req = (body ?? {}) as any;
+    const req = (body ?? {}) as {
+      passageId?: string;
+      testId?: string;
+      sourcePassageTitle?: string;
+      sourceTestTitle?: string;
+      items?: Array<UpsertPassageVocabInput & { id?: string }>;
+    };
     const passageId = String(req.passageId || "").trim();
-    const sourceItems: PassageVocabItem[] =
+    const sourceItems: Array<UpsertPassageVocabInput & { id?: string }> =
       state.passageVocabs[passageId] ?? req.items ?? [];
     const existingSet = new Set(
       state.userVocabNotebooks
@@ -2897,7 +2906,7 @@ export function dispatchExamV2MockRequest<T>(
       (n) => n.id === entryId && n.userId === currentUser.id,
     );
     if (!entry) mockNotFound("Không tìm thấy mục từ vựng.");
-    entry.status = (body as any)?.status ?? "learning";
+    entry.status = (body as { status?: VocabReviewStatus } | undefined)?.status ?? "learning";
     entry.updatedAt = new Date().toISOString();
     return { handled: true, data: entry as T };
   }
@@ -2912,7 +2921,7 @@ export function dispatchExamV2MockRequest<T>(
     if (method === "PATCH") {
       state.userVocabNotebooks[idx] = {
         ...state.userVocabNotebooks[idx]!,
-        ...(body as any),
+        ...((body ?? {}) as UpdateUserVocabRequest),
         updatedAt: new Date().toISOString(),
       };
       return { handled: true, data: state.userVocabNotebooks[idx] as T };

@@ -54,6 +54,37 @@ export interface PaginatedLessons {
   limit: number;
 }
 
+/**
+ * Compute real-time lesson lifecycle status from timestamps.
+ * Explicit CANCELLED status is always preserved.
+ */
+export function computeEffectiveLessonStatus(
+  persistedStatus: LessonStatus | string | undefined,
+  startAt: Date | string | undefined,
+  endAt: Date | string | undefined,
+  now: Date = new Date(),
+): LessonStatus {
+  if (persistedStatus === LessonStatus.CANCELLED) {
+    return LessonStatus.CANCELLED;
+  }
+
+  const startMs = startAt instanceof Date ? startAt.getTime() : Date.parse(String(startAt ?? ''));
+  const endMs = endAt instanceof Date ? endAt.getTime() : Date.parse(String(endAt ?? ''));
+
+  if (!Number.isNaN(startMs) && !Number.isNaN(endMs)) {
+    const nowMs = now.getTime();
+    if (nowMs >= endMs) {
+      return LessonStatus.COMPLETED;
+    }
+    if (nowMs >= startMs) {
+      return LessonStatus.LIVE;
+    }
+    return LessonStatus.SCHEDULED;
+  }
+
+  return (persistedStatus as LessonStatus) ?? LessonStatus.SCHEDULED;
+}
+
 @Injectable()
 export class LessonsService {
   constructor(
@@ -110,7 +141,13 @@ export class LessonsService {
     actor: UserDocument,
     query: LessonQueryDto,
   ): Promise<PaginatedLessons> {
-    await this.coursesService.verifyCourseAccess(courseId, actor);
+    const course = await this.coursesService.verifyCourseAccess(courseId, actor);
+    if (typeof (this.coursesService as any).syncCourseWeeklyLessons === 'function') {
+      await (this.coursesService as any).syncCourseWeeklyLessons(course, {
+        replaceUntouchedFuture: false,
+        horizonDate: query.to ? new Date(query.to) : undefined,
+      });
+    }
 
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
@@ -161,6 +198,16 @@ export class LessonsService {
       if (!requestedAllowed) {
         throw new ForbiddenException('You do not have access to lessons for this course');
       }
+    }
+
+    if (typeof (this.coursesService as any).ensureRollingLessonsForCourses === 'function') {
+      const targetCourseIds = query.courseId
+        ? [new Types.ObjectId(query.courseId)]
+        : allowedCourseIds;
+      await (this.coursesService as any).ensureRollingLessonsForCourses(
+        targetCourseIds,
+        query.to ? new Date(query.to) : undefined,
+      );
     }
 
     const filter = this.buildFilter(query);
@@ -235,6 +282,7 @@ export class LessonsService {
       updatePayload['content'] = dto.content ?? dto.description;
     }
     if (dto.status !== undefined) updatePayload['status'] = dto.status;
+    updatePayload['isManuallyEdited'] = true;
 
     const updated = await this.lessonModel
       .findByIdAndUpdate(id, { $set: updatePayload }, { new: true })
@@ -267,6 +315,36 @@ export class LessonsService {
     return this.mapLesson(cancelled!);
   }
 
+  async remove(id: string, actor: UserDocument): Promise<{ deleted: true; id: string }> {
+    if (!Types.ObjectId.isValid(id)) throw new NotFoundException('Lesson not found');
+
+    const lesson = await this.lessonModel.findById(id).exec();
+    if (!lesson) throw new NotFoundException('Lesson not found');
+
+    const course = await this.courseModel.findById(lesson.courseId).exec();
+    if (!course) throw new NotFoundException('Course not found');
+
+    if (actor.role === UserRole.TEACHER) {
+      this.coursesService.assertTeacherOwns(course, (actor._id as Types.ObjectId).toHexString());
+    }
+
+    const slotKey = (lesson as any).scheduleSlotKey;
+    if (slotKey && typeof (this.courseModel as any).updateOne === 'function') {
+      const upd = (this.courseModel as any).updateOne(
+        { _id: lesson.courseId },
+        { $addToSet: { deletedScheduleSlotKeys: slotKey } },
+      );
+      if (typeof upd?.exec === 'function') {
+        await upd.exec();
+      } else {
+        await upd;
+      }
+    }
+
+    await this.lessonModel.findByIdAndDelete(id).exec();
+    return { deleted: true, id };
+  }
+
   // ── Helpers ──────────────────────────────────────────────────────────────
 
   private validateTimeRange(startAt: Date, endAt: Date): void {
@@ -286,6 +364,13 @@ export class LessonsService {
     }
     if (query.status) {
       filter['status'] = query.status;
+    }
+
+    if (query.hidePast) {
+      filter['endAt'] = { $gt: new Date() };
+      if (!query.status) {
+        filter['status'] = { $ne: LessonStatus.CANCELLED };
+      }
     }
 
     if (query.from || query.to) {
@@ -332,6 +417,7 @@ export class LessonsService {
           : '';
 
     const persistedType = obj.type ?? (obj.meetUrl ? LessonType.LIVE_MEET : LessonType.WORKSHOP);
+    const effectiveStatus = computeEffectiveLessonStatus(obj.status, obj.startAt, obj.endAt);
 
     return {
       id: (lesson._id as Types.ObjectId).toHexString(),
@@ -350,7 +436,7 @@ export class LessonsService {
       content: obj.content,
       description: obj.content,
       type: persistedType,
-      status: obj.status,
+      status: effectiveStatus,
       createdAt: obj.createdAt,
       updatedAt: obj.updatedAt,
     };

@@ -1,4 +1,8 @@
 import { apiRequest } from "../client";
+import type {
+  AcademicPolicySettings,
+  UpdateAcademicPolicyRequest,
+} from "../types";
 
 export interface SetupStatus {
   isInitialized: boolean;
@@ -43,6 +47,23 @@ export const systemApi = {
       body: payload,
       headers: payload.setupToken ? { "x-setup-token": payload.setupToken } : undefined,
       skipAuth: true,
+    });
+  },
+
+  async getSettings(): Promise<AcademicPolicySettings> {
+    return apiRequest<AcademicPolicySettings>({
+      method: "GET",
+      path: "/system/settings",
+    });
+  },
+
+  async updateSettings(
+    payload: UpdateAcademicPolicyRequest,
+  ): Promise<AcademicPolicySettings> {
+    return apiRequest<AcademicPolicySettings>({
+      method: "PATCH",
+      path: "/system/settings",
+      body: payload,
     });
   },
 };

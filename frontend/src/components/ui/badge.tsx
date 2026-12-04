@@ -12,14 +12,22 @@ export type BadgeVariant =
   | "danger";
 
 const BADGE_VARIANTS: Record<BadgeVariant, string> = {
-  neutral: "border-slate-200 bg-slate-100 text-slate-800",
-  code: "border-slate-200 bg-slate-50 font-mono text-slate-800",
-  format: "border-slate-300 bg-white text-slate-700",
-  info: "border-blue-200 bg-blue-50/75 text-blue-900",
-  accent: "border-indigo-200 bg-indigo-50/75 text-indigo-900",
-  success: "border-emerald-300 bg-emerald-50 text-emerald-900",
-  warning: "border-amber-300 bg-amber-50 text-amber-900",
-  danger: "border-red-300 bg-red-50 text-red-900",
+  neutral:
+    "border-black/10 bg-[#F5F5F5] text-[#525252] dark:border-white/12 dark:bg-[#1C1C1C] dark:text-[#A3A3A3]",
+  code:
+    "border-black/15 bg-white font-mono text-[#0A0A0A] dark:border-white/15 dark:bg-[#141414] dark:text-white",
+  format:
+    "border-black/15 bg-white text-[#0A0A0A] dark:border-white/15 dark:bg-[#141414] dark:text-white",
+  info:
+    "border-black/15 bg-white text-[#0A0A0A] dark:border-white/15 dark:bg-[#141414] dark:text-white",
+  accent:
+    "border-[#0A0A0A] bg-[#0A0A0A] text-white dark:border-white dark:bg-white dark:text-[#0A0A0A]",
+  success:
+    "border-black/10 bg-white text-[#0A0A0A] shadow-[inset_3px_0_0_0_#16A34A] dark:border-white/12 dark:bg-[#141414] dark:text-white",
+  warning:
+    "border-black/10 bg-white text-[#0A0A0A] shadow-[inset_3px_0_0_0_#D97706] dark:border-white/12 dark:bg-[#141414] dark:text-white",
+  danger:
+    "border-black/10 bg-white text-[#0A0A0A] shadow-[inset_3px_0_0_0_#DC2626] dark:border-white/12 dark:bg-[#141414] dark:text-white",
 };
 
 export interface BadgeProps {
@@ -28,15 +36,11 @@ export interface BadgeProps {
   className?: string;
 }
 
-/**
- * Rectangular metadata tag (`rounded-md`, restrained neutral surfaces) visually
- * separated from pill-shaped semantic `StatusBadge` indicators.
- */
 export function Badge({ children, variant = "neutral", className }: BadgeProps) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium leading-5 whitespace-nowrap",
+        "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] font-semibold tracking-[0.15em] uppercase leading-5 whitespace-nowrap",
         BADGE_VARIANTS[variant],
         className,
       )}
@@ -48,4 +52,3 @@ export function Badge({ children, variant = "neutral", className }: BadgeProps) 
 
 export const MetaTag = Badge;
 export type MetaTagProps = BadgeProps;
-

@@ -36,6 +36,7 @@ import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 import { studentKeys } from "@/lib/api/query-keys";
 import {
   PASS_SCORE_THRESHOLD,
+  type ExerciseQuestionPublic,
   type StudentAssignmentDetail,
   type SubmissionHistoryItem,
   type SubmissionResult,
@@ -48,6 +49,9 @@ import {
 import { useNowMs } from "@/lib/time/use-now";
 import { formatDateKeyVi, formatVnDateTime, formatVnTime } from "@/lib/time/vn-time";
 import { cn } from "@/lib/utils/cn";
+
+type QuestionWithLegacyId = ExerciseQuestionPublic & { questionId?: string };
+type ExerciseWithLegacyAudio = StudentAssignmentDetail["exercise"] & { audioUrl?: string };
 
 interface ExerciseRunnerProps {
   detail: StudentAssignmentDetail;
@@ -75,8 +79,8 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
   );
 
   const totalQuestions = detail.exercise.questions.length;
-  const answeredCount = detail.exercise.questions.filter((q: any) => {
-    const qKey = q.id || q.questionId;
+  const answeredCount = detail.exercise.questions.filter((q) => {
+    const qKey = q.id || (q as QuestionWithLegacyId).questionId || "";
     return (answers[qKey] ?? "").trim().length > 0;
   }).length;
   const unansweredCount = Math.max(0, totalQuestions - answeredCount);
@@ -99,8 +103,8 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
       studentAssignmentsApi.submitAnswers(
         detail.studentAssignmentId,
         {
-          answers: detail.exercise.questions.map((q: any) => {
-            const qKey = q.id || q.questionId;
+          answers: detail.exercise.questions.map((q) => {
+            const qKey = q.id || (q as QuestionWithLegacyId).questionId || "";
             return {
               questionId: qKey,
               value: (answers[qKey] ?? "").trim(),
@@ -141,13 +145,15 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
   });
 
   const bestScore = latestResult?.bestScore ?? detail.bestScore;
+  const passThreshold =
+    detail.passThreshold ?? detail.exercise?.passThreshold ?? PASS_SCORE_THRESHOLD;
   const isPassed = Boolean(
     detail.passed ||
     detail.answerReviewUnlocked ||
     latestResult?.passed ||
     latestResult?.answerReviewUnlocked ||
     detail.status === "passed" ||
-    (bestScore !== null && bestScore !== undefined && bestScore >= PASS_SCORE_THRESHOLD),
+    (bestScore !== null && bestScore !== undefined && bestScore >= passThreshold),
   );
   const isReviewUnlocked = isPassed;
   const isReadingExercise =
@@ -210,8 +216,9 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
         ) : null}
       </div>
 
-      {detail.exercise.questions.map((question: any, idx: number) => {
-        const qKey = question.id || question.questionId || `q-${idx + 1}`;
+      {detail.exercise.questions.map((question, idx) => {
+        const qKey =
+          question.id || (question as QuestionWithLegacyId).questionId || `q-${idx + 1}`;
         return (
           <QuestionRenderer
             key={qKey}
@@ -253,7 +260,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
       <div className="lms-card lms-card-split">
         <div className="text-xs text-slate-600">
           <p className="font-semibold text-slate-900">
-            Ngưỡng đạt mở khóa đáp án: {PASS_SCORE_THRESHOLD}%
+            Ngưỡng đạt mở khóa đáp án: {passThreshold}%
           </p>
           <p>
             Hệ thống sử dụng mã định danh giao dịch chống trùng lặp để tránh tính hai lần
@@ -303,7 +310,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600">
               <Lock className="h-3.5 w-3.5" aria-hidden={true} />
-              Đạt &ge; {PASS_SCORE_THRESHOLD}% để mở đáp án
+              Đạt &ge; {passThreshold}% để mở đáp án
             </span>
           )}
 
@@ -358,7 +365,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
               <p className="text-sm">
                 {latestResult.passed
                   ? "Chúc mừng! Bạn đã mở khóa đáp án chi tiết và phần dịch đối chiếu (với bài Reading)."
-                  : `Cần tối thiểu ${PASS_SCORE_THRESHOLD}% để mở khóa đáp án. Đáp án đúng vẫn được giữ bí mật để bạn tiếp tục luyện lại.`}
+                  : `Cần tối thiểu ${passThreshold}% để mở khóa đáp án. Đáp án đúng vẫn được giữ bí mật để bạn tiếp tục luyện lại.`}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -425,12 +432,17 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
         />
       ) : (
         <div className="space-y-6">
-          {detail.exercise.audioAssetId || (detail.exercise as any).audioUrl ? (
-            <SignedAudioPlayer
-              assetId={detail.exercise.audioAssetId || (detail.exercise as any).audioUrl}
-              title={detail.exercise.title}
-            />
-          ) : null}
+          {(() => {
+            const listeningAudioId =
+              detail.exercise.audioAssetId ||
+              (detail.exercise as ExerciseWithLegacyAudio).audioUrl;
+            return listeningAudioId ? (
+              <SignedAudioPlayer
+                assetId={listeningAudioId}
+                title={detail.exercise.title}
+              />
+            ) : null;
+          })()}
           {questionsPanel}
         </div>
       )}
@@ -523,7 +535,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
             ) : null}
             <p>
               Hệ thống sẽ chấm tự động ngay sau khi xác nhận. Đạt từ{" "}
-              {PASS_SCORE_THRESHOLD}% trở lên để mở khóa đáp án chi tiết.
+              {passThreshold}% trở lên để mở khóa đáp án chi tiết.
             </p>
           </div>
         }

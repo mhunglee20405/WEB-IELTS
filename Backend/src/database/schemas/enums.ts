@@ -18,6 +18,7 @@ export enum CourseType {
 
 export enum CourseStatus {
   DRAFT = 'draft',
+  PENDING_APPROVAL = 'pending_approval',
   ACTIVE = 'active',
   COMPLETED = 'completed',
   ARCHIVED = 'archived',
@@ -26,6 +27,7 @@ export enum CourseStatus {
 
 export enum LessonStatus {
   SCHEDULED = 'scheduled',
+  LIVE = 'live',
   CANCELLED = 'cancelled',
   COMPLETED = 'completed',
 }

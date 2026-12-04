@@ -66,6 +66,16 @@ export const extensionsApi = {
     });
   },
 
+  listAll(
+    query: { page?: number; limit?: number; status?: string } = {},
+  ): Promise<PaginatedResponse<ExtensionRequestItem>> {
+    const qs = buildQueryString({ ...query });
+    return apiRequest<PaginatedResponse<ExtensionRequestItem>>({
+      method: "GET",
+      path: isMockApiMode() ? `/extensions${qs}` : `/extension-requests${qs}`,
+    });
+  },
+
   decide(id: string, payload: ExtensionDecisionRequest): Promise<ExtensionRequestItem> {
     if (isMockApiMode()) {
       return apiRequest<ExtensionRequestItem, ExtensionDecisionRequest>({

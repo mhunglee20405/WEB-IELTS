@@ -4,6 +4,26 @@ import { CourseStatus, CourseType } from './enums';
 
 export type CourseDocument = Course & Document;
 
+@Schema({ _id: false })
+export class CourseWeeklySlot {
+  @Prop({ required: true, min: 0, max: 6 })
+  dayOfWeek: number;
+
+  @Prop({ required: true, trim: true })
+  startTimeHm: string;
+
+  @Prop({ required: true, trim: true })
+  endTimeHm: string;
+
+  @Prop({ trim: true })
+  title?: string;
+
+  @Prop({ trim: true })
+  meetUrl?: string;
+}
+
+export const CourseWeeklySlotSchema = SchemaFactory.createForClass(CourseWeeklySlot);
+
 @Schema({ timestamps: true, collection: 'courses' })
 export class Course {
   @Prop({ required: true, uppercase: true, trim: true })
@@ -36,6 +56,15 @@ export class Course {
 
   @Prop()
   endAt?: Date;
+
+  @Prop({ trim: true })
+  defaultMeetUrl?: string;
+
+  @Prop({ type: [CourseWeeklySlotSchema], default: [] })
+  weeklySchedule?: CourseWeeklySlot[];
+
+  @Prop({ type: [String], default: [] })
+  deletedScheduleSlotKeys?: string[];
 
   @Prop({
     type: String,

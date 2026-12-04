@@ -265,7 +265,8 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
     )) as HTMLTextAreaElement;
     fireEvent.change(textarea, {
       target: {
-        value: "Mái nhà xanh là lớp thảm thực vật giúp giảm dòng chảy nước mưa đô thị.",
+        value:
+          "Mái nhà xanh là lớp thảm thực vật được thiết kế khoa học giúp giảm dòng chảy nước mưa đô thị, làm mát không khí, tiết kiệm năng lượng điều hòa và bảo vệ môi trường sống bền vững lâu dài.",
       },
     });
 
@@ -276,11 +277,11 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
 
     fireEvent.click(screen.getByRole("button", { name: /Nộp bản dịch/i }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /Nộp & Khóa chỉnh sửa/i }),
+      await screen.findByRole("button", { name: /Hoàn thành bài dịch/i }),
     );
 
     expect(
-      await screen.findByText(/Đã nộp bài dịch và khóa chỉnh sửa/i),
+      await screen.findByText(/Đã hoàn thành và lưu bài dịch của bạn/i),
     ).toBeInTheDocument();
     await waitFor(() => {
       expect(
@@ -289,7 +290,7 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
     });
   });
 
-  it("displays monthly 3-request extension quota and validates/submits requests", async () => {
+  it("displays monthly 3-request extension quota, auto-approves within quota, and locks form when 3/3 used", async () => {
     renderWithQuery(<StudentExtensionsPage />);
 
     expect(await screen.findByText(/Reading Ngày 12\/11 — Urban Microclimates/i)).toBeInTheDocument();
@@ -301,7 +302,7 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
     fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/tối thiểu 10 ký tự/i);
 
-    // Valid extension request on sa-03 (note: sa-01 already has ext-01 pending!)
+    // Valid extension request on sa-03 (2/3 in month -> immediately auto-approved)
     const assignmentSelect = screen.getByLabelText(/Chọn bài tập cần gia hạn/i);
     fireEvent.change(assignmentSelect, { target: { value: "sa-03" } });
     fireEvent.change(reasonField, {
@@ -310,8 +311,22 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
     fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i }));
 
     expect(
-      await screen.findByText(/Đã gửi yêu cầu gia hạn thành công/i),
+      await screen.findByText(/Hệ thống đã tự động duyệt gia hạn/i),
     ).toBeInTheDocument();
+
+    // Submit 3rd request on sa-04 -> exhausts 3/3 monthly quota and disables submit button
+    fireEvent.change(screen.getByLabelText(/Chọn bài tập cần gia hạn/i), {
+      target: { value: "sa-04" },
+    });
+    fireEvent.change(screen.getByLabelText(/Lý do xin gia hạn/i), {
+      target: { value: "Em có lịch thi trên trường trùng tối nay nên xin lùi hạn thêm 1 ngày." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i }));
+
+    expect(
+      await screen.findByText(/Bạn đã sử dụng hết hạn mức 3 \/ 3 lượt gia hạn/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i })).toBeDisabled();
   });
 
   it("renders positive penalty total and audited reversal history on /student/penalties", async () => {

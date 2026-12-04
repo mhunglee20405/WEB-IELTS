@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Bell, BookOpen, Clock, Menu } from "lucide-react";
+import {
+  Bell,
+  Clock,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+} from "lucide-react";
 import { ThemeToggle } from "@/components/theme/theme-provider";
 import { formatVnHeaderClock } from "@/lib/time/vn-clock";
 import { cn } from "@/lib/utils/cn";
@@ -20,15 +27,19 @@ export interface HeaderProps {
   onOpenDrawer?: () => void;
   drawerOpen?: boolean;
   drawerId?: string;
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
+  onOpenCommandPalette?: () => void;
+  scrolled?: boolean;
   className?: string;
 }
 
 /**
- * Stationary top application header.
- * Locked at the top of the viewport (shrink-0 h-16 w-full z-20 border-b).
+ * RISE IELTS Soft-Black (#0A0A0A) Stationary Navigation Header.
+ * Prevents eye halation with #0A0A0A ground + 1px rgba(255,255,255,0.12) border.
  */
 export function Header({
-  brandLabel = "IELTS Academic LMS",
+  brandLabel = "RISE IELTS",
   roleLabel,
   userName,
   unreadNotificationsCount = 0,
@@ -37,6 +48,10 @@ export function Header({
   onOpenDrawer,
   drawerOpen = false,
   drawerId,
+  sidebarCollapsed = false,
+  onToggleSidebar,
+  onOpenCommandPalette,
+  scrolled = false,
   className,
 }: HeaderProps) {
   const isClient = useSyncExternalStore(
@@ -59,13 +74,13 @@ export function Header({
 
   return (
     <header
+      data-scrolled={scrolled ? "true" : "false"}
       className={cn(
-        "sticky top-0 z-20 h-16 w-full shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900",
+        "sticky top-0 z-20 h-14 w-full shrink-0 border-b border-white/12 bg-[#0A0A0A] text-white",
         className,
       )}
     >
-      <div className="flex h-full w-full items-center justify-between gap-4 px-4 sm:px-6">
-        {/* Left: Mobile hamburger + Brand logo + Role badge */}
+      <div className="flex h-full w-full items-center justify-between gap-3 px-4 sm:px-6">
         <div className="flex items-center gap-3">
           {onOpenDrawer ? (
             <button
@@ -74,50 +89,86 @@ export function Header({
               aria-expanded={drawerOpen}
               aria-controls={drawerId}
               aria-label="Mở menu điều hướng"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 transition-colors hover:bg-slate-100 lg:hidden dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-[#141414] text-white hover:border-white/40 lg:hidden"
             >
-              <Menu className="h-5 w-5" aria-hidden={true} />
+              <Menu className="h-4 w-4" aria-hidden={true} />
+            </button>
+          ) : null}
+
+          {onToggleSidebar ? (
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              aria-expanded={!sidebarCollapsed}
+              aria-label={sidebarCollapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"}
+              title={sidebarCollapsed ? "Mở rộng menu (Ctrl+B)" : "Thu gọn menu (Ctrl+B)"}
+              className="hidden h-8 w-8 items-center justify-center rounded-md border border-white/12 bg-[#141414] text-[#A3A3A3] hover:border-white/40 hover:text-white lg:inline-flex"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" aria-hidden={true} />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" aria-hidden={true} />
+              )}
             </button>
           ) : null}
 
           <Link
             href="/"
-            className="flex items-center gap-2.5 text-slate-950 no-underline transition-opacity hover:opacity-90 dark:text-slate-100"
+            className="flex items-center gap-2.5 text-white no-underline"
           >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white dark:bg-blue-600">
-              <BookOpen className="h-5 w-5" aria-hidden={true} />
+            <span
+              aria-hidden={true}
+              className="flex h-8 w-8 shrink-0 items-center justify-center bg-[#CCFF00] text-[#0A0A0A]"
+              style={{ clipPath: "polygon(0 0, 100% 0, 88% 100%, 0% 100%)" }}
+            >
+              <span className="rise-emblem text-base font-bold tracking-tighter">R</span>
             </span>
-            <span className="text-base font-bold tracking-tight sm:text-lg">
+            <span className="text-sm font-bold tracking-tight uppercase sm:text-base">
               {brandLabel}
             </span>
           </Link>
 
           {roleLabel ? (
-            <span className="hidden rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-800 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+            <span className="hidden rounded-sm border border-white/12 bg-[#141414] px-2.5 py-0.5 text-[11px] font-semibold tracking-[0.15em] text-[#A3A3A3] uppercase sm:inline-flex">
               {roleLabel}
             </span>
           ) : null}
         </div>
 
-        {/* Right: Live VN clock + Theme toggle + Notifications + User + Actions */}
-        <div className="flex items-center gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          {onOpenCommandPalette ? (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              aria-label="Tìm nhanh trang (Ctrl+K)"
+              title="Tìm nhanh trang (Ctrl+K)"
+              className="hidden h-8 items-center gap-2 rounded-md border border-white/12 bg-[#141414] px-2.5 text-xs font-medium text-[#A3A3A3] hover:border-white/35 hover:text-white md:inline-flex"
+            >
+              <Search className="h-3.5 w-3.5" aria-hidden={true} />
+              <span className="hidden xl:inline">Tìm nhanh</span>
+              <kbd className="rounded-xs border border-white/15 bg-[#0A0A0A] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                Ctrl K
+              </kbd>
+            </button>
+          ) : null}
+
           {formattedClock ? (
             <span
               data-testid="vn-live-clock"
               aria-label={`Giờ Việt Nam: ${formattedClock}`}
-              className="hidden items-center gap-1.5 rounded-md border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-medium tabular-nums text-slate-700 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="hidden items-center gap-1.5 rounded-md border border-white/12 bg-[#141414] px-2.5 py-1 text-xs font-medium text-[#A3A3A3] tabular-nums sm:inline-flex"
             >
-              <Clock className="h-3.5 w-3.5 shrink-0 text-slate-600 dark:text-slate-300" aria-hidden={true} />
+              <Clock className="h-3.5 w-3.5 shrink-0 text-[#A3A3A3]" aria-hidden={true} />
               <span>{formattedClock}</span>
             </span>
           ) : (
             <span
               aria-hidden={true}
-              className="hidden h-7 w-52 animate-pulse rounded-md border border-slate-200 bg-slate-100 sm:inline-flex dark:border-slate-700 dark:bg-slate-800"
+              className="hidden h-7 w-52 rounded-md border border-white/10 bg-[#141414] sm:inline-flex"
             />
           )}
 
-          <ThemeToggle />
+          <ThemeToggle className="h-9 w-9 rounded-md border-white/12 bg-[#141414] text-white hover:border-white/40 hover:bg-[#1C1C1C] hover:text-white dark:border-white/12 dark:bg-[#141414] dark:text-white dark:hover:border-white/40" />
 
           {notificationsHref ? (
             <Link
@@ -127,11 +178,11 @@ export function Header({
                   ? `Thông báo, ${unreadNotificationsCount} chưa đọc`
                   : "Thông báo"
               }
-              className="relative inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="relative inline-flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-[#141414] text-white hover:border-white/40 hover:bg-[#1C1C1C]"
             >
-              <Bell className="h-5 w-5" aria-hidden={true} />
+              <Bell className="h-4 w-4" aria-hidden={true} />
               {unreadNotificationsCount > 0 ? (
-                <span className="absolute -right-1 -top-1 inline-flex min-w-5 items-center justify-center rounded-full bg-red-700 px-1 text-[11px] font-bold text-white">
+                <span className="absolute -top-1.5 -right-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
                   {unreadNotificationsCount > 99 ? "99+" : unreadNotificationsCount}
                 </span>
               ) : null}
@@ -139,7 +190,7 @@ export function Header({
           ) : null}
 
           {userName ? (
-            <span className="hidden max-w-[160px] truncate text-sm font-medium text-slate-800 sm:inline dark:text-slate-200">
+            <span className="hidden max-w-[160px] truncate text-xs font-semibold text-white sm:inline">
               {userName}
             </span>
           ) : null}
@@ -150,4 +201,3 @@ export function Header({
     </header>
   );
 }
-

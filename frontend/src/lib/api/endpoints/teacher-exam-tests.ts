@@ -3,8 +3,17 @@ import { apiRequest, buildQueryString, resolveBackendMediaUrl } from "../client"
 import { ApiError } from "../error";
 import { ExamTestDetailStudentSchema } from "../schemas";
 import type {
+  ExamActiveAttemptBanner,
+  ExamAnswerValue,
+  ExamAudioAssetPublic,
+  ExamDifficulty,
   ExamSkill,
   ExamMode,
+  ExamPartType,
+  ExamPassageParagraph,
+  ExamQuestionAuthoring,
+  ExamQuestionOption,
+  ExamQuestionType,
   ExamTestDetailAuthoring,
   ExamTestDetailStudent,
   ExamTestStatus,
@@ -14,6 +23,7 @@ import type {
   UpdateTeacherExamTestRequest,
   UpsertExamPartInput,
   UpsertExamQuestionGroupInput,
+  ValidateExamTestIssue,
   ValidateExamTestResponse,
   ExamPartAuthoring,
   ExamQuestionGroupAuthoring,
@@ -114,21 +124,127 @@ function uploadFileToSignedUrl(
   });
 }
 
-export function normalizeStudentTestDetail(raw: any): ExamTestDetailStudent {
-  if (!raw) return raw;
+interface RawExamOptionPayload {
+  key?: string;
+  id?: string;
+  label?: string;
+  text?: string;
+}
+
+interface RawExamQuestionPayload {
+  id?: string | number;
+  groupId?: string;
+  questionNumber?: number;
+  number?: number;
+  prompt?: string;
+  questionType?: ExamQuestionType;
+  type?: ExamQuestionType;
+  options?: RawExamOptionPayload[];
+  blankLabel?: string;
+  maxSelections?: number;
+  maxWords?: number;
+  correctAnswer?: ExamAnswerValue;
+  acceptedAnswers?: string[];
+  grading?: {
+    acceptedKeys?: string[] | string;
+    caseSensitive?: boolean;
+    maxWords?: number;
+  };
+  referenceParagraph?: string;
+  explanation?: string;
+}
+
+interface RawExamQuestionGroupPayload {
+  id?: string;
+  groupNumber?: number;
+  order?: number;
+  title?: string;
+  instructionHtml?: string;
+  instruction?: string;
+  questionType?: ExamQuestionType;
+  type?: ExamQuestionType;
+  sharedOptions?: ExamQuestionOption[];
+  summaryTemplateHtml?: string;
+  maxWords?: number;
+  maxSelections?: number;
+  questions?: RawExamQuestionPayload[];
+}
+
+interface RawExamPartPayload {
+  id?: string;
+  _id?: string;
+  partNumber?: number;
+  ordinal?: number;
+  partType?: ExamPartType;
+  type?: string;
+  title?: string;
+  instructions?: string;
+  passageTitle?: string;
+  passageHtml?: string;
+  contentHtml?: string;
+  paragraphs?: ExamPassageParagraph[];
+  audioAsset?: ExamAudioAssetPublic;
+  audioAssetId?: string;
+  durationSeconds?: number;
+  transcript?: string;
+  questionCount?: number;
+  questionNumberRange?: { start: number; end: number };
+  questionGroups?: RawExamQuestionGroupPayload[];
+}
+
+interface RawExamTestPayload {
+  id?: string | number;
+  title?: string;
+  subtitle?: string;
+  description?: string;
+  instructions?: string;
+  skill?: ExamSkill;
+  status?: ExamTestStatus;
+  version?: number;
+  partCount?: number;
+  totalQuestions?: number;
+  totalDurationSeconds?: number;
+  fullDurationSeconds?: number;
+  difficulty?: ExamDifficulty | string;
+  tags?: string[];
+  allowedModes?: ExamMode[];
+  createdBy?: { id: string; fullName: string };
+  parts?: RawExamPartPayload[];
+  activeAttempt?: ExamActiveAttemptBanner | null;
+  updatedAt?: string | Date;
+  publishedAt?: string | Date;
+}
+
+type OptionWithOptionalId = ExamQuestionOption & { id?: string };
+type ExtendedUpsertPartInput = UpsertExamPartInput & {
+  type?: ExamPartType;
+  ordinal?: number;
+  contentHtml?: string;
+  audioAssetId?: string;
+};
+type RawCreatedPartResponse = ExamPartAuthoring & {
+  _id?: string;
+  ordinal?: number;
+};
+
+export function normalizeStudentTestDetail(rawInput: unknown): ExamTestDetailStudent {
+  if (!rawInput || typeof rawInput !== "object") {
+    return rawInput as ExamTestDetailStudent;
+  }
+  const raw = rawInput as RawExamTestPayload;
 
   const duration =
     raw.totalDurationSeconds ??
     raw.fullDurationSeconds ??
     (raw.skill === "READING" ? 3600 : raw.skill === "LISTENING" ? 1800 : 900);
 
-  const parts = (raw.parts || []).map((p: any, pIdx: number) => {
+  const parts = (raw.parts || []).map((p, pIdx) => {
     let qMin = Infinity;
     let qMax = -Infinity;
     let totalQuestions = 0;
 
-    const questionGroups = (p.questionGroups || []).map((g: any, gIdx: number) => {
-      const gQuestions = (g.questions || []).map((q: any) => {
+    const questionGroups = (p.questionGroups || []).map((g, gIdx) => {
+      const gQuestions = (g.questions || []).map((q) => {
         const qNum = Number(q.questionNumber ?? q.number ?? 1);
         if (qNum < qMin) qMin = qNum;
         if (qNum > qMax) qMax = qNum;
@@ -138,8 +254,8 @@ export function normalizeStudentTestDetail(raw: any): ExamTestDetailStudent {
           groupId: String(q.groupId || g.id || `grp-${gIdx + 1}`),
           questionNumber: qNum,
           prompt: q.prompt || "",
-          questionType: q.questionType || q.type || g.questionType || g.type,
-          options: (q.options || []).map((o: any) => ({
+          questionType: (q.questionType || q.type || g.questionType || g.type) as ExamQuestionType,
+          options: (q.options || []).map((o) => ({
             key: o.key || o.id || "A",
             text: o.text || "",
           })),
@@ -155,10 +271,10 @@ export function normalizeStudentTestDetail(raw: any): ExamTestDetailStudent {
         groupNumber: g.groupNumber ?? g.order ?? gIdx + 1,
         title: g.title,
         instructionHtml: g.instructionHtml ?? g.instruction ?? "",
-        questionType: g.questionType ?? g.type,
-        questionNumberStart: gQuestions.length > 0 ? gQuestions[0].questionNumber : 1,
+        questionType: (g.questionType ?? g.type) as ExamQuestionType,
+        questionNumberStart: gQuestions.length > 0 ? gQuestions[0]!.questionNumber : 1,
         questionNumberEnd:
-          gQuestions.length > 0 ? gQuestions[gQuestions.length - 1].questionNumber : 1,
+          gQuestions.length > 0 ? gQuestions[gQuestions.length - 1]!.questionNumber : 1,
         sharedOptions: g.sharedOptions,
         summaryTemplateHtml: g.summaryTemplateHtml,
         maxWords: g.maxWords,
@@ -174,7 +290,7 @@ export function normalizeStudentTestDetail(raw: any): ExamTestDetailStudent {
     return {
       id: String(p.id || `part-${pIdx + 1}`),
       partNumber: p.partNumber ?? p.ordinal ?? pIdx + 1,
-      partType: p.partType ?? (p.type || "PASSAGE").toUpperCase(),
+      partType: (p.partType ?? (p.type || "PASSAGE").toUpperCase()) as ExamPartType,
       title: p.title || `Part ${pIdx + 1}`,
       instructions: p.instructions,
       passageTitle: p.passageTitle ?? p.title,
@@ -192,19 +308,19 @@ export function normalizeStudentTestDetail(raw: any): ExamTestDetailStudent {
     id: String(raw.id),
     title: raw.title || "",
     subtitle: raw.subtitle,
-    skill: raw.skill,
+    skill: raw.skill as ExamSkill,
     status: raw.status || "DRAFT",
     version: raw.version || 1,
     partCount: raw.partCount ?? parts.length,
     totalQuestions:
-      raw.totalQuestions ?? parts.reduce((acc: number, p: any) => acc + (p.questionCount || 0), 0),
+      raw.totalQuestions ?? parts.reduce((acc, p) => acc + (p.questionCount || 0), 0),
     totalDurationSeconds: duration,
     difficulty: raw.difficulty,
     tags: Array.isArray(raw.tags) ? raw.tags : [],
     allowedModes:
       Array.isArray(raw.allowedModes) && raw.allowedModes.length > 0
         ? raw.allowedModes
-        : ["PART", "FULL"],
+        : (["PART", "FULL"] as ExamMode[]),
     createdBy: raw.createdBy,
     instructions: raw.instructions ?? raw.description,
     parts,
@@ -216,21 +332,26 @@ export function normalizeStudentTestDetail(raw: any): ExamTestDetailStudent {
   return ExamTestDetailStudentSchema.parse(normalized);
 }
 
-export function normalizeTeacherTestDetail(raw: any): ExamTestDetailAuthoring {
-  if (!raw) return raw;
+export function normalizeTeacherTestDetail(rawInput: unknown): ExamTestDetailAuthoring {
+  if (!rawInput || typeof rawInput !== "object") {
+    return rawInput as ExamTestDetailAuthoring;
+  }
+  const raw = rawInput as RawExamTestPayload;
 
   const duration =
     raw.totalDurationSeconds ??
     raw.fullDurationSeconds ??
     (raw.skill === "READING" ? 3600 : raw.skill === "LISTENING" ? 1800 : 900);
 
-  const parts = (raw.parts || []).map((p: any, pIdx: number) => {
+  const parts: ExamPartAuthoring[] = (raw.parts || []).map((p, pIdx) => {
     let qMin = Infinity;
     let qMax = -Infinity;
     let totalQuestions = 0;
+    const resolvedPartId = String(p.id || `part-${pIdx + 1}`);
 
-    const questionGroups = (p.questionGroups || []).map((g: any, gIdx: number) => {
-      const gQuestions = (g.questions || []).map((q: any) => {
+    const questionGroups: ExamQuestionGroupAuthoring[] = (p.questionGroups || []).map((g, gIdx) => {
+      const resolvedGroupId = String(g.id || `grp-${gIdx + 1}`);
+      const gQuestions: ExamQuestionAuthoring[] = (g.questions || []).map((q) => {
         const qNum = Number(q.questionNumber ?? q.number ?? 1);
         if (qNum < qMin) qMin = qNum;
         if (qNum > qMax) qMax = qNum;
@@ -244,10 +365,11 @@ export function normalizeTeacherTestDetail(raw: any): ExamTestDetailAuthoring {
 
         return {
           id: String(q.id || q.number || `q-${qNum}`),
+          groupId: String(q.groupId || resolvedGroupId),
           questionNumber: qNum,
           prompt: q.prompt || "",
-          questionType: q.questionType ?? q.type ?? g.questionType ?? g.type,
-          options: (q.options || []).map((o: any) => ({
+          questionType: (q.questionType ?? q.type ?? g.questionType ?? g.type) as ExamQuestionType,
+          options: (q.options || []).map((o) => ({
             key: o.key || o.id || "A",
             text: o.text || "",
           })),
@@ -261,11 +383,15 @@ export function normalizeTeacherTestDetail(raw: any): ExamTestDetailAuthoring {
       });
 
       return {
-        id: String(g.id || `grp-${gIdx + 1}`),
+        id: resolvedGroupId,
+        partId: resolvedPartId,
         groupNumber: g.groupNumber ?? g.order ?? gIdx + 1,
         title: g.title,
         instructionHtml: g.instructionHtml ?? g.instruction ?? "",
-        questionType: g.questionType ?? g.type,
+        questionType: (g.questionType ?? g.type) as ExamQuestionType,
+        questionNumberStart: gQuestions.length > 0 ? gQuestions[0]!.questionNumber : 1,
+        questionNumberEnd:
+          gQuestions.length > 0 ? gQuestions[gQuestions.length - 1]!.questionNumber : 1,
         sharedOptions: g.sharedOptions,
         summaryTemplateHtml: g.summaryTemplateHtml,
         maxWords: g.maxWords,
@@ -280,9 +406,9 @@ export function normalizeTeacherTestDetail(raw: any): ExamTestDetailAuthoring {
     }
 
     return {
-      id: String(p.id || `part-${pIdx + 1}`),
+      id: resolvedPartId,
       partNumber: p.partNumber ?? p.ordinal ?? pIdx + 1,
-      partType: p.partType ?? (p.type || "PASSAGE").toUpperCase(),
+      partType: (p.partType ?? (p.type || "PASSAGE").toUpperCase()) as ExamPartType,
       title: p.title || `Part ${pIdx + 1}`,
       instructions: p.instructions,
       passageTitle: p.passageTitle ?? p.title,
@@ -301,12 +427,12 @@ export function normalizeTeacherTestDetail(raw: any): ExamTestDetailAuthoring {
     id: String(raw.id),
     title: raw.title || "",
     subtitle: raw.subtitle,
-    skill: raw.skill,
+    skill: raw.skill as ExamSkill,
     status: raw.status || "DRAFT",
     version: raw.version || 1,
     partCount: raw.partCount ?? parts.length,
     totalQuestions:
-      raw.totalQuestions ?? parts.reduce((acc: number, p: any) => acc + (p.questionCount || 0), 0),
+      raw.totalQuestions ?? parts.reduce((acc, p) => acc + (p.questionCount || 0), 0),
     totalDurationSeconds: duration,
     difficulty: raw.difficulty,
     tags: Array.isArray(raw.tags) ? raw.tags : [],
@@ -422,13 +548,16 @@ export const teacherExamTestsApi = {
     }
 
     // Backend CreateExamPartDto: { id?, type, ordinal, title, contentHtml, audioAssetId, audioPlaybackUrl, transcript, audioAllowPause, audioAllowSeek, audioMaxPlayCount, durationSeconds }
+    const extPayload = payload as ExtendedUpsertPartInput;
     const partDto = {
       ...(payload.id ? { id: payload.id } : {}),
-      type: payload.partType || (payload as any).type || "PASSAGE",
-      ordinal: payload.partNumber || (payload as any).ordinal || 1,
+      type: extPayload.partType || extPayload.type || "PASSAGE",
+      ordinal: extPayload.partNumber || extPayload.ordinal || 1,
       title: payload.title.trim(),
-      contentHtml: payload.passageHtml || (payload as any).contentHtml || undefined,
-      audioAssetId: payload.audioAsset?.assetId || (payload as any).audioAssetId || undefined,
+      contentHtml: extPayload.passageHtml || extPayload.contentHtml || undefined,
+      sampleTranslationHtml: payload.sampleTranslationHtml ?? undefined,
+      minTranslationWords: payload.minTranslationWords ?? undefined,
+      audioAssetId: extPayload.audioAsset?.assetId || extPayload.audioAssetId || undefined,
       audioPlaybackUrl: payload.audioAsset?.playbackUrl || undefined,
       transcript: payload.transcript ?? undefined,
       audioAllowPause: payload.audioAsset?.allowPause ?? true,
@@ -437,7 +566,10 @@ export const teacherExamTestsApi = {
       durationSeconds: payload.durationSeconds,
     };
 
-    const updatedTest = await apiRequest<any>({
+    const updatedTest = await apiRequest<
+      { parts?: RawCreatedPartResponse[] } & RawCreatedPartResponse,
+      typeof partDto
+    >({
       method: "POST",
       path: `/teacher/exam-tests/${encodeURIComponent(testId)}/parts`,
       body: partDto,
@@ -446,7 +578,7 @@ export const teacherExamTestsApi = {
     const partsList = updatedTest?.parts || [];
     const createdPart =
       partsList[partsList.length - 1] ||
-      partsList.find((p: any) => p.ordinal === partDto.ordinal) ||
+      partsList.find((p) => p.ordinal === partDto.ordinal) ||
       updatedTest;
 
     const partId = createdPart?.id || createdPart?._id;
@@ -459,7 +591,10 @@ export const teacherExamTestsApi = {
           instruction: g.instructionHtml || undefined,
           type: g.questionType,
           order: g.groupNumber || gIdx + 1,
-          sharedOptions: g.sharedOptions?.map((o) => ({ key: o.key || (o as any).id || "", text: o.text })),
+          sharedOptions: g.sharedOptions?.map((o) => ({
+            key: o.key || (o as OptionWithOptionalId).id || "",
+            text: o.text,
+          })),
           summaryTemplateHtml: g.summaryTemplateHtml || undefined,
           maxWords: g.maxWords,
           questions: g.questions.map((q) => {
@@ -474,10 +609,13 @@ export const teacherExamTestsApi = {
               prompt: q.prompt,
               type: q.questionType || g.questionType,
               points: 1,
-              options: q.options?.map((o) => ({ key: o.key || (o as any).id || "", text: o.text })),
+              options: q.options?.map((o) => ({
+                key: o.key || (o as OptionWithOptionalId).id || "",
+                text: o.text,
+              })),
               grading: {
                 acceptedKeys,
-                caseSensitive: (q as any).caseSensitive ?? false,
+                caseSensitive: q.caseSensitive ?? false,
                 maxWords: q.maxWords,
               },
               explanation: q.explanation?.trim() || undefined,
@@ -513,6 +651,12 @@ export const teacherExamTestsApi = {
     if (payload.title) body.title = payload.title.trim();
     if (payload.partNumber !== undefined) body.ordinal = payload.partNumber;
     if (payload.passageHtml !== undefined) body.contentHtml = payload.passageHtml;
+    if (payload.sampleTranslationHtml !== undefined) {
+      body.sampleTranslationHtml = payload.sampleTranslationHtml;
+    }
+    if (payload.minTranslationWords !== undefined) {
+      body.minTranslationWords = payload.minTranslationWords;
+    }
     if (payload.audioAsset?.assetId) body.audioAssetId = payload.audioAsset.assetId;
     if (payload.audioAsset?.playbackUrl !== undefined) {
       body.audioPlaybackUrl = payload.audioAsset.playbackUrl;
@@ -562,7 +706,7 @@ export const teacherExamTestsApi = {
       type: payload.questionType,
       order: payload.groupNumber || 1,
       sharedOptions: payload.sharedOptions?.map((o) => ({
-        key: o.key || (o as any).id || "",
+        key: o.key || (o as OptionWithOptionalId).id || "",
         text: o.text,
       })),
       summaryTemplateHtml: payload.summaryTemplateHtml || undefined,
@@ -579,10 +723,13 @@ export const teacherExamTestsApi = {
           prompt: q.prompt,
           type: q.questionType || payload.questionType,
           points: 1,
-          options: q.options?.map((o) => ({ key: o.key || (o as any).id || "", text: o.text })),
+          options: q.options?.map((o) => ({
+            key: o.key || (o as OptionWithOptionalId).id || "",
+            text: o.text,
+          })),
           grading: {
             acceptedKeys,
-            caseSensitive: (q as any).caseSensitive ?? false,
+            caseSensitive: q.caseSensitive ?? false,
             maxWords: q.maxWords,
           },
         };
@@ -616,7 +763,7 @@ export const teacherExamTestsApi = {
     if (payload.groupNumber !== undefined) body.order = payload.groupNumber;
     if (payload.sharedOptions) {
       body.sharedOptions = payload.sharedOptions.map((o) => ({
-        key: o.key || (o as any).id || "",
+        key: o.key || (o as OptionWithOptionalId).id || "",
         text: o.text,
       }));
     }
@@ -637,10 +784,13 @@ export const teacherExamTestsApi = {
           prompt: q.prompt,
           type: q.questionType || payload.questionType,
           points: 1,
-          options: q.options?.map((o) => ({ key: o.key || (o as any).id || "", text: o.text })),
+          options: q.options?.map((o) => ({
+            key: o.key || (o as OptionWithOptionalId).id || "",
+            text: o.text,
+          })),
           grading: {
             acceptedKeys,
-            caseSensitive: (q as any).caseSensitive ?? false,
+            caseSensitive: q.caseSensitive ?? false,
             maxWords: q.maxWords,
           },
         };
@@ -662,13 +812,19 @@ export const teacherExamTestsApi = {
   },
 
   async validate(testId: string): Promise<ValidateExamTestResponse> {
-    const raw = await apiRequest<any>({
+    interface RawValidateResponse {
+      valid?: boolean;
+      isValid?: boolean;
+      errors?: Array<string | ValidateExamTestIssue>;
+      warnings?: ValidateExamTestIssue[];
+    }
+    const raw = await apiRequest<RawValidateResponse>({
       method: "POST",
       path: `/teacher/exam-tests/${encodeURIComponent(testId)}/validate`,
     });
     const isValid =
       raw?.valid ?? raw?.isValid ?? (Array.isArray(raw?.errors) ? raw.errors.length === 0 : false);
-    const errors = (raw?.errors || []).map((err: any) =>
+    const errors: ValidateExamTestIssue[] = (raw?.errors || []).map((err) =>
       typeof err === "string" ? { message: err } : err,
     );
     return {
@@ -679,7 +835,7 @@ export const teacherExamTestsApi = {
   },
 
   async preview(testId: string): Promise<ExamTestDetailStudent> {
-    const raw = await apiRequest<any>({
+    const raw = await apiRequest<unknown>({
       method: "GET",
       path: `/teacher/exam-tests/${encodeURIComponent(testId)}/preview`,
     });

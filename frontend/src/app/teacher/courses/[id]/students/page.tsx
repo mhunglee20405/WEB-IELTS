@@ -16,7 +16,7 @@ import {
 import { formatStudyDuration } from "@/hooks/use-study-time-heartbeat";
 import { coursesApi, usersApi } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
-import { teacherKeys } from "@/lib/api/query-keys";
+import { adminKeys, teacherKeys } from "@/lib/api/query-keys";
 import type { CourseStudent } from "@/lib/api/types";
 import { formatVnDate } from "@/lib/time/vn-time";
 
@@ -59,6 +59,7 @@ export default function TeacherCourseStudentsPage() {
       await queryClient.invalidateQueries({ queryKey: teacherKeys.courseStudents(courseId, 1) });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.courseDetail(courseId) });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.coursesRoot });
+      await queryClient.invalidateQueries({ queryKey: adminKeys.coursesRoot });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.studentsDirectory });
     },
   });
@@ -71,6 +72,7 @@ export default function TeacherCourseStudentsPage() {
       await queryClient.invalidateQueries({ queryKey: teacherKeys.courseStudents(courseId, 1) });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.courseDetail(courseId) });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.coursesRoot });
+      await queryClient.invalidateQueries({ queryKey: adminKeys.coursesRoot });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.studentsDirectory });
     },
   });

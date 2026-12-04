@@ -49,7 +49,10 @@ export function QuestionRenderer({
   onChange,
 }: QuestionRendererProps) {
   const controlId = useId();
-  const qId = question.id || (question as any).questionId || controlId;
+  const qId =
+    question.id ||
+    (question as ExerciseQuestionPublic & { questionId?: string }).questionId ||
+    controlId;
   const groupName = `question-${qId}-${controlId}`;
   const isAnswered = value.trim().length > 0;
 

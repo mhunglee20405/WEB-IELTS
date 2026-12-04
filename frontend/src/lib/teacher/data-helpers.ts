@@ -103,6 +103,12 @@ export async function fetchTeacherStudentDirectory(
   );
 }
 
+type CourseWithLegacyId = Course & { _id?: string };
+type AssignmentWithLegacyFields = Omit<Assignment, "courseId"> & {
+  _id?: string;
+  courseId?: string | { id?: string; _id?: string; title?: string } | null;
+};
+
 export async function fetchAllTeacherAssignments(
   coursesInput?: Course[],
 ): Promise<Assignment[]> {
@@ -113,27 +119,27 @@ export async function fetchAllTeacherAssignments(
 
   const lists = await Promise.all(
     courses.map(async (course) => {
-      const cId = course.id || (course as any)._id;
+      const cId = course.id || (course as CourseWithLegacyId)._id;
       if (!cId) return [] as Assignment[];
       try {
         const res = await assignmentsApi.listByCourse(cId, { limit: 100 });
-        return (res.items ?? []).map((item: any) => {
+        return (res.items ?? []).map((rawItem) => {
+          const item = rawItem as unknown as AssignmentWithLegacyFields;
           const itemId = item.id || item._id;
-          const aCourseId =
-            typeof item.courseId === "object" && item.courseId !== null
-              ? item.courseId.id || item.courseId._id
-              : item.courseId || cId;
+          const courseObj =
+            typeof item.courseId === "object" && item.courseId !== null ? item.courseId : null;
+          const aCourseId = courseObj
+            ? courseObj.id || courseObj._id
+            : item.courseId || cId;
           const aCourseTitle =
-            item.courseTitle ||
-            (typeof item.courseId === "object" ? item.courseId.title : undefined) ||
-            course.title;
+            item.courseTitle || courseObj?.title || course.title;
           return {
-            ...item,
+            ...rawItem,
             id: itemId,
             _id: itemId,
             courseId: aCourseId,
             courseTitle: aCourseTitle,
-          } as Assignment;
+          } as unknown as Assignment;
         });
       } catch {
         return [] as Assignment[];
@@ -144,7 +150,7 @@ export async function fetchAllTeacherAssignments(
   const unique = new Map<string, Assignment>();
   for (const list of lists) {
     for (const item of list) {
-      const key = item.id || (item as any)._id;
+      const key = item.id || (item as Assignment & { _id?: string })._id;
       if (key) {
         unique.set(key, item);
       }

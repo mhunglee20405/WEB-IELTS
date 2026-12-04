@@ -128,37 +128,56 @@ describe("API contracts, error normalization & security invariants", () => {
     expect(review.items[0]?.correctAnswer).toBe("TRUE");
   });
 
-  it("enforces max 3 extension requests per month in Asia/Ho_Chi_Minh and single pending request per assignment", async () => {
-    const createPayload = {
-      reason: "Em bị cảm nặng và cần thêm thời gian hoàn thành bài tập ngày hôm nay.",
-      requestedDueAt: "2026-11-14T17:00:00.000Z",
-    };
+  it("auto-approves extensions up to 3 per month in Asia/Ho_Chi_Minh, updates effectiveDueAt, notifies teacher, and blocks the 4th request", async () => {
+    const futureDueIso = new Date(Date.now() + 4 * 24 * 3600 * 1000).toISOString();
+    const pastDueIso = "2020-01-01T00:00:00.000Z";
 
-    // sa-01 already has ext-01 pending in initial mock store
+    // Rejects requestedDueAt not strictly after current effectiveDueAt before consuming quota
     await expect(
       dispatchMockRequest({
         method: "POST",
-        path: "/student-assignments/sa-01/extensions",
-        body: createPayload,
+        path: "/student-assignments/sa-03/extensions",
+        body: {
+          reason: "Ngày xin gia hạn không hợp lệ (sớm hơn hạn hiện tại).",
+          requestedDueAt: pastDueIso,
+        },
       }),
     ).rejects.toMatchObject({
-      statusCode: 409,
-      code: "EXTENSION_ALREADY_PENDING",
+      statusCode: 400,
+      code: "INVALID_REQUESTED_DUE_AT",
     });
 
+    const createPayload = {
+      reason: "Em bị cảm nặng và cần thêm thời gian hoàn thành bài tập ngày hôm nay.",
+      requestedDueAt: futureDueIso,
+    };
+
+    // ext-01 already used 1/3 in initial mock store -> req2 is 2/3 and auto-approved immediately
     const req2 = await dispatchMockRequest<ExtensionRequestItem>({
       method: "POST",
       path: "/student-assignments/sa-03/extensions",
       body: createPayload,
     });
-    expect(req2.status).toBe("pending");
+    expect(req2.status).toBe("approved");
+    expect(req2.grantedDueAt).toBe(futureDueIso);
+    expect(req2.decisionNote).toContain("2/3");
 
-    await dispatchMockRequest<ExtensionRequestItem>({
+    const updatedSa03 = await dispatchMockRequest<StudentAssignmentDetail>({
+      method: "GET",
+      path: "/student-assignments/sa-03",
+    });
+    expect(updatedSa03.effectiveDueAt).toBe(futureDueIso);
+
+    // 3rd request in same VN month -> 3/3 auto-approved
+    const req3 = await dispatchMockRequest<ExtensionRequestItem>({
       method: "POST",
       path: "/student-assignments/sa-04/extensions",
       body: createPayload,
     });
+    expect(req3.status).toBe("approved");
+    expect(req3.decisionNote).toContain("3/3");
 
+    // 4th request in same VN month -> blocked with 400 EXTENSION_MONTHLY_LIMIT_REACHED
     await expect(
       dispatchMockRequest({
         method: "POST",

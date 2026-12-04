@@ -31,7 +31,7 @@ export const examTestsApi = {
   },
 
   async getById(testId: string): Promise<ExamTestDetailStudent> {
-    const raw = await apiRequest<any>({
+    const raw = await apiRequest<unknown>({
       method: "GET",
       path: `/exam-tests/${encodeURIComponent(testId)}`,
     });

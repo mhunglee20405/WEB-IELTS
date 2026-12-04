@@ -27,6 +27,14 @@ export const usersApi = {
     });
   },
 
+  listTeachers(search?: string): Promise<PaginatedResponse<AuthUser>> {
+    const qs = buildQueryString({ search });
+    return apiRequest<PaginatedResponse<AuthUser>>({
+      method: "GET",
+      path: `/users/teachers${qs}`,
+    });
+  },
+
   create(payload: CreateUserRequest): Promise<AuthUser> {
     const rawPayload = payload as unknown as Record<string, unknown>;
     const role = (rawPayload.role as string | undefined) || (payload.roles && payload.roles[0]) || "student";

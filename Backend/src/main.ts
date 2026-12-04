@@ -1,5 +1,5 @@
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import helmet from 'helmet';
@@ -16,6 +16,7 @@ applyDnsServersOverride();
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks();
   const configService = app.get(ConfigService);
 
   // Correlation ID tracking
@@ -115,10 +116,11 @@ async function bootstrap() {
   });
 
   const port = configService.get<number>('port', 3000);
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
 
-  console.log(`🚀 IELTS LMS Backend running on http://localhost:${port}`);
-  console.log(`📚 Swagger docs: http://localhost:${port}/${apiPrefix}/docs`);
+  const logger = new Logger('Bootstrap');
+  logger.log(`🚀 IELTS LMS Backend running on http://0.0.0.0:${port}`);
+  logger.log(`📚 Swagger docs: http://localhost:${port}/${apiPrefix}/docs`);
 }
 
 bootstrap();

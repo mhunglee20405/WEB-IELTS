@@ -2,6 +2,7 @@
 
 import {
   ArrowLeft,
+  BookOpenCheck,
   CheckCircle2,
   Lock,
   MessageSquareText,
@@ -21,12 +22,14 @@ import {
   ConfirmDialog,
   PageHeader,
   QueryState,
+  SafeHtml,
   StatusBadge,
 } from "@/components/ui";
 import { studentAssignmentsApi } from "@/lib/api/endpoints";
 import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 import { studentKeys } from "@/lib/api/query-keys";
 import type { TranslationWorkspace } from "@/lib/api/types";
+import { countWords } from "@/lib/exam/question-meta";
 import { formatVnDateTime } from "@/lib/time/vn-time";
 
 interface TranslationEditorProps {
@@ -90,7 +93,7 @@ function TranslationEditor({
       setConfirmOpen(false);
       setFeedbackBanner({
         kind: "success",
-        message: "Đã nộp bài dịch và khóa chỉnh sửa chờ giáo viên nhận xét.",
+        message: "Đã hoàn thành và lưu bài dịch của bạn.",
       });
       await Promise.all([
         queryClient.invalidateQueries({
@@ -110,7 +113,12 @@ function TranslationEditor({
     },
   });
 
-  const canSubmit = text.trim().length >= 10 && !isFrozen;
+  const minWords =
+    typeof workspace.minTranslationWords === "number" && workspace.minTranslationWords >= 1
+      ? workspace.minTranslationWords
+      : 30;
+  const wordCount = countWords(text);
+  const canSubmit = wordCount >= minWords && !isFrozen;
 
   const editorPanel = (
     <div className="space-y-4">
@@ -128,12 +136,12 @@ function TranslationEditor({
         </div>
 
         {isFrozen ? (
-          <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-slate-600" aria-hidden={true} />
+          <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden={true} />
             <p>
               {workspace.status === "approved" || workspace.status === "reviewed"
                 ? "Bản dịch đã được giảng viên duyệt hoàn tất."
-                : "Bản dịch đã được nộp và khóa chỉnh sửa để giảng viên chấm. Nếu giảng viên yêu cầu sửa lại, khung nhập sẽ được mở khóa."}
+                : "Bản dịch của bạn đã được hoàn thành và khóa chỉnh sửa. Bạn có thể tự đối chiếu trực tiếp với bài dịch mẫu tham khảo bên dưới."}
             </p>
           </div>
         ) : null}
@@ -179,11 +187,11 @@ function TranslationEditor({
             Bản dịch tiếng Việt của bạn
           </label>
           <span className="text-xs font-medium tabular-nums text-slate-700">
-            {text.length} ký tự
+            {wordCount} / {minWords} từ tối thiểu
           </span>
         </div>
         <p id="translation-draft-hint" className="text-xs text-slate-600">
-          Dịch sát nghĩa học thuật toàn bộ đoạn văn bên trái. Tối thiểu 10 ký tự để nộp.
+          Dịch sát nghĩa học thuật toàn bộ đoạn văn bên trái. Cần tối thiểu {minWords} từ để hoàn thành bài dịch.
         </p>
         <textarea
           id="translation-draft-textarea"
@@ -220,11 +228,32 @@ function TranslationEditor({
         ) : null}
       </div>
 
+      {isFrozen && workspace.sampleTranslationUnlocked ? (
+        <div className="lms-card space-y-2.5 border-emerald-200 bg-emerald-50/40">
+          <div className="flex items-center gap-2">
+            <BookOpenCheck className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden={true} />
+            <h3 className="text-sm font-bold text-emerald-950">
+              Bài dịch mẫu tham khảo
+            </h3>
+          </div>
+          {workspace.sampleTranslationHtml ? (
+            <SafeHtml
+              html={workspace.sampleTranslationHtml}
+              className="prose prose-sm max-w-none rounded-lg border border-emerald-200/80 bg-white p-3.5 text-slate-800"
+            />
+          ) : (
+            <p className="text-xs text-slate-600">
+              Bài đọc này hiện chưa có bản dịch mẫu đính kèm từ ngân hàng đề.
+            </p>
+          )}
+        </div>
+      ) : null}
+
       <ConfirmDialog
         open={confirmOpen}
-        title="Xác nhận nộp bản dịch chính thức?"
-        description="Sau khi nộp, bản dịch sẽ bị khóa chỉnh sửa để gửi cho giảng viên nhận xét. Bạn có chắc chắn muốn nộp ngay?"
-        confirmLabel="Nộp & Khóa chỉnh sửa"
+        title="Xác nhận hoàn thành bản dịch?"
+        description="Sau khi nộp, bản dịch sẽ được ghi nhận hoàn thành và khóa chỉnh sửa. Bạn có chắc chắn muốn nộp ngay?"
+        confirmLabel="Hoàn thành bài dịch"
         cancelLabel="Tiếp tục chỉnh sửa"
         lightDismiss={false}
         isSubmitting={submitMutation.isPending}

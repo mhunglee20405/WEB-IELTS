@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef } from "react";
+import React, { createContext, useContext, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -8,10 +8,11 @@ import {
   CheckCircle2,
   Clock,
   CloudOff,
-  Flag,
   Loader2,
+  Moon,
   RefreshCw,
   Send,
+  Sun,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,11 @@ import type {
 import type { ExamAutosaveStatus } from "@/lib/exam/use-exam-autosave";
 import { isAnsweredValue } from "@/lib/exam/question-meta";
 import { cn } from "@/lib/utils/cn";
+
+const ExamRoomThemeContext = createContext<{
+  examDark: boolean;
+  toggleExamDark: () => void;
+} | null>(null);
 
 export function ExamTimer({
   formatted,
@@ -42,17 +48,26 @@ export function ExamTimer({
     <div
       data-testid="exam-timer"
       className={cn(
-        "inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 font-mono text-sm font-bold tabular-nums",
+        "inline-flex items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--surface-card)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--text-primary)] tabular-nums",
         isExpired
-          ? "border-rose-300 bg-rose-50 text-rose-800"
+          ? "shadow-[inset_3px_0_0_0_#DC2626]"
           : isCritical
-            ? "border-rose-300 bg-rose-50 text-rose-700"
+            ? "lms-timer-urgent shadow-[inset_3px_0_0_0_#DC2626]"
             : isWarningLow
-              ? "border-amber-300 bg-amber-50 text-amber-800"
-              : "border-slate-200 bg-slate-50 text-slate-900",
+              ? "shadow-[inset_3px_0_0_0_#D97706]"
+              : "",
       )}
     >
-      <Clock className="h-4 w-4 shrink-0" />
+      <Clock
+        className={cn(
+          "h-4 w-4 shrink-0",
+          isExpired || isCritical
+            ? "text-[#DC2626]"
+            : isWarningLow
+              ? "text-[#D97706]"
+              : "text-[var(--text-primary)]",
+        )}
+      />
       <span>{isExpired ? "00:00 (Hết giờ)" : formatted}</span>
     </div>
   );
@@ -68,14 +83,14 @@ export function ExamProgress({
   const safeTotal = Math.max(1, totalQuestions);
   const percent = Math.round((answeredCount / safeTotal) * 100);
   return (
-    <div className="flex items-center gap-2.5 text-xs text-slate-700">
+    <div className="flex items-center gap-2.5 text-xs text-[var(--text-primary)]">
       <progress
-        className="lms-progress h-2 w-24 overflow-hidden rounded-full sm:w-32"
+        className="lms-progress h-2 w-24 overflow-hidden sm:w-32"
         value={answeredCount}
         max={safeTotal}
         aria-label={`Tiến độ trả lời: ${answeredCount} trên ${totalQuestions} câu`}
       />
-      <span className="font-semibold tabular-nums">
+      <span className="font-bold tabular-nums">
         {answeredCount}/{totalQuestions} câu ({percent}%)
       </span>
     </div>
@@ -175,13 +190,15 @@ export function ExamHeader({
   isLocked?: boolean;
   onRequestSubmit?: () => void;
 }) {
+  const roomTheme = useContext(ExamRoomThemeContext);
+
   return (
-    <header className="sticky top-0 z-30 shrink-0 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
+    <header className="sticky top-0 z-30 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]">
       <div className="flex w-full max-w-none flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <Link
             href={backHref}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-muted)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Thoát phòng thi</span>
@@ -213,10 +230,35 @@ export function ExamHeader({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {autosaveNode}
           {progressNode}
           {timerNode}
+          {roomTheme ? (
+            <button
+              type="button"
+              onClick={roomTheme.toggleExamDark}
+              aria-pressed={roomTheme.examDark}
+              aria-label={
+                roomTheme.examDark
+                  ? "Chuyển phòng thi sang chế độ sáng"
+                  : "Chuyển phòng thi sang chế độ tối"
+              }
+              title={
+                roomTheme.examDark
+                  ? "Phòng thi: Chuyển sang nền Sáng (#F5F5F5)"
+                  : "Phòng thi: Chuyển sang nền Tối (#0A0A0A)"
+              }
+              data-testid="exam-theme-toggle"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+            >
+              {roomTheme.examDark ? (
+                <Sun className="h-4 w-4 text-[#CCFF00]" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          ) : null}
           {onRequestSubmit && !isPreview && (
             <Button
               variant="primary"
@@ -225,6 +267,11 @@ export function ExamHeader({
               disabled={isLocked || isSubmitting}
               onClick={onRequestSubmit}
               data-testid="exam-submit-open-btn"
+              className={
+                roomTheme?.examDark
+                  ? "!border-white !bg-white !text-[#0A0A0A]"
+                  : "!border-[#0A0A0A] !bg-[#0A0A0A] !text-white"
+              }
             >
               <Send className="h-3.5 w-3.5" />
               Nộp bài
@@ -280,20 +327,20 @@ export function QuestionNavigator({
   return (
     <nav
       aria-label="Điều hướng câu hỏi"
-      className="sticky bottom-0 z-20 shrink-0 border-t border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-xs sm:px-6"
+      className="sticky bottom-0 z-20 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-2.5 text-[var(--text-primary)] sm:px-6"
     >
       <div className="flex w-full max-w-none flex-wrap items-center gap-2 overflow-x-auto pb-0.5">
         {parts.map((part) => (
           <div
             key={part.id}
             className={cn(
-              "flex items-center gap-1 rounded-lg border px-2 py-1",
+              "flex items-center gap-1 rounded-md border px-2 py-1",
               part.id === activePartId
-                ? "border-blue-200 bg-blue-50/50"
-                : "border-slate-200 bg-slate-50/70",
+                ? "border-[var(--border-strong)] bg-[var(--surface-page)]"
+                : "border-[var(--border-subtle)] bg-[var(--surface-card)]",
             )}
           >
-            <span className="mr-1 text-[11px] font-bold tracking-wide text-slate-600 uppercase">
+            <span className="mr-1 text-[11px] font-bold tracking-[0.15em] text-[var(--text-primary)] uppercase">
               {part.partType === "PASSAGE"
                 ? `P${part.partNumber}`
                 : part.partType === "QUIZ"
@@ -312,18 +359,20 @@ export function QuestionNavigator({
                     onClick={() => void handleJump(part.id, q.id)}
                     aria-label={`Đi tới câu ${q.questionNumber}${answered ? ", đã trả lời" : ", chưa trả lời"}${flagged ? ", đã gắn cờ" : ""}`}
                     className={cn(
-                      "relative inline-flex h-8 min-w-8 items-center justify-center rounded-md border px-1.5 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600",
-                      current && "ring-2 ring-blue-600 ring-offset-1",
+                      "relative inline-flex h-8 min-w-8 items-center justify-center rounded-xs px-1.5 font-mono text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]",
+                      current
+                        ? "border-2 border-[var(--border-strong)]"
+                        : "border border-[var(--border-strong)]",
                       answered
-                        ? "border-emerald-600 bg-emerald-600 text-white"
-                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100",
+                        ? "bg-[var(--text-primary)] text-[var(--surface-card)]"
+                        : "bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
                     )}
                   >
                     {q.questionNumber}
                     {flagged && (
-                      <Flag
+                      <span
                         aria-hidden="true"
-                        className="absolute -top-1 -right-1 h-3 w-3 fill-amber-400 text-amber-600"
+                        className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-[var(--surface-card)] bg-[#D97706]"
                       />
                     )}
                   </button>
@@ -502,9 +551,27 @@ export function ExamShell({
   children: React.ReactNode;
   backHref?: string;
 }) {
+  const [examDark, setExamDark] = useState(false);
+
   return (
     <ExamErrorBoundary backHref={backHref}>
-      <div className="flex min-h-dvh w-full flex-col bg-slate-50">{children}</div>
+      <ExamRoomThemeContext.Provider
+        value={{
+          examDark,
+          toggleExamDark: () => setExamDark((prev) => !prev),
+        }}
+      >
+        <div
+          className={cn(
+            "flex min-h-dvh w-full flex-col",
+            examDark
+              ? "exam-dark-room bg-[#0A0A0A] text-white"
+              : "exam-light-room bg-[#F5F5F5] text-[#0A0A0A]",
+          )}
+        >
+          {children}
+        </div>
+      </ExamRoomThemeContext.Provider>
     </ExamErrorBoundary>
   );
 }

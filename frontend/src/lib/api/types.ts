@@ -1,6 +1,35 @@
 export const PASS_SCORE_THRESHOLD = 70;
 export const MAX_EXTENSIONS_PER_MONTH = 3;
 
+export interface AcademicPolicySettings {
+  timezone: string;
+  dailyOpenTimeHm: string;
+  dailyWindowHours: number;
+  passScorePercent: number;
+  maxExtensionsPerMonth: number;
+  overduePenaltyPoints: number;
+  oneOnOneMaxStudents: number;
+  updatedAt?: string;
+}
+
+export interface UpdateAcademicPolicyRequest {
+  dailyOpenTimeHm?: string;
+  dailyWindowHours?: number;
+  passScorePercent?: number;
+  maxExtensionsPerMonth?: number;
+  overduePenaltyPoints?: number;
+}
+
+export const DEFAULT_ACADEMIC_POLICY_SETTINGS: AcademicPolicySettings = {
+  timezone: "Asia/Ho_Chi_Minh",
+  dailyOpenTimeHm: "06:00",
+  dailyWindowHours: 24,
+  passScorePercent: PASS_SCORE_THRESHOLD,
+  maxExtensionsPerMonth: MAX_EXTENSIONS_PER_MONTH,
+  overduePenaltyPoints: 1,
+  oneOnOneMaxStudents: 1,
+};
+
 export type UserRole = "student" | "teacher" | "admin";
 export type UserStatus = "active" | "inactive" | "suspended";
 
@@ -94,8 +123,22 @@ export interface TeacherProfile {
   pendingTranslationsCount: number;
 }
 
-export type CourseStatus = "active" | "upcoming" | "archived" | "draft" | "completed";
+export type CourseStatus =
+  | "active"
+  | "upcoming"
+  | "pending_approval"
+  | "archived"
+  | "draft"
+  | "completed";
 export type CourseFormat = "1:1" | "group";
+
+export interface CourseWeeklySlot {
+  dayOfWeek: number; // 0 = Chủ nhật, 1 = Thứ 2, ..., 6 = Thứ 7
+  startTimeHm: string;
+  endTimeHm: string;
+  title?: string;
+  meetUrl?: string;
+}
 
 export interface Course {
   id: string;
@@ -113,6 +156,8 @@ export interface Course {
   studentCount?: number;
   startDate?: string;
   endDate?: string;
+  defaultMeetUrl?: string;
+  weeklySchedule?: CourseWeeklySlot[];
   createdAt?: string;
 }
 
@@ -128,6 +173,8 @@ export interface CreateCourseRequest {
   timezone?: string;
   startDate?: string;
   endDate?: string;
+  defaultMeetUrl?: string;
+  weeklySchedule?: CourseWeeklySlot[];
 }
 
 export interface UpdateCourseRequest {
@@ -141,6 +188,8 @@ export interface UpdateCourseRequest {
   timezone?: string;
   startDate?: string;
   endDate?: string;
+  defaultMeetUrl?: string;
+  weeklySchedule?: CourseWeeklySlot[];
 }
 
 export interface CourseStudent {
@@ -394,6 +443,7 @@ export interface StudentAssignmentSummary {
   status: StudentAssignmentStatus;
   attemptsCount: number;
   bestScore: number | null;
+  passThreshold?: number;
   passed: boolean;
   answerReviewUnlocked: boolean;
   translationAvailable: boolean;
@@ -493,6 +543,9 @@ export interface TranslationWorkspace {
   passages?: AssignmentReadingPassageContext[];
   passageVocabs?: PassageVocabItem[];
   draftText: string;
+  minTranslationWords?: number;
+  sampleTranslationUnlocked?: boolean;
+  sampleTranslationHtml?: string | null;
   status: TranslationStatus;
   teacherFeedback?: string;
   submittedAt?: string;
@@ -602,6 +655,7 @@ export interface StudentRecentScore {
   title: string;
   exerciseType: ExerciseType;
   score: number;
+  passThreshold?: number;
   passed: boolean;
   submittedAt?: string;
 }
@@ -622,6 +676,7 @@ export interface TeacherDashboardResponse {
   pendingExtensionsCount: number;
   pendingTranslationsCount: number;
   overdueStudentsCount: number;
+  unreadNotificationsCount?: number;
   recentAssignments: Assignment[];
   upcomingLessons: Lesson[];
 }
@@ -804,6 +859,8 @@ export interface ExamPartPublic {
   instructions?: string;
   passageTitle?: string;
   passageHtml?: string;
+  sampleTranslationHtml?: string;
+  minTranslationWords?: number;
   paragraphs?: ExamPassageParagraph[];
   audioAsset?: ExamAudioAssetPublic;
   durationSeconds?: number;
@@ -815,6 +872,8 @@ export interface ExamPartPublic {
 export interface ExamPartAuthoring extends Omit<ExamPartPublic, "questionGroups"> {
   questionGroups: ExamQuestionGroupAuthoring[];
   transcript?: string;
+  sampleTranslationHtml?: string;
+  minTranslationWords?: number;
   sourcePartId?: string;
 }
 
@@ -1046,6 +1105,9 @@ export interface ReadingTranslationDetail {
   status: ReadingTranslationEligibilityStatus;
   revision: number;
   textVi: string;
+  minTranslationWords?: number;
+  sampleTranslationUnlocked?: boolean;
+  sampleTranslationHtml?: string | null;
   teacherFeedback?: string | null;
   reviewedBy?: string | null;
   reviewedAt?: string | null;
@@ -1182,6 +1244,8 @@ export interface UpsertExamPartInput {
   instructions?: string;
   passageTitle?: string;
   passageHtml?: string;
+  sampleTranslationHtml?: string;
+  minTranslationWords?: number;
   paragraphs?: ExamPassageParagraph[];
   audioAsset?: ExamAudioAssetPublic;
   durationSeconds?: number;

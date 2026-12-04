@@ -126,10 +126,10 @@ export class LessonsController {
   @Delete('lessons/:id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Cancel a lesson via DELETE (soft-cancel, preserves history)' })
+  @ApiOperation({ summary: 'Permanently delete a lesson (Admin or course Teacher)' })
   @ApiParam({ name: 'id', description: 'Lesson ObjectId' })
   remove(@Param('id') id: string, @CurrentUser() actor: UserDocument) {
-    return this.lessonsService.cancel(id, actor);
+    return this.lessonsService.remove(id, actor);
   }
 }
 

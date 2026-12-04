@@ -139,6 +139,14 @@ export class ExamPart {
   @Prop()
   contentHtml?: string;
 
+  /** Reference Vietnamese translation unlocked automatically after student completes their translation */
+  @Prop()
+  sampleTranslationHtml?: string;
+
+  /** Minimum word count required for student translation submission (default 30) */
+  @Prop({ type: Number, default: 30, min: 1 })
+  minTranslationWords?: number;
+
   /** Reference to an audio asset (Listening tests) */
   @Prop({ type: Types.ObjectId })
   audioAssetId?: Types.ObjectId;

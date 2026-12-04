@@ -59,6 +59,44 @@ function renderNavIcon(href: string): ReactNode {
   return <LayoutDashboard className="h-4 w-4" />;
 }
 
+function resolveNavGroup(portal: PortalRole, href: string): string | undefined {
+  if (portal === "student") {
+    if (
+      href.endsWith("/dashboard") ||
+      href.endsWith("/calendar") ||
+      href.endsWith("/courses") ||
+      href.endsWith("/assignments")
+    ) {
+      return "Học tập";
+    }
+    if (href.endsWith("/practice") || href.endsWith("/vocab-notebook")) {
+      return "Luyện thi";
+    }
+    return "Tiện ích & Hồ sơ";
+  }
+
+  if (portal === "teacher") {
+    if (
+      href.endsWith("/dashboard") ||
+      href.endsWith("/calendar") ||
+      href.endsWith("/courses") ||
+      href.endsWith("/students")
+    ) {
+      return "Lớp học & Lịch dạy";
+    }
+    return "Đề thi & Bài tập";
+  }
+
+  if (portal === "admin") {
+    if (href.endsWith("/users") || href.endsWith("/courses") || href.endsWith("/feedbacks")) {
+      return "Vận hành";
+    }
+    return "Hệ thống";
+  }
+
+  return undefined;
+}
+
 export interface PortalShellProps {
   portal: PortalRole;
   unreadNotificationsCount?: number;
@@ -87,6 +125,7 @@ export function PortalShell({
     href: entry.href,
     label: entry.label,
     icon: renderNavIcon(entry.href),
+    group: resolveNavGroup(portal, entry.href),
   }));
 
   const userRoles = user?.roles ?? [portal];
@@ -98,10 +137,16 @@ export function PortalShell({
         userName={user?.fullName}
         navItems={navItems}
         unreadNotificationsCount={unreadNotificationsCount}
-        notificationsHref={portal === "student" ? "/student/notifications" : undefined}
-        showFooter={portal !== "admin"}
+        notificationsHref={
+          portal === "student"
+            ? "/student/notifications"
+            : portal === "teacher"
+              ? "/teacher/notifications"
+              : undefined
+        }
+        showFooter={false}
         headerActions={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {userRoles.length > 1 ? (
               <nav aria-label="Chuyển cổng vai trò" className="hidden items-center gap-1 sm:flex">
                 {userRoles.map((role) => {
@@ -112,10 +157,10 @@ export function PortalShell({
                       href={getDefaultHomeForRole(role)}
                       aria-current={isCurrent ? "true" : undefined}
                       className={cn(
-                        "inline-flex min-h-9 items-center rounded-md border px-2.5 text-xs font-semibold transition-colors",
+                        "inline-flex h-8 items-center rounded-md border px-2.5 text-[11px] font-semibold tracking-[0.12em] uppercase transition-colors",
                         isCurrent
-                          ? "border-blue-700 bg-blue-700 text-white focus-visible:outline-slate-950"
-                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100",
+                          ? "border-white bg-white text-[#0A0A0A]"
+                          : "border-white/12 bg-[#141414] text-[#A3A3A3] hover:border-white/35 hover:text-white",
                       )}
                     >
                       {getRoleLabelVi(role)}
@@ -128,9 +173,9 @@ export function PortalShell({
             <button
               type="button"
               onClick={() => setLogoutConfirmOpen(true)}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-100"
+              className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-md border border-white/12 bg-[#141414] px-2.5 text-xs font-semibold text-white transition-colors hover:border-white/35 hover:bg-[#1C1C1C]"
             >
-              <LogOut className="h-4 w-4" aria-hidden={true} />
+              <LogOut className="h-3.5 w-3.5" aria-hidden={true} />
               <span className="sr-only sm:not-sr-only">Đăng xuất</span>
             </button>
           </div>
@@ -150,10 +195,10 @@ export function PortalShell({
                   href={getDefaultHomeForRole(role)}
                   aria-current={isCurrent ? "true" : undefined}
                   className={cn(
-                    "inline-flex min-h-9 items-center rounded-md border px-2.5 text-xs font-semibold",
+                    "inline-flex min-h-9 items-center rounded-sm border px-2.5 text-xs font-semibold uppercase tracking-[0.1em]",
                     isCurrent
-                      ? "border-blue-700 bg-blue-700 text-white"
-                      : "border-slate-300 bg-white text-slate-700",
+                      ? "border-black bg-black text-white dark:border-white dark:bg-white dark:text-black"
+                      : "border-black/30 bg-white text-black dark:border-white/30 dark:bg-[#0A0A0A] dark:text-white",
                   )}
                 >
                   {getRoleLabelVi(role)}

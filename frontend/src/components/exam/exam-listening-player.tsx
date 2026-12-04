@@ -63,6 +63,13 @@ export function ExamListeningPlayer({
   const [duration, setDuration] = useState(0);
 
   const assetId = audioAsset?.assetId ?? "";
+  const [prevAssetId, setPrevAssetId] = useState(assetId);
+  if (prevAssetId !== assetId) {
+    setPrevAssetId(assetId);
+    setCurrentTime(0);
+    setDuration(0);
+    setIsPlaying(false);
+  }
   const playbackNotice = noticeEntry?.assetId === assetId ? noticeEntry.text : null;
   const setPlaybackNotice = (text: string) => setNoticeEntry({ assetId, text });
   const needsSignedFetch = Boolean(assetId) && !audioAsset?.playbackUrl;
@@ -92,9 +99,6 @@ export function ExamListeningPlayer({
 
   useEffect(() => {
     lastAllowedTimeRef.current = 0;
-    setCurrentTime(0);
-    setDuration(0);
-    setIsPlaying(false);
   }, [assetId]);
 
   useEffect(() => {
