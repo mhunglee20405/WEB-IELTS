@@ -694,7 +694,7 @@ export function createInitialMockState(): MockStoreState {
       currentDueAt: todayWindow.endExclusiveUtcIso,
       requestedDueAt: getVnDailyWindowSync("2026-11-13").endExclusiveUtcIso,
       status: "pending",
-      createdAt: "2026-11-12T04:00:00.000Z",
+      createdAt: todayWindow.startUtcIso,
     },
   ];
 

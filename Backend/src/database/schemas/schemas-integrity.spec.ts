@@ -192,7 +192,7 @@ describe('MongoDB Schema & Index Integrity', () => {
       expect(idempotencyIdx![1]).toMatchObject({ unique: true });
     });
 
-    it('PassageVocabSchema and UserVocabNotebookSchema enforce partialFilterExpression deduplication', () => {
+    it('PassageVocabSchema and UserVocabNotebookSchema enforce MongoDB-valid unique deduplication', () => {
       const passageUniqueIdx = findIndex(PassageVocabSchema, {
         passageId: 1,
         normalizedWord: 1,
@@ -206,22 +206,16 @@ describe('MongoDB Schema & Index Integrity', () => {
         normalizedWord: 1,
       });
       expect(userPassageIdx).toBeDefined();
-      expect(userPassageIdx![1]).toMatchObject({
-        unique: true,
-        partialFilterExpression: { passageId: { $type: 'string' } },
-      });
+      expect(userPassageIdx![1]).toMatchObject({ unique: true });
       expect(userPassageIdx![1].sparse).toBeUndefined();
+      expect(userPassageIdx![1].partialFilterExpression).toBeUndefined();
 
+      // Must NOT use unsupported $exists: false partialFilterExpression (MongoDB error 67)
       const userStandaloneIdx = findIndex(UserVocabNotebookSchema, {
         userId: 1,
         normalizedWord: 1,
       });
-      expect(userStandaloneIdx).toBeDefined();
-      expect(userStandaloneIdx![1]).toMatchObject({
-        unique: true,
-        partialFilterExpression: { passageId: { $exists: false } },
-      });
-      expect(userStandaloneIdx![1].sparse).toBeUndefined();
+      expect(userStandaloneIdx).toBeUndefined();
     });
   });
 
