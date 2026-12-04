@@ -38,7 +38,7 @@ export class ExtensionsController {
   @Roles(UserRole.STUDENT)
   @ApiOperation({
     summary:
-      'Submit deadline extension request (Max 3 per calendar month in Asia/Ho_Chi_Minh)',
+      'Submit deadline extension request (Auto-approved up to 3 requests per calendar month in Asia/Ho_Chi_Minh, notifies teacher)',
   })
   create(
     @Body() dto: CreateExtensionRequestDto,

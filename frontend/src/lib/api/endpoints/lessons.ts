@@ -67,8 +67,8 @@ export const lessonsApi = {
       body.content = contentText;
       body.description = contentText;
     }
-    if (payload.meetUrl !== undefined) {
-      body.meetUrl = payload.meetUrl;
+    if (typeof payload.meetUrl === "string" && payload.meetUrl.trim()) {
+      body.meetUrl = payload.meetUrl.trim();
     }
     if (payload.status !== undefined) {
       body.status = payload.status;
@@ -118,6 +118,13 @@ export const lessonsApi = {
       body,
     });
     return LessonSchema.parse(res);
+  },
+
+  remove(id: string): Promise<{ deleted?: boolean; id?: string }> {
+    return apiRequest<{ deleted?: boolean; id?: string }>({
+      method: "DELETE",
+      path: `/lessons/${encodeURIComponent(id)}`,
+    });
   },
 };
 

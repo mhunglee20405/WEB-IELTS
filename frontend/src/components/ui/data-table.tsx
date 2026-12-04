@@ -83,33 +83,45 @@ export function DataTable<T>({
           <tbody>
             {rows.map((row, index) => {
               const rawKey = getRowKey ? getRowKey(row) : undefined;
+              const rowObj =
+                typeof row === "object" && row !== null
+                  ? (row as Record<string, unknown>)
+                  : undefined;
+              const fallbackId =
+                rowObj?.id || rowObj?._id || rowObj?.studentId || rowObj?.key;
               const rowKey =
                 rawKey !== undefined && rawKey !== null && rawKey !== ""
                   ? String(rawKey)
-                  : (row as any)?.id ||
-                    (row as any)?._id ||
-                    (row as any)?.studentId ||
-                    (row as any)?.key ||
-                    `row-${index}`;
+                  : fallbackId
+                    ? String(fallbackId)
+                    : `row-${index}`;
+
+              const rowStyle: CSSProperties & Record<string, string | number | undefined> = {
+                "--stagger-idx": Math.min(index, 12),
+              };
 
               return (
-                <tr key={rowKey}>
+                <tr
+                  key={rowKey}
+                  style={rowStyle}
+                >
                   {primaryColumn ? (
                     <th scope="row">{primaryColumn.renderCell(row)}</th>
                   ) : null}
-                  {secondaryColumns.map((column) => (
-                    <td
-                      key={column.key}
-                      style={
-                        {
-                          "--cell-label": `"${column.header.replaceAll('"', '\\"')}"`,
-                        } as CSSProperties
-                      }
-                      className={column.align === "end" ? "md:text-end" : undefined}
-                    >
-                      {column.renderCell(row)}
-                    </td>
-                  ))}
+                  {secondaryColumns.map((column) => {
+                    const cellStyle: CSSProperties & Record<string, string | number | undefined> = {
+                      "--cell-label": `"${column.header.replaceAll('"', '\\"')}"`,
+                    };
+                    return (
+                      <td
+                        key={column.key}
+                        style={cellStyle}
+                        className={column.align === "end" ? "md:text-end" : undefined}
+                      >
+                        {column.renderCell(row)}
+                      </td>
+                    );
+                  })}
                 </tr>
               );
             })}

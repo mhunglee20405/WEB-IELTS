@@ -8,16 +8,14 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
-  CopyPlus,
   Eye,
   Headphones,
   Plus,
   Save,
-  ShieldCheck,
   Trash2,
   Upload,
 } from "lucide-react";
-import { Badge, Button, Card, RichTextEditor, SafeHtml } from "@/components/ui";
+import { Badge, Button, Card, RichTextEditor } from "@/components/ui";
 import { resolveBackendMediaUrl } from "@/lib/api/client";
 import { teacherExamTestsApi } from "@/lib/api/endpoints/teacher-exam-tests";
 import { mediaApi } from "@/lib/api/endpoints/media";
@@ -28,9 +26,6 @@ import type {
   ExamAnswerValue,
   ExamDifficulty,
   ExamMode,
-  ExamPartAuthoring,
-  ExamQuestionAuthoring,
-  ExamQuestionGroupAuthoring,
   ExamQuestionType,
   ExamSkill,
   ExamTestDetailAuthoring,
@@ -99,7 +94,6 @@ export function ExamTestBuilder({
     });
     return initial;
   });
-  const [showPassagePreview, setShowPassagePreview] = useState<Record<number, boolean>>({});
   const [validationResult, setValidationResult] = useState<ValidateExamTestResponse | null>(
     null,
   );
@@ -190,6 +184,12 @@ export function ExamTestBuilder({
       passageTitle:
         skill === "READING" ? part.passageTitle.trim() || part.title.trim() : undefined,
       passageHtml: skill === "READING" ? part.passageHtml : undefined,
+      sampleTranslationHtml:
+        skill === "READING" ? (part.sampleTranslationHtml ?? "") : undefined,
+      minTranslationWords:
+        skill === "READING"
+          ? Math.max(1, Number(part.minTranslationWords ?? 30) || 30)
+          : undefined,
       audioAsset:
         skill === "LISTENING" && part.audioAssetId.trim()
           ? {
@@ -395,14 +395,6 @@ export function ExamTestBuilder({
     },
   });
 
-  const newVersionMutation = useMutation({
-    mutationFn: () => teacherExamTestsApi.newVersion(initialTest!.id),
-    onSuccess: (cloned) => {
-      void queryClient.invalidateQueries({ queryKey: examKeys.teacherBankRoot });
-      router.push(`/teacher/question-bank/${encodeURIComponent(cloned.id)}/edit`);
-    },
-  });
-
   const handleAudioFileChange = async (partIdx: number, file: File | undefined) => {
     if (!file || isPublishedLocked) return;
     try {
@@ -504,11 +496,21 @@ export function ExamTestBuilder({
         </Card>
       )}
 
-      {/* Test Metadata */}
-      <Card className="space-y-4">
-        <h2 className="text-base font-bold text-slate-900">1. Thông tin chung đề thi</h2>
-        <div className={isQuizSkill ? "space-y-4" : "grid gap-4 md:grid-cols-2"}>
-          <div>
+      {/* Test Metadata — Compact primary row + collapsible advanced options */}
+      <Card className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-slate-900">1. Thông tin chung</h2>
+          {!isQuizSkill && (
+            <span className="text-xs text-slate-500">
+              {difficulty} · {allowPartMode ? "Part" : ""}
+              {allowPartMode && allowFullMode ? " & " : ""}
+              {allowFullMode ? "Full Test" : ""}
+            </span>
+          )}
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-12">
+          <div className={isQuizSkill ? "md:col-span-5" : "md:col-span-6"}>
             <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-title-input">
               Tiêu đề đề thi *
             </label>
@@ -522,183 +524,186 @@ export function ExamTestBuilder({
               }}
               placeholder={
                 isQuizSkill
-                  ? "Ví dụ: Academic Vocabulary — Environment & Climate"
-                  : "Ví dụ: IELTS Reading Practice — Marine Biology"
+                  ? "VD: Academic Vocabulary — Environment & Climate"
+                  : "VD: IELTS Reading Practice — Marine Biology"
               }
-              className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="lms-input h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"
             />
           </div>
 
-          <div className={isQuizSkill ? "grid gap-4 sm:grid-cols-2" : "contents"}>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-skill-select">
-                Kỹ năng / Dạng bài IELTS
-              </label>
-              <select
-                id="exam-skill-select"
-                disabled={isPublishedLocked || isEditingExisting}
-                value={skill}
-                onChange={(e) => {
-                  const nextSkill = e.target.value as ExamSkill;
-                  setSkill(nextSkill);
-                  setParts([createEmptyDraftPart(nextSkill, 0)]);
-                  if (nextSkill === "LISTENING") {
-                    setAllowFullMode(true);
-                  } else if (nextSkill === "VOCABULARY" || nextSkill === "GRAMMAR") {
-                    setDurationMinutes(15);
-                    setAllowFullMode(true);
-                    setAllowPartMode(false);
-                  }
-                  markDirty();
-                }}
-                className="lms-input w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              >
-                <option value="READING">IELTS Reading (Passage)</option>
-                <option value="LISTENING">IELTS Listening (Section + Audio)</option>
-                <option value="VOCABULARY">Vocabulary (Trắc nghiệm Từ vựng)</option>
-                <option value="GRAMMAR">Grammar (Trắc nghiệm Ngữ pháp)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-dur-input">
-                {isQuizSkill
-                  ? "Thời gian làm bài (phút, nhập 0 nếu không giới hạn)"
-                  : "Tổng thời gian (phút)"}
-              </label>
-              <input
-                id="exam-dur-input"
-                type="number"
-                min={isQuizSkill ? 0 : 1}
-                max={180}
-                disabled={isPublishedLocked}
-                value={durationMinutes}
-                onChange={(e) => {
-                  const raw = Number(e.target.value);
-                  setDurationMinutes(
-                    isQuizSkill ? Math.max(0, Number.isFinite(raw) ? raw : 0) : raw || 20,
-                  );
-                  markDirty();
-                }}
-                className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
+          <div className={isQuizSkill ? "md:col-span-4" : "md:col-span-4"}>
+            <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-skill-select">
+              Kỹ năng / Dạng bài IELTS
+            </label>
+            <select
+              id="exam-skill-select"
+              disabled={isPublishedLocked || isEditingExisting}
+              value={skill}
+              onChange={(e) => {
+                const nextSkill = e.target.value as ExamSkill;
+                setSkill(nextSkill);
+                setParts([createEmptyDraftPart(nextSkill, 0)]);
+                if (nextSkill === "LISTENING") {
+                  setAllowFullMode(true);
+                } else if (nextSkill === "VOCABULARY" || nextSkill === "GRAMMAR") {
+                  setDurationMinutes(15);
+                  setAllowFullMode(true);
+                  setAllowPartMode(false);
+                }
+                markDirty();
+              }}
+              className="lms-input h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+            >
+              <option value="READING">IELTS Reading (Passage)</option>
+              <option value="LISTENING">IELTS Listening (Section + Audio)</option>
+              <option value="VOCABULARY">Vocabulary (Trắc nghiệm Từ vựng)</option>
+              <option value="GRAMMAR">Grammar (Trắc nghiệm Ngữ pháp)</option>
+            </select>
           </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-subtitle-input">
-              {isQuizSkill ? "Mô tả ngắn / Chủ đề" : "Mô tả ngắn"}
+          <div className={isQuizSkill ? "md:col-span-3" : "md:col-span-2"}>
+            <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-dur-input">
+              {isQuizSkill
+                ? "Thời gian làm bài (phút, nhập 0 nếu không giới hạn)"
+                : "Thời gian (phút)"}
             </label>
             <input
-              id="exam-subtitle-input"
+              id="exam-dur-input"
+              type="number"
+              min={isQuizSkill ? 0 : 1}
+              max={180}
               disabled={isPublishedLocked}
-              value={subtitle}
+              value={durationMinutes}
               onChange={(e) => {
-                setSubtitle(e.target.value);
+                const raw = Number(e.target.value);
+                setDurationMinutes(
+                  isQuizSkill ? Math.max(0, Number.isFinite(raw) ? raw : 0) : raw || 20,
+                );
                 markDirty();
               }}
-              placeholder={
-                isQuizSkill
-                  ? "Chủ điểm từ vựng hoặc ngữ pháp trọng tâm của bài luyện tập..."
-                  : "Ghi chú phạm vi hoặc kỹ năng trọng tâm..."
-              }
-              className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="lms-input h-10 w-full rounded-lg border border-slate-300 px-3 text-sm tabular-nums"
             />
           </div>
-
-          {!isQuizSkill && (
-            <>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-diff-select">
-                  Độ khó
-                </label>
-                <select
-                  id="exam-diff-select"
-                  disabled={isPublishedLocked}
-                  value={difficulty}
-                  onChange={(e) => {
-                    setDifficulty(e.target.value);
-                    markDirty();
-                  }}
-                  className="lms-input w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="FOUNDATION">Nền tảng</option>
-                  <option value="INTERMEDIATE">Trung cấp</option>
-                  <option value="TARGET_65">Target 6.5</option>
-                  <option value="TARGET_75_PLUS">Target 7.5+</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-tags-input">
-                  Tags (cách nhau dấu phẩy)
-                </label>
-                <input
-                  id="exam-tags-input"
-                  disabled={isPublishedLocked}
-                  value={tagsText}
-                  onChange={(e) => {
-                    setTagsText(e.target.value);
-                    markDirty();
-                  }}
-                  placeholder="Academic, Environment, True/False"
-                  className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <span className="mb-1 block text-xs font-semibold text-slate-700">
-                  Chế độ thi cho phép
-                </span>
-                <div className="flex flex-wrap gap-4 pt-1.5 text-sm">
-                  <label className="inline-flex min-h-10 items-center gap-2">
-                    <input
-                      type="checkbox"
-                      disabled={isPublishedLocked}
-                      checked={allowPartMode}
-                      onChange={(e) => {
-                        setAllowPartMode(e.target.checked);
-                        markDirty();
-                      }}
-                    />
-                    Cho phép Part Practice
-                  </label>
-                  <label className="inline-flex min-h-10 items-center gap-2">
-                    <input
-                      type="checkbox"
-                      disabled={isPublishedLocked}
-                      checked={allowFullMode}
-                      onChange={(e) => {
-                        setAllowFullMode(e.target.checked);
-                        markDirty();
-                      }}
-                    />
-                    Cho phép Full Test
-                  </label>
-                </div>
-              </div>
-            </>
-          )}
         </div>
 
-        {!isQuizSkill && (
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-inst-input">
-              Hướng dẫn làm bài cho học viên
-            </label>
-            <textarea
-              id="exam-inst-input"
-              rows={2}
-              disabled={isPublishedLocked}
-              value={instructions}
-              onChange={(e) => {
-                setInstructions(e.target.value);
-                markDirty();
-              }}
-              className="lms-input w-full rounded-lg border border-slate-300 p-2.5 text-sm"
-            />
+        <details className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40">
+          <summary className="cursor-pointer select-none text-xs font-semibold text-slate-700 hover:text-blue-700 dark:text-slate-300">
+            Tùy chọn bổ sung (Mô tả{!isQuizSkill ? ", Độ khó, Tags, Chế độ thi, Hướng dẫn" : ""})
+          </summary>
+          <div className="mt-3 grid gap-3 border-t border-slate-200/80 pt-3 md:grid-cols-2 dark:border-slate-700">
+            <div className={isQuizSkill ? "md:col-span-2" : ""}>
+              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-subtitle-input">
+                {isQuizSkill ? "Mô tả ngắn / Chủ đề" : "Mô tả ngắn"}
+              </label>
+              <input
+                id="exam-subtitle-input"
+                disabled={isPublishedLocked}
+                value={subtitle}
+                onChange={(e) => {
+                  setSubtitle(e.target.value);
+                  markDirty();
+                }}
+                placeholder={
+                  isQuizSkill
+                    ? "Chủ điểm từ vựng hoặc ngữ pháp trọng tâm..."
+                    : "Ghi chú phạm vi hoặc kỹ năng trọng tâm..."
+                }
+                className="lms-input h-9 w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
+
+            {!isQuizSkill && (
+              <>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-diff-select">
+                    Độ khó
+                  </label>
+                  <select
+                    id="exam-diff-select"
+                    disabled={isPublishedLocked}
+                    value={difficulty}
+                    onChange={(e) => {
+                      setDifficulty(e.target.value);
+                      markDirty();
+                    }}
+                    className="lms-input h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                  >
+                    <option value="FOUNDATION">Nền tảng</option>
+                    <option value="INTERMEDIATE">Trung cấp</option>
+                    <option value="TARGET_65">Target 6.5</option>
+                    <option value="TARGET_75_PLUS">Target 7.5+</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-tags-input">
+                    Tags (cách nhau dấu phẩy)
+                  </label>
+                  <input
+                    id="exam-tags-input"
+                    disabled={isPublishedLocked}
+                    value={tagsText}
+                    onChange={(e) => {
+                      setTagsText(e.target.value);
+                      markDirty();
+                    }}
+                    placeholder="Academic, Environment, True/False"
+                    className="lms-input h-9 w-full rounded-lg border border-slate-300 px-3 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <span className="mb-1 block text-xs font-semibold text-slate-700">
+                    Chế độ thi cho phép
+                  </span>
+                  <div className="flex flex-wrap gap-4 pt-1 text-xs font-medium">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        disabled={isPublishedLocked}
+                        checked={allowPartMode}
+                        onChange={(e) => {
+                          setAllowPartMode(e.target.checked);
+                          markDirty();
+                        }}
+                      />
+                      Part Practice
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        disabled={isPublishedLocked}
+                        checked={allowFullMode}
+                        onChange={(e) => {
+                          setAllowFullMode(e.target.checked);
+                          markDirty();
+                        }}
+                      />
+                      Full Test
+                    </label>
+                  </div>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="exam-inst-input">
+                    Hướng dẫn làm bài cho học viên
+                  </label>
+                  <textarea
+                    id="exam-inst-input"
+                    rows={2}
+                    disabled={isPublishedLocked}
+                    value={instructions}
+                    onChange={(e) => {
+                      setInstructions(e.target.value);
+                      markDirty();
+                    }}
+                    className="lms-input w-full rounded-lg border border-slate-300 p-2 text-sm"
+                  />
+                </div>
+              </>
+            )}
           </div>
-        )}
+        </details>
       </Card>
 
       {/* Parts (Reading Passages / Listening Recordings / Vocabulary & Grammar Quiz) */}
@@ -832,24 +837,89 @@ export function ExamTestBuilder({
                     markDirty();
                   }}
                   placeholder="Nhập nội dung bài đọc Reading, định dạng in đậm Paragraph A, B, C, tiêu đề, bảng số liệu..."
-                  height={380}
+                  height={280}
                 />
 
-                <PassageVocabAuthoring
-                  passageId={part.id}
-                  testId={initialTest?.id}
-                  partNumber={partIdx + 1}
-                  vocabs={part.vocabs ?? []}
-                  disabled={isPublishedLocked}
-                  onChange={(nextVocabs) => {
-                    setParts((prev) =>
-                      prev.map((item, i) =>
-                        i === partIdx ? { ...item, vocabs: nextVocabs } : item,
-                      ),
-                    );
-                    markDirty();
-                  }}
-                />
+                <div className="grid gap-2.5 lg:grid-cols-2">
+                  <details className="rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 dark:border-indigo-800/70 dark:bg-indigo-950/30">
+                    <summary className="cursor-pointer select-none text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                      Từ vựng Passage {partIdx + 1} ({part.vocabs?.length ?? 0} từ)
+                    </summary>
+                    <div className="mt-3">
+                      <PassageVocabAuthoring
+                        passageId={part.id}
+                        testId={initialTest?.id}
+                        partNumber={partIdx + 1}
+                        vocabs={part.vocabs ?? []}
+                        disabled={isPublishedLocked}
+                        onChange={(nextVocabs) => {
+                          setParts((prev) =>
+                            prev.map((item, i) =>
+                              i === partIdx ? { ...item, vocabs: nextVocabs } : item,
+                            ),
+                          );
+                          markDirty();
+                        }}
+                      />
+                    </div>
+                  </details>
+
+                  <details className="rounded-xl border border-emerald-200/80 bg-emerald-50/30 p-3 dark:border-emerald-800/70 dark:bg-emerald-950/30">
+                    <summary className="cursor-pointer select-none text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                      Bài dịch mẫu & số từ tối thiểu ({part.minTranslationWords ?? 30} từ ·{" "}
+                      {part.sampleTranslationHtml?.trim() ? "Đã nhập" : "Chưa nhập"})
+                    </summary>
+                    <div className="mt-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={`passage-min-words-${partIdx}`}
+                          className="text-xs font-semibold text-slate-800 dark:text-slate-200"
+                        >
+                          Số từ tối thiểu để mở bài dịch mẫu:
+                        </label>
+                        <input
+                          id={`passage-min-words-${partIdx}`}
+                          type="number"
+                          min={1}
+                          max={2000}
+                          disabled={isPublishedLocked}
+                          value={part.minTranslationWords ?? 30}
+                          onChange={(e) => {
+                            const nextVal = Math.max(1, Number(e.target.value) || 30);
+                            setParts((prev) =>
+                              prev.map((item, i) =>
+                                i === partIdx
+                                  ? { ...item, minTranslationWords: nextVal }
+                                  : item,
+                              ),
+                            );
+                            markDirty();
+                          }}
+                          className="h-8 w-20 rounded-lg border border-slate-300 bg-white px-2 text-center text-xs font-semibold text-slate-900 tabular-nums"
+                        />
+                      </div>
+                      <textarea
+                        id={`passage-sample-translation-${partIdx}`}
+                        rows={4}
+                        disabled={isPublishedLocked}
+                        value={part.sampleTranslationHtml ?? ""}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setParts((prev) =>
+                            prev.map((item, i) =>
+                              i === partIdx
+                                ? { ...item, sampleTranslationHtml: val }
+                                : item,
+                            ),
+                          );
+                          markDirty();
+                        }}
+                        placeholder="Nhập hoặc dán bản dịch tiếng Việt mẫu cho Passage này..."
+                        className="lms-input w-full resize-y rounded-lg border border-slate-300 bg-white p-2.5 text-sm leading-relaxed text-slate-900"
+                      />
+                    </div>
+                  </details>
+                </div>
               </div>
             ) : (
               <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">

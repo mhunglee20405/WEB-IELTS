@@ -8,6 +8,12 @@ import {
   exercisesApi,
   teacherExamTestsApi,
 } from "@/lib/api/endpoints";
+import type {
+  Assignment,
+  Course,
+  ExamTestDetailAuthoring,
+  ExamTestSummary,
+} from "@/lib/api/types";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -22,6 +28,7 @@ vi.mock("@/lib/api/endpoints", () => ({
 
 const mockCourses = [
   { id: "crs-01", code: "IELTS-65", title: "IELTS 6.5 Intensive", status: "active" },
+  { id: "crs-02", code: "IELTS-75", title: "IELTS 7.5 Master", status: "active" },
 ];
 
 const mockExamTests = [
@@ -61,7 +68,7 @@ describe("TeacherNewAssignmentPage — IELTS v2 Scope & Payload Contract", () =>
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(coursesApi.list).mockResolvedValue({
-      items: mockCourses as any,
+      items: mockCourses as unknown as Course[],
       total: 1,
       totalPages: 1,
       page: 1,
@@ -75,13 +82,15 @@ describe("TeacherNewAssignmentPage — IELTS v2 Scope & Payload Contract", () =>
       limit: 100,
     });
     vi.mocked(teacherExamTestsApi.list).mockResolvedValue({
-      items: mockExamTests as any,
+      items: mockExamTests as unknown as ExamTestSummary[],
       total: 1,
       totalPages: 1,
       page: 1,
       limit: 100,
     });
-    vi.mocked(teacherExamTestsApi.getById).mockResolvedValue(mockExamTests[0] as any);
+    vi.mocked(teacherExamTestsApi.getById).mockResolvedValue(
+      mockExamTests[0] as unknown as ExamTestDetailAuthoring,
+    );
   });
 
   it("renders correctly without 'undefined phần' when selecting an IELTS v2 test", async () => {
@@ -109,7 +118,9 @@ describe("TeacherNewAssignmentPage — IELTS v2 Scope & Payload Contract", () =>
   });
 
   it("allows selecting a specific PART and submits clean payload to assignmentsApi.create", async () => {
-    vi.mocked(assignmentsApi.create).mockResolvedValue({ id: "asg-new-01" } as any);
+    vi.mocked(assignmentsApi.create).mockResolvedValue({
+      id: "asg-new-01",
+    } as unknown as Assignment);
 
     renderPage();
 
@@ -117,9 +128,7 @@ describe("TeacherNewAssignmentPage — IELTS v2 Scope & Payload Contract", () =>
       expect(screen.getByText(/IELTS-65 — IELTS 6.5 Intensive/i)).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByLabelText(/Chọn khóa học/i), {
-      target: { value: "crs-01" },
-    });
+    fireEvent.click(screen.getByLabelText(/IELTS-65 — IELTS 6.5 Intensive/i));
     fireEvent.change(screen.getByLabelText(/Chọn đề đã xuất bản/i), {
       target: { value: "test-v2-reading" },
     });
@@ -151,5 +160,34 @@ describe("TeacherNewAssignmentPage — IELTS v2 Scope & Payload Contract", () =>
     expect(payload?.exerciseId).toBe("test-v2-reading");
     expect(payload?.requiredScope).toBe("PART");
     expect(payload?.requiredPartId).toBe("part-01");
+  });
+
+  it("allows selecting multiple courses at once and dispatches assignmentsApi.create for each course", async () => {
+    vi.mocked(assignmentsApi.create)
+      .mockResolvedValueOnce({ id: "asg-multi-01" } as unknown as Assignment)
+      .mockResolvedValueOnce({ id: "asg-multi-02" } as unknown as Assignment);
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText(/IELTS-75 — IELTS 7.5 Master/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Chọn tất cả/i }));
+    fireEvent.change(screen.getByLabelText(/Chọn đề đã xuất bản/i), {
+      target: { value: "test-v2-reading" },
+    });
+
+    const submitBtn = screen.getByRole("button", { name: /Xác nhận giao bài cho 2 lớp/i });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(assignmentsApi.create).toHaveBeenCalledTimes(2);
+    });
+
+    const calledCourseIds = vi
+      .mocked(assignmentsApi.create)
+      .mock.calls.map((c) => c[0]?.courseId);
+    expect(calledCourseIds).toEqual(["crs-01", "crs-02"]);
   });
 });

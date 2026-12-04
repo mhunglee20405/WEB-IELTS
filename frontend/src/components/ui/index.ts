@@ -1,3 +1,4 @@
+export { AnimatedCount, type AnimatedCountProps } from "./animated-number";
 export { Badge, MetaTag, type BadgeProps, type BadgeVariant, type MetaTagProps } from "./badge";
 export {
   Button,

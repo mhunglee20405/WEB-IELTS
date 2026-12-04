@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { coursesApi } from "./endpoints/courses";
-import { CourseSchema } from "./schemas";
+import { CourseFormSchema, CourseSchema } from "./schemas";
 
 describe("CourseSchema & coursesApi Backend-to-Frontend Normalization Contract", () => {
   beforeEach(() => {
@@ -207,5 +207,60 @@ describe("CourseSchema & coursesApi Backend-to-Frontend Normalization Contract",
     expect(updated.courseType).toBe("1:1");
     expect(updated.teacherId).toBe("tch-1");
     expect(updated.startDate).toBe("2026-11-01T00:00:00.000Z");
+  });
+
+  it("normalizes pending_approval, weeklySchedule, defaultMeetUrl, validates slot times, and calls POST /courses/:id/approve", async () => {
+    const rawPending = {
+      _id: "crs-pend-1",
+      code: "IELTS-PEND-01",
+      title: "Lớp Chờ Duyệt K16",
+      type: "group",
+      startBand: 5.0,
+      targetBand: 6.5,
+      teacherId: "tch-1",
+      status: "pending_approval",
+      defaultMeetUrl: "https://meet.google.com/abc-defg-hij",
+      weeklySchedule: [
+        { dayOfWeek: 1, startTimeHm: "19:30", endTimeHm: "21:00", title: "Reading" },
+        { dayOfWeek: 4, startTimeHm: "19:30", endTimeHm: "21:00", title: "Listening" },
+      ],
+    };
+
+    const parsed = CourseSchema.parse(rawPending);
+    expect(parsed.status).toBe("pending_approval");
+    expect(parsed.defaultMeetUrl).toBe("https://meet.google.com/abc-defg-hij");
+    expect(parsed.weeklySchedule).toHaveLength(2);
+    expect(parsed.weeklySchedule?.[0]?.dayOfWeek).toBe(1);
+
+    // CourseFormSchema rejects weekly slot where startTimeHm >= endTimeHm
+    const badForm = CourseFormSchema.safeParse({
+      code: "IELTS-WK-BAD",
+      title: "Khóa test lịch lỗi",
+      courseType: "group",
+      startBand: 5.0,
+      targetBand: 6.5,
+      status: "active",
+      teacherId: "tch-1",
+      timezone: "Asia/Ho_Chi_Minh",
+      weeklySchedule: [{ dayOfWeek: 2, startTimeHm: "21:00", endTimeHm: "19:30" }],
+    });
+    expect(badForm.success).toBe(false);
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ...rawPending,
+          status: "active",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const approved = await (coursesApi as unknown as { approve: (id: string) => Promise<typeof parsed> }).approve("crs-pend-1");
+    expect(approved.status).toBe("active");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/courses/crs-pend-1/approve");
+    expect(init.method).toBe("POST");
   });
 });

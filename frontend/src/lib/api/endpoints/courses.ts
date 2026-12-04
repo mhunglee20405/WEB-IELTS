@@ -68,8 +68,10 @@ export const coursesApi = {
       targetBand: Number(payload.targetBand ?? 6.5),
       type,
       courseType: rawType,
-      teacherId: payload.teacherId,
     };
+    if (typeof payload.teacherId === "string" && payload.teacherId.trim()) {
+      body.teacherId = payload.teacherId.trim();
+    }
     if (payload.description !== undefined) body.description = payload.description;
     if (payload.status !== undefined) body.status = payload.status;
     if (payload.timezone !== undefined) body.timezone = payload.timezone;
@@ -82,6 +84,12 @@ export const coursesApi = {
     if (endVal) {
       body.endAt = endVal;
       body.endDate = payload.endDate || endVal;
+    }
+    if (payload.defaultMeetUrl !== undefined) {
+      body.defaultMeetUrl = payload.defaultMeetUrl;
+    }
+    if (payload.weeklySchedule !== undefined) {
+      body.weeklySchedule = payload.weeklySchedule;
     }
     const raw = await apiRequest<unknown, typeof body>({
       method: "POST",
@@ -107,7 +115,9 @@ export const coursesApi = {
     if (payload.description !== undefined) body.description = payload.description;
     if (payload.startBand !== undefined) body.startBand = Number(payload.startBand);
     if (payload.targetBand !== undefined) body.targetBand = Number(payload.targetBand);
-    if (payload.teacherId !== undefined) body.teacherId = payload.teacherId;
+    if (typeof payload.teacherId === "string" && payload.teacherId.trim()) {
+      body.teacherId = payload.teacherId.trim();
+    }
     if (payload.status !== undefined) body.status = payload.status;
     if (payload.timezone !== undefined) body.timezone = payload.timezone;
 
@@ -126,10 +136,24 @@ export const coursesApi = {
       body.type = type;
       body.courseType = rawType;
     }
+    if (payload.defaultMeetUrl !== undefined) {
+      body.defaultMeetUrl = payload.defaultMeetUrl;
+    }
+    if (payload.weeklySchedule !== undefined) {
+      body.weeklySchedule = payload.weeklySchedule;
+    }
     const raw = await apiRequest<unknown, typeof body>({
       method: "PATCH",
       path: `/courses/${encodeURIComponent(id)}`,
       body,
+    });
+    return normalizeCourse(raw);
+  },
+
+  async approve(id: string): Promise<Course> {
+    const raw = await apiRequest<unknown>({
+      method: "POST",
+      path: `/courses/${encodeURIComponent(id)}/approve`,
     });
     return normalizeCourse(raw);
   },

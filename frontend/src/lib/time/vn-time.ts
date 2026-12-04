@@ -164,9 +164,13 @@ export async function getDailyWindowBounds(
 
 /**
  * Synchronous Asia/Ho_Chi_Minh daily window converter (UTC+7 fixed offset; no DST in Vietnam).
- * Computes 06:00:00 AM on assigned date to 06:00:00 AM on the following day (24h).
+ * Computes openTimeHm (default 06:00) on assigned date + windowHours (default 24h).
  */
-export function getVnDailyWindowSync(dateStr: string): DailyWindowUtcBounds {
+export function getVnDailyWindowSync(
+  dateStr: string,
+  openTimeHm: string = "06:00",
+  windowHours: number = 24,
+): DailyWindowUtcBounds {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
   if (!match) {
     throw new RangeError(`Expected YYYY-MM-DD date string, received "${dateStr}"`);
@@ -175,16 +179,36 @@ export function getVnDailyWindowSync(dateStr: string): DailyWindowUtcBounds {
   const month = Number(match[2]);
   const day = Number(match[3]);
 
-  // 06:00:00 Asia/Ho_Chi_Minh (+07:00) corresponds to 23:00:00 UTC on the previous calendar day.
-  const startMs = Date.UTC(year, month - 1, day, 6, 0, 0, 0) - 7 * 60 * 60 * 1000;
-  const endExclusiveMs = startMs + 24 * 60 * 60 * 1000;
+  const timeMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(openTimeHm.trim());
+  const openHour = timeMatch ? Number(timeMatch[1]) : 6;
+  const openMinute = timeMatch ? Number(timeMatch[2]) : 0;
+  const safeHours =
+    Number.isFinite(windowHours) && windowHours >= 1 ? Math.floor(windowHours) : 24;
+
+  // Asia/Ho_Chi_Minh (+07:00) has a fixed +7h offset from UTC.
+  const startMs =
+    Date.UTC(year, month - 1, day, openHour, openMinute, 0, 0) - 7 * 60 * 60 * 1000;
+  const endExclusiveMs = startMs + safeHours * 60 * 60 * 1000;
+
+  const endVnShifted = new Date(endExclusiveMs + 7 * 60 * 60 * 1000);
+  const endHh = String(endVnShifted.getUTCHours()).padStart(2, "0");
+  const endMm = String(endVnShifted.getUTCMinutes()).padStart(2, "0");
+  const startMidnightMs = Date.UTC(year, month - 1, day);
+  const endMidnightMs = Date.UTC(
+    endVnShifted.getUTCFullYear(),
+    endVnShifted.getUTCMonth(),
+    endVnShifted.getUTCDate(),
+  );
+  const dayOffset = Math.round((endMidnightMs - startMidnightMs) / 86_400_000);
+  const displayEndTime =
+    dayOffset > 0 ? `${endHh}:${endMm} (+${dayOffset}d)` : `${endHh}:${endMm}`;
 
   return {
     dateKey: dateStr.trim(),
     timeZone: "Asia/Ho_Chi_Minh",
     startUtcIso: new Date(startMs).toISOString(),
     endExclusiveUtcIso: new Date(endExclusiveMs).toISOString(),
-    displayEndTime: "06:00 (+1d)",
+    displayEndTime,
   };
 }
 

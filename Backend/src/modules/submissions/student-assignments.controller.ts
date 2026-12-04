@@ -44,6 +44,7 @@ import { ExtensionsService } from 'src/modules/extensions/extensions.service';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
 import { CreateExtensionRequestDto } from 'src/modules/extensions/dto/create-extension-request.dto';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 import {
   extractObjectId,
   normalizeQuestionType,
@@ -128,7 +129,8 @@ export class StudentAssignmentsController {
   }
 
   private isStudentAssignmentPassed(sa: any, assignment: any): boolean {
-    const targetScore = assignment?.targetScorePercent ?? 70;
+    const targetScore =
+      assignment?.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
     return Boolean(
       sa.isTargetAchieved ||
         sa.status === StudentAssignmentStatus.PASSED ||
@@ -169,6 +171,8 @@ export class StudentAssignmentsController {
     passageId?: string;
     passageTitle?: string;
     passageHtml: string;
+    sampleTranslationHtml?: string | null;
+    minTranslationWords: number;
     passages: Array<{
       passageId: string;
       partNumber: number;
@@ -288,6 +292,19 @@ export class StudentAssignmentsController {
       : [];
 
     const primaryPassage = passages[0] ?? rawPassages[0];
+    const primaryScopedPart = scopedParts[0];
+    const sampleTranslationHtml =
+      primaryScopedPart?.sampleTranslationHtml ||
+      snapshot?.sampleTranslationHtml ||
+      null;
+    const minTranslationWords =
+      typeof primaryScopedPart?.minTranslationWords === 'number' &&
+      primaryScopedPart.minTranslationWords >= 1
+        ? primaryScopedPart.minTranslationWords
+        : typeof snapshot?.minTranslationWords === 'number' &&
+            snapshot.minTranslationWords >= 1
+          ? snapshot.minTranslationWords
+          : 30;
     const combinedPassageHtml = includeContent
       ? rawPassages.map((p) => p.passageHtml).filter(Boolean).join('\n\n') || fallbackPassageHtml
       : '';
@@ -306,6 +323,8 @@ export class StudentAssignmentsController {
       passageId: primaryPassage?.passageId || fallbackPassageId || undefined,
       passageTitle: primaryPassage?.passageTitle || fallbackTitle,
       passageHtml: combinedPassageHtml,
+      sampleTranslationHtml,
+      minTranslationWords,
       passages,
       passageVocabs: includeContent && primaryPassage
         ? (vocabsByPassage.get(primaryPassage.passageId) ?? [])
@@ -390,7 +409,8 @@ export class StudentAssignmentsController {
       audioAssetId: isLocked ? undefined : (snapshot?.audioAssets?.[0]?.objectKey || exercise?.audioAssetId || undefined),
       audioUrl: isLocked ? undefined : (snapshot?.audioAssets?.[0]?.url || undefined),
       durationMinutes: exercise?.durationMinutes || undefined,
-      passThreshold: assignment.targetScorePercent ?? 70,
+      passThreshold:
+        assignment.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent,
       questions: sanitizedQuestions,
       questionCount: rawQuestions.length,
       isLocked,
@@ -431,6 +451,7 @@ export class StudentAssignmentsController {
       status: passed ? StudentAssignmentStatus.PASSED : sa.status,
       attemptsCount: actualAttemptsCount || (sa as any).attemptsCount || (sa.lastSubmittedAt ? 1 : 0),
       bestScore: sa.bestScore ?? null,
+      passThreshold: exercisePublic.passThreshold,
       passed,
       answerReviewUnlocked: passed,
       translationAvailable: Boolean(passed && (resolvedType === 'reading' || !resolvedType)),
@@ -562,7 +583,8 @@ export class StudentAssignmentsController {
 
     const passed = this.isStudentAssignmentPassed(sa, assignment);
     if (user.role === UserRole.STUDENT && !passed) {
-      const targetScore = assignment.targetScorePercent ?? 70;
+      const targetScore =
+        assignment.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
       throw new ForbiddenException(
         `Review is locked until you achieve a PASS score (>= ${targetScore}%)`,
       );
@@ -713,6 +735,8 @@ export class StudentAssignmentsController {
     }
 
     const trStatus = (existing?.status || 'not_started').toLowerCase();
+    const isCompleted =
+      trStatus === 'submitted' || trStatus === 'reviewed' || trStatus === 'approved';
 
     return {
       translationId: existing ? extractObjectId(existing._id) : extractObjectId(sa._id),
@@ -724,6 +748,9 @@ export class StudentAssignmentsController {
       passages: readingCtx.passages,
       passageVocabs,
       draftText: existing?.translatedText || '',
+      minTranslationWords: readingCtx.minTranslationWords,
+      sampleTranslationUnlocked: isCompleted,
+      sampleTranslationHtml: isCompleted ? (readingCtx.sampleTranslationHtml || null) : null,
       status: trStatus,
       teacherFeedback: existing?.teacherComment || undefined,
       submittedAt: existing?.submittedAt ? new Date(existing.submittedAt).toISOString() : undefined,
@@ -802,6 +829,9 @@ export class StudentAssignmentsController {
       passages: readingCtx.passages,
       passageVocabs: readingCtx.passageVocabs,
       draftText: existing.translatedText,
+      minTranslationWords: readingCtx.minTranslationWords,
+      sampleTranslationUnlocked: false,
+      sampleTranslationHtml: null,
       status: existing.status,
       teacherFeedback: existing.teacherComment || undefined,
       submittedAt: existing.submittedAt ? new Date(existing.submittedAt).toISOString() : undefined,
@@ -860,6 +890,9 @@ export class StudentAssignmentsController {
       passages: readingCtx.passages,
       passageVocabs: readingCtx.passageVocabs,
       draftText: translatedText,
+      minTranslationWords: readingCtx.minTranslationWords,
+      sampleTranslationUnlocked: true,
+      sampleTranslationHtml: readingCtx.sampleTranslationHtml || null,
       status: result.status,
       teacherFeedback: (result as any).teacherComment || undefined,
       submittedAt: result.submittedAt ? new Date(result.submittedAt).toISOString() : new Date().toISOString(),

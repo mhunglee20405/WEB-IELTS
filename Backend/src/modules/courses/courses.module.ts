@@ -12,6 +12,7 @@ import {
   StudentProfileSchema,
 } from 'src/database/schemas/student-profile.schema';
 import { EnrollmentsModule } from '../enrollments/enrollments.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { EnrollmentsModule } from '../enrollments/enrollments.module';
       { name: StudentProfile.name, schema: StudentProfileSchema },
     ]),
     EnrollmentsModule,
+    NotificationsModule,
   ],
   controllers: [CoursesController],
   providers: [CoursesService],

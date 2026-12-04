@@ -19,25 +19,37 @@ export class AssignmentReminderScheduler implements OnModuleInit {
 
     // In non-test environments, register daily check at 08:00 Asia/Ho_Chi_Minh
     if (!isTest) {
+      let timer: NodeJS.Timeout | undefined;
       try {
-        await this.reminderQueue.add(
-          JOB_CHECK_TEACHER_SCHEDULE,
-          {},
-          {
-            repeat: {
-              pattern: '0 8 * * *',
-              tz: TIMEZONE_VN,
+        await Promise.race([
+          this.reminderQueue.add(
+            JOB_CHECK_TEACHER_SCHEDULE,
+            {},
+            {
+              repeat: {
+                pattern: '0 8 * * *',
+                tz: TIMEZONE_VN,
+              },
+              jobId: 'teacher-assignment-schedule-reminder',
+              removeOnComplete: 20,
+              removeOnFail: 50,
             },
-            jobId: 'teacher-assignment-schedule-reminder',
-            removeOnComplete: 20,
-            removeOnFail: 50,
-          },
-        );
+          ),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error('Redis connection timeout (3000ms)')),
+              3000,
+            );
+            timer.unref?.();
+          }),
+        ]);
         this.logger.log(
           `Registered repeatable teacher assignment schedule reminder job (08:00 ${TIMEZONE_VN})`,
         );
       } catch (err: any) {
         this.logger.warn(`Could not register repeatable schedule reminder job: ${err.message}`);
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
   }

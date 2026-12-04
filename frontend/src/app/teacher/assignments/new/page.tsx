@@ -2,20 +2,21 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ArrowLeft, CalendarClock, Send } from "lucide-react";
+import { AlertCircle, ArrowLeft, CalendarClock, CheckCircle2, Send } from "lucide-react";
 import { PageHeader, QueryState } from "@/components/ui";
 import {
   assignmentsApi,
   coursesApi,
   exercisesApi,
+  systemApi,
   teacherExamTestsApi,
 } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
-import { examKeys, teacherKeys } from "@/lib/api/query-keys";
+import { examKeys, systemKeys, teacherKeys } from "@/lib/api/query-keys";
 import { CreateAssignmentFormSchema } from "@/lib/api/schemas";
-import type { ExamMode } from "@/lib/api/types";
+import type { ExamMode, ExamPartAuthoring, ExamPartSummary } from "@/lib/api/types";
 import {
   DEFAULT_TIMEZONE,
   formatDateKeyVi,
@@ -24,11 +25,21 @@ import {
   getZonedDateParts,
 } from "@/lib/time/vn-time";
 
+type V2PartItem = (ExamPartSummary | ExamPartAuthoring) & {
+  _id?: string;
+  type?: string;
+  ordinal?: number;
+};
+
 export default function TeacherNewAssignmentPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  const [courseId, setCourseId] = useState("");
+  const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
+  const [bulkReport, setBulkReport] = useState<{
+    succeededCount: number;
+    failedItems: Array<{ courseLabel: string; errorMessage: string }>;
+  } | null>(null);
   const [exerciseId, setExerciseId] = useState("");
   const [title, setTitle] = useState("");
   const [assignedDate, setAssignedDate] = useState(
@@ -57,24 +68,79 @@ export default function TeacherNewAssignmentPage() {
     queryFn: () => teacherExamTestsApi.list({ status: "PUBLISHED", limit: 100 }),
   });
 
+  const settingsQuery = useQuery({
+    queryKey: systemKeys.settings,
+    queryFn: () => systemApi.getSettings(),
+  });
+
+  const openTimeHm = settingsQuery.data?.dailyOpenTimeHm ?? "06:00";
+  const windowHours = settingsQuery.data?.dailyWindowHours ?? 24;
+
   const vnWindowPreview = useMemo(() => {
     try {
-      return getVnDailyWindowSync(assignedDate);
+      return getVnDailyWindowSync(assignedDate, openTimeHm, windowHours);
     } catch {
       return null;
     }
-  }, [assignedDate]);
+  }, [assignedDate, openTimeHm, windowHours]);
 
   const createMutation = useMutation({
-    mutationFn: assignmentsApi.create,
-    onSuccess: async (created) => {
+    mutationFn: async (input: {
+      courseIds: string[];
+      payload: Omit<Parameters<typeof assignmentsApi.create>[0], "courseId">;
+    }) => {
+      const results = await Promise.allSettled(
+        input.courseIds.map((cId) =>
+          assignmentsApi.create({
+            ...input.payload,
+            courseId: cId,
+          }),
+        ),
+      );
+
+      const succeeded: Array<{ courseId: string; id: string }> = [];
+      const failed: Array<{ courseId: string; error: unknown }> = [];
+
+      results.forEach((res, idx) => {
+        const cId = input.courseIds[idx]!;
+        if (res.status === "fulfilled") {
+          const targetId = res.value.id || (res.value as unknown as { _id?: string })._id || "";
+          succeeded.push({ courseId: cId, id: targetId });
+        } else {
+          failed.push({ courseId: cId, error: res.reason });
+        }
+      });
+
+      return { succeeded, failed };
+    },
+    onSuccess: async ({ succeeded, failed }) => {
       await queryClient.invalidateQueries({ queryKey: ["assignments"] });
       await queryClient.invalidateQueries({ queryKey: ["teacher", "assignments"] });
       await queryClient.invalidateQueries({ queryKey: ["student", "assignments"] });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.assignmentsRoot });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.dashboard });
-      const targetId = created.id || (created as any)._id;
-      router.push(`/teacher/assignments/${encodeURIComponent(targetId)}/results`);
+
+      if (failed.length === 0) {
+        setBulkReport(null);
+        if (succeeded.length === 1 && succeeded[0]?.id) {
+          router.push(`/teacher/assignments/${encodeURIComponent(succeeded[0].id)}/results`);
+        } else {
+          router.push("/teacher/assignments");
+        }
+        return;
+      }
+
+      const courseMap = new Map(
+        (coursesQuery.data?.items ?? []).map((c) => [c.id, `${c.code} — ${c.title}`]),
+      );
+      setSelectedCourseIds(failed.map((f) => f.courseId));
+      setBulkReport({
+        succeededCount: succeeded.length,
+        failedItems: failed.map((f) => ({
+          courseLabel: courseMap.get(f.courseId) ?? f.courseId,
+          errorMessage: getFriendlyErrorMessage(f.error),
+        })),
+      });
     },
   });
 
@@ -94,24 +160,20 @@ export default function TeacherNewAssignmentPage() {
     enabled: Boolean(exerciseId && selectedV2TestFromList),
   });
   const selectedV2Test = selectedTestDetailQuery.data ?? selectedV2TestFromList;
+  const v2Parts = useMemo(
+    () => ((selectedV2Test?.parts ?? []) as V2PartItem[]),
+    [selectedV2Test?.parts],
+  );
 
   const effectivePartCount =
     selectedV2Test?.parts?.length ?? selectedV2Test?.partCount ?? 0;
   const effectiveTotalQuestions =
     selectedV2Test?.totalQuestions ??
-    (selectedV2Test?.parts || []).reduce(
-      (sum: number, p: any) => sum + (p.questionCount ?? 0),
-      0,
-    );
+    v2Parts.reduce((sum, p) => sum + (p.questionCount ?? 0), 0);
 
-  useEffect(() => {
-    if (selectedV2Test && requiredScope === "PART" && !requiredPartId) {
-      const firstPart = selectedV2Test.parts?.[0];
-      if (firstPart?.id) {
-        setRequiredPartId(firstPart.id);
-      }
-    }
-  }, [selectedV2Test, requiredScope, requiredPartId]);
+  const firstAvailablePartId = v2Parts[0]?.id || v2Parts[0]?._id || "";
+  const effectiveRequiredPartId =
+    requiredScope === "PART" ? requiredPartId || firstAvailablePartId : requiredPartId;
 
   const handleExerciseChange = (nextId: string) => {
     setExerciseId(nextId);
@@ -122,7 +184,7 @@ export default function TeacherNewAssignmentPage() {
         ? "FULL"
         : "PART";
       setRequiredScope(defaultScope);
-      setRequiredPartId(chosenV2.parts[0]?.id ?? "");
+      setRequiredPartId(chosenV2.parts?.[0]?.id ?? "");
       if (!title.trim()) {
         setTitle(`${chosenV2.title} (${formatDateKeyVi(assignedDate)})`);
       }
@@ -141,20 +203,25 @@ export default function TeacherNewAssignmentPage() {
       : undefined;
     const maxAttemptsNum = maxAttempts.trim() ? Number(maxAttempts) : undefined;
 
-    if (selectedV2Test && requiredScope === "PART" && !requiredPartId) {
+    if (selectedCourseIds.length === 0) {
+      setFieldErrors({ courseId: "Vui lòng chọn ít nhất 1 khóa học." });
+      return;
+    }
+
+    if (selectedV2Test && requiredScope === "PART" && !effectiveRequiredPartId) {
       setFieldErrors({ requiredPartId: "Vui lòng chọn Passage hoặc Section cụ thể." });
       return;
     }
 
     const parsed = CreateAssignmentFormSchema.safeParse({
-      courseId,
+      courseId: selectedCourseIds[0],
       exerciseId,
       title,
       assignedDate,
       examTestId: selectedV2Test ? selectedV2Test.id : undefined,
       requiredScope: selectedV2Test ? requiredScope : undefined,
       requiredPartId:
-        selectedV2Test && requiredScope === "PART" ? requiredPartId : null,
+        selectedV2Test && requiredScope === "PART" ? effectiveRequiredPartId : null,
       allowedModes: selectedV2Test ? [requiredScope] : undefined,
       durationSecondsOverride: durationSecs ?? null,
       maxAttempts: maxAttemptsNum ?? null,
@@ -173,26 +240,29 @@ export default function TeacherNewAssignmentPage() {
     }
 
     setFieldErrors({});
+    setBulkReport(null);
     const bounds = getVnDailyWindowSync(parsed.data.assignedDate);
     createMutation.mutate({
-      courseId: parsed.data.courseId,
-      exerciseId: parsed.data.exerciseId,
-      title: parsed.data.title,
-      assignedDate: parsed.data.assignedDate,
-      openAt: bounds.startUtcIso,
-      dueAt: bounds.endExclusiveUtcIso,
-      timezone: DEFAULT_TIMEZONE,
-      examTestId: parsed.data.examTestId,
-      requiredScope: parsed.data.requiredScope,
-      requiredPartId:
-        parsed.data.requiredScope === "PART"
-          ? parsed.data.requiredPartId || undefined
-          : undefined,
-      allowedModes: parsed.data.allowedModes,
-      durationSecondsOverride: parsed.data.durationSecondsOverride ?? undefined,
-      maxAttempts: parsed.data.maxAttempts ?? undefined,
-      allowRetake: parsed.data.allowRetake ?? allowRetake,
-      strictExamMode: parsed.data.strictExamMode ?? strictExamMode,
+      courseIds: selectedCourseIds,
+      payload: {
+        exerciseId: parsed.data.exerciseId,
+        title: parsed.data.title,
+        assignedDate: parsed.data.assignedDate,
+        openAt: bounds.startUtcIso,
+        dueAt: bounds.endExclusiveUtcIso,
+        timezone: DEFAULT_TIMEZONE,
+        examTestId: parsed.data.examTestId,
+        requiredScope: parsed.data.requiredScope,
+        requiredPartId:
+          parsed.data.requiredScope === "PART"
+            ? parsed.data.requiredPartId || undefined
+            : undefined,
+        allowedModes: parsed.data.allowedModes,
+        durationSecondsOverride: parsed.data.durationSecondsOverride ?? undefined,
+        maxAttempts: parsed.data.maxAttempts ?? undefined,
+        allowRetake: parsed.data.allowRetake ?? allowRetake,
+        strictExamMode: parsed.data.strictExamMode ?? strictExamMode,
+      },
     });
   };
 
@@ -233,32 +303,117 @@ export default function TeacherNewAssignmentPage() {
             </div>
           ) : null}
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="asg-course" className="block text-sm font-medium text-slate-900">
-                Chọn khóa học <span className="text-red-700">*</span>
-              </label>
-              <select
-                id="asg-course"
-                value={courseId}
-                onChange={(e) => setCourseId(e.target.value)}
-                aria-invalid={Boolean(fieldErrors.courseId)}
-                aria-describedby={fieldErrors.courseId ? "asg-course-err" : undefined}
-                className="mt-1.5 min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-950"
-              >
-                <option value="">-- Chọn khóa học đang hoạt động --</option>
-                {courses.map((course) => (
-                  <option key={course.id} value={course.id}>
-                    {course.code} — {course.title}
-                  </option>
+          {bulkReport ? (
+            <div
+              role="alert"
+              className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-950"
+            >
+              {bulkReport.succeededCount > 0 ? (
+                <p className="flex items-center gap-1.5 font-semibold text-emerald-800">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
+                  Đã giao thành công cho {bulkReport.succeededCount} khóa học.
+                </p>
+              ) : null}
+              <p className="font-semibold text-red-800">
+                Không thể giao cho {bulkReport.failedItems.length} khóa học (đã giữ nguyên lựa chọn để bạn thử lại):
+              </p>
+              <ul className="list-disc space-y-1 pl-5 text-xs text-red-900">
+                {bulkReport.failedItems.map((item, idx) => (
+                  <li key={`${item.courseLabel}-${idx}`}>
+                    <strong>{item.courseLabel}:</strong> {item.errorMessage}
+                  </li>
                 ))}
-              </select>
+              </ul>
+            </div>
+          ) : null}
+
+          <div className="space-y-4">
+            <fieldset className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <legend className="text-sm font-medium text-slate-900">
+                  Chọn khóa học <span className="text-red-700">*</span>{" "}
+                  <span className="text-xs font-normal text-slate-500">
+                    (có thể chọn nhiều lớp cùng lúc — đã chọn{" "}
+                    <strong className="text-blue-700 tabular-nums">
+                      {selectedCourseIds.length}
+                    </strong>
+                    /{courses.length})
+                  </span>
+                </legend>
+                {courses.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectedCourseIds.length === courses.length) {
+                        setSelectedCourseIds([]);
+                      } else {
+                        setSelectedCourseIds(courses.map((c) => c.id));
+                      }
+                    }}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    {selectedCourseIds.length === courses.length
+                      ? "Bỏ chọn tất cả"
+                      : "Chọn tất cả"}
+                  </button>
+                ) : null}
+              </div>
+
+              {courses.length === 0 ? (
+                <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+                  Chưa có khóa học nào đang hoạt động.
+                </p>
+              ) : (
+                <div
+                  role="group"
+                  aria-label="Chọn khóa học"
+                  aria-describedby={fieldErrors.courseId ? "asg-course-err" : undefined}
+                  className="grid max-h-48 gap-2 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/60 p-2.5 sm:grid-cols-2"
+                >
+                  {courses.map((course) => {
+                    const checked = selectedCourseIds.includes(course.id);
+                    return (
+                      <label
+                        key={course.id}
+                        className={
+                          checked
+                            ? "flex cursor-pointer items-start gap-2.5 rounded-lg border border-blue-400 bg-blue-50 px-3 py-2 text-sm transition-colors dark:border-blue-600 dark:bg-blue-950/60"
+                            : "flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm transition-colors hover:border-blue-300 dark:border-slate-700 dark:bg-slate-900"
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            setSelectedCourseIds((prev) =>
+                              prev.includes(course.id)
+                                ? prev.filter((id) => id !== course.id)
+                                : [...prev, course.id],
+                            );
+                          }}
+                          className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-blue-700"
+                        />
+                        <span className="min-w-0 leading-snug">
+                          <span className="block truncate font-semibold text-slate-950 dark:text-slate-100">
+                            {course.code} — {course.title}
+                          </span>
+                          <span className="text-xs text-slate-600 dark:text-slate-400">
+                            {course.courseType === "1:1" ? "Lớp 1:1" : "Lớp nhóm"} ·{" "}
+                            {course.studentCount ?? 0} học viên
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
               {fieldErrors.courseId ? (
-                <p id="asg-course-err" className="mt-1 text-xs font-medium text-red-700">
+                <p id="asg-course-err" className="text-xs font-medium text-red-700">
                   {fieldErrors.courseId}
                 </p>
               ) : null}
-            </div>
+            </fieldset>
 
             <div>
               <label htmlFor="asg-exercise" className="block text-sm font-medium text-slate-900">
@@ -382,8 +537,8 @@ export default function TeacherNewAssignmentPage() {
                           checked={requiredScope === "PART"}
                           onChange={() => {
                             setRequiredScope("PART");
-                            if (!requiredPartId && selectedV2Test.parts[0]) {
-                              setRequiredPartId(selectedV2Test.parts[0].id);
+                            if (!requiredPartId && firstAvailablePartId) {
+                              setRequiredPartId(firstAvailablePartId);
                             }
                           }}
                         />
@@ -403,12 +558,12 @@ export default function TeacherNewAssignmentPage() {
                     </label>
                     <select
                       id="asg-required-part"
-                      value={requiredPartId}
+                      value={effectiveRequiredPartId}
                       onChange={(e) => setRequiredPartId(e.target.value)}
                       className="mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
                     >
-                      {(selectedV2Test.parts || []).map((part: any, idx: number) => {
-                        const pId = part.id || part._id;
+                      {v2Parts.map((part, idx) => {
+                        const pId = part.id || part._id || "";
                         const pType =
                           part.partType === "PASSAGE" || part.type === "PASSAGE"
                             ? "Passage"
@@ -516,7 +671,7 @@ export default function TeacherNewAssignmentPage() {
                 <strong>
                   {requiredScope === "FULL"
                     ? `toàn bộ ${effectivePartCount} phần (${effectiveTotalQuestions} câu)`
-                    : (selectedV2Test.parts || []).find((p: any) => (p.id || p._id) === requiredPartId)?.title ??
+                    : v2Parts.find((p) => (p.id || p._id) === effectiveRequiredPartId)?.title ??
                     "1 phần chỉ định"}
                 </strong>
                 {durationMinutesOverride ? ` trong ${durationMinutesOverride} phút` : ""}
@@ -538,8 +693,8 @@ export default function TeacherNewAssignmentPage() {
                   Khung mở/đóng bài tự động theo giờ Việt Nam ({DEFAULT_TIMEZONE})
                 </p>
                 <p>
-                  Mở bài: <strong>{formatVnDateTime(vnWindowPreview.startUtcIso)}</strong> (06:00)
-                  · Hạn nộp: <strong>{formatVnDateTime(vnWindowPreview.endExclusiveUtcIso)}</strong> (06:00 hôm sau, 24 giờ)
+                  Mở bài: <strong>{formatVnDateTime(vnWindowPreview.startUtcIso)}</strong> ({openTimeHm})
+                  · Hạn nộp: <strong>{formatVnDateTime(vnWindowPreview.endExclusiveUtcIso)}</strong> ({vnWindowPreview.displayEndTime}, {windowHours} giờ)
                 </p>
               </div>
             </div>
@@ -558,7 +713,11 @@ export default function TeacherNewAssignmentPage() {
               className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-blue-700 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
             >
               <Send className="h-4 w-4" aria-hidden={true} />
-              {createMutation.isPending ? "Đang giao bài..." : "Xác nhận giao bài"}
+              {createMutation.isPending
+                ? "Đang giao bài..."
+                : selectedCourseIds.length > 1
+                  ? `Xác nhận giao bài cho ${selectedCourseIds.length} lớp`
+                  : "Xác nhận giao bài"}
             </button>
           </div>
         </form>

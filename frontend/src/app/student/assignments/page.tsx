@@ -87,10 +87,10 @@ export default function StudentAssignmentsPage() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Bài tập IELTS của tôi"
-        subtitle="Bài tập chưa đến giờ mở chỉ hiển thị lịch hẹn; bài tập Reading đạt từ 70% sẽ tự động mở đáp án và bài dịch."
+        subtitle="Theo dõi lịch mở bài, hạn nộp và xem đáp án kèm bài dịch khi đạt từ 70%."
       />
 
       <Toolbar
@@ -116,13 +116,17 @@ export default function StudentAssignmentsPage() {
           emptyTitle="Không có bài tập trong mục này"
           emptyDescription="Bạn có thể chuyển sang tab khác để kiểm tra bài tập đã mở hoặc lịch sắp tới."
         >
-          <div className="lms-card-grid">
+          <div className="space-y-2.5">
             {filteredItems.map((item, index) => {
+              const legacyItem = item as StudentAssignmentSummary & {
+                id?: string;
+                _id?: string;
+              };
               const cardKey =
                 item.studentAssignmentId ||
                 item.assignmentId ||
-                (item as any).id ||
-                (item as any)._id ||
+                legacyItem.id ||
+                legacyItem._id ||
                 `asg-${index}`;
               return (
                 <AssignmentCard

@@ -75,14 +75,14 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
     <form
       noValidate
       onSubmit={handleSubmit(onSubmit)}
-      className="lms-card space-y-5"
+      className="lms-card space-y-3.5 p-4"
       aria-labelledby="profile-form-heading"
     >
-      <div className="space-y-1">
-        <h2 id="profile-form-heading" className="text-lg font-semibold text-slate-900">
+      <div className="space-y-0.5">
+        <h2 id="profile-form-heading" className="text-base font-semibold text-slate-900">
           Cập nhật thông tin cá nhân
         </h2>
-        <p className="text-sm text-slate-600">
+        <p className="text-xs text-slate-600">
           Các trường quyền hạn (vai trò, trạng thái khóa, mục tiêu lớp) do Quản trị viên quản lý.
         </p>
       </div>
@@ -90,7 +90,7 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
       {savedMessage ? (
         <div
           role="status"
-          className="flex items-start gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950"
+          className="flex items-start gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-950 sm:text-sm"
         >
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden={true} />
           <span>{savedMessage}</span>
@@ -100,42 +100,61 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
       {submitError ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-950"
+          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-950 sm:text-sm"
         >
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden={true} />
           <span>{submitError}</span>
         </div>
       ) : null}
 
-      <div className="space-y-1.5">
-        <label htmlFor="profile-email" className="block text-sm font-medium text-slate-800">
-          Email tài khoản
-        </label>
-        <input
-          id="profile-email"
-          type="email"
-          readOnly
-          value={profile.user.email}
-          className="lms-input cursor-not-allowed bg-slate-100 text-slate-600"
-        />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1">
+          <label htmlFor="profile-email" className="block text-xs font-medium text-slate-800 sm:text-sm">
+            Email tài khoản
+          </label>
+          <input
+            id="profile-email"
+            type="email"
+            readOnly
+            value={profile.user.email}
+            className="lms-input h-9 cursor-not-allowed bg-slate-100 py-1.5 text-sm text-slate-600"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="profile-timezone" className="block text-xs font-medium text-slate-800 sm:text-sm">
+            Múi giờ hiển thị cá nhân (chỉ đọc)
+          </label>
+          <input
+            id="profile-timezone"
+            type="text"
+            readOnly
+            aria-describedby="profile-timezone-hint"
+            value={currentTimezone}
+            className="lms-input h-9 cursor-not-allowed bg-slate-100 py-1.5 text-sm text-slate-600"
+          />
+          <p id="profile-timezone-hint" className="text-xs text-slate-500">
+            Cố định theo hệ thống (Asia/Ho_Chi_Minh).
+          </p>
+        </div>
       </div>
 
-      <div className="space-y-1.5">
-        <label htmlFor="profile-full-name" className="block text-sm font-medium text-slate-800">
+      <div className="space-y-1">
+        <label htmlFor="profile-full-name" className="block text-xs font-medium text-slate-800 sm:text-sm">
           Họ và tên
         </label>
-        <p id="profile-full-name-hint" className="text-xs text-slate-600">
-          Hiển thị trên bài nộp, lịch học và thông báo với giáo viên.
-        </p>
         <input
           id="profile-full-name"
           type="text"
           autoComplete="name"
           aria-describedby="profile-full-name-hint"
           aria-invalid={errors.fullName ? "true" : undefined}
-          className="lms-input"
+          className="lms-input h-9 py-1.5 text-sm"
           {...register("fullName")}
         />
+        <p id="profile-full-name-hint" className="text-xs text-slate-600">
+          Hiển thị trên bài nộp, lịch học và thông báo với giáo viên.
+        </p>
         {errors.fullName ? (
           <p role="alert" className="text-xs font-medium text-red-700">
             {errors.fullName.message}
@@ -143,28 +162,11 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
         ) : null}
       </div>
 
-      <div className="space-y-1.5">
-        <label htmlFor="profile-timezone" className="block text-sm font-medium text-slate-800">
-          Múi giờ hiển thị cá nhân (chỉ đọc)
-        </label>
-        <p id="profile-timezone-hint" className="text-xs text-slate-600">
-          Lịch mở bài tập hàng ngày và hạn nộp chuẩn được cố định theo hệ thống (Asia/Ho_Chi_Minh).
-        </p>
-        <input
-          id="profile-timezone"
-          type="text"
-          readOnly
-          aria-describedby="profile-timezone-hint"
-          value={currentTimezone}
-          className="lms-input cursor-not-allowed bg-slate-100 text-slate-600"
-        />
-      </div>
-
       <div className="flex flex-wrap items-center gap-3 pt-1">
         <button
           type="submit"
           disabled={updateMutation.isPending || !isDirty}
-          className="inline-flex min-h-[48px] items-center justify-center rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex h-9 min-h-9 items-center justify-center rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {updateMutation.isPending ? "Đang lưu thay đổi..." : "Lưu thay đổi"}
         </button>
@@ -182,10 +184,10 @@ export default function StudentProfilePage() {
   const profile = profileQuery.data;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Hồ sơ học viên"
-        subtitle="Xem thông tin tài khoản, hạn mức gia hạn và cập nhật thông tin hiển thị an toàn."
+        subtitle="Thông tin tài khoản, hạn mức gia hạn và thiết lập hiển thị cá nhân."
       />
 
       <QueryState
@@ -196,16 +198,16 @@ export default function StudentProfilePage() {
         loadingLabel="Đang tải hồ sơ học viên..."
       >
         {profile ? (
-          <div className="grid gap-6 lg:grid-cols-5">
-            <section aria-label="Thông tin học tập tổng hợp" className="space-y-4 lg:col-span-2">
-              <article className="lms-card space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-100 text-blue-800">
-                      <UserCircle2 className="h-7 w-7" aria-hidden={true} />
+          <div className="grid gap-4 lg:grid-cols-5">
+            <section aria-label="Thông tin học tập tổng hợp" className="space-y-3 lg:col-span-2">
+              <article className="lms-card space-y-3 p-4">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-blue-800">
+                      <UserCircle2 className="h-6 w-6" aria-hidden={true} />
                     </div>
                     <div>
-                      <h2 className="text-base font-bold text-slate-900">
+                      <h2 className="text-sm font-bold text-slate-900 sm:text-base">
                         {profile.user.fullName}
                       </h2>
                       <p className="text-xs text-slate-600">{profile.user.email}</p>
@@ -214,7 +216,7 @@ export default function StudentProfilePage() {
                   <StatusBadge status={profile.user.status} />
                 </div>
 
-                <dl className="grid gap-3 border-t border-slate-100 pt-3 text-sm">
+                <dl className="grid gap-2 border-t border-slate-100 pt-2.5 text-xs sm:text-sm">
                   <div className="flex items-center justify-between">
                     <dt className="text-slate-600">Mục tiêu IELTS Band</dt>
                     <dd className="font-semibold text-slate-900">
@@ -241,10 +243,10 @@ export default function StudentProfilePage() {
                   </div>
                 </dl>
 
-                <div className="flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
-                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-600" aria-hidden={true} />
+                <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                  <Info className="h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden={true} />
                   <span>
-                    Múi giờ chuẩn của hệ thống để khóa/mở bài tập và tính lượt gia hạn hàng tháng là{" "}
+                    Múi giờ chuẩn khóa/mở bài tập và tính lượt gia hạn:{" "}
                     <strong className="font-semibold text-slate-800">Asia/Ho_Chi_Minh</strong>.
                   </span>
                 </div>

@@ -127,7 +127,7 @@ export function SearchInput({
         {label}
       </label>
       <Search
-        className="pointer-events-none absolute start-3 h-4 w-4 text-slate-600"
+        className="pointer-events-none absolute start-3 h-4 w-4 text-black dark:text-white"
         aria-hidden={true}
       />
       <input
@@ -142,7 +142,7 @@ export function SearchInput({
         autoCorrect="off"
         autoCapitalize="none"
         spellCheck={false}
-        className="h-11 w-full rounded-lg border border-slate-300 bg-white ps-9 pe-10 text-sm text-slate-900 placeholder:text-slate-600 focus-visible:border-blue-700 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-blue-700 sm:min-w-64 [&::-webkit-search-cancel-button]:appearance-none"
+        className="h-10 w-full rounded-sm border border-black bg-white ps-9 pe-10 text-sm text-black placeholder:text-black/55 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-black sm:min-w-64 dark:border-white dark:bg-[#0A0A0A] dark:text-white dark:placeholder:text-white/55 dark:focus-visible:outline-white [&::-webkit-search-cancel-button]:appearance-none"
       />
       {draft ? (
         <button

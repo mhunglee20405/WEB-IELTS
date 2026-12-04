@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, Lock, MessageSquare, Save, Send } from "lucide-react";
+import { ArrowLeft, BookOpenCheck, CheckCircle2, Lock, Save, Send } from "lucide-react";
 import {
   ReadingVocabToolbarButton,
   ReadingVocabWorkspace,
@@ -51,6 +51,9 @@ export default function StudentReadingTranslationWorkspacePage() {
   const detail = detailQuery.data;
   const textVi = draftOverride ?? detail?.textVi ?? "";
   const setTextVi = (next: string) => setDraftOverride(next);
+  const minWords = detail?.minTranslationWords ?? 30;
+  const currentWordCount = countWords(textVi);
+  const meetsMinWords = currentWordCount >= minWords;
 
   const isLockedSubmitted =
     detail?.status === "SUBMITTED" || detail?.status === "REVIEWED";
@@ -97,7 +100,7 @@ export default function StudentReadingTranslationWorkspacePage() {
         queryKey: examKeys.translationEligibility(testId),
       });
       setErrorMessage(null);
-      setNotice("Đã nộp bài dịch thành công. Giảng viên sẽ xem xét và phản hồi.");
+      setNotice("Đã hoàn thành bài dịch! Bài dịch mẫu tham khảo đã được mở khóa bên dưới.");
     },
     onError: (err) => {
       setNotice(null);
@@ -224,10 +227,10 @@ export default function StudentReadingTranslationWorkspacePage() {
                   className="select-text"
                 >
                   {detail.paragraphs && detail.paragraphs.length > 0 ? (
-                    <div className="space-y-4 text-[15px] leading-7 text-slate-800">
+                    <div className="font-reading reading-measure space-y-4">
                       {detail.paragraphs.map((p) => (
                         <div key={p.label} className="flex items-start gap-2.5">
-                          <span className="mt-1 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded bg-slate-100 px-1.5 text-xs font-bold text-slate-700">
+                          <span className="mt-1 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-xs border border-black/10 bg-[#F5F5F5] px-1.5 font-sans text-xs font-bold text-[#0A0A0A] dark:border-white/15 dark:bg-[#1C1C1C] dark:text-white">
                             {p.label}
                           </span>
                           <p className="flex-1">{p.text}</p>
@@ -238,7 +241,7 @@ export default function StudentReadingTranslationWorkspacePage() {
                     <SafeHtml
                       html={detail.passageHtml}
                       preset="richText"
-                      className="text-[15px] leading-7 text-slate-800"
+                      className="font-reading reading-measure"
                     />
                   )}
                 </div>
@@ -256,7 +259,7 @@ export default function StudentReadingTranslationWorkspacePage() {
                 onClearSelection={clearCandidate}
               />
 
-              {/* Right: Vietnamese Editor & Teacher Feedback */}
+              {/* Right: Vietnamese Editor & Auto-Unlocked Sample Translation */}
               <div className="space-y-4">
                 <Card className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -265,18 +268,10 @@ export default function StudentReadingTranslationWorkspacePage() {
                     </h2>
                     <Badge
                       variant={
-                        detail.status === "REVIEWED"
-                          ? "success"
-                          : detail.status === "SUBMITTED"
-                            ? "info"
-                            : "warning"
+                        isLockedSubmitted ? "success" : "warning"
                       }
                     >
-                      {detail.status === "REVIEWED"
-                        ? "Đã chấm"
-                        : detail.status === "SUBMITTED"
-                          ? "Đã nộp chờ duyệt"
-                          : "Bản nháp"}
+                      {isLockedSubmitted ? "Đã hoàn thành" : "Đang dịch"}
                     </Badge>
                   </div>
 
@@ -290,11 +285,13 @@ export default function StudentReadingTranslationWorkspacePage() {
                     value={textVi}
                     onChange={(e) => setTextVi(e.target.value)}
                     placeholder="Dịch trung thực ý nghĩa học thuật của các đoạn văn sang tiếng Việt mạch lạc..."
-                    className="lms-input w-full rounded-xl border border-slate-300 bg-white p-3.5 text-sm leading-relaxed text-slate-900 disabled:bg-slate-100 disabled:text-slate-600"
+                    className="lms-input writing-editor w-full rounded-lg p-4 disabled:opacity-70"
                   />
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                    <span>Số từ: {countWords(textVi)} từ</span>
+                    <span className={meetsMinWords ? "font-semibold text-emerald-700" : "font-medium text-slate-600"}>
+                      Số từ: {currentWordCount} / {minWords} từ tối thiểu
+                    </span>
                     {detail.updatedAt && (
                       <span>
                         Cập nhật lần cuối:{" "}
@@ -303,9 +300,9 @@ export default function StudentReadingTranslationWorkspacePage() {
                     )}
                   </div>
 
-                  {textVi.trim().length > 0 && textVi.trim().length < 10 && (
+                  {!isLockedSubmitted && !meetsMinWords && (
                     <p className="text-xs text-amber-700">
-                      * Bản dịch cần tối thiểu 10 ký tự để có thể lưu nháp hoặc nộp bài.
+                      * Cần tối thiểu {minWords} từ để nộp bài và mở khóa bài dịch mẫu đối chiếu (còn thiếu {Math.max(0, minWords - currentWordCount)} từ).
                     </p>
                   )}
 
@@ -343,31 +340,47 @@ export default function StudentReadingTranslationWorkspacePage() {
                       <Button
                         variant="primary"
                         loading={submitMutation.isPending}
-                        disabled={textVi.trim().length < 10 || saveDraftMutation.isPending}
+                        disabled={!meetsMinWords || saveDraftMutation.isPending}
                         onClick={() => submitMutation.mutate()}
                         data-testid="translation-submit-btn"
                       >
                         <Send className="h-4 w-4" />
-                        Nộp bản dịch
+                        Hoàn thành & Xem bài dịch mẫu
                       </Button>
                     </div>
                   )}
                 </Card>
 
-                {detail.teacherFeedback && (
-                  <Card className="border-emerald-200 bg-emerald-50/40">
-                    <div className="flex items-center gap-2 text-sm font-bold text-emerald-950">
-                      <MessageSquare className="h-4 w-4 text-emerald-700" />
-                      Nhận xét của Giảng viên
+                {isLockedSubmitted ? (
+                  <Card className="border-emerald-200 bg-emerald-50/40 dark:border-emerald-800/80 dark:bg-emerald-950/40">
+                    <div className="flex items-center gap-2 text-sm font-bold text-emerald-950 dark:text-emerald-200">
+                      <BookOpenCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                      Bài dịch mẫu tham khảo
                     </div>
-                    <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
-                      {detail.teacherFeedback}
-                    </p>
-                    {detail.reviewedBy && (
-                      <p className="mt-2 text-xs text-slate-500">
-                        Người chấm: {detail.reviewedBy}
+                    {detail.sampleTranslationHtml && detail.sampleTranslationHtml.trim() ? (
+                      /<[a-z][\s\S]*>/i.test(detail.sampleTranslationHtml) ? (
+                        <SafeHtml
+                          html={detail.sampleTranslationHtml}
+                          preset="richText"
+                          className="mt-2.5 text-sm leading-7 text-slate-800 dark:text-slate-100"
+                        />
+                      ) : (
+                        <p className="mt-2.5 whitespace-pre-wrap text-sm leading-7 text-slate-800 dark:text-slate-100">
+                          {detail.sampleTranslationHtml}
+                        </p>
+                      )
+                    ) : (
+                      <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
+                        Giảng viên chưa cập nhật bài dịch mẫu cho Passage này.
                       </p>
                     )}
+                  </Card>
+                ) : (
+                  <Card className="border-slate-200 bg-slate-50/60">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                      <Lock className="h-3.5 w-3.5 text-slate-500" />
+                      Bài dịch mẫu đang bị khóa — hoàn thành tối thiểu {minWords} từ và bấm nộp để xem bài dịch mẫu đối chiếu.
+                    </div>
                   </Card>
                 )}
               </div>

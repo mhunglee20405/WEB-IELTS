@@ -81,9 +81,9 @@ function TriageFeedbackForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-4">
+    <form onSubmit={handleSubmit} noValidate className="space-y-3">
       {fieldError ? (
-        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-900 sm:text-sm">
           {fieldError}
         </div>
       ) : null}
@@ -91,14 +91,14 @@ function TriageFeedbackForm({
       {mutation.isError ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900"
+          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-900 sm:text-sm"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{getFriendlyErrorMessage(mutation.error)}</span>
         </div>
       ) : null}
 
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
+      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 space-y-1">
         <p className="font-semibold text-slate-900">
           {CATEGORY_LABELS[item.category]} · Ẩn danh
         </p>
@@ -106,14 +106,14 @@ function TriageFeedbackForm({
       </div>
 
       <div>
-        <label htmlFor="triage-feedback-status" className="block text-sm font-medium text-slate-900">
+        <label htmlFor="triage-feedback-status" className="block text-xs font-semibold text-slate-900 sm:text-sm">
           Trạng thái xử lý
         </label>
         <select
           id="triage-feedback-status"
           value={status}
           onChange={(e) => setStatus(e.target.value as FeedbackStatus)}
-          className="lms-input mt-1.5"
+          className="lms-input mt-1"
         >
           <option value="NEW">Mới tiếp nhận</option>
           <option value="REVIEWED">Đang xem xét</option>
@@ -122,7 +122,7 @@ function TriageFeedbackForm({
       </div>
 
       <div>
-        <label htmlFor="triage-feedback-note" className="block text-sm font-medium text-slate-900">
+        <label htmlFor="triage-feedback-note" className="block text-xs font-semibold text-slate-900 sm:text-sm">
           Ghi chú nội bộ (tùy chọn)
         </label>
         <textarea
@@ -132,22 +132,22 @@ function TriageFeedbackForm({
           value={adminNote}
           onChange={(e) => setAdminNote(e.target.value)}
           placeholder="Ghi nhận hướng xử lý hoặc phân công kiểm tra..."
-          className="lms-input mt-1.5"
+          className="lms-input mt-1"
         />
       </div>
 
-      <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
+      <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
         <button
           type="button"
           onClick={onClose}
-          className={buttonVariants({ variant: "secondary" })}
+          className={buttonVariants({ variant: "secondary", size: "sm" })}
         >
           Hủy
         </button>
         <button
           type="submit"
           disabled={mutation.isPending}
-          className={buttonVariants({ variant: "primary" })}
+          className={buttonVariants({ variant: "primary", size: "sm" })}
         >
           {mutation.isPending ? "Đang lưu..." : "Lưu trạng thái"}
         </button>
@@ -186,22 +186,16 @@ export default function AdminFeedbacksPage() {
   const unreadCount = query.data?.unreadCount ?? 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Hộp thư góp ý học viên"
-        subtitle="Theo dõi và xử lý các góp ý ẩn danh từ học viên (không lưu thông tin định danh)."
-        actions={
-          <MetaTag variant={unreadCount > 0 ? "warning" : "neutral"}>
-            <MessageSquareText className="h-3.5 w-3.5" aria-hidden={true} />
-            {unreadCount} góp ý mới chưa xử lý
-          </MetaTag>
-        }
+        subtitle="Tiếp nhận và xử lý góp ý ẩn danh từ học viên."
       />
 
       {notice ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm font-medium text-emerald-900"
+          className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{notice}</span>
@@ -209,7 +203,12 @@ export default function AdminFeedbacksPage() {
       ) : null}
 
       <Toolbar>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <MetaTag variant={unreadCount > 0 ? "warning" : "neutral"}>
+            <MessageSquareText className="h-3.5 w-3.5" aria-hidden={true} />
+            {unreadCount} góp ý mới chưa xử lý
+          </MetaTag>
+
           <select
             aria-label="Lọc theo trạng thái"
             value={statusFilter}
@@ -217,7 +216,7 @@ export default function AdminFeedbacksPage() {
               setStatusFilter(e.target.value as "all" | FeedbackStatus);
               setPage(1);
             }}
-            className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+            className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
           >
             <option value="all">Tất cả trạng thái</option>
             <option value="NEW">Mới tiếp nhận</option>
@@ -232,7 +231,7 @@ export default function AdminFeedbacksPage() {
               setCategoryFilter(e.target.value as "all" | FeedbackCategory);
               setPage(1);
             }}
-            className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+            className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
           >
             <option value="all">Tất cả phân loại</option>
             <option value="CONTENT">Nội dung học &amp; đề thi</option>
@@ -265,12 +264,12 @@ export default function AdminFeedbacksPage() {
         emptyTitle="Chưa có góp ý nào phù hợp"
         emptyDescription="Thay đổi bộ lọc tìm kiếm hoặc chờ học viên gửi góp ý ẩn danh mới."
       >
-        <ul className="space-y-4">
+        <ul className="space-y-2.5">
           {items.map((item) => (
             <li key={item.id}>
-              <article className="lms-card space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
+              <article className="lms-card space-y-2 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <MetaTag variant="neutral">Ẩn danh</MetaTag>
                     <MetaTag variant="info">{CATEGORY_LABELS[item.category]}</MetaTag>
                     {item.rating !== null && item.rating !== undefined ? (
@@ -300,12 +299,12 @@ export default function AdminFeedbacksPage() {
                   </button>
                 </div>
 
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-900">
+                <p className="whitespace-pre-wrap text-sm leading-snug text-slate-900">
                   {item.content}
                 </p>
 
                 {item.adminNote ? (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                  <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
                     <span className="font-semibold text-slate-900">Ghi chú quản trị: </span>
                     <span className="whitespace-pre-wrap">{item.adminNote}</span>
                   </div>

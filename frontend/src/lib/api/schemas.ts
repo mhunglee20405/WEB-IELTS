@@ -30,8 +30,35 @@ export const LoginResponseSchema = z.object({
   tokens: AuthTokensSchema,
 });
 
-export const CourseStatusSchema = z.enum(["active", "upcoming", "archived", "draft", "completed"]);
+export const CourseStatusSchema = z.enum([
+  "active",
+  "upcoming",
+  "pending_approval",
+  "archived",
+  "draft",
+  "completed",
+]);
 export const CourseFormatSchema = z.enum(["1:1", "group"]);
+
+export const CourseWeeklySlotSchema = z
+  .object({
+    dayOfWeek: z.coerce.number().int().min(0).max(6),
+    startTimeHm: z.string().regex(/^\d{2}:\d{2}$/, "Giờ bắt đầu phải theo định dạng HH:mm."),
+    endTimeHm: z.string().regex(/^\d{2}:\d{2}$/, "Giờ kết thúc phải theo định dạng HH:mm."),
+    title: z.string().trim().max(160).optional(),
+    meetUrl: z
+      .string()
+      .trim()
+      .optional()
+      .refine(
+        (val) => !val || (isSafeExternalUrl(val) && val.toLowerCase().startsWith("https://")),
+        "Liên kết Google Meet phải dùng giao thức HTTPS hợp lệ.",
+      ),
+  })
+  .refine((slot) => slot.startTimeHm < slot.endTimeHm, {
+    path: ["endTimeHm"],
+    message: "Giờ kết thúc của buổi học phải sau giờ bắt đầu.",
+  });
 
 function toOptionalStringDate(value: unknown): string | undefined {
   if (value instanceof Date) {
@@ -85,6 +112,8 @@ export const CourseSchema = z
       "studentCount",
       "enrollmentStatus",
       "timezone",
+      "defaultMeetUrl",
+      "weeklySchedule",
     ] as const) {
       if (val[optKey] === null) {
         delete val[optKey];
@@ -107,6 +136,18 @@ export const CourseSchema = z
     studentCount: z.number().optional(),
     startDate: z.string().optional(),
     endDate: z.string().optional(),
+    defaultMeetUrl: z.string().optional(),
+    weeklySchedule: z
+      .array(
+        z.object({
+          dayOfWeek: z.coerce.number().int().min(0).max(6),
+          startTimeHm: z.string(),
+          endTimeHm: z.string(),
+          title: z.string().optional(),
+          meetUrl: z.string().optional(),
+        }),
+      )
+      .optional(),
     createdAt: z.string().optional(),
   }));
 
@@ -437,6 +478,7 @@ export const StudentAssignmentSummarySchema = z.object({
   status: StudentAssignmentStatusSchema,
   attemptsCount: z.number().int().min(0),
   bestScore: z.number().min(0).max(100).nullable(),
+  passThreshold: z.number().min(0).max(100).optional(),
   passed: z.boolean(),
   answerReviewUnlocked: z.boolean(),
   translationAvailable: z.boolean(),
@@ -459,13 +501,16 @@ export const StudentAssignmentSummarySchema = z.object({
 export const StudentAssignmentDetailSchema = z.preprocess(
   (val) => {
     if (val && typeof val === "object") {
-      const raw = val as Record<string, any>;
+      const raw = val as Record<string, unknown>;
       const saId = String(raw.studentAssignmentId ?? raw.id ?? raw._id ?? "");
       const asgId = String(raw.assignmentId ?? raw.id ?? raw._id ?? "");
-      const courseId =
+      const rawCourseObj =
         typeof raw.courseId === "object" && raw.courseId !== null
-          ? String(raw.courseId.id ?? raw.courseId._id ?? "")
-          : String(raw.courseId ?? "");
+          ? (raw.courseId as Record<string, unknown>)
+          : null;
+      const courseId = rawCourseObj
+        ? String(rawCourseObj.id ?? rawCourseObj._id ?? "")
+        : String(raw.courseId ?? "");
       return {
         ...raw,
         studentAssignmentId: saId,
@@ -545,7 +590,7 @@ export const PenaltyRecordSchema = z.object({
   studentAssignmentId: z.string(),
   assignmentTitle: z.string(),
   courseTitle: z.string().optional(),
-  points: z.number().int().min(1),
+  points: z.number().int().min(0),
   reason: z.string(),
   occurredAt: z.string(),
   reversed: z.boolean(),
@@ -584,8 +629,9 @@ export const NotificationItemSchema = z.object({
 export const StudentRecentScoreSchema = z.object({
   studentAssignmentId: z.string(),
   title: z.string(),
-  exerciseType: ExerciseTypeSchema,
+  exerciseType: ExerciseTypeSchema.default("reading"),
   score: z.number(),
+  passThreshold: z.number().min(0).max(100).optional(),
   passed: z.boolean(),
   submittedAt: z.string().optional(),
 });
@@ -606,6 +652,7 @@ export const TeacherDashboardResponseSchema = z.object({
   pendingExtensionsCount: z.number().int().min(0),
   pendingTranslationsCount: z.number().int().min(0),
   overdueStudentsCount: z.number().int().min(0),
+  unreadNotificationsCount: z.number().int().min(0).optional(),
   recentAssignments: z.array(AssignmentSchema),
   upcomingLessons: z.array(LessonSchema),
 });
@@ -686,6 +733,15 @@ export const CourseFormSchema = z
     timezone: z.string().trim().min(1).default("Asia/Ho_Chi_Minh"),
     startDate: z.string().optional(),
     endDate: z.string().optional(),
+    defaultMeetUrl: z
+      .string()
+      .trim()
+      .optional()
+      .refine(
+        (val) => !val || (isSafeExternalUrl(val) && val.toLowerCase().startsWith("https://")),
+        "Liên kết Google Meet mặc định phải dùng giao thức HTTPS hợp lệ.",
+      ),
+    weeklySchedule: z.array(CourseWeeklySlotSchema).optional(),
   })
   .refine((data) => data.startBand <= data.targetBand, {
     path: ["targetBand"],

@@ -103,49 +103,47 @@ export default function StudentPenaltiesPage() {
   const reversedCount = records.filter((r) => r.reversed).length;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Sổ điểm phạt & Kỷ luật"
-        subtitle="Sổ cái bất biến ghi nhận điểm phạt quá hạn (+1 điểm cho mỗi bài quá hạn hiệu lực) và lịch sử hoàn tác có kiểm toán."
+        subtitle="Ghi nhận điểm phạt quá hạn (+1 điểm/bài) và lịch sử hoàn tác có kiểm toán."
       />
 
-      <section aria-label="Tổng hợp điểm phạt" className="grid gap-4 sm:grid-cols-3">
-        <article className="lms-card border-red-200 bg-red-50/40">
+      <section aria-label="Tổng hợp điểm phạt" className="grid gap-3 sm:grid-cols-3">
+        <article className="lms-card gap-1 border-red-200 bg-red-50/40 px-3.5 py-2.5">
           <div className="flex items-center justify-between text-xs font-medium text-slate-700">
             <span>Tổng điểm phạt đang hiệu lực</span>
             <ShieldAlert className="h-4 w-4 text-red-700" aria-hidden={true} />
           </div>
-          <p className="text-3xl font-bold tabular-nums text-red-900">{activeTotal}</p>
+          <p className="text-xl font-bold tabular-nums text-red-900">{activeTotal}</p>
         </article>
 
-        <article className="lms-card">
+        <article className="lms-card gap-1 px-3.5 py-2.5">
           <div className="flex items-center justify-between text-xs font-medium text-slate-600">
             <span>Tổng bản ghi đã phát sinh</span>
             <AlertTriangle className="h-4 w-4 text-amber-700" aria-hidden={true} />
           </div>
-          <p className="text-3xl font-bold tabular-nums text-slate-900">{records.length}</p>
+          <p className="text-xl font-bold tabular-nums text-slate-900">{records.length}</p>
         </article>
 
-        <article className="lms-card">
+        <article className="lms-card gap-1 px-3.5 py-2.5">
           <div className="flex items-center justify-between text-xs font-medium text-slate-600">
             <span>Bản ghi đã được hoàn tác</span>
             <RotateCcw className="h-4 w-4 text-teal-700" aria-hidden={true} />
           </div>
-          <p className="text-3xl font-bold tabular-nums text-slate-900">{reversedCount}</p>
+          <p className="text-xl font-bold tabular-nums text-slate-900">{reversedCount}</p>
         </article>
       </section>
 
-      <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-700">
+      <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
         {activeTotal === 0 ? (
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden={true} />
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden={true} />
         ) : (
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" aria-hidden={true} />
+          <Info className="h-4 w-4 shrink-0 text-blue-700" aria-hidden={true} />
         )}
         <p>
-          Mỗi bài tập quá hạn nộp (`effectiveDueAt` theo Asia/Ho_Chi_Minh) sẽ tự động ghi
-          nhận duy nhất <strong>+1 điểm phạt</strong>. Sổ điểm phạt giữ nguyên tính minh bạch
-          bất biến; mọi điều chỉnh hợp lệ của Quản trị viên được ghi thành giao dịch hoàn tác
-          riêng kèm lý do kiểm toán.
+          Mỗi bài quá hạn nộp ghi nhận duy nhất <strong>+1 điểm phạt</strong>; mọi điều chỉnh của
+          Quản trị viên đều được lưu thành giao dịch hoàn tác kèm lý do kiểm toán.
         </p>
       </div>
 

@@ -217,7 +217,8 @@ describe("Task 6 Frontend Remediation Regression Suite", () => {
       status: "DRAFT",
       unlocked: true,
       revision: 1,
-      textVi: "Bản dịch thử nghiệm có độ dài hơn mười ký tự.",
+      minTranslationWords: 5,
+      textVi: "Bản dịch thử nghiệm có độ dài hơn năm từ tiếng Việt hợp lệ.",
     } as ReadingTranslationDetail);
 
     const submitSpy = vi

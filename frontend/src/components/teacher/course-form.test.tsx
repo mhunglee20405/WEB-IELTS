@@ -97,4 +97,54 @@ describe("CourseForm — Course Status and Date Interaction", () => {
     expect(submittedPayload?.status).toBe("active");
     expect(submittedPayload?.code).toBe("IELTS-ACT-01");
   });
+
+  it("renders teacher card instead of manual ID input, sets pending_approval for Teacher create, and submits weeklySchedule", () => {
+    const onSubmit = vi.fn();
+    renderWithClient(
+      <CourseForm
+        mode="create"
+        actorRole="teacher"
+        defaultTeacherId="tch-01"
+        currentUserCard={{
+          id: "tch-01",
+          fullName: "Thầy Lê Mạnh Hùng",
+          email: "teacher@ielts.vn",
+        }}
+        isPending={false}
+        serverError={null}
+        submitLabel="Gửi tạo khóa học"
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.queryByPlaceholderText(/Nhập ID giảng viên phụ trách/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Thầy Lê Mạnh Hùng")).toBeInTheDocument();
+    expect(screen.getAllByText(/Chờ quản trị phê duyệt/i).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.change(screen.getByLabelText(/Mã khóa học/i), { target: { value: "IELTS-TCH-K16" } });
+    fireEvent.change(screen.getByLabelText(/Tên khóa học/i), { target: { value: "IELTS Intensive K16" } });
+    fireEvent.change(screen.getByLabelText(/Link Google Meet mặc định/i), {
+      target: { value: "https://meet.google.com/ielts-k16" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Thêm buổi dạy trong tuần/i }));
+    fireEvent.change(screen.getByLabelText(/Thứ học buổi 1/i), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText(/Giờ bắt đầu buổi 1/i), { target: { value: "19:30" } });
+    fireEvent.change(screen.getByLabelText(/Giờ kết thúc buổi 1/i), { target: { value: "21:00" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Gửi tạo khóa học/i }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const payload = onSubmit.mock.calls[0]?.[0];
+    expect(payload?.status).toBe("pending_approval");
+    expect(payload?.teacherId).toBe("tch-01");
+    expect(payload?.defaultMeetUrl).toBe("https://meet.google.com/ielts-k16");
+    expect(payload?.weeklySchedule).toEqual([
+      expect.objectContaining({
+        dayOfWeek: 2,
+        startTimeHm: "19:30",
+        endTimeHm: "21:00",
+      }),
+    ]);
+  });
 });

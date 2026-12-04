@@ -1,10 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, UnauthorizedException, BadRequestException } from '@nestjs/common';
 import { SystemService } from './system.service';
 import { User } from 'src/database/schemas/user.schema';
 import { UserRole, UserStatus } from 'src/database/schemas/enums';
+import { createVnDailyAssignmentBounds } from 'src/common/utils/timezone.util';
 
 describe('SystemService', () => {
   let service: SystemService;
@@ -148,6 +149,61 @@ describe('SystemService', () => {
           setupToken: 'SETUP_SECRET_123',
         }),
       ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('Academic Policy Settings (getAcademicSettings & updateAcademicSettings)', () => {
+    it('returns default 4 core academic settings and updates runtime bounds immediately on updateAcademicSettings', async () => {
+      const defaults = await (service as any).getAcademicSettings();
+      expect(defaults).toMatchObject({
+        timezone: 'Asia/Ho_Chi_Minh',
+        dailyOpenTimeHm: '06:00',
+        dailyWindowHours: 24,
+        passScorePercent: 70,
+        maxExtensionsPerMonth: 3,
+        overduePenaltyPoints: 1,
+        oneOnOneMaxStudents: 1,
+      });
+
+      const updated = await (service as any).updateAcademicSettings({
+        dailyOpenTimeHm: '08:00',
+        dailyWindowHours: 12,
+        passScorePercent: 80,
+        maxExtensionsPerMonth: 5,
+        overduePenaltyPoints: 2,
+      });
+
+      expect(updated).toMatchObject({
+        dailyOpenTimeHm: '08:00',
+        dailyWindowHours: 12,
+        passScorePercent: 80,
+        maxExtensionsPerMonth: 5,
+        overduePenaltyPoints: 2,
+      });
+
+      const bounds = createVnDailyAssignmentBounds('2026-12-10');
+      // 08:00 +07:00 = 01:00 UTC; +12h = 13:00 UTC
+      expect(bounds.openAt.toISOString()).toBe('2026-12-10T01:00:00.000Z');
+      expect(bounds.deadlineAt.toISOString()).toBe('2026-12-10T13:00:00.000Z');
+
+      // Reset back to defaults so subsequent tests stay deterministic
+      await (service as any).updateAcademicSettings({
+        dailyOpenTimeHm: '06:00',
+        dailyWindowHours: 24,
+        passScorePercent: 70,
+        maxExtensionsPerMonth: 3,
+        overduePenaltyPoints: 1,
+      });
+    });
+
+    it('rejects out-of-range academic setting values with BadRequestException', async () => {
+      await expect(
+        (service as any).updateAcademicSettings({ passScorePercent: 120 }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        (service as any).updateAcademicSettings({ dailyOpenTimeHm: '25:99' }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

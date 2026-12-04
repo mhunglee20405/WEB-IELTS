@@ -207,12 +207,12 @@ export default function StudentVocabNotebookPage() {
   const sources = data?.sources ?? [];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Sổ từ vựng của tôi"
-        subtitle="Tổng hợp toàn bộ từ vựng học thuật bạn đã lưu theo ngữ cảnh từ các bài đọc IELTS Reading."
+        subtitle="Từ vựng học thuật đã lưu theo ngữ cảnh từ các bài đọc IELTS Reading."
         actions={
-          <Button type="button" variant="primary" onClick={openCreateModal}>
+          <Button type="button" variant="primary" size="sm" onClick={openCreateModal}>
             <Plus className="h-4 w-4" />
             Thêm từ mới
           </Button>
@@ -221,30 +221,30 @@ export default function StudentVocabNotebookPage() {
 
       {/* Stats Summary */}
       <div className="grid gap-3 sm:grid-cols-3">
-        <Card className="flex items-center justify-between border-slate-200 py-3.5">
+        <Card className="flex items-center justify-between border-slate-200 px-3.5 py-2.5">
           <div>
             <p className="text-xs font-semibold text-slate-500 uppercase">Tổng số từ đã lưu</p>
-            <p className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">{stats.total}</p>
+            <p className="mt-0.5 text-lg font-bold text-slate-900 tabular-nums">{stats.total}</p>
           </div>
-          <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
-            <BookMarked className="h-5 w-5" />
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700">
+            <BookMarked className="h-4 w-4" />
           </span>
         </Card>
 
-        <Card className="flex items-center justify-between border-amber-200 bg-amber-50/35 py-3.5">
+        <Card className="flex items-center justify-between border-amber-200 bg-amber-50/35 px-3.5 py-2.5">
           <div>
             <p className="text-xs font-semibold text-amber-800 uppercase">Đang học</p>
-            <p className="mt-1 text-2xl font-bold text-amber-900 tabular-nums">
+            <p className="mt-0.5 text-lg font-bold text-amber-900 tabular-nums">
               {stats.learningCount}
             </p>
           </div>
           <Badge variant="warning">Learning</Badge>
         </Card>
 
-        <Card className="flex items-center justify-between border-emerald-200 bg-emerald-50/35 py-3.5">
+        <Card className="flex items-center justify-between border-emerald-200 bg-emerald-50/35 px-3.5 py-2.5">
           <div>
             <p className="text-xs font-semibold text-emerald-800 uppercase">Đã thuộc</p>
-            <p className="mt-1 text-2xl font-bold text-emerald-900 tabular-nums">
+            <p className="mt-0.5 text-lg font-bold text-emerald-900 tabular-nums">
               {stats.masteredCount}
             </p>
           </div>
@@ -256,7 +256,7 @@ export default function StudentVocabNotebookPage() {
         <div
           role={banner.type === "error" ? "alert" : "status"}
           className={cn(
-            "flex items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm font-medium",
+            "flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium sm:text-sm",
             banner.type === "success"
               ? "border-emerald-200 bg-emerald-50 text-emerald-900"
               : "border-rose-200 bg-rose-50 text-rose-900",
@@ -304,7 +304,7 @@ export default function StudentVocabNotebookPage() {
               setPassageFilter(e.target.value);
               setPage(1);
             }}
-            className="lms-input min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
+            className="lms-input h-9 min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800"
           >
             <option value="">Tất cả bài đọc nguồn</option>
             {sources.map((src) => (
@@ -317,7 +317,7 @@ export default function StudentVocabNotebookPage() {
           <div
             role="group"
             aria-label="Lọc theo trạng thái ôn tập"
-            className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1"
+            className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5"
           >
             {(
               [
@@ -334,7 +334,7 @@ export default function StudentVocabNotebookPage() {
                   setPage(1);
                 }}
                 className={cn(
-                  "rounded-md px-3 py-1 text-xs font-semibold transition-colors",
+                  "h-8 rounded-md px-2.5 text-xs font-semibold transition-colors",
                   statusFilter === opt.value
                     ? "bg-white text-indigo-700 shadow-xs"
                     : "text-slate-600 hover:text-slate-900",
@@ -362,13 +362,13 @@ export default function StudentVocabNotebookPage() {
             <table className="w-full min-w-[920px] border-collapse text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-600 uppercase">
                 <tr>
-                  <th className="px-4 py-3">Từ / Cụm từ &amp; Từ loại</th>
-                  <th className="px-4 py-3">Nghĩa tiếng Việt</th>
-                  <th className="px-4 py-3 w-[28%]">Câu ngữ cảnh</th>
-                  <th className="px-4 py-3">Ghi chú cá nhân</th>
-                  <th className="px-4 py-3">Bài đọc nguồn</th>
-                  <th className="px-4 py-3">Trạng thái</th>
-                  <th className="px-4 py-3 text-right">Thao tác</th>
+                  <th className="px-3.5 py-2.5">Từ / Cụm từ &amp; Từ loại</th>
+                  <th className="px-3.5 py-2.5">Nghĩa tiếng Việt</th>
+                  <th className="w-[28%] px-3.5 py-2.5">Câu ngữ cảnh</th>
+                  <th className="px-3.5 py-2.5">Ghi chú cá nhân</th>
+                  <th className="px-3.5 py-2.5">Bài đọc nguồn</th>
+                  <th className="px-3.5 py-2.5">Trạng thái</th>
+                  <th className="px-3.5 py-2.5 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -377,7 +377,7 @@ export default function StudentVocabNotebookPage() {
                   const isToggling = togglingId === entry.id && statusToggleMutation.isPending;
                   return (
                     <tr key={entry.id} className="align-top hover:bg-slate-50/70">
-                      <td className="px-4 py-3.5">
+                      <td className="px-3.5 py-2.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-bold text-slate-900">{entry.word}</span>
                           <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200">
@@ -388,16 +388,16 @@ export default function StudentVocabNotebookPage() {
                           <p className="mt-0.5 font-mono text-xs text-slate-500">{entry.ipa}</p>
                         )}
                         {entry.paraphraseNote && (
-                          <p className="mt-1 text-[11px] text-amber-800">
+                          <p className="mt-0.5 text-[11px] text-amber-800">
                             <span className="font-semibold">Paraphrase:</span>{" "}
                             {entry.paraphraseNote}
                           </p>
                         )}
                       </td>
 
-                      <td className="px-4 py-3.5 text-slate-800">{entry.meaningVi}</td>
+                      <td className="px-3.5 py-2.5 text-slate-800">{entry.meaningVi}</td>
 
-                      <td className="px-4 py-3.5 text-xs leading-relaxed text-slate-700">
+                      <td className="px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
                         {entry.contextSentence ? (
                           <span>
                             {splitSentenceByWord(entry.contextSentence, entry.word).map(
@@ -419,11 +419,11 @@ export default function StudentVocabNotebookPage() {
                         )}
                       </td>
 
-                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                      <td className="px-3.5 py-2.5 text-xs text-slate-600">
                         {entry.personalNote || <span className="text-slate-400">—</span>}
                       </td>
 
-                      <td className="px-4 py-3.5 text-xs">
+                      <td className="px-3.5 py-2.5 text-xs">
                         {entry.passageId && entry.testId ? (
                           <Link
                             href={`/student/practice/${encodeURIComponent(entry.testId)}?partId=${encodeURIComponent(entry.passageId)}`}
@@ -444,7 +444,7 @@ export default function StudentVocabNotebookPage() {
                         )}
                       </td>
 
-                      <td className="px-4 py-3.5 whitespace-nowrap">
+                      <td className="px-3.5 py-2.5 whitespace-nowrap">
                         <button
                           type="button"
                           disabled={isToggling}
@@ -456,7 +456,7 @@ export default function StudentVocabNotebookPage() {
                           }
                           title="Bấm để chuyển nhanh trạng thái Đang học / Đã thuộc"
                           className={cn(
-                            "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold ring-1 transition-colors",
+                            "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ring-1 transition-colors",
                             isMastered
                               ? "bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100"
                               : "bg-amber-50 text-amber-800 ring-amber-200 hover:bg-amber-100",
@@ -467,24 +467,24 @@ export default function StudentVocabNotebookPage() {
                         </button>
                       </td>
 
-                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                      <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
                             aria-label={`Sửa ${entry.word}`}
                             onClick={() => openEditModal(entry)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                           >
-                            <Pencil className="h-3.5 w-3.5" />
+                            <Pencil className="h-3 w-3" />
                             <span>Sửa</span>
                           </button>
                           <button
                             type="button"
                             aria-label={`Xóa ${entry.word}`}
                             onClick={() => setDeletingEntry(entry)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/70 px-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3 w-3" />
                             <span>Xóa</span>
                           </button>
                         </div>
@@ -497,7 +497,7 @@ export default function StudentVocabNotebookPage() {
           </div>
 
           {data && data.totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
+            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
               <span>
                 Trang {data.page} / {data.totalPages} ({data.total} từ)
               </span>

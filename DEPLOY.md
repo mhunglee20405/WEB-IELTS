@@ -49,7 +49,7 @@ Dựa trên việc kiểm tra toàn bộ mã nguồn hiện tại của dự án
 
 | Hạng mục kiểm tra | Trạng thái hiện tại | Đánh giá & Việc cần làm |
 | :--- | :--- | :--- |
-| **1. Cổng (Port) & Host** | `app.listen(port)` đọc `process.env.PORT` | Cần đảm bảo backend lắng nghe rõ ràng trên host `0.0.0.0` (thay vì mặc định có thể trỏ `localhost`) để Render có thể định tuyến lưu lượng vào container Docker. |
+| **1. Cổng (Port) & Host** | `app.listen(port, '0.0.0.0')` + `enableShutdownHooks()` | Đã cấu hình sẵn lắng nghe trên `0.0.0.0` và đóng kết nối an toàn khi Render xoay vòng container Docker. |
 | **2. Kiểm soát RAM 512MB** | Node.js V8 mặc định có thể dùng tới 1.4GB RAM | **Rất nguy hiểm trên Render Free (512MB):** Container sẽ bị hệ thống Render "kill" ngay lập tức (lỗi OOM Exit Code 137). Cần cấu hình biến môi trường `NODE_OPTIONS="--max-old-space-size=384"` để Node dọn rác trước khi vượt quá 512MB. |
 | **3. Cấu hình CORS** | Đã hỗ trợ `CORS_ALLOWED_ORIGINS` | Đã hỗ trợ danh sách domain từ env. Ngoài ra, Frontend đã có cơ chế `rewrites` trong `next.config.ts`, giúp chuyển tiếp server-to-server và triệt tiêu 100% lỗi CORS. |
 | **4. Docker & .dockerignore** | Đã có `Backend/Dockerfile` multi-stage build và `.dockerignore` | Dockerfile đã tối ưu chạy trên `node:22-alpine` với user không có quyền root (`appuser`). File `.dockerignore` đã chặn rò rỉ `node_modules` và `.env` vào image. |
@@ -58,10 +58,9 @@ Dựa trên việc kiểm tra toàn bộ mã nguồn hiện tại của dự án
 
 ### Chi tiết các vị trí code ứng dụng cần sửa đổi (để duyệt trước khi sửa):
 
-1. **Host Binding (`Backend/src/main.ts` - Dòng 16):**
-   - **Hiện tại:** `await app.listen(port);`
-   - **Cần sửa:** `await app.listen(port, '0.0.0.0');`
-   - **Lý do:** Trong Docker trên Render, nếu không chỉ định rõ ràng `0.0.0.0`, Node.js có thể bind vào `127.0.0.1` (loopback nội bộ), khiến reverse proxy của Render không thể chuyển tiếp request bên ngoài vào container.
+1. **Host Binding (`Backend/src/main.ts`):**
+   - **Trạng thái:** Đã hoàn tất (`await app.listen(port, '0.0.0.0');` kèm `app.enableShutdownHooks();`).
+   - **Lý do:** Đảm bảo reverse proxy của Render định tuyến lưu lượng bên ngoài vào container Docker ổn định 100%.
 
 2. **CORS Origins (`Backend/src/config/configuration.ts` - Dòng 93):**
    - **Hiện tại:** `allowedOrigins: (process.env.CORS_ALLOWED_ORIGINS || 'http://localhost:3000').split(',')`

@@ -3,6 +3,8 @@ import {
   IsEnum,
   IsOptional,
   IsNumber,
+  IsArray,
+  ValidateNested,
   Min,
   Max,
   IsDateString,
@@ -11,9 +13,13 @@ import {
   MaxLength,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { CourseStatus, CourseType } from 'src/database/schemas/enums';
 import { IsIeltsBand } from 'src/common/validators/ielts-band.validator';
+import { WeeklyScheduleSlotDto } from './create-course.dto';
+
+const emptyToUndefined = ({ value }: { value: unknown }) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
 
 export class UpdateCourseDto {
   @ApiPropertyOptional()
@@ -54,39 +60,59 @@ export class UpdateCourseDto {
   courseType?: string;
 
   @ApiPropertyOptional()
+  @Transform(emptyToUndefined)
   @IsOptional()
   @IsMongoId()
   teacherId?: string;
 
   @ApiPropertyOptional()
+  @Transform(emptyToUndefined)
   @IsOptional()
   @IsDateString()
   startAt?: string;
 
   @ApiPropertyOptional()
+  @Transform(emptyToUndefined)
   @IsOptional()
   @IsString()
   startDate?: string;
 
   @ApiPropertyOptional()
+  @Transform(emptyToUndefined)
   @IsOptional()
   @IsDateString()
   endAt?: string;
 
   @ApiPropertyOptional()
+  @Transform(emptyToUndefined)
   @IsOptional()
   @IsString()
   endDate?: string;
 
   @ApiPropertyOptional({ example: 'Asia/Ho_Chi_Minh' })
+  @Transform(emptyToUndefined)
   @IsOptional()
   @IsString()
   timezone?: string;
 
   @ApiPropertyOptional({ enum: CourseStatus })
+  @Transform(({ value }) =>
+    typeof value === 'string' && value.trim() !== '' ? value.trim().toLowerCase() : undefined,
+  )
   @IsOptional()
-  @Transform(({ value }) => (typeof value === 'string' ? value.toLowerCase() : value))
   @IsEnum(CourseStatus)
   status?: CourseStatus;
-}
 
+  @ApiPropertyOptional({ example: 'https://meet.google.com/abc-defg-hij' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  defaultMeetUrl?: string;
+
+  @ApiPropertyOptional({ type: [WeeklyScheduleSlotDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => WeeklyScheduleSlotDto)
+  weeklySchedule?: WeeklyScheduleSlotDto[];
+}

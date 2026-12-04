@@ -95,13 +95,13 @@ export function ModalDialog({
       className={cn("lms-dialog", size === "lg" && "lms-dialog--lg")}
     >
       <div className="flex max-h-[85dvh] flex-col">
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-lg font-semibold text-slate-950">
+            <h2 id={titleId} className="text-base font-bold text-slate-950 dark:text-slate-100">
               {title}
             </h2>
             {description ? (
-              <p id={descId} className="mt-1 text-sm text-slate-600">
+              <p id={descId} className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
                 {description}
               </p>
             ) : null}
@@ -110,13 +110,13 @@ export function ModalDialog({
             type="button"
             onClick={() => dialogRef.current?.close("close-button")}
             aria-label="Đóng hộp thoại"
-            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 hover:text-slate-950"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            <X className="h-5 w-5" aria-hidden={true} />
+            <X className="h-4 w-4" aria-hidden={true} />
           </button>
         </div>
 
-        <div className="lms-scroll-pane flex-1 overflow-y-auto px-6 py-5">{children}</div>
+        <div className="lms-scroll-pane flex-1 overflow-y-auto px-5 py-4">{children}</div>
       </div>
     </dialog>
   );

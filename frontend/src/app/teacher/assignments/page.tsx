@@ -16,9 +16,17 @@ import {
 } from "@/components/ui";
 import { coursesApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
-import type { Assignment } from "@/lib/api/types";
+import type { Assignment, Course } from "@/lib/api/types";
 import { fetchAllTeacherAssignments } from "@/lib/teacher/data-helpers";
 import { formatDateKeyVi, formatVnDateTime } from "@/lib/time/vn-time";
+
+type LegacyCourse = Course & { _id?: string };
+type LegacyAssignment = Omit<Assignment, "courseId"> & {
+  _id?: string;
+  availableAt?: string;
+  deadlineAt?: string;
+  courseId: string | { id?: string; _id?: string } | null;
+};
 
 export default function TeacherAssignmentsPage() {
   const [courseFilter, setCourseFilter] = useState<string>("all");
@@ -38,10 +46,11 @@ export default function TeacherAssignmentsPage() {
     const items = assignmentsQuery.data ?? [];
     if (courseFilter === "all") return items;
     return items.filter((a) => {
+      const rawCourseId = (a as LegacyAssignment).courseId;
       const aCourseId =
-        typeof a.courseId === "object" && a.courseId !== null
-          ? (a.courseId as any).id || (a.courseId as any)._id
-          : a.courseId;
+        typeof rawCourseId === "object" && rawCourseId !== null
+          ? rawCourseId.id || rawCourseId._id
+          : rawCourseId;
       return String(aCourseId) === String(courseFilter);
     });
   }, [assignmentsQuery.data, courseFilter]);
@@ -52,8 +61,8 @@ export default function TeacherAssignmentsPage() {
       header: "Tên bài giao",
       renderCell: (row) => (
         <div>
-          <p className="font-semibold text-slate-950">{row.title}</p>
-          <p className="text-xs text-slate-600">{row.courseTitle}</p>
+          <p className="font-semibold text-slate-950 dark:text-slate-100">{row.title}</p>
+          <p className="text-xs text-slate-600 dark:text-slate-400">{row.courseTitle}</p>
         </div>
       ),
     },
@@ -71,8 +80,10 @@ export default function TeacherAssignmentsPage() {
       header: "Khung ngày VN (GMT+7)",
       renderCell: (row) => (
         <div className="text-xs">
-          <p className="font-semibold text-slate-900">{formatDateKeyVi(row.assignedDate)}</p>
-          <p className="text-slate-600">
+          <p className="font-semibold text-slate-900 dark:text-slate-100">
+            {formatDateKeyVi(row.assignedDate)}
+          </p>
+          <p className="text-slate-600 dark:text-slate-400">
             Mở {formatVnDateTime(row.openAt)} · Hạn {formatVnDateTime(row.dueAt)}
           </p>
         </div>
@@ -83,8 +94,9 @@ export default function TeacherAssignmentsPage() {
       header: "Trạng thái",
       renderCell: (row) => {
         const now = Date.now();
-        const openMs = new Date(row.openAt ?? (row as any).availableAt ?? "").getTime();
-        const dueMs = new Date(row.dueAt ?? (row as any).deadlineAt ?? "").getTime();
+        const legacyRow = row as LegacyAssignment;
+        const openMs = new Date(row.openAt ?? legacyRow.availableAt ?? "").getTime();
+        const dueMs = new Date(row.dueAt ?? legacyRow.deadlineAt ?? "").getTime();
         // Compute live lifecycle from timestamps (overrides stale DB status)
         let liveStatus: string = row.status ?? "scheduled";
         if (!Number.isNaN(openMs) && !Number.isNaN(dueMs)) {
@@ -114,7 +126,7 @@ export default function TeacherAssignmentsPage() {
       header: "Kết quả học viên",
       align: "end",
       renderCell: (row) => {
-        const asgId = row.id || (row as any)._id;
+        const asgId = row.id || (row as LegacyAssignment)._id || "";
         return (
           <Link
             href={`/teacher/assignments/${encodeURIComponent(asgId)}/results`}
@@ -129,14 +141,14 @@ export default function TeacherAssignmentsPage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Quản lý bài tập đã giao"
-        subtitle="Theo dõi các bài tập hằng ngày theo khung giờ 06:00 – 06:00 (hôm sau, 24 giờ) GMT+7 và kết quả làm bài."
+        subtitle="Theo dõi lịch mở/đóng bài giao (GMT+7) và kết quả làm bài của học viên."
         actions={
           <Link
             href="/teacher/assignments/new"
-            className={buttonVariants({ variant: "primary" })}
+            className={buttonVariants({ variant: "primary", size: "sm" })}
           >
             <Send className="h-4 w-4" aria-hidden={true} />
             Giao bài tập mới
@@ -145,19 +157,22 @@ export default function TeacherAssignmentsPage() {
       />
 
       <Toolbar>
-        <div className="flex flex-wrap items-center gap-3">
-          <label htmlFor="asg-course-filter" className="text-sm font-medium text-slate-900">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <label
+            htmlFor="asg-course-filter"
+            className="text-xs font-semibold text-slate-700 dark:text-slate-300"
+          >
             Khóa học:
           </label>
           <select
             id="asg-course-filter"
             value={courseFilter}
             onChange={(e) => setCourseFilter(e.target.value)}
-            className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-950"
+            className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-950 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           >
             <option value="all">Tất cả khóa học</option>
-            {(coursesQuery.data?.items ?? []).map((course: any) => {
-              const cId = course.id || course._id;
+            {(coursesQuery.data?.items ?? []).map((course) => {
+              const cId = course.id || (course as LegacyCourse)._id || "";
               return (
                 <option key={cId} value={cId}>
                   {course.code} — {course.title}
@@ -182,7 +197,7 @@ export default function TeacherAssignmentsPage() {
           caption={`Bài tập đã giao (${filtered.length})`}
           columns={columns}
           rows={filtered}
-          getRowKey={(row) => row.id || (row as any)._id || ""}
+          getRowKey={(row) => row.id || (row as LegacyAssignment)._id || ""}
           emptyTitle="Chưa có bài tập nào được giao"
           emptyDescription="Nhấn 'Giao bài tập mới' để phân phối đề đã xuất bản cho lớp học."
         />

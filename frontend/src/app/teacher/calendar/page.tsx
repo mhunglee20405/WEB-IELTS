@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useMemo, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useEffect, useId, useMemo, useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   BarChart3,
@@ -10,15 +10,19 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Eye,
+  EyeOff,
   Pencil,
   Plus,
   Send,
+  Trash2,
   Video,
 } from "lucide-react";
 import { LessonCard } from "@/components/student/lesson-card";
 import { LessonModal } from "@/components/teacher/lesson-modal";
 import {
   buttonVariants,
+  ConfirmDialog,
   MetaTag,
   PageHeader,
   QueryState,
@@ -32,6 +36,7 @@ import { coursesApi, lessonsApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
 import type { Assignment, Lesson } from "@/lib/api/types";
 import { fetchAllTeacherAssignments } from "@/lib/teacher/data-helpers";
+import { computeLiveLessonStatus, isPastLesson } from "@/lib/time/lesson-status";
 import {
   DEFAULT_TIMEZONE,
   addDaysToDateKey,
@@ -208,9 +213,29 @@ function CompactAssignmentRow({ assignment }: { assignment: Assignment }) {
 
 export default function TeacherCalendarPage() {
   const tabsPrefix = useId();
+  const queryClient = useQueryClient();
   const [todayKey] = useState<string>(
     () => getZonedDateParts(new Date(), DEFAULT_TIMEZONE).dateKey,
   );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [showPastLessons, setShowPastLessons] = useState(false);
+  const [deletingLesson, setDeletingLesson] = useState<Lesson | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const deleteLessonMutation = useMutation({
+    mutationFn: (id: string) => lessonsApi.remove(id),
+    onSuccess: async () => {
+      setDeletingLesson(null);
+      await queryClient.invalidateQueries({ queryKey: ["teacher", "lessons"] });
+      await queryClient.invalidateQueries({ queryKey: teacherKeys.dashboard });
+    },
+  });
   const [mode, setMode] = useCalendarMode("ielts_teacher_calendar_mode", "week");
   const handleModeChange = (newMode: CalendarMode) => {
     setMode(newMode);
@@ -260,7 +285,15 @@ export default function TeacherCalendarPage() {
   });
 
   const courses = useMemo(() => coursesQuery.data?.items ?? [], [coursesQuery.data]);
-  const lessons = useMemo(() => lessonsQuery.data?.items ?? [], [lessonsQuery.data]);
+  const allLessons = useMemo(() => lessonsQuery.data?.items ?? [], [lessonsQuery.data]);
+  const hiddenPastCount = useMemo(
+    () => allLessons.filter((l) => isPastLesson(l, nowMs)).length,
+    [allLessons, nowMs],
+  );
+  const lessons = useMemo(
+    () => (showPastLessons ? allLessons : allLessons.filter((l) => !isPastLesson(l, nowMs))),
+    [allLessons, showPastLessons, nowMs],
+  );
   const { grouped: lessonsByDate, invalidCount } = useMemo(
     () => groupLessonsByDateKey(lessons),
     [lessons],
@@ -509,9 +542,36 @@ export default function TeacherCalendarPage() {
             <span className="tabular-nums opacity-85">({activeRangeAssignmentCount})</span>
           </button>
         </div>
-        <p className="hidden text-xs text-slate-500 sm:block">
-          Nhấn buổi học để sửa · Nhấn bài tập để xem kết quả học viên
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {hiddenPastCount > 0 ? (
+            <button
+              type="button"
+              onClick={() => setShowPastLessons((prev) => !prev)}
+              aria-pressed={showPastLessons}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                showPastLessons
+                  ? "border-slate-300 bg-slate-100 text-slate-900"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50",
+              )}
+            >
+              {showPastLessons ? (
+                <>
+                  <EyeOff className="h-3.5 w-3.5" aria-hidden={true} />
+                  Ẩn buổi đã qua
+                </>
+              ) : (
+                <>
+                  <Eye className="h-3.5 w-3.5" aria-hidden={true} />
+                  Hiện {hiddenPastCount} buổi đã qua
+                </>
+              )}
+            </button>
+          ) : null}
+          <p className="hidden text-xs text-slate-500 sm:block">
+            Nhấn buổi học để sửa/xóa · Nhấn bài tập để xem kết quả
+          </p>
+        </div>
       </div>
 
       <QueryState
@@ -551,25 +611,42 @@ export default function TeacherCalendarPage() {
                     <p className="text-xs text-slate-500">Trống lịch</p>
                   ) : (
                     <ul className="space-y-1.5">
-                      {dayLessons.map((lesson) => (
-                        <li key={`lesson-${lesson.id}`}>
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(lesson)}
-                            className="w-full rounded-lg border border-blue-200 bg-blue-50 p-2 text-left text-xs transition-colors hover:bg-blue-100"
-                          >
-                            <p className="flex items-center gap-1 font-semibold text-blue-950">
-                              <Video className="h-3 w-3 shrink-0 text-blue-700" aria-hidden={true} />
-                              <span>
-                                {formatVnTime(lesson.startTime)} – {formatVnTime(lesson.endTime)}
-                              </span>
-                            </p>
-                            <p className="mt-0.5 line-clamp-2 font-medium text-slate-900">
-                              {lesson.title}
-                            </p>
-                          </button>
-                        </li>
-                      ))}
+                      {dayLessons.map((lesson) => {
+                        const liveStatus = computeLiveLessonStatus(lesson, nowMs);
+                        return (
+                          <li key={`lesson-${lesson.id}`}>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(lesson)}
+                              className={cn(
+                                "w-full rounded-lg border p-2 text-left text-xs transition-colors",
+                                liveStatus === "live"
+                                  ? "border-emerald-300 bg-emerald-50 hover:bg-emerald-100 dark:border-emerald-700/70 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60"
+                                  : liveStatus === "completed" || liveStatus === "cancelled"
+                                    ? "border-slate-200 bg-slate-50 opacity-75 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:hover:bg-slate-800"
+                                    : "border-blue-200 bg-blue-50 hover:bg-blue-100 dark:border-blue-800/80 dark:bg-blue-950/60 dark:hover:bg-blue-900/60",
+                              )}
+                            >
+                              <p className="flex items-center justify-between gap-1 font-semibold text-blue-950 dark:text-blue-200">
+                                <span className="inline-flex items-center gap-1">
+                                  <Video className="h-3 w-3 shrink-0 text-blue-700 dark:text-blue-300" aria-hidden={true} />
+                                  <span>
+                                    {formatVnTime(lesson.startTime)} – {formatVnTime(lesson.endTime)}
+                                  </span>
+                                </span>
+                                {liveStatus === "live" ? (
+                                  <span className="rounded bg-emerald-600 px-1 py-0.5 text-[9px] font-bold text-white">
+                                    LIVE
+                                  </span>
+                                ) : null}
+                              </p>
+                              <p className="mt-0.5 line-clamp-2 font-medium text-slate-900 dark:text-slate-100">
+                                {lesson.title}
+                              </p>
+                            </button>
+                          </li>
+                        );
+                      })}
                       {dayAssignments.map((asg) => {
                         const asgId =
                           asg.id || (asg as unknown as { _id?: string })._id || "";
@@ -577,18 +654,18 @@ export default function TeacherCalendarPage() {
                           <li key={`asg-${asgId}`}>
                             <Link
                               href={`/teacher/assignments/${encodeURIComponent(asgId)}/results`}
-                              className="block w-full rounded-lg border border-emerald-200 bg-emerald-50/90 p-2 text-left text-xs transition-colors hover:bg-emerald-100"
+                              className="block w-full rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-left text-xs transition-colors hover:bg-emerald-100 dark:border-emerald-800/80 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60"
                             >
-                              <p className="flex items-center gap-1 font-semibold text-emerald-900">
+                              <p className="flex items-center gap-1 font-semibold text-emerald-900 dark:text-emerald-300">
                                 <ClipboardList
-                                  className="h-3 w-3 shrink-0 text-emerald-700"
+                                  className="h-3 w-3 shrink-0 text-emerald-700 dark:text-emerald-400"
                                   aria-hidden={true}
                                 />
                                 <span>
                                   {asg.exerciseType === "listening" ? "BT Listening" : "BT Reading"}
                                 </span>
                               </p>
-                              <p className="mt-0.5 line-clamp-2 font-medium text-slate-900">
+                              <p className="mt-0.5 line-clamp-2 font-medium text-slate-900 dark:text-slate-100">
                                 {asg.title}
                               </p>
                             </Link>
@@ -618,24 +695,40 @@ export default function TeacherCalendarPage() {
                 </div>
                 {lessons.length === 0 ? (
                   <div className="lms-card text-sm text-slate-600">
-                    Tuần này chưa có buổi học nào được lên lịch.
+                    {hiddenPastCount > 0 && !showPastLessons
+                      ? `Tất cả ${hiddenPastCount} buổi học trong tuần này đã qua và đang được ẩn.`
+                      : "Tuần này chưa có buổi học nào được lên lịch."}
                   </div>
                 ) : (
                   <div className="space-y-3">
                     {lessons.map((lesson) => (
-                      <div key={lesson.id} className="space-y-2">
-                        <LessonCard lesson={lesson} />
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(lesson)}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                          >
-                            <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
-                            Chỉnh sửa: {lesson.title}
-                          </button>
-                        </div>
-                      </div>
+                      <LessonCard
+                        key={lesson.id}
+                        lesson={lesson}
+                        nowMs={nowMs}
+                        actions={
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(lesson)}
+                              aria-label={`Chỉnh sửa: ${lesson.title}`}
+                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
+                              Sửa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingLesson(lesson)}
+                              aria-label={`Xóa: ${lesson.title}`}
+                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
+                              Xóa
+                            </button>
+                          </>
+                        }
+                      />
                     ))}
                   </div>
                 )}
@@ -735,7 +828,7 @@ export default function TeacherCalendarPage() {
                       {visibleLessons.map((lesson) => (
                         <span
                           key={`m-l-${lesson.id}`}
-                          className="w-full truncate rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-950"
+                          className="w-full truncate rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-950 dark:bg-blue-950/75 dark:text-blue-200"
                         >
                           {formatVnTime(lesson.startTime)} {lesson.title}
                         </span>
@@ -746,7 +839,7 @@ export default function TeacherCalendarPage() {
                         return (
                           <span
                             key={`m-a-${asgId}`}
-                            className="w-full truncate rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-medium text-emerald-950"
+                            className="w-full truncate rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-medium text-emerald-950 dark:bg-emerald-950/75 dark:text-emerald-200"
                           >
                             BT: {asg.title}
                           </span>
@@ -783,19 +876,33 @@ export default function TeacherCalendarPage() {
                 ) : (
                   <div className="space-y-3">
                     {selectedDayLessons.map((lesson) => (
-                      <div key={lesson.id} className="space-y-2">
-                        <LessonCard lesson={lesson} />
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(lesson)}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                          >
-                            <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
-                            Chỉnh sửa: {lesson.title}
-                          </button>
-                        </div>
-                      </div>
+                      <LessonCard
+                        key={lesson.id}
+                        lesson={lesson}
+                        nowMs={nowMs}
+                        actions={
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(lesson)}
+                              aria-label={`Chỉnh sửa: ${lesson.title}`}
+                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
+                              Sửa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingLesson(lesson)}
+                              aria-label={`Xóa: ${lesson.title}`}
+                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
+                              Xóa
+                            </button>
+                          </>
+                        }
+                      />
                     ))}
                   </div>
                 )}
@@ -843,6 +950,26 @@ export default function TeacherCalendarPage() {
         initialLesson={editingLesson}
         defaultDateKey={selectedDayKey}
         onClose={() => setModalOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deletingLesson)}
+        variant="danger"
+        title="Xóa buổi học đã tạo?"
+        description={
+          deletingLesson
+            ? `Buổi học "${deletingLesson.title}" sẽ bị xóa vĩnh viễn khỏi lịch dạy và lịch học của học viên.`
+            : ""
+        }
+        confirmLabel="Xóa buổi học"
+        cancelLabel="Giữ lại"
+        isSubmitting={deleteLessonMutation.isPending}
+        onClose={() => setDeletingLesson(null)}
+        onConfirm={() => {
+          if (deletingLesson) {
+            deleteLessonMutation.mutate(deletingLesson.id);
+          }
+        }}
       />
     </div>
   );

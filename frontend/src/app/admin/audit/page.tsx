@@ -71,18 +71,18 @@ function ReversePenaltyModalForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-4">
+    <form onSubmit={handleSubmit} noValidate className="space-y-3">
       {mutation.isError ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900"
+          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-900 sm:text-sm"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{getFriendlyErrorMessage(mutation.error)}</span>
         </div>
       ) : null}
 
-      <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-1">
+      <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 space-y-0.5">
         <p className="font-semibold">Thao tác đặc quyền Quản trị viên (lưu nhật ký bất biến)</p>
         <p>
           Học viên: <strong>{penalty.studentName ?? penalty.studentId}</strong> · Bài tập:{" "}
@@ -103,7 +103,7 @@ function ReversePenaltyModalForm({
       </div>
 
       <div>
-        <label htmlFor="reverse-reason" className="block text-sm font-medium text-slate-900">
+        <label htmlFor="reverse-reason" className="block text-xs font-semibold text-slate-900 sm:text-sm">
           Lý do hoàn tác bắt buộc <span className="text-red-700">*</span>
         </label>
         <textarea
@@ -118,7 +118,7 @@ function ReversePenaltyModalForm({
           aria-invalid={Boolean(reasonError)}
           aria-describedby={reasonError ? "reverse-reason-err" : undefined}
           placeholder="Ghi rõ căn cứ miễn/hoàn tác điểm phạt (tối thiểu 10 ký tự)..."
-          className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-slate-950"
+          className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-950"
         />
         {reasonError ? (
           <p id="reverse-reason-err" className="mt-1 text-xs font-medium text-red-700">
@@ -127,20 +127,20 @@ function ReversePenaltyModalForm({
         ) : null}
       </div>
 
-      <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
+      <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
         >
           Giữ nguyên phạt
         </button>
         <button
           type="submit"
           disabled={mutation.isPending}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-red-700 px-5 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-60"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-red-700 px-4 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-60"
         >
-          <RotateCcw className="h-4 w-4" aria-hidden={true} />
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
           {mutation.isPending ? "Đang hoàn tác..." : "Xác nhận hoàn tác phạt"}
         </button>
       </div>
@@ -159,6 +159,14 @@ export default function AdminAuditPage() {
     queryFn: () => fetchAllPenaltiesForAudit(),
   });
 
+  const stats = useMemo(() => {
+    const all = query.data ?? [];
+    const active = all.filter((p) => !p.reversed);
+    const reversedCount = all.length - active.length;
+    const activePoints = active.reduce((sum, p) => sum + p.points, 0);
+    return { total: all.length, activeCount: active.length, reversedCount, activePoints };
+  }, [query.data]);
+
   const rows = useMemo(() => {
     const all = query.data ?? [];
     if (filter === "active") return all.filter((p) => !p.reversed);
@@ -171,10 +179,10 @@ export default function AdminAuditPage() {
       key: "student",
       header: "Học viên & Bài tập",
       renderCell: (row) => (
-        <div>
-          <p className="font-semibold text-slate-950">{row.studentName ?? row.studentId}</p>
-          <p className="text-xs text-slate-700">{row.assignmentTitle}</p>
-          {row.courseTitle ? <p className="text-xs text-slate-600">{row.courseTitle}</p> : null}
+        <div className="leading-tight">
+          <p className="text-sm font-semibold text-slate-950">{row.studentName ?? row.studentId}</p>
+          <p className="mt-0.5 text-xs text-slate-700">{row.assignmentTitle}</p>
+          {row.courseTitle ? <p className="text-[11px] text-slate-500">{row.courseTitle}</p> : null}
         </div>
       ),
     },
@@ -196,9 +204,9 @@ export default function AdminAuditPage() {
             ? "Trễ deadline"
             : raw;
         return (
-          <div className="max-w-xs text-xs">
+          <div className="max-w-xs leading-tight text-xs">
             <p className="font-semibold text-slate-800">{displayReason}</p>
-            <p className="mt-0.5 text-slate-600">{formatVnDateTime(row.occurredAt)}</p>
+            <p className="mt-0.5 text-[11px] text-slate-600">{formatVnDateTime(row.occurredAt)}</p>
           </div>
         );
       },
@@ -208,7 +216,7 @@ export default function AdminAuditPage() {
       header: "Trạng thái & Dấu vết kiểm toán",
       renderCell: (row) =>
         row.reversed ? (
-          <div className="space-y-1 text-xs">
+          <div className="space-y-0.5 leading-tight text-xs">
             <StatusBadge status="reversed" />
             <p className="text-slate-700">
               Hoàn tác bởi: <strong>{row.reversedBy ?? "Admin"}</strong>
@@ -242,16 +250,33 @@ export default function AdminAuditPage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Kiểm toán & Hoàn tác điểm phạt"
-        subtitle="Giám sát toàn bộ bản ghi điểm phạt quá hạn và thực hiện hoàn tác có lưu lý do kiểm toán."
+        subtitle="Giám sát điểm phạt quá hạn và hoàn tác có lưu vết kiểm toán."
       />
+
+      <section aria-label="Thống kê sổ kiểm toán" className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+          <span className="text-xs font-medium text-slate-600">Tổng bản ghi phạt</span>
+          <strong className="text-sm font-bold tabular-nums text-slate-950">{stats.total}</strong>
+        </div>
+        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+          <span className="text-xs font-medium text-slate-600">Phạt đang áp dụng</span>
+          <strong className="text-sm font-bold tabular-nums text-red-700">
+            {stats.activeCount} ({stats.activePoints > 0 ? `+${stats.activePoints}` : "0"} đ)
+          </strong>
+        </div>
+        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+          <span className="text-xs font-medium text-slate-600">Phạt đã gỡ bỏ</span>
+          <strong className="text-sm font-bold tabular-nums text-emerald-700">{stats.reversedCount}</strong>
+        </div>
+      </section>
 
       {feedback ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm font-medium text-emerald-900"
+          className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{feedback}</span>

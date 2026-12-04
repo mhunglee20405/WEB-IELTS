@@ -6,7 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { CourseForm } from "@/components/teacher/course-form";
-import { PageHeader } from "@/components/ui";
+import { buttonVariants, PageHeader } from "@/components/ui";
 import { coursesApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
 
@@ -16,23 +16,27 @@ export default function TeacherNewCoursePage() {
   const { user } = useAuth();
 
   const createMutation = useMutation({
-    mutationFn: coursesApi.create,
+    mutationFn: (payload: Parameters<typeof coursesApi.create>[0]) =>
+      coursesApi.create(payload),
     onSuccess: async (created) => {
-      await queryClient.invalidateQueries({ queryKey: teacherKeys.coursesRoot });
-      await queryClient.invalidateQueries({ queryKey: teacherKeys.dashboard });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: teacherKeys.coursesRoot }),
+        queryClient.invalidateQueries({ queryKey: teacherKeys.dashboard }),
+        queryClient.invalidateQueries({ queryKey: ["teacher", "lessons"] }),
+      ]);
       router.push(`/teacher/courses/${encodeURIComponent(created.id)}/students`);
     },
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Tạo khóa học mới"
-        subtitle="Thiết lập lớp 1:1 hoặc lớp nhóm và lộ trình band điểm cam kết."
+        subtitle="Thiết lập lớp 1:1 hoặc lớp nhóm, lịch dạy cố định hàng tuần và gửi Quản trị viên phê duyệt."
         actions={
           <Link
             href="/teacher/courses"
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            className={buttonVariants({ variant: "secondary", size: "sm" })}
           >
             <ArrowLeft className="h-4 w-4" aria-hidden={true} />
             Danh sách khóa học
@@ -43,7 +47,18 @@ export default function TeacherNewCoursePage() {
       <div className="lms-card">
         <CourseForm
           mode="create"
+          actorRole="teacher"
           defaultTeacherId={user?.id ?? "tch-01"}
+          currentUserCard={
+            user
+              ? {
+                  id: user.id,
+                  fullName: user.fullName,
+                  email: user.email,
+                  roles: user.roles,
+                }
+              : undefined
+          }
           isPending={createMutation.isPending}
           serverError={createMutation.error}
           submitLabel="Tạo khóa học"
@@ -61,6 +76,8 @@ export default function TeacherNewCoursePage() {
               timezone: values.timezone,
               startDate: values.startDate,
               endDate: values.endDate,
+              defaultMeetUrl: values.defaultMeetUrl,
+              weeklySchedule: values.weeklySchedule,
             });
           }}
         />
@@ -68,4 +85,3 @@ export default function TeacherNewCoursePage() {
     </div>
   );
 }
-

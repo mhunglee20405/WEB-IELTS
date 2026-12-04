@@ -48,10 +48,10 @@ export default function StudentCoursesPage() {
   const courses = coursesQuery.data?.items ?? [];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Khóa học của tôi"
-        subtitle="Danh sách các lớp IELTS 1:1 và lớp nhóm bạn đang theo học."
+        subtitle="Các lớp IELTS 1:1 và lớp nhóm bạn đang theo học."
       />
 
       <Toolbar
@@ -81,8 +81,8 @@ export default function StudentCoursesPage() {
             {courses.map((course) => {
               const isOneOnOne = course.courseType === "1:1";
               return (
-                <Card key={course.id} as="article" className="justify-between gap-4">
-                  <div className="space-y-3">
+                <Card key={course.id} as="article" className="justify-between gap-3 p-4">
+                  <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <MetaTag variant="code">{course.code}</MetaTag>
@@ -98,19 +98,19 @@ export default function StudentCoursesPage() {
                       <StatusBadge status={course.status} />
                     </div>
 
-                    <div className="space-y-1">
-                      <h2 className="text-lg font-semibold text-slate-900">{course.title}</h2>
+                    <div className="space-y-0.5">
+                      <h2 className="text-base font-semibold text-slate-900">{course.title}</h2>
                       {course.description ? (
-                        <p className="text-sm text-slate-700">{course.description}</p>
+                        <p className="line-clamp-2 text-xs text-slate-600">{course.description}</p>
                       ) : null}
                     </div>
 
-                    <dl className="grid gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700 sm:grid-cols-2">
+                    <dl className="grid gap-1.5 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700 sm:grid-cols-2">
                       {typeof course.startBand === "number" ||
                       typeof course.targetBand === "number" ? (
                         <div className="flex items-center gap-1.5">
                           <GraduationCap
-                            className="h-4 w-4 shrink-0 text-blue-700"
+                            className="h-3.5 w-3.5 shrink-0 text-blue-700"
                             aria-hidden={true}
                           />
                           <div>
@@ -148,20 +148,20 @@ export default function StudentCoursesPage() {
                     </dl>
                   </div>
 
-                  <CardFooter>
+                  <CardFooter className="pt-2.5">
                     <Link
                       href="/student/assignments"
-                      className={buttonVariants({ variant: "soft", size: "sm" })}
+                      className={buttonVariants({ variant: "soft", size: "sm", className: "min-h-8" })}
                     >
-                      <BookOpen className="h-4 w-4" aria-hidden={true} />
+                      <BookOpen className="h-3.5 w-3.5" aria-hidden={true} />
                       Bài tập khóa học
                       <span className="sr-only">: {course.title}</span>
                     </Link>
                     <Link
                       href="/student/calendar"
-                      className={buttonVariants({ variant: "ghost", size: "sm" })}
+                      className={buttonVariants({ variant: "ghost", size: "sm", className: "min-h-8" })}
                     >
-                      <Calendar className="h-4 w-4" aria-hidden={true} />
+                      <Calendar className="h-3.5 w-3.5" aria-hidden={true} />
                       Xem lịch học
                       <span className="sr-only">: {course.title}</span>
                     </Link>

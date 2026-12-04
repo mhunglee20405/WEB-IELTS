@@ -38,6 +38,7 @@ import {
 import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { UpdateAssignmentDto } from './dto/update-assignment.dto';
 import { AssignmentQueryDto } from './dto/assignment-query.dto';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { formatVnDateTime, createVnDailyBounds, createVnDailyAssignmentBounds } from 'src/common/utils/timezone.util';
 import { ExerciseMapper } from 'src/modules/exercises/mappers/exercise.mapper';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
@@ -832,7 +833,8 @@ export class AssignmentsService implements OnModuleInit {
       deadlineAt: bounds.dueAt,
       deadlineAtVn: formatVnDateTime(bounds.dueAt),
       durationSeconds,
-      targetScorePercent: dto.targetScorePercent ?? 70,
+      targetScorePercent:
+        dto.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent,
       questionCount: questionsPreview.length,
       totalPoints,
       enrolledStudentsCount: enrolledCount,
@@ -1034,7 +1036,8 @@ export class AssignmentsService implements OnModuleInit {
         title: dto.title || exerciseTitle,
         type: exerciseSnapshot?.type || 'reading',
         questions: customQuestions,
-        passScore: dto.targetScorePercent ?? 70,
+        passScore:
+          dto.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent,
         version: 1,
       };
     }
@@ -1125,7 +1128,8 @@ export class AssignmentsService implements OnModuleInit {
       deadlineAt,
       assignedDate,
       selectedQuestionGroupIds: dto.selectedQuestionGroupIds || [],
-      targetScorePercent: dto.targetScorePercent ?? 70,
+      targetScorePercent:
+        dto.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent,
       idempotencyKey: dto.idempotencyKey,
       allowRetake:
         dto.allowRetake !== undefined
@@ -1426,11 +1430,13 @@ export class AssignmentsService implements OnModuleInit {
         attemptsCount: actualAttempts,
       };
       const studentLifecycle = computeStudentAssignmentLifecycleStatus(assignment, rawSaForLifecycle, now);
+      const targetScore =
+        assignment.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
       const isPassed = Boolean(
         sa.isTargetAchieved ||
         sa.status === StudentAssignmentStatus.PASSED ||
         sa.status === 'passed' ||
-        (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= (assignment.targetScorePercent ?? 70)),
+        (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= targetScore),
       );
       const meta = this.resolveAssignmentMediaMeta(
         typeof assignment.toObject === 'function' ? assignment.toObject() : assignment,
@@ -1459,7 +1465,8 @@ export class AssignmentsService implements OnModuleInit {
           : undefined,
         exercise: meta.exercise,
         assignedDate: assignment.assignedDate || formatVnDateTime(assignment.openAt).slice(0, 10),
-        targetScorePercent: assignment.targetScorePercent ?? 70,
+        targetScorePercent: targetScore,
+        passThreshold: targetScore,
         openAt: assignment.openAt,
         openAtVn: formatVnDateTime(assignment.openAt),
         availableAt: assignment.openAt,

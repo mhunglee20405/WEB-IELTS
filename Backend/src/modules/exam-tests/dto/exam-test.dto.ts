@@ -228,6 +228,17 @@ export class CreateExamPartDto {
   @IsString()
   contentHtml?: string;
 
+  @ApiPropertyOptional({ description: 'Reference Vietnamese translation unlocked after student submits translation' })
+  @IsOptional()
+  @IsString()
+  sampleTranslationHtml?: string;
+
+  @ApiPropertyOptional({ example: 30, description: 'Minimum word count required for student translation submission' })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  minTranslationWords?: number;
+
   @ApiPropertyOptional({ description: 'Asset ObjectId for audio' })
   @IsOptional()
   @IsString()
@@ -281,6 +292,17 @@ export class UpdateExamPartDto {
   @IsOptional()
   @IsString()
   contentHtml?: string;
+
+  @ApiPropertyOptional({ description: 'Reference Vietnamese translation unlocked after student submits translation' })
+  @IsOptional()
+  @IsString()
+  sampleTranslationHtml?: string;
+
+  @ApiPropertyOptional({ example: 30, description: 'Minimum word count required for student translation submission' })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  minTranslationWords?: number;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -1,5 +1,7 @@
 import type {
   ExamPartAuthoring,
+  ExamQuestionAuthoring,
+  ExamQuestionGroupAuthoring,
   ExamQuestionType,
   ExamSkill,
   VocabPartOfSpeech,
@@ -53,6 +55,8 @@ export interface DraftPart {
   title: string;
   passageTitle: string;
   passageHtml: string;
+  sampleTranslationHtml?: string;
+  minTranslationWords?: number;
   instructions: string;
   durationMinutes: number;
   audioAssetId: string;
@@ -193,6 +197,8 @@ export function createEmptyDraftPart(skill: ExamSkill, partIndex: number): Draft
     passageTitle: "",
     passageHtml:
       "<p><strong>Paragraph A.</strong> Nhập nội dung đoạn văn tiếng Anh học thuật tại đây...</p>",
+    sampleTranslationHtml: "",
+    minTranslationWords: 30,
     instructions: "",
     durationMinutes: 20,
     audioAssetId: "",
@@ -215,28 +221,52 @@ export function createEmptyDraftPart(skill: ExamSkill, partIndex: number): Draft
   };
 }
 
+type LegacyExamQuestionAuthoring = ExamQuestionAuthoring & {
+  type?: ExamQuestionType;
+  grading?: {
+    acceptedKeys?: string[];
+  };
+};
+
+type LegacyExamQuestionGroupAuthoring = Omit<ExamQuestionGroupAuthoring, "questions"> & {
+  instruction?: string;
+  type?: ExamQuestionType;
+  questions?: LegacyExamQuestionAuthoring[];
+};
+
+type LegacyExamPartAuthoring = Omit<ExamPartAuthoring, "questionGroups"> & {
+  contentHtml?: string;
+  fullDurationSeconds?: number;
+  audioAssetId?: string;
+  audioPlaybackUrl?: string;
+  questionGroups?: LegacyExamQuestionGroupAuthoring[];
+};
+
 export function toDraftPart(part: ExamPartAuthoring): DraftPart {
+  const rawPart = part as LegacyExamPartAuthoring;
   return {
     id: part.id,
     title: part.title,
     passageTitle: part.passageTitle ?? part.title,
     passageHtml:
       part.passageHtml ??
-      (part as any).contentHtml ??
+      rawPart.contentHtml ??
       (part.paragraphs
         ? part.paragraphs
             .map((p) => `<p><strong>Paragraph ${p.label}.</strong> ${p.text}</p>`)
             .join("")
         : ""),
+    sampleTranslationHtml: part.sampleTranslationHtml ?? "",
+    minTranslationWords: part.minTranslationWords ?? 30,
     instructions: part.instructions ?? "",
     durationMinutes: Math.max(
       1,
       Math.round(
-        ((part.durationSeconds ?? (part as any).fullDurationSeconds) ?? 1200) / 60,
+        ((part.durationSeconds ?? rawPart.fullDurationSeconds) ?? 1200) / 60,
       ),
     ),
-    audioAssetId: part.audioAsset?.assetId ?? (part as any).audioAssetId ?? "",
-    audioPlaybackUrl: part.audioAsset?.playbackUrl ?? (part as any).audioPlaybackUrl,
+    audioAssetId: part.audioAsset?.assetId ?? rawPart.audioAssetId ?? "",
+    audioPlaybackUrl: part.audioAsset?.playbackUrl ?? rawPart.audioPlaybackUrl,
     audioAllowPause: part.audioAsset?.allowPause ?? true,
     audioAllowSeek: part.audioAsset?.allowSeek ?? true,
     audioMaxPlayCount:
@@ -245,20 +275,22 @@ export function toDraftPart(part: ExamPartAuthoring): DraftPart {
         ? String(part.audioAsset.maxPlayCount)
         : "",
     transcript: part.transcript ?? "",
-    groups: (part.questionGroups || []).map((g: any) => {
+    groups: (rawPart.questionGroups || []).map((g) => {
       const templateHtml: string = g.summaryTemplateHtml ?? "";
       const uids = extractBlankTokens(templateHtml);
+      const groupQuestionType = (g.questionType ?? g.type) as ExamQuestionType;
       return {
         id: g.id,
         title: g.title ?? "",
         instructionHtml: g.instructionHtml ?? g.instruction ?? "",
         summaryTemplateHtml: templateHtml,
-        questionType: g.questionType ?? g.type,
+        questionType: groupQuestionType,
         sharedOptionsText: formatOptionsToText(g.sharedOptions),
         maxWords: g.maxWords ?? 2,
         maxSelections: g.maxSelections ?? 2,
-        questions: (g.questions || []).map((q: any, qIdx: number) => {
-          const qType: ExamQuestionType = q.questionType ?? q.type ?? g.questionType ?? g.type;
+        questions: (g.questions || []).map((q, qIdx) => {
+          const qType: ExamQuestionType =
+            q.questionType ?? q.type ?? groupQuestionType;
           const correctKeys = Array.isArray(q.correctAnswer)
             ? q.correctAnswer
             : q.correctAnswer

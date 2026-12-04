@@ -20,7 +20,14 @@ import {
   ReadingVocabWorkspace,
   usePassageSelectionCapture,
 } from "@/components/exam/reading-vocab-workspace";
-import { Badge, Card, PageHeader, QueryState, SafeHtml } from "@/components/ui";
+import {
+  AnimatedCount,
+  Badge,
+  Card,
+  PageHeader,
+  QueryState,
+  SafeHtml,
+} from "@/components/ui";
 import { examAttemptsApi, readingTranslationsApi } from "@/lib/api/endpoints";
 import { examKeys } from "@/lib/api/query-keys";
 import { formatExamDurationSeconds } from "@/lib/exam/question-meta";
@@ -132,7 +139,7 @@ export default function StudentExamResultPage() {
                       <Link
                         href={`/student/reading/${encodeURIComponent(result.testId)}/translate/${encodeURIComponent(primaryTranslatePassageId)}`}
                         data-testid="result-translate-cta"
-                        className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+                        className="rise-btn-diagonal inline-flex min-h-10 items-center gap-1.5 border border-black bg-black px-5 py-2 text-xs font-bold tracking-[0.12em] text-white uppercase hover:bg-[#1A1A1A] dark:border-white dark:bg-white dark:text-black"
                       >
                         <Languages className="h-4 w-4" />
                         Dịch Passage ngay
@@ -142,17 +149,16 @@ export default function StudentExamResultPage() {
               }
             />
 
-            {/* Score Summary Cards */}
+            {/* Score Summary Cards — RISE IELTS Monochrome + 3px Semantic Left Border */}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <Card
                 className={cn(
-                  "border-2",
                   result.passed
-                    ? "border-emerald-300 bg-emerald-50/40"
-                    : "border-rose-300 bg-rose-50/40",
+                    ? "shadow-[inset_3px_0_0_0_#16A34A]"
+                    : "shadow-[inset_3px_0_0_0_#DC2626]",
                 )}
               >
-                <p className="text-xs font-semibold text-slate-600 uppercase">
+                <p className="text-[12px] font-semibold tracking-[0.15em] text-[#525252] uppercase dark:text-[#A3A3A3]">
                   Kết luận đạt ngưỡng
                 </p>
                 <div className="mt-2 flex items-center gap-2">
@@ -162,38 +168,70 @@ export default function StudentExamResultPage() {
                     <Badge variant="danger">CHƯA ĐẠT (&lt; {result.passThresholdPercent}%)</Badge>
                   )}
                 </div>
-                <p className="mt-2 text-xs text-slate-600">
-                  {result.status === "EXPIRED" ? "Tự động nộp khi hết giờ" : "Đã hoàn thành"}
+                <p className="mt-2 text-xs text-[#525252] dark:text-[#A3A3A3]">
+                  {result.passed
+                    ? "Đã mở khóa giải thích chi tiết & dịch thuật nâng cao."
+                    : "Xem lại các câu sai bên dưới và luyện lại để bứt phá ngưỡng đạt."}
                 </p>
               </Card>
 
-              <Card>
-                <p className="text-xs font-semibold text-slate-600 uppercase">
-                  Điểm số &amp; Số câu đúng
-                </p>
-                <p
-                  data-testid="result-score-percent"
-                  className="mt-2 text-3xl font-bold text-slate-900 tabular-nums"
-                >
-                  {result.scorePercent}%
-                </p>
-                <p className="mt-1 text-xs text-slate-600">
-                  Đúng <strong>{result.correctCount}</strong> / {result.totalQuestions} câu
-                </p>
+              <Card className="flex flex-row items-center justify-between gap-3">
+                <div>
+                  <p className="text-[12px] font-semibold tracking-[0.15em] text-[#525252] uppercase dark:text-[#A3A3A3]">
+                    Điểm số &amp; Số câu đúng
+                  </p>
+                  <p
+                    data-testid="result-score-percent"
+                    className="mt-2 text-4xl font-bold tracking-tight tabular-nums"
+                  >
+                    <AnimatedCount value={result.scorePercent} suffix="%" />
+                  </p>
+                  <p className="mt-1 text-xs text-[#525252] dark:text-[#A3A3A3]">
+                    Đúng <strong className="text-[#0A0A0A] dark:text-white">{result.correctCount}</strong> / {result.totalQuestions} câu
+                  </p>
+                </div>
+                <div className="relative flex h-16 w-16 shrink-0 items-center justify-center" aria-hidden="true">
+                  <svg className="h-16 w-16 -rotate-90" viewBox="0 0 64 64">
+                    <circle
+                      cx="32"
+                      cy="32"
+                      r="26"
+                      fill="none"
+                      strokeWidth="5"
+                      className="stroke-black/10 dark:stroke-white/12"
+                    />
+                    <circle
+                      cx="32"
+                      cy="32"
+                      r="26"
+                      fill="none"
+                      strokeWidth="5"
+                      strokeLinecap="butt"
+                      strokeDasharray={163.36}
+                      strokeDashoffset={
+                        163.36 * (1 - Math.min(100, Math.max(0, result.scorePercent)) / 100)
+                      }
+                      className={cn(
+                        "transition-[stroke-dashoffset] duration-700 ease-out",
+                        result.passed ? "stroke-[#CCFF00]" : "stroke-[#DC2626]",
+                      )}
+                    />
+                  </svg>
+                </div>
               </Card>
 
-              <Card>
-                <p className="text-xs font-semibold text-slate-600 uppercase">
+              <Card className="border border-white/12 !bg-[#141414] !text-white">
+                <p className="text-[12px] font-semibold tracking-[0.15em] text-[#A3A3A3] uppercase">
                   Band quy đổi tham khảo
                 </p>
-                <p className="mt-2 text-3xl font-bold text-blue-700 tabular-nums">
+                <p className="mt-2 text-4xl font-bold tracking-tight text-[#CCFF00] tabular-nums">
                   {result.ieltsBandEstimate !== null &&
                   result.ieltsBandEstimate !== undefined
                     ? result.ieltsBandEstimate.toFixed(1)
                     : "—"}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Ước lượng nội bộ theo tỉ lệ câu đúng
+                <p className="mt-1 text-xs text-[#A3A3A3]">
+                  Mốc Band ước lượng theo tỉ lệ câu đúng
                 </p>
               </Card>
 
