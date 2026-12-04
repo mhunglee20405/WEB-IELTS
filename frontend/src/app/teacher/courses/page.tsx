@@ -117,7 +117,14 @@ export default function TeacherCoursesPage() {
                   <StatusBadge status={course.status} />
                 </div>
 
-                <h2 className="text-lg font-semibold text-slate-950">{course.title}</h2>
+                <h2 className="text-lg font-semibold text-slate-950">
+                  <Link
+                    href={`/teacher/courses/${encodeURIComponent(course.id)}`}
+                    className="hover:text-blue-700 hover:underline"
+                  >
+                    {course.title}
+                  </Link>
+                </h2>
                 {course.description ? (
                   <p className="text-sm text-slate-700">{course.description}</p>
                 ) : null}

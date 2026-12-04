@@ -147,8 +147,16 @@ export interface CourseStudent {
   studentId: string;
   fullName: string;
   email: string;
+  phone?: string;
   enrolledAt: string;
+  leftAt?: string | null;
   status: UserStatus;
+  userStatus?: UserStatus;
+  currentBand?: number | null;
+  targetBand?: number | null;
+  totalStudySeconds?: number;
+  lastActiveAt?: string | null;
+  penaltyPoints?: number;
 }
 
 export interface AddCourseStudentRequest {

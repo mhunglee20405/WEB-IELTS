@@ -15,6 +15,10 @@ import { User, UserDocument } from 'src/database/schemas/user.schema';
 import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.schema';
 import { Lesson, LessonDocument } from 'src/database/schemas/lesson.schema';
 import {
+  StudentProfile,
+  StudentProfileDocument,
+} from 'src/database/schemas/student-profile.schema';
+import {
   CourseStatus,
   CourseType,
   EnrollmentStatus,
@@ -67,6 +71,9 @@ export class CoursesService {
     @InjectModel(Assignment.name) private assignmentModel: Model<AssignmentDocument>,
     @InjectModel(Lesson.name) private lessonModel: Model<LessonDocument>,
     @Optional() @InjectConnection() private readonly connection?: Connection,
+    @Optional()
+    @InjectModel(StudentProfile.name)
+    private studentProfileModel?: Model<StudentProfileDocument>,
   ) {}
 
   private async runInTransaction<T>(work: (session?: any) => Promise<T>): Promise<T> {
@@ -583,13 +590,41 @@ export class CoursesService {
     const [enrollments, total] = await Promise.all([
       this.enrollmentModel
         .find(filter)
-        .populate('studentId', 'fullName email phone')
+        .populate('studentId', 'fullName email phone status')
         .skip((page - 1) * limit)
         .limit(limit)
         .sort({ joinedAt: 1 })
         .exec(),
       this.enrollmentModel.countDocuments(filter).exec(),
     ]);
+
+    const studentObjectIds: Types.ObjectId[] = [];
+    for (const e of enrollments) {
+      const raw = typeof e.toObject === 'function' ? e.toObject() : e;
+      const stu = raw.studentId as any;
+      const idStr =
+        stu && typeof stu === 'object'
+          ? (stu._id || stu.id)?.toString()
+          : stu
+            ? String(stu)
+            : '';
+      if (idStr && Types.ObjectId.isValid(idStr)) {
+        studentObjectIds.push(new Types.ObjectId(idStr));
+      }
+    }
+
+    const profileMap = new Map<string, Partial<StudentProfile>>();
+    if (this.studentProfileModel && studentObjectIds.length > 0) {
+      const profiles = await this.studentProfileModel
+        .find({ userId: { $in: studentObjectIds } })
+        .lean()
+        .exec();
+      for (const p of profiles) {
+        if (p?.userId) {
+          profileMap.set(p.userId.toString(), p);
+        }
+      }
+    }
 
     const items = enrollments.map((e) => {
       const raw = typeof e.toObject === 'function' ? e.toObject() : e;
@@ -603,6 +638,8 @@ export class CoursesService {
       const fullName = stu && typeof stu === 'object' ? stu.fullName || '' : '';
       const email = stu && typeof stu === 'object' ? stu.email || '' : '';
       const phone = stu && typeof stu === 'object' ? stu.phone || '' : '';
+      const userStatus = stu && typeof stu === 'object' ? stu.status : undefined;
+      const profile = profileMap.get(studentIdStr);
 
       return {
         enrollmentId: (e._id as Types.ObjectId).toHexString(),
@@ -611,6 +648,14 @@ export class CoursesService {
         fullName,
         email,
         phone,
+        userStatus,
+        currentBand: profile?.currentBand ?? null,
+        targetBand: profile?.targetBand ?? null,
+        totalStudySeconds: profile?.totalStudySeconds ?? 0,
+        lastActiveAt: profile?.lastStudyHeartbeatAt
+          ? new Date(profile.lastStudyHeartbeatAt).toISOString()
+          : null,
+        penaltyPoints: profile?.penaltyPointsCache ?? 0,
         enrolledAt: e.joinedAt,
         joinedAt: e.joinedAt,
         leftAt: e.leftAt,

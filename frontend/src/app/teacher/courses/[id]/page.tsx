@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, Users } from "lucide-react";
 import { CourseForm } from "@/components/teacher/course-form";
+import { CourseStudentsPanel } from "@/components/teacher/course-students-panel";
 import { PageHeader, QueryState } from "@/components/ui";
 import { coursesApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
@@ -76,30 +77,42 @@ export default function TeacherEditCoursePage() {
         loadingLabel="Đang tải thông tin khóa học..."
       >
         {courseQuery.data ? (
-          <div className="lms-card">
-            <CourseForm
-              key={courseQuery.data.id}
-              mode="edit"
-              initialCourse={courseQuery.data}
-              isPending={updateMutation.isPending}
-              serverError={updateMutation.error}
-              submitLabel="Lưu thay đổi"
-              onCancel={() => router.push("/teacher/courses")}
-              onSubmit={async (values) => {
-                setSavedNotice(false);
-                await updateMutation.mutateAsync({
-                  title: values.title,
-                  description: values.description,
-                  courseType: values.courseType,
-                  startBand: values.startBand,
-                  targetBand: values.targetBand,
-                  status: values.status,
-                  timezone: values.timezone,
-                  startDate: values.startDate,
-                  endDate: values.endDate,
-                });
-              }}
+          <div className="space-y-6">
+            <CourseStudentsPanel
+              courseId={courseId}
+              courseTitle={courseQuery.data.title}
+              courseType={courseQuery.data.courseType}
+              portal="teacher"
             />
+
+            <div className="lms-card">
+              <h2 className="mb-4 text-lg font-semibold text-slate-950">
+                Thông tin & cài đặt khóa học
+              </h2>
+              <CourseForm
+                key={courseQuery.data.id}
+                mode="edit"
+                initialCourse={courseQuery.data}
+                isPending={updateMutation.isPending}
+                serverError={updateMutation.error}
+                submitLabel="Lưu thay đổi"
+                onCancel={() => router.push("/teacher/courses")}
+                onSubmit={async (values) => {
+                  setSavedNotice(false);
+                  await updateMutation.mutateAsync({
+                    title: values.title,
+                    description: values.description,
+                    courseType: values.courseType,
+                    startBand: values.startBand,
+                    targetBand: values.targetBand,
+                    status: values.status,
+                    timezone: values.timezone,
+                    startDate: values.startDate,
+                    endDate: values.endDate,
+                  });
+                }}
+              />
+            </div>
           </div>
         ) : null}
       </QueryState>
