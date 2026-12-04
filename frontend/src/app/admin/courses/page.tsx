@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Pencil, Plus } from "lucide-react";
+import { CheckCircle2, Pencil, Plus, Users } from "lucide-react";
 import { CourseForm } from "@/components/teacher/course-form";
+import { CourseStudentsPanel } from "@/components/teacher/course-students-panel";
 import {
   buttonVariants,
   DataTable,
@@ -26,6 +27,7 @@ export default function AdminCoursesPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [page, setPage] = useState(1);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [viewingStudentsCourse, setViewingStudentsCourse] = useState<Course | null>(null);
   const [isCreatingCourse, setIsCreatingCourse] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -71,7 +73,13 @@ export default function AdminCoursesPage() {
       header: "Khóa học",
       renderCell: (row) => (
         <div>
-          <p className="font-semibold text-slate-950">{row.title}</p>
+          <button
+            type="button"
+            onClick={() => setViewingStudentsCourse(row)}
+            className="text-left font-semibold text-blue-800 hover:underline"
+          >
+            {row.title}
+          </button>
           <p className="font-mono text-xs text-slate-600">{row.code}</p>
         </div>
       ),
@@ -136,14 +144,24 @@ export default function AdminCoursesPage() {
       header: "Điều phối",
       align: "end",
       renderCell: (row) => (
-        <button
-          type="button"
-          onClick={() => setEditingCourse(row)}
-          className={buttonVariants({ variant: "secondary", size: "sm" })}
-        >
-          <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
-          Chỉnh sửa / Đổi GV
-        </button>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setViewingStudentsCourse(row)}
+            className={buttonVariants({ variant: "soft", size: "sm" })}
+          >
+            <Users className="h-3.5 w-3.5" aria-hidden={true} />
+            Học viên ({row.studentCount ?? 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditingCourse(row)}
+            className={buttonVariants({ variant: "secondary", size: "sm" })}
+          >
+            <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
+            Chỉnh sửa / Đổi GV
+          </button>
+        </div>
       ),
     },
   ];
@@ -293,6 +311,26 @@ export default function AdminCoursesPage() {
                 },
               });
             }}
+          />
+        ) : null}
+      </ModalDialog>
+      <ModalDialog
+        open={Boolean(viewingStudentsCourse)}
+        onClose={() => setViewingStudentsCourse(null)}
+        size="lg"
+        title={
+          viewingStudentsCourse
+            ? `Học viên khóa ${viewingStudentsCourse.code}`
+            : "Danh sách học viên"
+        }
+      >
+        {viewingStudentsCourse ? (
+          <CourseStudentsPanel
+            courseId={viewingStudentsCourse.id}
+            courseTitle={viewingStudentsCourse.title}
+            courseType={viewingStudentsCourse.courseType}
+            portal="admin"
+            compact
           />
         ) : null}
       </ModalDialog>

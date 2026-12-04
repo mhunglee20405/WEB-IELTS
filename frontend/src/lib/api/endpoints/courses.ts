@@ -155,16 +155,43 @@ export const coursesApi = {
       );
       const fullName = String(raw.fullName || stu.fullName || stu.name || "");
       const email = String(raw.email || stu.email || "");
+      const phoneRaw = raw.phone ?? stu.phone;
+      const phone = typeof phoneRaw === "string" && phoneRaw.trim() ? phoneRaw.trim() : undefined;
       const enrolledAt = String(raw.enrolledAt || raw.joinedAt || raw.createdAt || new Date().toISOString());
+      const leftAt = typeof raw.leftAt === "string" ? raw.leftAt : null;
       const rawStatus = String(raw.status || "active");
       const status = rawStatus === "dropped" ? "inactive" : (rawStatus as CourseStudent["status"]);
+      const userStatus =
+        typeof raw.userStatus === "string"
+          ? (raw.userStatus as CourseStudent["userStatus"])
+          : typeof stu.status === "string"
+            ? (stu.status as CourseStudent["userStatus"])
+            : undefined;
+      const currentBand =
+        typeof raw.currentBand === "number" ? raw.currentBand : null;
+      const targetBand =
+        typeof raw.targetBand === "number" ? raw.targetBand : null;
+      const totalStudySeconds =
+        typeof raw.totalStudySeconds === "number" ? raw.totalStudySeconds : undefined;
+      const lastActiveAt =
+        typeof raw.lastActiveAt === "string" ? raw.lastActiveAt : null;
+      const penaltyPoints =
+        typeof raw.penaltyPoints === "number" ? raw.penaltyPoints : undefined;
 
       return {
         studentId,
         fullName,
         email,
+        phone,
         enrolledAt,
+        leftAt,
         status,
+        userStatus,
+        currentBand,
+        targetBand,
+        totalStudySeconds,
+        lastActiveAt,
+        penaltyPoints,
       };
     });
     return {
