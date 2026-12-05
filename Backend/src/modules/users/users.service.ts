@@ -96,10 +96,15 @@ export class UsersService {
       PASSWORD_ARGON2_OPTIONS,
     );
 
+    const dedupedRoles =
+      Array.isArray(createUserDto.roles) && createUserDto.roles.length > 0
+        ? Array.from(new Set(createUserDto.roles))
+        : undefined;
     const effectiveRole =
       createUserDto.role ||
-      (createUserDto.roles && createUserDto.roles[0]) ||
+      (dedupedRoles && dedupedRoles[0]) ||
       UserRole.STUDENT;
+    const effectiveRoles = dedupedRoles ?? [effectiveRole];
 
     try {
       return await this.runInTransaction(async (session) => {
@@ -107,6 +112,7 @@ export class UsersService {
         const user = new this.userModel({
           ...createUserDto,
           role: effectiveRole,
+          roles: effectiveRoles,
           email: normalizedEmail,
           passwordHash,
         });
@@ -227,16 +233,40 @@ export class UsersService {
     return this.userModel.findOne({ email: email.toLowerCase().trim() }).exec();
   }
 
-  async update(id: string, updateDto: UpdateUserDto): Promise<UserDocument> {
+  async update(
+    id: string,
+    updateDto: UpdateUserDto,
+    actor?: UserDocument,
+  ): Promise<UserDocument> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException('User not found');
     }
+    const actorId = actor?._id ? String(actor._id) : undefined;
+    const isSelf = Boolean(actorId && actorId === id);
+
     const updatePayload: Record<string, unknown> = { ...updateDto };
-    const nextRole = updateDto.role || (updateDto.roles && updateDto.roles[0]);
-    if (nextRole) {
-      updatePayload.role = nextRole;
+    const normalizedRoles =
+      Array.isArray(updateDto.roles) && updateDto.roles.length > 0
+        ? Array.from(new Set(updateDto.roles))
+        : updateDto.role
+          ? [updateDto.role]
+          : undefined;
+
+    if (isSelf) {
+      if (updateDto.status && updateDto.status !== UserStatus.ACTIVE) {
+        throw new BadRequestException('Không thể tự khóa hoặc vô hiệu hóa tài khoản đang đăng nhập.');
+      }
+      if (normalizedRoles && !normalizedRoles.includes(UserRole.ADMIN)) {
+        throw new BadRequestException('Không thể tự gỡ quyền Quản trị viên của chính bạn.');
+      }
     }
-    delete updatePayload.roles;
+
+    if (normalizedRoles && normalizedRoles.length > 0) {
+      updatePayload.role = updateDto.role || normalizedRoles[0];
+      updatePayload.roles = normalizedRoles;
+    } else {
+      delete updatePayload.roles;
+    }
 
     const user = await this.userModel
       .findByIdAndUpdate(id, { $set: updatePayload }, { new: true, runValidators: true })
@@ -248,9 +278,16 @@ export class UsersService {
     return user;
   }
 
-  async updateStatus(id: string, dto: UpdateUserStatusDto): Promise<UserDocument> {
+  async updateStatus(
+    id: string,
+    dto: UpdateUserStatusDto,
+    actor?: UserDocument,
+  ): Promise<UserDocument> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException('User not found');
+    }
+    if (actor?._id && String(actor._id) === id && dto.status !== UserStatus.ACTIVE) {
+      throw new BadRequestException('Không thể tự khóa hoặc vô hiệu hóa tài khoản đang đăng nhập.');
     }
     const user = await this.userModel
       .findByIdAndUpdate(id, { $set: { status: dto.status } }, { new: true, runValidators: true })
@@ -372,7 +409,10 @@ export class UsersService {
     const obj = user.toObject() as unknown as Record<string, unknown>;
     delete obj['passwordHash'];
     obj['id'] = (user._id as Types.ObjectId).toHexString();
-    obj['roles'] = [obj['role']];
+    const persistedRoles = Array.isArray(obj['roles'])
+      ? (obj['roles'] as UserRole[]).filter(Boolean)
+      : [];
+    obj['roles'] = persistedRoles.length > 0 ? persistedRoles : [obj['role']];
     obj['timezone'] = 'Asia/Ho_Chi_Minh';
     obj['mustChangePassword'] = Boolean(user.mustChangePassword);
     return obj as unknown as Partial<UserDocument>;

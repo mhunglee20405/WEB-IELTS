@@ -15,6 +15,8 @@ import { AuditService } from '../audit/audit.service';
 import { MailService } from '../mail/mail.service';
 import { User } from 'src/database/schemas/user.schema';
 import { UserRole, UserStatus } from 'src/database/schemas/enums';
+import { RolesGuard } from 'src/common/guards/roles.guard';
+import { Reflector } from '@nestjs/core';
 import * as argon2 from 'argon2';
 
 describe('AuthService', () => {
@@ -679,6 +681,48 @@ describe('AuthService', () => {
 
       emitterRedis.emit('ready');
       expect((healingAuth as any).isRedisConnected).toBe(true);
+    });
+
+    it('issues fresh rotated tokens from changePassword so post-change navigation never hits a 401 logout loop', async () => {
+      mockUser.mustChangePassword = true;
+      mockUser.tokenVersion = 4;
+      const res: any = await authService.changePassword('507f1f77bcf86cd799439011', {
+        currentPassword: 'password123',
+        newPassword: 'UpdatedPass2026.',
+      });
+      expect(res.success).toBe(true);
+      expect(res.tokens).toBeDefined();
+      expect(res.tokens.accessToken).toBe('mock_access_token');
+      expect(res.tokens.refreshToken).toMatch(/^[0-9a-f-]+\.[0-9a-f-]+$/i);
+      expect(mockUser.tokenVersion).toBe(5);
+    });
+
+    it('surfaces multi-role arrays on login and AuthController.me and authorizes secondary roles in RolesGuard', async () => {
+      mockUser.role = UserRole.TEACHER;
+      mockUser.roles = [UserRole.TEACHER, UserRole.ADMIN];
+
+      const loginRes = await authService.login({
+        email: 'test@example.com',
+        password: 'password123',
+      });
+      expect(loginRes.user.roles).toEqual([UserRole.TEACHER, UserRole.ADMIN]);
+
+      const controller = new AuthController(authService);
+      const meRes: any = await controller.me(mockUser);
+      expect(meRes.roles).toEqual([UserRole.TEACHER, UserRole.ADMIN]);
+
+      const reflector = {
+        getAllAndOverride: jest.fn().mockReturnValue([UserRole.ADMIN]),
+      } as unknown as Reflector;
+      const guard = new RolesGuard(reflector);
+      const ctx: any = {
+        getHandler: () => ({}),
+        getClass: () => ({}),
+        switchToHttp: () => ({
+          getRequest: () => ({ user: { role: UserRole.TEACHER, roles: [UserRole.TEACHER, UserRole.ADMIN] } }),
+        }),
+      };
+      expect(guard.canActivate(ctx)).toBe(true);
     });
   });
 });

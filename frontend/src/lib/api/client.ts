@@ -80,43 +80,71 @@ async function attemptTokenRefresh(usedAccessToken?: string | null): Promise<str
   }
 
   refreshInFlight = (async () => {
-    const activeRefreshToken = currentRefreshToken;
-    const existingSession = tokenStore.getSession();
-    try {
-      const response = await fetch(buildUrl("/auth/refresh"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken: activeRefreshToken }),
-        credentials: "include",
-      });
+    const executeRefresh = async (): Promise<string | null> => {
+      const postLockAccessToken = tokenStore.getAccessToken();
+      if (
+        usedAccessToken !== undefined &&
+        postLockAccessToken &&
+        postLockAccessToken !== usedAccessToken
+      ) {
+        return postLockAccessToken;
+      }
 
-      if (!response.ok) {
+      const activeRefreshToken = tokenStore.getRefreshToken();
+      if (!activeRefreshToken) {
+        return null;
+      }
+      const existingSession = tokenStore.getSession();
+      try {
+        const response = await fetch(buildUrl("/auth/refresh"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshToken: activeRefreshToken }),
+          credentials: "include",
+        });
+
+        if (!response.ok) {
+          if (tokenStore.getRefreshToken() === activeRefreshToken) {
+            tokenStore.clear();
+            onUnauthorizedHandler?.();
+          }
+          return null;
+        }
+
+        const raw = await response.json();
+        const tokens = (raw && typeof raw === "object" && "data" in raw ? raw.data : raw) as AuthTokens;
+        if (tokenStore.getRefreshToken() === activeRefreshToken) {
+          if (existingSession) {
+            tokenStore.setSession({
+              user: existingSession.user,
+              tokens,
+            });
+          } else {
+            tokenStore.setTokens(tokens);
+          }
+        }
+        return tokens.accessToken;
+      } catch {
         if (tokenStore.getRefreshToken() === activeRefreshToken) {
           tokenStore.clear();
           onUnauthorizedHandler?.();
         }
         return null;
       }
+    };
 
-      const raw = await response.json();
-      const tokens = (raw && typeof raw === "object" && "data" in raw ? raw.data : raw) as AuthTokens;
-      if (tokenStore.getRefreshToken() === activeRefreshToken) {
-        if (existingSession) {
-          tokenStore.setSession({
-            user: existingSession.user,
-            tokens,
-          });
-        } else {
-          tokenStore.setTokens(tokens);
-        }
+    try {
+      const locksApi =
+        typeof navigator !== "undefined" &&
+        "locks" in navigator &&
+        navigator.locks &&
+        typeof navigator.locks.request === "function"
+          ? navigator.locks
+          : null;
+      if (locksApi) {
+        return await locksApi.request("web_ielts_auth_refresh", executeRefresh);
       }
-      return tokens.accessToken;
-    } catch {
-      if (tokenStore.getRefreshToken() === activeRefreshToken) {
-        tokenStore.clear();
-        onUnauthorizedHandler?.();
-      }
-      return null;
+      return await executeRefresh();
     } finally {
       refreshInFlight = null;
     }
@@ -222,11 +250,7 @@ export async function apiRequest<TResponse, TBody = unknown>(
     requestHeaders.Authorization = `Bearer ${usedAccessToken}`;
   }
 
-  if (
-    (process.env.NEXT_PUBLIC_API_MODE === "mock" ||
-      process.env.NEXT_PUBLIC_API_MODE === undefined) &&
-    isMockApiMode()
-  ) {
+  if (process.env.NEXT_PUBLIC_API_MODE !== "live" && isMockApiMode()) {
     const { dispatchMockRequest } = await import("./mocks/router");
     return dispatchMockRequest<TResponse>({
       method,

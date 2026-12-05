@@ -748,6 +748,61 @@ describe('UsersService', () => {
       const teachersRes: any = await service.listActiveTeachers();
       expect(teachersRes.totalPages).toBe(1);
     });
+
+    it('persists multi-role arrays in update/sanitize and blocks Admin self-demotion or self-suspension', async () => {
+      const targetId = '507f1f77bcf86cd799439011';
+      const multiRoleDoc = {
+        ...mockUser,
+        _id: new Types.ObjectId(targetId),
+        role: UserRole.TEACHER,
+        roles: [UserRole.TEACHER, UserRole.ADMIN],
+        toObject() {
+          return {
+            _id: this._id,
+            fullName: 'Dual Role User',
+            email: 'dual@example.com',
+            role: UserRole.TEACHER,
+            roles: [UserRole.TEACHER, UserRole.ADMIN],
+            status: UserStatus.ACTIVE,
+          };
+        },
+      };
+      userModel.findByIdAndUpdate.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(multiRoleDoc),
+        }),
+      });
+
+      const updated = await service.update(targetId, {
+        roles: [UserRole.TEACHER, UserRole.ADMIN],
+      });
+      expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        targetId,
+        expect.objectContaining({
+          $set: expect.objectContaining({
+            role: UserRole.TEACHER,
+            roles: [UserRole.TEACHER, UserRole.ADMIN],
+          }),
+        }),
+        { new: true, runValidators: true },
+      );
+      const sanitized: any = service.sanitize(updated);
+      expect(sanitized.roles).toEqual([UserRole.TEACHER, UserRole.ADMIN]);
+
+      const selfAdmin: any = {
+        _id: new Types.ObjectId(targetId),
+        role: UserRole.ADMIN,
+        roles: [UserRole.ADMIN],
+      };
+
+      await expect(
+        service.updateStatus(targetId, { status: UserStatus.SUSPENDED }, selfAdmin),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.update(targetId, { roles: [UserRole.TEACHER] }, selfAdmin),
+      ).rejects.toThrow(BadRequestException);
+    });
   });
 });
 

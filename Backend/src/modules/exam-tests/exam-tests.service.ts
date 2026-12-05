@@ -301,8 +301,9 @@ export class ExamTestsService {
       throw new NotFoundException('Exam test not found');
     }
     this.checkTeacherOwnership(test, actor);
-    this.checkDraftStatus(test);
-
+    if (test.status === ExamTestStatus.ARCHIVED) {
+      throw new BadRequestException('Archived tests cannot be modified.');
+    }
     if (dto.title !== undefined) test.title = dto.title;
     if (dto.subtitle !== undefined) (test as any).subtitle = dto.subtitle;
     if (dto.description !== undefined) test.description = dto.description;
@@ -585,8 +586,9 @@ export class ExamTestsService {
       throw new NotFoundException('Exam test not found');
     }
     this.checkTeacherOwnership(test, actor);
-    this.checkDraftStatus(test);
-
+    if (test.status === ExamTestStatus.ARCHIVED) {
+      throw new BadRequestException('Archived tests cannot be modified.');
+    }
     const existingPartIds = new Set<string>();
     const existingGroupIds = new Set<string>();
     for (const p of test.parts || []) {
@@ -684,6 +686,24 @@ export class ExamTestsService {
         questionGroups,
       };
     });
+
+    if (test.status === ExamTestStatus.PUBLISHED) {
+      const totalReplacementQuestions = nextParts.reduce(
+        (sum, p) =>
+          sum +
+          (p.questionGroups || []).reduce(
+            (gSum, g) => gSum + (g.questions || []).length,
+            0,
+          ),
+        0,
+      );
+      if (nextParts.length === 0 || totalReplacementQuestions === 0) {
+        throw new BadRequestException(
+          'Published exam structure must retain at least one part and one question.',
+        );
+      }
+      test.version = (test.version || 1) + 1;
+    }
 
     test.parts = nextParts as any;
     const saved = await test.save();

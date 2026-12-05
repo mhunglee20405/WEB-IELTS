@@ -1035,6 +1035,37 @@ export function ListeningTestBuilder({
                               )}
 
                               <div className="flex flex-wrap items-center justify-between gap-2 pl-9 text-[11px]">
+                                {q.questionType === "MULTIPLE_CHOICE_MULTIPLE" && (
+                                  <div className="flex items-center gap-1.5">
+                                    <label
+                                      htmlFor={`list-max-sel-${safePartIdx}-${groupIdx}-${qIdx}`}
+                                      className="font-medium text-slate-600"
+                                    >
+                                      Số đáp án cần chọn
+                                    </label>
+                                    <input
+                                      id={`list-max-sel-${safePartIdx}-${groupIdx}-${qIdx}`}
+                                      type="number"
+                                      min={2}
+                                      max={10}
+                                      disabled={isPublishedLocked}
+                                      value={q.maxSelections ?? 2}
+                                      onChange={(e) => {
+                                        const parsedVal = Math.min(
+                                          10,
+                                          Math.max(2, Number(e.target.value) || 2),
+                                        );
+                                        updateGroup(safePartIdx, groupIdx, (g) => ({
+                                          ...g,
+                                          questions: g.questions.map((qq, qi) =>
+                                            qi === qIdx ? { ...qq, maxSelections: parsedVal } : qq,
+                                          ),
+                                        }));
+                                      }}
+                                      className="w-16 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700"
+                                    />
+                                  </div>
+                                )}
                                 {isRichCompletion && (
                                   <select
                                     disabled={isPublishedLocked}

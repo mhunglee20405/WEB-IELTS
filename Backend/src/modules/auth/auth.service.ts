@@ -223,12 +223,14 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   async login(loginDto: LoginDto): Promise<TokenPair & { user?: any; tokens?: TokenPair }> {
     const user = await this.validateUser(loginDto.email, loginDto.password);
     const tokens = await this.generateTokenPair(user);
+    const effectiveRoles =
+      Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role];
     const userSummary = {
       id: (user._id as Types.ObjectId).toHexString(),
       fullName: user.fullName,
       email: user.email,
       role: user.role,
-      roles: [user.role],
+      roles: effectiveRoles,
       status: user.status,
       phone: user.phone,
       timezone: 'Asia/Ho_Chi_Minh',
@@ -515,7 +517,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   async changePassword(
     userId: string,
     dto: ChangePasswordDto,
-  ): Promise<{ success: boolean; message: string }> {
+  ): Promise<{ success: boolean; message: string; tokens: TokenPair }> {
     const user = await this.userModel.findById(userId).select('+passwordHash').exec();
     if (!user || user.status !== UserStatus.ACTIVE) {
       throw new UnauthorizedException('Tài khoản không tồn tại hoặc đã bị khóa.');
@@ -537,6 +539,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     await user.save();
 
     await this.revokeAllUserSessions(userId);
+    const tokens = await this.generateTokenPair(user);
 
     await this.auditService.log({
       action: 'USER_PASSWORD_CHANGED',
@@ -547,7 +550,8 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 
     return {
       success: true,
-      message: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại bằng mật khẩu mới.',
+      message: 'Đổi mật khẩu thành công.',
+      tokens,
     };
   }
 
@@ -666,10 +670,13 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async generateTokenPair(user: UserDocument, existingFamily?: string): Promise<TokenPair> {
+    const effectiveRoles =
+      Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role];
     const payload = {
       sub: (user._id as Types.ObjectId).toHexString(),
       email: user.email,
       role: user.role,
+      roles: effectiveRoles,
       tv: user.tokenVersion || 0,
     };
 

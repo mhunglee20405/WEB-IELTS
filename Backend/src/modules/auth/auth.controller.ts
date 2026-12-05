@@ -77,7 +77,7 @@ export class AuthController {
       fullName: user.fullName,
       email: user.email,
       role: user.role,
-      roles: [user.role],
+      roles: Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role],
       status: user.status,
       phone: user.phone,
       timezone: 'Asia/Ho_Chi_Minh',

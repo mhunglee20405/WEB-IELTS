@@ -8,6 +8,7 @@ import {
   setUnauthorizedHandler,
 } from "./client";
 import { mediaApi } from "./endpoints/media";
+import { authApi } from "./endpoints/auth";
 import { ApiError } from "./error";
 import { tokenStore } from "./token-store";
 
@@ -449,6 +450,71 @@ describe("apiRequest HTTP client invariants", () => {
 
     tokenStore.clear();
     expect(document.cookie).not.toContain("web_ielts_role=teacher");
+  });
+
+  it("defaults isMockApiMode to false ('live') in non-test NODE_ENV when NEXT_PUBLIC_API_MODE is unset, persists changePassword tokens, and locks cross-tab refresh", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_MODE", "");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(isMockApiMode()).toBe(false);
+
+    vi.stubEnv("NODE_ENV", "test");
+    expect(isMockApiMode()).toBe(true);
+
+    vi.stubEnv("NEXT_PUBLIC_API_MODE", "live");
+    tokenStore.setTokens({ accessToken: "old-acc", refreshToken: "old-ref" });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          statusCode: 200,
+          data: {
+            success: true,
+            message: "OK",
+            tokens: { accessToken: "post-pw-acc", refreshToken: "post-pw-ref" },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await authApi.changePassword({
+      currentPassword: "OldPassword1!",
+      newPassword: "NewPassword2!",
+    });
+    expect(tokenStore.getAccessToken()).toBe("post-pw-acc");
+    expect(tokenStore.getRefreshToken()).toBe("post-pw-ref");
+
+    // Verify navigator.locks serializes cross-tab token refresh and re-reads updated token inside lock
+    let lockCalls = 0;
+    Object.defineProperty(window.navigator, "locks", {
+      configurable: true,
+      value: {
+        request: async (_name: string, cb: () => Promise<unknown>) => {
+          lockCalls += 1;
+          // Simulate peer tab updating tokenStore right before this tab acquires the Web Lock
+          tokenStore.setTokens({ accessToken: "peer-lock-acc", refreshToken: "peer-lock-ref" });
+          return cb();
+        },
+      },
+    });
+
+    tokenStore.setTokens({ accessToken: "stale-tab-acc", refreshToken: "stale-tab-ref" });
+    fetchMock.mockClear();
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: "Expired" }), { status: 401 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ statusCode: 200, data: { ok: true } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+    const res = await apiRequest<{ ok: boolean }>({ method: "GET", path: "/courses" });
+    expect(res.ok).toBe(true);
+    expect(lockCalls).toBe(1);
+    const refreshCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/auth/refresh"));
+    expect(refreshCalls).toHaveLength(0);
   });
 });
 

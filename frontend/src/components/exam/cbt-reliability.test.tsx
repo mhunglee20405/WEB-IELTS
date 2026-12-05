@@ -665,6 +665,71 @@ describe("CBT Exam Room Reliability Fixes (Group 5)", () => {
     ).toBeInTheDocument();
     trRender2.unmount();
 
+    // Verify studentAssignmentId query param is forwarded in saveDraft, submit, and passage links!
+    window.history.replaceState({}, "", "/student/reading/test-tr-1/translate/p-tr-1?studentAssignmentId=sa-custom-60");
+    vi.spyOn(readingTranslationsApi, "getEligibility").mockResolvedValueOnce({
+      testId: "test-tr-1",
+      testTitle: "Test 1",
+      passThresholdPercent: 60,
+      fullTestPassed: true,
+      passages: [
+        { passageId: "p-tr-1", partNumber: 1, passageTitle: "P1", eligible: true, status: "DRAFT" },
+        { passageId: "p-tr-2", partNumber: 2, passageTitle: "P2", eligible: true, status: "DRAFT" },
+      ],
+    });
+    const saveDraftSpy = vi.spyOn(readingTranslationsApi, "saveDraft").mockResolvedValueOnce({
+      passageId: "p-tr-1",
+      testId: "test-tr-1",
+      testTitle: "Test 1",
+      partNumber: 1,
+      passageTitle: "Passage 1",
+      passageHtml: "<p>English source.</p>",
+      unlocked: true,
+      status: "DRAFT",
+      textVi: "Một hai ba bốn năm sáu bảy tám chín mười một hai.",
+      revision: 2,
+      minTranslationWords: 10,
+    });
+    const submitTrSpy = vi.spyOn(readingTranslationsApi, "submit").mockResolvedValueOnce({
+      passageId: "p-tr-1",
+      testId: "test-tr-1",
+      testTitle: "Test 1",
+      partNumber: 1,
+      passageTitle: "Passage 1",
+      passageHtml: "<p>English source.</p>",
+      unlocked: true,
+      status: "SUBMITTED",
+      textVi: "Một hai ba bốn năm sáu bảy tám chín mười một hai.",
+      revision: 3,
+      minTranslationWords: 10,
+    });
+
+    const trRender3 = renderWithQuery(<StudentReadingTranslationWorkspacePage />);
+    const editor3 = await screen.findByLabelText(/Nội dung dịch tiếng Việt/i);
+    fireEvent.change(editor3, {
+      target: { value: "Một hai ba bốn năm sáu bảy tám chín mười một hai." },
+    });
+    const p2Link = await screen.findByRole("link", { name: /Passage 2/i });
+    expect(p2Link.getAttribute("href")).toContain("studentAssignmentId=sa-custom-60");
+
+    fireEvent.click(screen.getByRole("button", { name: /Lưu nháp/i }));
+    await waitFor(() => {
+      expect(saveDraftSpy).toHaveBeenCalledWith(
+        "p-tr-1",
+        expect.objectContaining({ studentAssignmentId: "sa-custom-60" }),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("translation-submit-btn"));
+    await waitFor(() => {
+      expect(submitTrSpy).toHaveBeenCalledWith(
+        "p-tr-1",
+        expect.objectContaining({ studentAssignmentId: "sa-custom-60" }),
+      );
+    });
+    window.history.replaceState({}, "", "/");
+    trRender3.unmount();
+
     // Assignment translation page localStorage + beforeunload guard
     vi.spyOn(studentAssignmentsApi, "getTranslation").mockResolvedValue({
       translationId: "tr-asg-1",

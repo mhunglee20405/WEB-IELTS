@@ -23,7 +23,14 @@ export class RolesGuard implements CanActivate {
       throw new ForbiddenException('Authentication required');
     }
 
-    if (!requiredRoles.includes(user.role)) {
+    const effectiveRoles: UserRole[] =
+      Array.isArray(user.roles) && user.roles.length > 0
+        ? user.roles
+        : user.role
+          ? [user.role]
+          : [];
+
+    if (!requiredRoles.some((role) => effectiveRoles.includes(role))) {
       throw new ForbiddenException('Insufficient permissions');
     }
 

@@ -169,6 +169,11 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     return {
       success: true,
       message: "Đổi mật khẩu thành công!",
+      tokens: {
+        accessToken: `mock-access-${user.id}-${Date.now()}`,
+        refreshToken: `mock-refresh-${user.id}-${Date.now()}`,
+        expiresIn: "15m",
+      },
     } as T;
   }
 

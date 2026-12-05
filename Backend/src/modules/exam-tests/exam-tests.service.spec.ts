@@ -127,24 +127,81 @@ describe('ExamTestsService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
-    it('rejects modification if test is PUBLISHED', async () => {
-      const testDoc = {
+    it('allows atomic metadata update and replaceStructure on PUBLISHED tests while bumping version and preserving part/group IDs', async () => {
+      const existingPartId = new Types.ObjectId();
+      const existingGroupId = new Types.ObjectId();
+      const testDoc: any = {
         _id: new Types.ObjectId(),
         title: 'Published Test',
+        skill: ExamSkill.READING,
+        version: 1,
         createdBy: teacherAId,
         status: ExamTestStatus.PUBLISHED,
-        parts: [],
-        toObject: () => testDoc,
-        save: jest.fn().mockResolvedValue(true),
+        parts: [
+          {
+            _id: existingPartId,
+            ordinal: 1,
+            type: PartType.PASSAGE,
+            title: 'Passage 1',
+            contentHtml: '<p>Old</p>',
+            questionGroups: [
+              {
+                _id: existingGroupId,
+                type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+                order: 1,
+                questions: [
+                  { number: 1, prompt: 'Q1', type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN, points: 1, grading: { acceptedKeys: ['TRUE'] } },
+                ],
+              },
+            ],
+          },
+        ],
+        toObject() {
+          return this;
+        },
+        save: jest.fn().mockImplementation(function (this: any) {
+          return Promise.resolve(this);
+        }),
       };
       examTestModel.findById.mockReturnValue({
         exec: jest.fn().mockResolvedValue(testDoc),
       });
 
-      await expect(
-        service.update(testDoc._id.toHexString(), { title: 'New Title' }, teacherA),
-      ).rejects.toThrow(BadRequestException);
-      expect(testDoc.save).not.toHaveBeenCalled();
+      const updatedMeta = await service.update(
+        testDoc._id.toHexString(),
+        { title: 'Updated Published Title' },
+        teacherA,
+      );
+      expect(updatedMeta.title).toBe('Updated Published Title');
+
+      const updatedStruct = await service.replaceStructure(
+        testDoc._id.toHexString(),
+        {
+          parts: [
+            {
+              id: existingPartId.toHexString(),
+              ordinal: 1,
+              type: PartType.PASSAGE,
+              title: 'Passage 1 Updated',
+              contentHtml: '<p>Updated reading text</p>',
+              questionGroups: [
+                {
+                  id: existingGroupId.toHexString(),
+                  type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+                  order: 1,
+                  questions: [
+                    { number: 1, prompt: 'Q1 fixed', type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN, points: 1, grading: { acceptedKeys: ['FALSE'] } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        teacherA,
+      );
+      expect(updatedStruct.version).toBe(2);
+      expect(String(testDoc.parts[0]._id)).toBe(existingPartId.toHexString());
+      expect(String(testDoc.parts[0].questionGroups[0]._id)).toBe(existingGroupId.toHexString());
     });
 
     it('rejects addPart, updatePart, deletePart, addQuestionGroup, and updateQuestionGroup on PUBLISHED test', async () => {

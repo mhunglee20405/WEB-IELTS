@@ -5,7 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import TeacherFullTestBuilderPage from "@/app/teacher/question-bank/full-test-builder/page";
 import { ExamTestBuilder } from "@/components/teacher/exam-test-builder";
 import { ListeningTestBuilder } from "@/components/teacher/listening-test-builder";
-import { createEmptyDraftPart, type DraftPart } from "@/components/teacher/exam-builder-types";
+import {
+  createEmptyDraftPart,
+  toDraftPart,
+  type DraftPart,
+} from "@/components/teacher/exam-builder-types";
 import * as clientModule from "@/lib/api/client";
 import {
   buildAcceptedKeys,
@@ -471,5 +475,91 @@ describe("Sprint 1 — Teacher Exam Builder Data Integrity & Atomic Save", () =>
     );
 
     expect(instructionInput.value).toBe("Write < 3 words & > 0 numbers");
+  });
+
+  it("preserves MCQ-multi maxSelections/answers round-trip, audioPlaybackUrl-only parts, group.id in replaceStructure, and newVersion action", async () => {
+    const normalized = normalizeTeacherTestDetail({
+      id: "test-mc-multi",
+      title: "MCQ Multi Test",
+      skill: "LISTENING",
+      status: "PUBLISHED",
+      version: 2,
+      parts: [
+        {
+          id: "507f1f77bcf86cd799439051",
+          ordinal: 1,
+          type: "SECTION",
+          title: "Section 1",
+          audioPlaybackUrl: "https://cdn.ielts.vn/section1.mp3",
+          audioAllowPause: false,
+          audioAllowSeek: false,
+          audioMaxPlayCount: 1,
+          questionGroups: [
+            {
+              id: "507f1f77bcf86cd799439052",
+              order: 1,
+              type: "MULTIPLE_CHOICE_MULTIPLE",
+              maxSelections: 3,
+              questions: [
+                {
+                  number: 1,
+                  prompt: "Choose THREE letters A-F",
+                  type: "MULTIPLE_CHOICE_MULTIPLE",
+                  options: [
+                    { key: "A", text: "Opt A" },
+                    { key: "B", text: "Opt B" },
+                    { key: "C", text: "Opt C" },
+                    { key: "D", text: "Opt D" },
+                  ],
+                  correctAnswer: "A",
+                  acceptedAnswers: ["A", "C", "D"],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    // q.maxSelections was omitted -> must NOT be forced to 1!
+    expect(normalized.parts[0]!.questionGroups[0]!.questions[0]!.maxSelections).toBeUndefined();
+    const draftPart = toDraftPart(normalized.parts[0]!);
+    expect(draftPart.groups[0]!.questions[0]!.maxSelections).toBe(3);
+    expect(draftPart.groups[0]!.questions[0]!.correctAnswerText).toBe("A, C, D");
+    expect(draftPart.groups[0]!.questions[0]!.acceptedAnswersText).toBe("");
+
+    mockModeFlag = false;
+    vi.stubEnv("NEXT_PUBLIC_API_MODE", "live");
+    const fetchSpy = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify({ data: normalized }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    renderWithQuery(<ExamTestBuilder initialTest={normalized} />);
+
+    // Renders "Tạo phiên bản nháp mới" button on PUBLISHED test and maxSelections input for MCQ-multi
+    expect(screen.getByRole("button", { name: /Tạo phiên bản nháp mới/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Số đáp án cần chọn/i)).toHaveValue(3);
+
+    fireEvent.click(screen.getByRole("button", { name: /Lưu bản nháp/i }));
+    await waitFor(() => {
+      const structCall = fetchSpy.mock.calls.find(([url, init]) =>
+        String(url).includes("/structure") && init?.method === "PUT",
+      );
+      expect(structCall).toBeDefined();
+      const parsedBody = JSON.parse(String(structCall?.[1]?.body));
+      // Preserves group.id AND audioPlaybackUrl even when audioAssetId is ""!
+      expect(parsedBody.parts[0].questionGroups[0].id).toBe("507f1f77bcf86cd799439052");
+      expect(parsedBody.parts[0].audioPlaybackUrl).toBe("https://cdn.ielts.vn/section1.mp3");
+      expect(parsedBody.parts[0].audioAllowPause).toBe(false);
+      expect(parsedBody.parts[0].questionGroups[0].questions[0].maxSelections).toBe(3);
+      expect(
+        parsedBody.parts[0].questionGroups[0].questions[0].grading.acceptedKeys,
+      ).toEqual(["A", "C", "D"]);
+    });
+    vi.unstubAllEnvs();
   });
 });

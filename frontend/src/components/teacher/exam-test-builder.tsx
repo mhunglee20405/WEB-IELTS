@@ -197,10 +197,11 @@ export function ExamTestBuilder({
           ? Math.max(1, Number(part.minTranslationWords ?? 30) || 30)
           : undefined,
       audioAsset:
-        skill === "LISTENING" && part.audioAssetId.trim()
+        skill === "LISTENING" &&
+        (part.audioAssetId.trim() || Boolean(part.audioPlaybackUrl?.trim()))
           ? {
               assetId: part.audioAssetId.trim(),
-              playbackUrl: part.audioPlaybackUrl || undefined,
+              playbackUrl: part.audioPlaybackUrl?.trim() || undefined,
               durationSeconds: part.durationMinutes * 60,
               allowPause: part.audioAllowPause,
               allowSeek: part.audioAllowSeek,
@@ -473,8 +474,25 @@ export function ExamTestBuilder({
         <Card className="border-blue-200 bg-blue-50/60 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold text-blue-900">
-              Đề thi đang ở trạng thái Xuất bản (v{initialTest.version}). Mọi chỉnh sửa được lưu sẽ có hiệu lực trực tiếp cho các lượt làm bài mới của học viên.
+              Đề thi đang ở trạng thái Xuất bản (v{initialTest.version}). Mọi chỉnh sửa được lưu sẽ tăng phiên bản trực tiếp, hoặc bạn có thể nhân bản sang bản nháp mới độc lập.
             </p>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                void teacherExamTestsApi
+                  .newVersion(initialTest.id)
+                  .then((cloned) => {
+                    void queryClient.invalidateQueries({ queryKey: examKeys.teacherBankRoot });
+                    router.replace(`/teacher/question-bank/${encodeURIComponent(cloned.id)}/edit`);
+                  })
+                  .catch((err) => {
+                    setStatusBanner({ type: "error", text: getFriendlyErrorMessage(err) });
+                  });
+              }}
+            >
+              Tạo phiên bản nháp mới (v{initialTest.version + 1})
+            </Button>
           </div>
         </Card>
       )}
@@ -1386,6 +1404,54 @@ export function ExamTestBuilder({
                             }}
                             className="lms-input w-full rounded-lg border border-slate-300 p-2 font-mono text-xs"
                           />
+                        )}
+
+                        {q.questionType === "MULTIPLE_CHOICE_MULTIPLE" && (
+                          <div className="flex items-center gap-2">
+                            <label
+                              htmlFor={`max-sel-${partIdx}-${groupIdx}-${qIdx}`}
+                              className="text-xs font-medium text-slate-600"
+                            >
+                              Số đáp án cần chọn
+                            </label>
+                            <input
+                              id={`max-sel-${partIdx}-${groupIdx}-${qIdx}`}
+                              type="number"
+                              min={2}
+                              max={10}
+                              disabled={isPublishedLocked}
+                              value={q.maxSelections ?? 2}
+                              onChange={(e) => {
+                                const parsedVal = Math.min(
+                                  10,
+                                  Math.max(2, Number(e.target.value) || 2),
+                                );
+                                setParts((prev) =>
+                                  prev.map((p, pi) =>
+                                    pi === partIdx
+                                      ? {
+                                          ...p,
+                                          groups: p.groups.map((g, gi) =>
+                                            gi === groupIdx
+                                              ? {
+                                                  ...g,
+                                                  questions: g.questions.map((qq, qi) =>
+                                                    qi === qIdx
+                                                      ? { ...qq, maxSelections: parsedVal }
+                                                      : qq,
+                                                  ),
+                                                }
+                                              : g,
+                                          ),
+                                        }
+                                      : p,
+                                  ),
+                                );
+                                markDirty();
+                              }}
+                              className="lms-input w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                            />
+                          </div>
                         )}
 
                         <div className="grid gap-2 sm:grid-cols-3">

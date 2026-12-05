@@ -132,6 +132,7 @@ export default function StudentReadingTranslationWorkspacePage() {
     mutationFn: () =>
       readingTranslationsApi.saveDraft(passageId, {
         testId,
+        ...(studentAssignmentId ? { studentAssignmentId } : {}),
         textVi,
         revision: detail?.revision ?? 1,
       }),
@@ -161,6 +162,7 @@ export default function StudentReadingTranslationWorkspacePage() {
     mutationFn: () =>
       readingTranslationsApi.submit(passageId, {
         testId,
+        ...(studentAssignmentId ? { studentAssignmentId } : {}),
         textVi,
         revision: detail?.revision,
       }),
@@ -220,7 +222,7 @@ export default function StudentReadingTranslationWorkspacePage() {
             return p.eligible ? (
               <Link
                 key={p.passageId}
-                href={`/student/reading/${encodeURIComponent(testId)}/translate/${encodeURIComponent(p.passageId)}`}
+                href={`/student/reading/${encodeURIComponent(testId)}/translate/${encodeURIComponent(p.passageId)}${studentAssignmentId ? `?studentAssignmentId=${encodeURIComponent(studentAssignmentId)}` : ""}`}
                 className={cn(
                   "inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
                   active

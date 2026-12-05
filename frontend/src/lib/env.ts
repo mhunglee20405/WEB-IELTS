@@ -42,5 +42,9 @@ export const env = parsed.success
   };
 
 export function isMockApiMode(): boolean {
-  return (process.env.NEXT_PUBLIC_API_MODE ?? "mock") === "mock";
+  const raw = process.env.NEXT_PUBLIC_API_MODE?.trim();
+  if (!raw) {
+    return process.env.NODE_ENV === "test";
+  }
+  return raw === "mock";
 }

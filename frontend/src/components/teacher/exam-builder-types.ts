@@ -311,9 +311,10 @@ export function toDraftPart(part: ExamPartAuthoring): DraftPart {
             maxSelections: q.maxSelections ?? g.maxSelections ?? 2,
             correctAnswerText:
               qType === "MULTIPLE_CHOICE_MULTIPLE"
-                ? correctKeys.join(", ")
+                ? (accepted.length > 0 ? accepted : correctKeys).join(", ")
                 : formatSlashAnswers(correctKeys[0], accepted),
-            acceptedAnswersText: accepted.join(", "),
+            acceptedAnswersText:
+              qType === "MULTIPLE_CHOICE_MULTIPLE" ? "" : accepted.join(", "),
             referenceParagraph: q.referenceParagraph ?? "",
             explanation: q.explanation ?? "",
           };
