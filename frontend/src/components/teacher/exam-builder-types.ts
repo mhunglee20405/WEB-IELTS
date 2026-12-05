@@ -1,17 +1,21 @@
 import type {
+  ExamAnswerValue,
   ExamPartAuthoring,
   ExamQuestionAuthoring,
   ExamQuestionGroupAuthoring,
   ExamQuestionType,
   ExamSkill,
+  UpsertExamPartInput,
   VocabPartOfSpeech,
 } from "@/lib/api/types";
+import { MATCHING_QUESTION_TYPES } from "@/lib/exam/question-meta";
 import {
   extractBlankTokens,
   formatSlashAnswers,
   generateBlankUid,
   isRichBlankCompletionType,
   normalizeGroupBlanks,
+  parseSlashAnswers,
 } from "@/lib/exam/listening-template";
 
 export interface DraftPassageVocab {
@@ -393,4 +397,114 @@ export function computeGroupStartNumbers(parts: DraftPart[]): number[][] {
       return start;
     }),
   );
+}
+
+export function buildDraftPartPayload(
+  parts: DraftPart[],
+  skill: ExamSkill,
+  part: DraftPart,
+  partIndex: number,
+  explicitPartId?: string,
+): UpsertExamPartInput {
+  let runningQ = 1;
+  for (let i = 0; i < partIndex; i++) {
+    runningQ += parts[i]!.groups.reduce((s, g) => s + g.questions.length, 0);
+  }
+
+  const resolvedPartId = explicitPartId ?? part.id;
+
+  return {
+    ...(resolvedPartId ? { id: resolvedPartId } : {}),
+    partNumber: partIndex + 1,
+    partType:
+      skill === "READING" ? "PASSAGE" : skill === "LISTENING" ? "SECTION" : "QUIZ",
+    title:
+      part.title.trim() ||
+      (skill === "READING"
+        ? `Passage ${partIndex + 1}`
+        : skill === "LISTENING"
+          ? `Section ${partIndex + 1}`
+          : `${skill === "VOCABULARY" ? "Vocabulary" : "Grammar"} Quiz`),
+    instructions: part.instructions.trim() || undefined,
+    passageTitle:
+      skill === "READING" ? part.passageTitle.trim() || part.title.trim() : undefined,
+    passageHtml: skill === "READING" ? part.passageHtml : undefined,
+    sampleTranslationHtml:
+      skill === "READING" ? (part.sampleTranslationHtml ?? "") : undefined,
+    minTranslationWords:
+      skill === "READING"
+        ? Math.max(1, Number(part.minTranslationWords ?? 30) || 30)
+        : undefined,
+    audioAsset:
+      skill === "LISTENING" &&
+      (part.audioAssetId.trim() || Boolean(part.audioPlaybackUrl?.trim()))
+        ? {
+            assetId: part.audioAssetId.trim(),
+            playbackUrl: part.audioPlaybackUrl?.trim() || undefined,
+            durationSeconds: part.durationMinutes * 60,
+            allowPause: part.audioAllowPause,
+            allowSeek: part.audioAllowSeek,
+            maxPlayCount: part.audioMaxPlayCount.trim()
+              ? Number(part.audioMaxPlayCount)
+              : null,
+          }
+        : undefined,
+    durationSeconds: part.durationMinutes * 60,
+    transcript: skill === "LISTENING" ? part.transcript.trim() || undefined : undefined,
+    questionGroups: part.groups.map((g, gIdx) => ({
+      id: g.id,
+      groupNumber: gIdx + 1,
+      title: g.title.trim() || undefined,
+      instructionHtml: g.instructionHtml || "<p>Answer the questions below.</p>",
+      summaryTemplateHtml: g.summaryTemplateHtml?.trim() || undefined,
+      diagramImageUrl: g.diagramImageUrl || undefined,
+      questionType: g.questionType,
+      sharedOptions: MATCHING_QUESTION_TYPES.has(g.questionType)
+        ? parseOptionsFromText(g.sharedOptionsText)
+        : undefined,
+      maxWords: g.maxWords,
+      maxSelections: g.maxSelections,
+      questions: g.questions.map((q) => {
+        const qNum = runningQ++;
+        let correctAnswer: ExamAnswerValue = q.correctAnswerText.trim();
+        let extraAccepted: string[] = [];
+
+        if (q.questionType === "MULTIPLE_CHOICE_MULTIPLE") {
+          correctAnswer = q.correctAnswerText
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        } else if (skill === "LISTENING" || q.correctAnswerText.includes("/")) {
+          const parsed = parseSlashAnswers(q.correctAnswerText, q.questionType);
+          correctAnswer = parsed.primary;
+          extraAccepted = parsed.accepted;
+        }
+
+        const manualAccepted = q.acceptedAnswersText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const mergedAccepted = Array.from(new Set([...extraAccepted, ...manualAccepted]));
+
+        return {
+          id: q.id,
+          questionNumber: qNum,
+          prompt:
+            q.prompt.trim() ||
+            (g.summaryTemplateHtml?.trim() ? `Blank (${qNum})` : ""),
+          questionType: q.questionType,
+          options:
+            q.optionsText.trim().length > 0
+              ? parseOptionsFromText(q.optionsText)
+              : undefined,
+          maxWords: q.maxWords,
+          maxSelections: q.maxSelections,
+          correctAnswer,
+          acceptedAnswers: mergedAccepted.length > 0 ? mergedAccepted : undefined,
+          referenceParagraph: q.referenceParagraph.trim() || undefined,
+          explanation: q.explanation.trim() || undefined,
+        };
+      }),
+    })),
+  };
 }

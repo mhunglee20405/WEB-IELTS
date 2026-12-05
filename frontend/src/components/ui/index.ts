@@ -10,7 +10,7 @@ export {
 } from "./button";
 export { Card, CardFooter, type CardFooterProps, type CardProps } from "./card";
 export { ConfirmDialog, type ConfirmDialogProps } from "./confirm-dialog";
-export { ModalDialog, type ModalDialogProps } from "./modal-dialog";
+export { ModalDialog, type ModalDialogProps, type ModalDialogSize } from "./modal-dialog";
 export {
   DataTable,
   type DataTableColumn,

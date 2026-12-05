@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -15,7 +14,6 @@ import {
   Pencil,
   Plus,
   Trash2,
-  X,
 } from "lucide-react";
 import {
   Badge,
@@ -23,6 +21,7 @@ import {
   Card,
   ConfirmDialog,
   FilterToolbar,
+  ModalDialog,
   PageHeader,
   QueryState,
   SearchInput,
@@ -93,18 +92,6 @@ export default function StudentVocabNotebookPage() {
         limit,
       }),
   });
-
-  useEffect(() => {
-    if (!modalMode) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setModalMode(null);
-        setEditingEntry(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modalMode]);
 
   const statusToggleMutation = useMutation({
     mutationFn: ({ id, nextStatus }: { id: string; nextStatus: VocabReviewStatus }) => {
@@ -529,166 +516,141 @@ export default function StudentVocabNotebookPage() {
       </QueryState>
 
       {/* Create / Edit Modal */}
-      {modalMode &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={modalMode === "edit" ? "Chỉnh sửa từ vựng" : "Thêm từ vựng mới"}
-            data-testid="vocab-notebook-edit-modal"
-            onClick={() => {
-              setModalMode(null);
-              setEditingEntry(null);
-            }}
-            className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-2xs"
-          >
-            <form
-              onClick={(e) => e.stopPropagation()}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!formState.word.trim() || !formState.meaningVi.trim()) return;
-                saveModalMutation.mutate();
+      <ModalDialog
+        open={Boolean(modalMode)}
+        onClose={() => {
+          setModalMode(null);
+          setEditingEntry(null);
+        }}
+        title={modalMode === "edit" ? "Chỉnh sửa từ vựng" : "Thêm từ vựng vào sổ tay"}
+        data-testid="vocab-notebook-edit-modal"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!formState.word.trim() || !formState.meaningVi.trim()) return;
+            saveModalMutation.mutate();
+          }}
+          className="space-y-4"
+        >
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Từ / Cụm từ *
+              </label>
+              <input
+                required
+                value={formState.word}
+                onChange={(e) => setFormState((p) => ({ ...p, word: e.target.value }))}
+                className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Từ loại
+              </label>
+              <select
+                value={formState.partOfSpeech}
+                onChange={(e) =>
+                  setFormState((p) => ({
+                    ...p,
+                    partOfSpeech: e.target.value as VocabPartOfSpeech,
+                  }))
+                }
+                className="lms-input w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+              >
+                {VOCAB_POS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Nghĩa tiếng Việt *
+            </label>
+            <input
+              required
+              value={formState.meaningVi}
+              onChange={(e) => setFormState((p) => ({ ...p, meaningVi: e.target.value }))}
+              className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Câu ngữ cảnh
+            </label>
+            <textarea
+              rows={2}
+              value={formState.contextSentence}
+              onChange={(e) =>
+                setFormState((p) => ({ ...p, contextSentence: e.target.value }))
+              }
+              className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-xs leading-relaxed"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Ghi chú cá nhân
+              </label>
+              <input
+                value={formState.personalNote}
+                onChange={(e) =>
+                  setFormState((p) => ({ ...p, personalNote: e.target.value }))
+                }
+                className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Trạng thái ôn tập
+              </label>
+              <select
+                value={formState.status}
+                onChange={(e) =>
+                  setFormState((p) => ({
+                    ...p,
+                    status: e.target.value as VocabReviewStatus,
+                  }))
+                }
+                className="lms-input w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+              >
+                <option value="learning">Đang học</option>
+                <option value="mastered">Đã thuộc</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setModalMode(null);
+                setEditingEntry(null);
               }}
-              className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
             >
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h2 className="text-base font-bold text-slate-900">
-                  {modalMode === "edit" ? "Chỉnh sửa từ vựng" : "Thêm từ vựng vào sổ tay"}
-                </h2>
-                <button
-                  type="button"
-                  aria-label="Đóng"
-                  onClick={() => {
-                    setModalMode(null);
-                    setEditingEntry(null);
-                  }}
-                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Từ / Cụm từ *
-                  </label>
-                  <input
-                    required
-                    value={formState.word}
-                    onChange={(e) => setFormState((p) => ({ ...p, word: e.target.value }))}
-                    className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Từ loại
-                  </label>
-                  <select
-                    value={formState.partOfSpeech}
-                    onChange={(e) =>
-                      setFormState((p) => ({
-                        ...p,
-                        partOfSpeech: e.target.value as VocabPartOfSpeech,
-                      }))
-                    }
-                    className="lms-input w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
-                  >
-                    {VOCAB_POS_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Nghĩa tiếng Việt *
-                </label>
-                <input
-                  required
-                  value={formState.meaningVi}
-                  onChange={(e) => setFormState((p) => ({ ...p, meaningVi: e.target.value }))}
-                  className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Câu ngữ cảnh
-                </label>
-                <textarea
-                  rows={2}
-                  value={formState.contextSentence}
-                  onChange={(e) =>
-                    setFormState((p) => ({ ...p, contextSentence: e.target.value }))
-                  }
-                  className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-xs leading-relaxed"
-                />
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Ghi chú cá nhân
-                  </label>
-                  <input
-                    value={formState.personalNote}
-                    onChange={(e) =>
-                      setFormState((p) => ({ ...p, personalNote: e.target.value }))
-                    }
-                    className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Trạng thái ôn tập
-                  </label>
-                  <select
-                    value={formState.status}
-                    onChange={(e) =>
-                      setFormState((p) => ({
-                        ...p,
-                        status: e.target.value as VocabReviewStatus,
-                      }))
-                    }
-                    className="lms-input w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
-                  >
-                    <option value="learning">Đang học</option>
-                    <option value="mastered">Đã thuộc</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => {
-                    setModalMode(null);
-                    setEditingEntry(null);
-                  }}
-                >
-                  Hủy
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  loading={saveModalMutation.isPending}
-                  disabled={!formState.word.trim() || !formState.meaningVi.trim()}
-                >
-                  {modalMode === "edit" ? "Lưu thay đổi" : "Lưu từ mới"}
-                </Button>
-              </div>
-            </form>
-          </div>,
-          document.body,
-        )}
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={saveModalMutation.isPending}
+              disabled={!formState.word.trim() || !formState.meaningVi.trim()}
+            >
+              {modalMode === "edit" ? "Lưu thay đổi" : "Lưu từ mới"}
+            </Button>
+          </div>
+        </form>
+      </ModalDialog>
 
       {/* Delete Confirmation */}
       <ConfirmDialog

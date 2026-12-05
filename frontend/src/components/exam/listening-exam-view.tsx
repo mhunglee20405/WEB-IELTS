@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Bookmark, Flag, Highlighter, Info, RotateCcw, X, ZoomIn } from "lucide-react";
+import { ModalDialog } from "@/components/ui/modal-dialog";
 import { SafeHtml } from "@/components/ui/safe-html";
 import { ExamListeningPlayer } from "./exam-listening-player";
 import type {
@@ -135,17 +135,6 @@ export function ListeningExamView({
   const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
 
   const activePart = parts.find((p) => p.id === activePartId) ?? parts[0];
-
-  useEffect(() => {
-    if (!lightboxImage) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setLightboxImage(null);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [lightboxImage]);
 
   // Auto-scroll to selected question from QuestionNavigator
   useEffect(() => {
@@ -342,46 +331,41 @@ export function ListeningExamView({
       </div>
 
       {/* Lightbox phóng to hình ảnh (bản đồ / biểu đồ / sơ đồ IELTS Listening) */}
-      {lightboxImage &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Xem phóng to hình ảnh"
-            data-testid="listening-image-lightbox"
-            onClick={() => setLightboxImage(null)}
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-xs"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="relative flex max-h-[92vh] max-w-[94vw] flex-col items-center gap-3"
+      <ModalDialog
+        open={Boolean(lightboxImage)}
+        onClose={() => setLightboxImage(null)}
+        title="Xem phóng to hình ảnh"
+        size="bare"
+        hideHeader
+        lightDismiss
+        data-testid="listening-image-lightbox"
+      >
+        {lightboxImage ? (
+          <div className="relative flex max-h-[92vh] max-w-[94vw] flex-col items-center gap-3 p-4">
+            <button
+              type="button"
+              aria-label="Đóng xem ảnh"
+              onClick={() => setLightboxImage(null)}
+              className="absolute right-1 top-1 z-10 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-slate-900/90 text-white shadow-lg transition-colors hover:bg-slate-800"
             >
-              <button
-                type="button"
-                aria-label="Đóng xem ảnh"
-                onClick={() => setLightboxImage(null)}
-                className="absolute -right-2 -top-2 z-10 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-slate-900/90 text-white shadow-lg transition-colors hover:bg-slate-800"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <X className="h-5 w-5" />
+            </button>
 
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={lightboxImage.src}
-                alt={lightboxImage.alt}
-                className="max-h-[82vh] max-w-[90vw] rounded-xl bg-white object-contain shadow-2xl"
-              />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={lightboxImage.src}
+              alt={lightboxImage.alt}
+              className="max-h-[82vh] max-w-[90vw] rounded-xl bg-white object-contain shadow-2xl"
+            />
 
-              <div className="flex items-center gap-2 rounded-full bg-slate-900/80 px-4 py-1.5 text-xs text-slate-200 ring-1 ring-white/15">
-                <ZoomIn className="h-3.5 w-3.5 text-blue-400" />
-                <span>{lightboxImage.alt}</span>
-                <span className="text-slate-400">· Bấm ESC hoặc ra ngoài để đóng</span>
-              </div>
+            <div className="flex items-center gap-2 rounded-full bg-slate-900/80 px-4 py-1.5 text-xs text-slate-200 ring-1 ring-white/15">
+              <ZoomIn className="h-3.5 w-3.5 text-blue-400" />
+              <span>{lightboxImage.alt}</span>
+              <span className="text-slate-400">· Bấm ESC hoặc ra ngoài để đóng</span>
             </div>
-          </div>,
-          document.body,
-        )}
+          </div>
+        ) : null}
+      </ModalDialog>
     </div>
   );
 }
