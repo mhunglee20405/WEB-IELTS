@@ -68,6 +68,9 @@ export const adminKeys = {
   courses: (status?: string, search?: string, page = 1) =>
     ["admin", "courses", status ?? "all", search ?? "", page] as const,
   auditPenalties: ["admin", "audit", "penalties"] as const,
+  auditLogsRoot: ["admin", "audit", "logs"] as const,
+  auditLogs: (action?: string, entityType?: string, page = 1) =>
+    ["admin", "audit", "logs", action ?? "all", entityType ?? "all", page] as const,
   feedbacksRoot: ["admin", "feedbacks"] as const,
   feedbacks: (status?: string, category?: string, search?: string, page = 1) =>
     ["admin", "feedbacks", status ?? "all", category ?? "all", search ?? "", page] as const,

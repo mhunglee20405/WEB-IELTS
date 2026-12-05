@@ -162,15 +162,29 @@ export async function getDailyWindowBounds(
   };
 }
 
+export interface VnDailyWindowOptions {
+  openTimeHm?: string;
+  windowHours?: number;
+}
+
 /**
  * Synchronous Asia/Ho_Chi_Minh daily window converter (UTC+7 fixed offset; no DST in Vietnam).
  * Computes openTimeHm (default 06:00) on assigned date + windowHours (default 24h).
  */
 export function getVnDailyWindowSync(
   dateStr: string,
-  openTimeHm: string = "06:00",
-  windowHours: number = 24,
+  openTimeOrOptions: string | VnDailyWindowOptions = "06:00",
+  windowHoursArg: number = 24,
 ): DailyWindowUtcBounds {
+  const openTimeHm =
+    typeof openTimeOrOptions === "object" && openTimeOrOptions !== null
+      ? (openTimeOrOptions.openTimeHm ?? "06:00")
+      : openTimeOrOptions;
+  const windowHours =
+    typeof openTimeOrOptions === "object" && openTimeOrOptions !== null
+      ? (openTimeOrOptions.windowHours ?? 24)
+      : windowHoursArg;
+
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
   if (!match) {
     throw new RangeError(`Expected YYYY-MM-DD date string, received "${dateStr}"`);

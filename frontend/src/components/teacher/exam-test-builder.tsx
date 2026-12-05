@@ -162,14 +162,20 @@ export function ExamTestBuilder({
     setStatusBanner(null);
   };
 
-  const buildPartInput = (part: DraftPart, partIndex: number): UpsertExamPartInput => {
+  const buildPartInput = (
+    part: DraftPart,
+    partIndex: number,
+    explicitPartId?: string,
+  ): UpsertExamPartInput => {
     let runningQ = 1;
     for (let i = 0; i < partIndex; i++) {
       runningQ += parts[i]!.groups.reduce((s, g) => s + g.questions.length, 0);
     }
 
+    const resolvedPartId = explicitPartId ?? part.id;
+
     return {
-      ...(part.id ? { id: part.id } : {}),
+      ...(resolvedPartId ? { id: resolvedPartId } : {}),
       partNumber: partIndex + 1,
       partType:
         skill === "READING" ? "PASSAGE" : skill === "LISTENING" ? "SECTION" : "QUIZ",
@@ -211,6 +217,7 @@ export function ExamTestBuilder({
         title: g.title.trim() || undefined,
         instructionHtml: g.instructionHtml || "<p>Answer the questions below.</p>",
         summaryTemplateHtml: g.summaryTemplateHtml?.trim() || undefined,
+        diagramImageUrl: g.diagramImageUrl || undefined,
         questionType: g.questionType,
         sharedOptions: MATCHING_QUESTION_TYPES.has(g.questionType)
           ? parseOptionsFromText(g.sharedOptionsText)
@@ -293,6 +300,12 @@ export function ExamTestBuilder({
           instructions: instructions.trim() || undefined,
         });
         testId = created.id;
+        for (let i = 0; i < parts.length; i++) {
+          await teacherExamTestsApi.createPart(
+            testId,
+            buildPartInput(parts[i]!, i, parts[i]!.id),
+          );
+        }
       } else {
         await teacherExamTestsApi.update(testId, {
           title: title.trim(),
@@ -303,14 +316,10 @@ export function ExamTestBuilder({
           allowedModes,
           instructions: instructions.trim() || undefined,
         });
-        // Replace parts cleanly in mock/BE by deleting removed parts & re-syncing parts
-        for (const existingPart of initialTest?.parts ?? []) {
-          await teacherExamTestsApi.deletePart(testId, existingPart.id).catch(() => null);
-        }
-      }
-
-      for (let i = 0; i < parts.length; i++) {
-        await teacherExamTestsApi.createPart(testId, buildPartInput(parts[i]!, i));
+        await teacherExamTestsApi.replaceStructure(
+          testId,
+          parts.map((p, i) => buildPartInput(p, i, p.id)),
+        );
       }
 
       const savedDetail = await teacherExamTestsApi.getById(testId);
@@ -341,6 +350,12 @@ export function ExamTestBuilder({
     },
     onSuccess: (saved) => {
       setDirty(false);
+      setParts((prev) =>
+        prev.map((draftPart, idx) => {
+          const serverPart = saved.parts[idx];
+          return serverPart ? { ...draftPart, id: serverPart.id } : draftPart;
+        }),
+      );
       void queryClient.invalidateQueries({ queryKey: examKeys.teacherBankRoot });
       queryClient.setQueryData(examKeys.teacherTestDetail(saved.id), saved);
       setStatusBanner({

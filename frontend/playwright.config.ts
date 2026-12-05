@@ -5,6 +5,8 @@ const BASE_URL = `http://localhost:${PORT}`;
 
 export default defineConfig({
   testDir: "./e2e",
+  testMatch: "**/*.spec.ts",
+  testIgnore: ["**/scripts/**", "**/*.mjs"],
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 1 : 0,

@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, CheckCircle2, Copy, KeyRound, Pencil, UserPlus } from "lucide-react";
+import { useAuth } from "@/components/auth/auth-provider";
 import {
   buttonVariants,
   DataTable,
@@ -188,10 +189,17 @@ function EditUserForm({
   onSuccess: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const { user: currentUser } = useAuth();
+  const isSelf = Boolean(currentUser?.id && target.id === currentUser.id);
+
   const [fullName, setFullName] = useState(target.fullName);
-  const [role, setRole] = useState<UserRole>(
-    () => target.roles?.[0] ?? (target as unknown as { role?: UserRole }).role ?? "student",
-  );
+  const [roles, setRoles] = useState<UserRole[]>(() => {
+    if (Array.isArray(target.roles) && target.roles.length > 0) {
+      return Array.from(new Set(target.roles));
+    }
+    const fallbackRole = (target as unknown as { role?: UserRole }).role;
+    return fallbackRole ? [fallbackRole] : ["student"];
+  });
   const [status, setStatus] = useState<UserStatus>(target.status);
   const [fieldError, setFieldError] = useState<string | null>(null);
 
@@ -205,11 +213,28 @@ function EditUserForm({
     },
   });
 
+  const toggleRole = (r: UserRole) => {
+    if (isSelf && r === "admin") {
+      return;
+    }
+    setRoles((prev) =>
+      prev.includes(r) ? prev.filter((item) => item !== r) : [...prev, r],
+    );
+  };
+
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSelf && status !== "active") {
+      setFieldError("Không thể tự khóa hoặc tạm ngưng tài khoản quản trị đang đăng nhập.");
+      return;
+    }
+    if (isSelf && !roles.includes("admin")) {
+      setFieldError("Không thể tự gỡ quyền Quản trị viên của chính bạn.");
+      return;
+    }
     const parsed = UpdateUserFormSchema.safeParse({
       fullName,
-      roles: [role],
+      roles,
       status,
       timezone: target.timezone || DEFAULT_TIMEZONE,
     });
@@ -243,6 +268,12 @@ function EditUserForm({
         Email: <span className="font-semibold text-slate-900">{target.email}</span>
       </p>
 
+      {isSelf ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+          Bạn đang chỉnh sửa tài khoản của chính mình: hệ thống khóa thao tác tự tạm ngưng/khóa tài khoản và tự gỡ quyền Quản trị viên để tránh mất quyền quản trị.
+        </div>
+      ) : null}
+
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label htmlFor="edit-user-name" className="block text-xs font-semibold text-slate-900 sm:text-sm">
@@ -264,9 +295,10 @@ function EditUserForm({
           </label>
           <select
             id="edit-user-status"
+            disabled={isSelf}
             value={status}
             onChange={(e) => setStatus(e.target.value as UserStatus)}
-            className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-950"
+            className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-950 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
           >
             <option value="active">Đang hoạt động</option>
             <option value="inactive">Tạm ngưng</option>
@@ -276,22 +308,28 @@ function EditUserForm({
       </div>
 
       <fieldset className="space-y-1.5">
-        <legend className="text-xs font-semibold text-slate-900 sm:text-sm">Vai trò truy cập</legend>
+        <legend className="text-xs font-semibold text-slate-900 sm:text-sm">
+          Vai trò truy cập (có thể chọn nhiều vai trò)
+        </legend>
         <div className="flex flex-wrap gap-2.5">
-          {ALL_ROLES.map((r) => (
-            <label key={r} className="lms-choice-label">
-              <input
-                type="radio"
-                name={`edit-user-role-${target.id}`}
-                value={r}
-                checked={role === r}
-                onChange={() => setRole(r)}
-              />
-              <span className="text-sm font-medium text-slate-900">
-                {getRoleLabelVi(r)}
-              </span>
-            </label>
-          ))}
+          {ALL_ROLES.map((r) => {
+            const lockedAdminSelf = isSelf && r === "admin";
+            return (
+              <label key={r} className="lms-choice-label">
+                <input
+                  type="checkbox"
+                  name={`edit-user-role-${target.id}`}
+                  value={r}
+                  disabled={lockedAdminSelf}
+                  checked={roles.includes(r)}
+                  onChange={() => toggleRole(r)}
+                />
+                <span className="text-sm font-medium text-slate-900">
+                  {getRoleLabelVi(r)}
+                </span>
+              </label>
+            );
+          })}
         </div>
       </fieldset>
 

@@ -6,6 +6,7 @@ import {
   assignmentsApi,
   coursesApi,
   exercisesApi,
+  systemApi,
   teacherExamTestsApi,
 } from "@/lib/api/endpoints";
 import type {
@@ -24,6 +25,7 @@ vi.mock("@/lib/api/endpoints", () => ({
   exercisesApi: { list: vi.fn() },
   teacherExamTestsApi: { list: vi.fn(), getById: vi.fn() },
   assignmentsApi: { create: vi.fn() },
+  systemApi: { getSettings: vi.fn() },
 }));
 
 const mockCourses = [
@@ -91,6 +93,15 @@ describe("TeacherNewAssignmentPage — IELTS v2 Scope & Payload Contract", () =>
     vi.mocked(teacherExamTestsApi.getById).mockResolvedValue(
       mockExamTests[0] as unknown as ExamTestDetailAuthoring,
     );
+    vi.mocked(systemApi.getSettings).mockResolvedValue({
+      timezone: "Asia/Ho_Chi_Minh",
+      dailyOpenTimeHm: "06:00",
+      dailyWindowHours: 24,
+      passScorePercent: 70,
+      maxExtensionsPerMonth: 3,
+      overduePenaltyPoints: 1,
+      oneOnOneMaxStudents: 1,
+    });
   });
 
   it("renders correctly without 'undefined phần' when selecting an IELTS v2 test", async () => {

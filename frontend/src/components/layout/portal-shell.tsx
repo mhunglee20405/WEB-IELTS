@@ -36,7 +36,13 @@ import {
 } from "@/lib/auth/roles";
 import { cn } from "@/lib/utils/cn";
 
-function renderNavIcon(href: string): ReactNode {
+function renderNavIcon(href: string, icon?: string): ReactNode {
+  if (icon === "languages" || href.endsWith("/translations")) {
+    return <Languages className="h-4 w-4" />;
+  }
+  if (icon === "user" || href.endsWith("/profile")) {
+    return <UserCheck className="h-4 w-4" />;
+  }
   if (href.endsWith("/dashboard")) return <LayoutDashboard className="h-4 w-4" />;
   if (href.endsWith("/calendar")) return <Calendar className="h-4 w-4" />;
   if (href.endsWith("/courses")) return <BookOpen className="h-4 w-4" />;
@@ -48,11 +54,9 @@ function renderNavIcon(href: string): ReactNode {
   if (href.endsWith("/notifications")) return <Bell className="h-4 w-4" />;
   if (href.endsWith("/feedback")) return <MessageSquarePlus className="h-4 w-4" />;
   if (href.endsWith("/feedbacks")) return <MessageSquareText className="h-4 w-4" />;
-  if (href.endsWith("/profile")) return <UserCheck className="h-4 w-4" />;
   if (href.endsWith("/students")) return <GraduationCap className="h-4 w-4" />;
   if (href.endsWith("/question-bank")) return <FileText className="h-4 w-4" />;
   if (href.endsWith("/exercises")) return <FileText className="h-4 w-4" />;
-  if (href.endsWith("/translations")) return <Languages className="h-4 w-4" />;
   if (href.endsWith("/users")) return <Users className="h-4 w-4" />;
   if (href.endsWith("/audit")) return <ShieldCheck className="h-4 w-4" />;
   if (href.endsWith("/settings")) return <Settings className="h-4 w-4" />;
@@ -124,7 +128,7 @@ export function PortalShell({
   const navItems: NavItem[] = getPortalNavItems(portal).map((entry) => ({
     href: entry.href,
     label: entry.label,
-    icon: renderNavIcon(entry.href),
+    icon: renderNavIcon(entry.href, entry.icon),
     group: resolveNavGroup(portal, entry.href),
   }));
 

@@ -641,6 +641,26 @@ export interface PenaltyQuery {
   search?: string;
 }
 
+export interface AuditLogItem {
+  id: string;
+  action: string;
+  actor: string;
+  actorEmail?: string;
+  entityType: string;
+  entityId?: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ListAuditLogsQuery {
+  page?: number;
+  limit?: number;
+  action?: string;
+  entityType?: string;
+  actorId?: string;
+  search?: string;
+}
+
 export interface ReversePenaltyRequest {
   reason: string;
 }

@@ -8,6 +8,7 @@ import {
   PASS_SCORE_THRESHOLD,
   type AcademicPolicySettings,
   type Assignment,
+  type AuditLogItem,
   type AuthUser,
   type Course,
   type CourseStudent,
@@ -46,6 +47,7 @@ export interface MockStoreState {
   translations: Record<string, TranslationWorkspace>;
   extensions: ExtensionRequestItem[];
   penalties: PenaltyRecord[];
+  auditLogs: AuditLogItem[];
   notifications: NotificationItem[];
   feedbacks: FeedbackItem[];
   feedbackDailyCounts: Record<string, number>;
@@ -859,6 +861,34 @@ export function createInitialMockState(): MockStoreState {
     translations,
     extensions,
     penalties,
+    auditLogs: [
+      {
+        id: "aud-01",
+        action: "SYSTEM_SETTINGS_VERIFIED",
+        actor: "Huỳnh Khôi",
+        actorEmail: "admin@ielts.vn",
+        entityType: "system_settings",
+        entityId: "default-policy",
+        createdAt: vnLocalDateTimeToIso(todayKey, 8.0),
+      },
+      {
+        id: "aud-02",
+        action: "COURSE_APPROVED",
+        actor: "Huỳnh Khôi",
+        actorEmail: "admin@ielts.vn",
+        entityType: "course",
+        entityId: "crs-01",
+        createdAt: vnLocalDateTimeToIso(yesterdayKey, 14.5),
+      },
+      {
+        id: "aud-03",
+        action: "PENALTY_APPLIED",
+        actor: "Hệ thống",
+        entityType: "penalty",
+        entityId: "pen-01",
+        createdAt: vnLocalDateTimeToIso(twoDaysAgoKey, 6.0),
+      },
+    ],
     notifications,
     feedbacks,
     feedbackDailyCounts: {},

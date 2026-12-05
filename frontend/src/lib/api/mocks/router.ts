@@ -132,6 +132,36 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     return { ok: true } as T;
   }
 
+  if (method === "PATCH" && pathname === "/auth/change-email") {
+    const user = getCurrentUser();
+    const body = (options.body ?? {}) as { newEmail?: string; currentPassword?: string };
+    const nextEmail = String(body.newEmail ?? "").trim().toLowerCase();
+    if (!nextEmail || !nextEmail.includes("@")) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "VALIDATION_ERROR",
+        message: "Email mới không hợp lệ.",
+      });
+    }
+    const conflict = mockState.users.some(
+      (u) => u.id !== user.id && u.email.toLowerCase() === nextEmail,
+    );
+    if (conflict) {
+      throw new ApiError({
+        statusCode: 409,
+        code: "EMAIL_ALREADY_EXISTS",
+        message: "Email này đã được sử dụng bởi tài khoản khác.",
+      });
+    }
+    user.email = nextEmail;
+    user.updatedAt = new Date().toISOString();
+    return {
+      success: true,
+      message: "Đã đổi địa chỉ email đăng nhập thành công!",
+      user,
+    } as T;
+  }
+
   if (method === "PATCH" && pathname === "/auth/change-password") {
     const user = getCurrentUser();
     user.mustChangePassword = false;
@@ -1536,7 +1566,52 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     penalty.reversalReason = body.reason;
     penalty.reversedAt = new Date().toISOString();
     penalty.reversedBy = getCurrentUser().fullName;
+    mockState.auditLogs.unshift({
+      id: `aud-${Date.now()}`,
+      action: "PENALTY_REVERSED",
+      actor: getCurrentUser().fullName,
+      actorEmail: getCurrentUser().email,
+      entityType: "penalty",
+      entityId: penalty.id,
+      metadata: { reason: body.reason },
+      createdAt: penalty.reversedAt,
+    });
     return penalty as T;
+  }
+
+  // System Audit Logs
+  if (method === "GET" && pathname === "/audit-logs") {
+    const actionFilter = sp.get("action")?.trim();
+    const entityFilter = sp.get("entityType")?.trim();
+    const actorFilter = sp.get("actorId")?.trim().toLowerCase();
+    const search = sp.get("search")?.trim().toLowerCase();
+
+    let list = [...mockState.auditLogs].sort(
+      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+    );
+    if (actionFilter) {
+      list = list.filter((item) => item.action === actionFilter);
+    }
+    if (entityFilter) {
+      list = list.filter((item) => item.entityType === entityFilter);
+    }
+    if (actorFilter) {
+      list = list.filter(
+        (item) =>
+          item.actor.toLowerCase().includes(actorFilter) ||
+          (item.actorEmail?.toLowerCase().includes(actorFilter) ?? false),
+      );
+    }
+    if (search) {
+      list = list.filter(
+        (item) =>
+          item.action.toLowerCase().includes(search) ||
+          item.actor.toLowerCase().includes(search) ||
+          item.entityType.toLowerCase().includes(search) ||
+          (item.entityId?.toLowerCase().includes(search) ?? false),
+      );
+    }
+    return paginate(list, sp) as T;
   }
 
   // Notifications

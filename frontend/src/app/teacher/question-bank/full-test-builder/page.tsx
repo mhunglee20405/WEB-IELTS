@@ -106,6 +106,8 @@ export default function TeacherFullTestBuilderPage() {
           instructions: entry.part.instructions,
           passageTitle: entry.part.passageTitle,
           passageHtml: entry.part.passageHtml,
+          sampleTranslationHtml: entry.part.sampleTranslationHtml,
+          minTranslationWords: entry.part.minTranslationWords,
           paragraphs: entry.part.paragraphs,
           audioAsset: entry.part.audioAsset,
           durationSeconds: entry.part.durationSeconds,
@@ -118,7 +120,7 @@ export default function TeacherFullTestBuilderPage() {
             questionType: g.questionType,
             sharedOptions: g.sharedOptions,
             summaryTemplateHtml: g.summaryTemplateHtml,
-            diagramImageUrl: g.diagramImageUrl,
+            diagramImageUrl: g.diagramImageUrl || undefined,
             maxWords: g.maxWords,
             maxSelections: g.maxSelections,
             questions: g.questions.map((q) => ({
@@ -131,8 +133,9 @@ export default function TeacherFullTestBuilderPage() {
               blankLabel: q.blankLabel,
               correctAnswer: q.correctAnswer ?? "A",
               acceptedAnswers: q.acceptedAnswers,
-              explanation: q.explanation,
+              explanation: q.explanation || undefined,
               referenceParagraph: q.referenceParagraph,
+              caseSensitive: q.caseSensitive,
             })),
           })),
         };

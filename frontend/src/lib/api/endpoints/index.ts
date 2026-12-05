@@ -19,5 +19,6 @@ export { systemApi } from "./system";
 export { vocabularyApi } from "./vocabulary";
 export { feedbacksApi } from "./feedbacks";
 export { studySessionsApi } from "./study-sessions";
+export { auditApi } from "./audit";
 
 

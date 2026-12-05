@@ -8,6 +8,7 @@ import type {
   PaginatedResponse,
   UpdateUserRequest,
   UpdateProfileRequest,
+  UserRole,
 } from "../types";
 
 export interface ListUsersQuery {
@@ -62,15 +63,20 @@ export const usersApi = {
 
   update(id: string, payload: UpdateUserRequest): Promise<AuthUser> {
     const rawPayload = payload as unknown as Record<string, unknown>;
-    const role = (rawPayload.role as string | undefined) || (payload.roles && payload.roles[0]);
+    const normalizedRoles =
+      Array.isArray(payload.roles) && payload.roles.length > 0
+        ? Array.from(new Set(payload.roles))
+        : rawPayload.role
+          ? [rawPayload.role as UserRole]
+          : undefined;
     const body: Record<string, unknown> = {
       fullName: payload.fullName,
       status: payload.status,
       timezone: payload.timezone,
     };
-    if (role) {
-      body.role = role;
-      body.roles = [role];
+    if (normalizedRoles && normalizedRoles.length > 0) {
+      body.role = normalizedRoles[0];
+      body.roles = normalizedRoles;
     }
     return apiRequest<AuthUser, typeof body>({
       method: "PATCH",

@@ -2478,7 +2478,8 @@ export function dispatchExamV2MockRequest<T>(
         });
       }
       const req = body as UpsertExamPartInput;
-      const newPartId = `part-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const newPartId =
+        req.id ?? `part-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const groups: ExamQuestionGroupAuthoring[] = (req.questionGroups ?? []).map((g, gIdx) => {
         const gId = g.id ?? `grp-${Date.now()}-${gIdx}`;
         return {
@@ -2510,6 +2511,8 @@ export function dispatchExamV2MockRequest<T>(
         instructions: req.instructions,
         passageTitle: req.passageTitle,
         passageHtml: req.passageHtml,
+        sampleTranslationHtml: req.sampleTranslationHtml,
+        minTranslationWords: req.minTranslationWords,
         paragraphs: req.paragraphs,
         audioAsset: req.audioAsset,
         durationSeconds: req.durationSeconds,
@@ -2549,6 +2552,8 @@ export function dispatchExamV2MockRequest<T>(
           instructions: patch.instructions ?? current.instructions,
           passageTitle: patch.passageTitle ?? current.passageTitle,
           passageHtml: patch.passageHtml ?? current.passageHtml,
+          sampleTranslationHtml: patch.sampleTranslationHtml ?? current.sampleTranslationHtml,
+          minTranslationWords: patch.minTranslationWords ?? current.minTranslationWords,
           paragraphs: patch.paragraphs ?? current.paragraphs,
           audioAsset: patch.audioAsset ?? current.audioAsset,
           durationSeconds: patch.durationSeconds ?? current.durationSeconds,
@@ -2558,6 +2563,183 @@ export function dispatchExamV2MockRequest<T>(
         return { handled: true, data: test.parts[partIdx] as T };
       }
     }
+  }
+
+  const teacherStructureMatch = /^\/teacher\/exam-tests\/([^/]+)\/structure$/.exec(pathname);
+  if (teacherStructureMatch && method === "PUT") {
+    const test = state.tests.find((t) => t.id === teacherStructureMatch[1]);
+    if (!test) mockNotFound("Không tìm thấy đề thi trong ngân hàng đề.");
+    if (test.status === "ARCHIVED") {
+      throw new ApiError({
+        statusCode: 400,
+        code: "EXAM_ARCHIVED",
+        message: "Đề thi đã lưu trữ không thể cập nhật cấu trúc.",
+      });
+    }
+
+    interface IncomingMockQuestion {
+      id?: string;
+      questionNumber?: number;
+      number?: number;
+      prompt?: string;
+      questionType?: ExamQuestionAuthoring["questionType"];
+      type?: ExamQuestionAuthoring["questionType"];
+      options?: ExamQuestionAuthoring["options"];
+      maxSelections?: number;
+      maxWords?: number;
+      blankLabel?: string;
+      correctAnswer?: ExamAnswerValue;
+      acceptedAnswers?: string[];
+      grading?: {
+        acceptedKeys?: string[];
+        caseSensitive?: boolean;
+        maxWords?: number;
+      };
+      explanation?: string;
+      caseSensitive?: boolean;
+      referenceParagraph?: string;
+    }
+
+    interface IncomingMockGroup {
+      id?: string;
+      groupNumber?: number;
+      order?: number;
+      title?: string;
+      instructionHtml?: string;
+      instruction?: string;
+      questionType?: ExamQuestionGroupAuthoring["questionType"];
+      type?: ExamQuestionGroupAuthoring["questionType"];
+      sharedOptions?: ExamQuestionGroupAuthoring["sharedOptions"];
+      summaryTemplateHtml?: string;
+      diagramImageUrl?: string;
+      maxWords?: number;
+      maxSelections?: number;
+      questions?: IncomingMockQuestion[];
+    }
+
+    interface IncomingMockPart {
+      id?: string;
+      partNumber?: number;
+      ordinal?: number;
+      partType?: ExamPartAuthoring["partType"];
+      type?: ExamPartAuthoring["partType"];
+      title: string;
+      instructions?: string;
+      passageTitle?: string;
+      passageHtml?: string;
+      contentHtml?: string;
+      sampleTranslationHtml?: string;
+      minTranslationWords?: number;
+      paragraphs?: ExamPartAuthoring["paragraphs"];
+      audioAsset?: ExamPartAuthoring["audioAsset"];
+      audioAssetId?: string;
+      audioPlaybackUrl?: string;
+      audioAllowPause?: boolean;
+      audioAllowSeek?: boolean;
+      audioMaxPlayCount?: number | null;
+      durationSeconds?: number;
+      transcript?: string;
+      sourcePartId?: string;
+      questionGroups?: IncomingMockGroup[];
+    }
+
+    const req = (body ?? {}) as { parts?: IncomingMockPart[] };
+    const existingById = new Map(test.parts.map((p) => [p.id, p]));
+    const nextParts: ExamPartAuthoring[] = (req.parts ?? []).map((rawPart, pIdx) => {
+      const partId =
+        rawPart.id ?? `part-${Date.now()}-${pIdx}-${Math.random().toString(36).slice(2, 5)}`;
+      const prev = rawPart.id ? existingById.get(rawPart.id) : undefined;
+      const groups: ExamQuestionGroupAuthoring[] = (rawPart.questionGroups ?? []).map(
+        (g, gIdx) => {
+          const prevGroup = prev?.questionGroups[gIdx];
+          const gId = g.id ?? prevGroup?.id ?? `grp-${Date.now()}-${pIdx}-${gIdx}`;
+          const gType = (g.questionType ?? g.type ?? "SHORT_ANSWER") as ExamQuestionGroupAuthoring["questionType"];
+          const qs: ExamQuestionAuthoring[] = (g.questions ?? []).map((q, qIdx) => {
+            const prevQuestion = prevGroup?.questions[qIdx];
+            const qType = (q.questionType ?? q.type ?? gType) as ExamQuestionAuthoring["questionType"];
+            const acceptedKeys = q.grading?.acceptedKeys;
+            const resolvedCorrect: ExamAnswerValue | undefined =
+              q.correctAnswer !== undefined
+                ? q.correctAnswer
+                : qType === "MULTIPLE_CHOICE_MULTIPLE"
+                  ? (acceptedKeys ?? [])
+                  : acceptedKeys?.[0];
+            const resolvedAccepted = q.acceptedAnswers ?? acceptedKeys;
+            return {
+              id: q.id ?? prevQuestion?.id ?? `q-${Date.now()}-${pIdx}-${gIdx}-${qIdx}`,
+              groupId: gId,
+              questionNumber: q.questionNumber ?? q.number ?? qIdx + 1,
+              prompt: q.prompt ?? "",
+              questionType: qType,
+              options: q.options,
+              maxSelections: q.maxSelections,
+              maxWords: q.maxWords ?? q.grading?.maxWords ?? g.maxWords,
+              blankLabel: q.blankLabel,
+              correctAnswer: resolvedCorrect,
+              acceptedAnswers: resolvedAccepted,
+              explanation: q.explanation,
+              caseSensitive: q.caseSensitive ?? q.grading?.caseSensitive,
+              referenceParagraph: q.referenceParagraph,
+            };
+          });
+          return {
+            id: gId,
+            partId,
+            groupNumber: g.groupNumber ?? g.order ?? gIdx + 1,
+            title: g.title,
+            instructionHtml: g.instructionHtml ?? g.instruction ?? "",
+            questionType: gType,
+            questionNumberStart: 1,
+            questionNumberEnd: Math.max(1, qs.length),
+            sharedOptions: g.sharedOptions,
+            summaryTemplateHtml: g.summaryTemplateHtml,
+            diagramImageUrl: g.diagramImageUrl,
+            maxWords: g.maxWords,
+            maxSelections: g.maxSelections,
+            questions: qs,
+          };
+        },
+      );
+
+      const audioAsset =
+        rawPart.audioAsset ??
+        (rawPart.audioAssetId || rawPart.audioPlaybackUrl
+          ? {
+              assetId: rawPart.audioAssetId ?? "",
+              playbackUrl: rawPart.audioPlaybackUrl,
+              durationSeconds: rawPart.durationSeconds,
+              allowPause: rawPart.audioAllowPause ?? true,
+              allowSeek: rawPart.audioAllowSeek ?? true,
+              maxPlayCount: rawPart.audioMaxPlayCount ?? null,
+            }
+          : undefined);
+
+      return {
+        id: partId,
+        partNumber: rawPart.partNumber ?? rawPart.ordinal ?? pIdx + 1,
+        partType: rawPart.partType ?? rawPart.type ?? prev?.partType ?? "PASSAGE",
+        title: rawPart.title,
+        instructions: rawPart.instructions ?? prev?.instructions,
+        passageTitle: rawPart.passageTitle ?? prev?.passageTitle ?? rawPart.title,
+        passageHtml: rawPart.passageHtml ?? rawPart.contentHtml ?? prev?.passageHtml,
+        sampleTranslationHtml:
+          rawPart.sampleTranslationHtml ?? prev?.sampleTranslationHtml,
+        minTranslationWords:
+          rawPart.minTranslationWords ?? prev?.minTranslationWords,
+        paragraphs: rawPart.paragraphs ?? prev?.paragraphs,
+        audioAsset,
+        durationSeconds: rawPart.durationSeconds,
+        transcript: rawPart.transcript,
+        sourcePartId: rawPart.sourcePartId ?? prev?.sourcePartId,
+        questionCount: 0,
+        questionNumberRange: { start: 1, end: 1 },
+        questionGroups: groups,
+      };
+    });
+
+    test.parts = nextParts;
+    recomputeTestMetrics(test);
+    return { handled: true, data: test as T };
   }
 
   const teacherActionMatch =

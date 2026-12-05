@@ -43,6 +43,7 @@ export interface DraftGroup {
   title: string;
   instructionHtml: string;
   summaryTemplateHtml: string;
+  diagramImageUrl?: string;
   questionType: ExamQuestionType;
   sharedOptionsText: string; // key|text per line
   maxWords: number;
@@ -284,6 +285,7 @@ export function toDraftPart(part: ExamPartAuthoring): DraftPart {
         title: g.title ?? "",
         instructionHtml: g.instructionHtml ?? g.instruction ?? "",
         summaryTemplateHtml: templateHtml,
+        diagramImageUrl: g.diagramImageUrl,
         questionType: groupQuestionType,
         sharedOptionsText: formatOptionsToText(g.sharedOptions),
         maxWords: g.maxWords ?? 2,

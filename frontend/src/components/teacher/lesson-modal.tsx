@@ -145,7 +145,13 @@ export function LessonModal({
       title,
       description: description || undefined,
       type,
-      status: isEditing ? (isCancelled ? "cancelled" : "scheduled") : undefined,
+      status: isEditing
+        ? isCancelled
+          ? "cancelled"
+          : initialLesson?.status === "completed"
+            ? "completed"
+            : "scheduled"
+        : undefined,
       dateKey,
       startTimeHm,
       endTimeHm,
@@ -347,7 +353,11 @@ export function LessonModal({
                 <StatusBadge
                   status={computeLiveLessonStatus({
                     ...initialLesson,
-                    status: isCancelled ? "cancelled" : "scheduled",
+                    status: isCancelled
+                      ? "cancelled"
+                      : initialLesson.status === "completed"
+                        ? "completed"
+                        : "scheduled",
                   })}
                 />
               </div>

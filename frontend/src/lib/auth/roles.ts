@@ -5,6 +5,7 @@ export type PortalRole = UserRole;
 export interface PortalNavEntry {
   href: string;
   label: string;
+  icon?: string;
 }
 
 const ROLE_LABELS_VI: Record<PortalRole, string> = {
@@ -41,6 +42,8 @@ const PORTAL_NAV_ITEMS: Record<PortalRole, PortalNavEntry[]> = {
     { href: "/teacher/question-bank", label: "Kho đề thi IELTS" },
     // { href: "/teacher/exercises", label: "Ngân hàng đề" }, // Tạm ẩn menu Ngân hàng đề, ưu tiên Kho đề thi IELTS
     { href: "/teacher/assignments", label: "Giao bài tập" },
+    { label: "Chấm bài dịch", href: "/teacher/translations", icon: "languages" },
+    { label: "Hồ sơ cá nhân", href: "/teacher/profile", icon: "user" },
   ],
   admin: [
     { href: "/admin/users", label: "Tài khoản" },
@@ -161,6 +164,7 @@ const EXACT_ROUTE_TITLES: Record<string, string> = {
   "/teacher/extensions": "Lịch sử gia hạn bài tập",
   "/teacher/notifications": "Thông báo giảng dạy",
   "/teacher/translations": "Chấm bài dịch đối chiếu",
+  "/teacher/profile": "Hồ sơ giảng viên",
   "/admin/users": "Quản lý tài khoản",
   "/admin/courses": "Quản lý khóa học toàn hệ thống",
   "/admin/feedbacks": "Góp ý học viên",

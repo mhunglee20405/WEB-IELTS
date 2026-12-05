@@ -162,6 +162,34 @@ export async function fetchAllTeacherAssignments(
   );
 }
 
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) {
+    return [];
+  }
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+
+  const runWorker = async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      results[current] = await mapper(items[current]!, current);
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
+
+function isIgnorableMissingResourceError(err: unknown): boolean {
+  return err instanceof ApiError && (err.statusCode === 404 || err.statusCode === 403);
+}
+
 export async function fetchTeacherTranslationQueue(): Promise<TranslationQueueItem[]> {
   const assignments = await fetchAllTeacherAssignments();
   const readingAssignments = assignments.filter(
@@ -171,15 +199,20 @@ export async function fetchTeacherTranslationQueue(): Promise<TranslationQueueIt
     return [];
   }
 
-  const studentRowsByAssignment = await Promise.all(
-    readingAssignments.map(async (assignment) => {
+  const studentRowsByAssignment = await mapWithConcurrency(
+    readingAssignments,
+    5,
+    async (assignment) => {
       try {
         const res = await assignmentsApi.listStudents(assignment.id, { limit: 100 });
         return res.items;
-      } catch {
-        return [] as StudentAssignmentSummary[];
+      } catch (err) {
+        if (isIgnorableMissingResourceError(err)) {
+          return [] as StudentAssignmentSummary[];
+        }
+        throw err;
       }
-    }),
+    },
   );
 
   const candidates = studentRowsByAssignment
@@ -190,18 +223,19 @@ export async function fetchTeacherTranslationQueue(): Promise<TranslationQueueIt
         (sa.translationAvailable || sa.translationStatus !== "not_started"),
     );
 
-  const hydrated = await Promise.all(
-    candidates.map(async (summary) => {
-      try {
-        const workspace = await studentAssignmentsApi.getTranslation(
-          summary.studentAssignmentId,
-        );
-        return { summary, workspace };
-      } catch {
+  const hydrated = await mapWithConcurrency(candidates, 5, async (summary) => {
+    try {
+      const workspace = await studentAssignmentsApi.getTranslation(
+        summary.studentAssignmentId,
+      );
+      return { summary, workspace };
+    } catch (err) {
+      if (isIgnorableMissingResourceError(err)) {
         return null;
       }
-    }),
-  );
+      throw err;
+    }
+  });
 
   const priorityOrder: Record<TranslationWorkspace["status"], number> = {
     submitted: 0,

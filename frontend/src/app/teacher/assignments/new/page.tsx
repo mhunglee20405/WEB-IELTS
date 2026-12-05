@@ -68,17 +68,17 @@ export default function TeacherNewAssignmentPage() {
     queryFn: () => teacherExamTestsApi.list({ status: "PUBLISHED", limit: 100 }),
   });
 
-  const settingsQuery = useQuery({
+  const academicSettingsQuery = useQuery({
     queryKey: systemKeys.settings,
     queryFn: () => systemApi.getSettings(),
   });
 
-  const openTimeHm = settingsQuery.data?.dailyOpenTimeHm ?? "06:00";
-  const windowHours = settingsQuery.data?.dailyWindowHours ?? 24;
+  const openTimeHm = academicSettingsQuery.data?.dailyOpenTimeHm ?? "06:00";
+  const windowHours = academicSettingsQuery.data?.dailyWindowHours ?? 24;
 
   const vnWindowPreview = useMemo(() => {
     try {
-      return getVnDailyWindowSync(assignedDate, openTimeHm, windowHours);
+      return getVnDailyWindowSync(assignedDate, { openTimeHm, windowHours });
     } catch {
       return null;
     }
@@ -155,7 +155,7 @@ export default function TeacherNewAssignmentPage() {
     [publishedExamTests, exerciseId],
   );
   const selectedTestDetailQuery = useQuery({
-    queryKey: ["teacher", "exam-tests", "detail", exerciseId],
+    queryKey: examKeys.teacherTestDetail(exerciseId),
     queryFn: () => teacherExamTestsApi.getById(exerciseId),
     enabled: Boolean(exerciseId && selectedV2TestFromList),
   });
@@ -241,7 +241,10 @@ export default function TeacherNewAssignmentPage() {
 
     setFieldErrors({});
     setBulkReport(null);
-    const bounds = getVnDailyWindowSync(parsed.data.assignedDate);
+    const bounds = getVnDailyWindowSync(parsed.data.assignedDate, {
+      openTimeHm,
+      windowHours,
+    });
     createMutation.mutate({
       courseIds: selectedCourseIds,
       payload: {

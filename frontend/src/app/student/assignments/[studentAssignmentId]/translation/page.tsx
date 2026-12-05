@@ -188,7 +188,7 @@ function TranslationEditor({
           queryKey: studentKeys.assignmentTranslation(studentAssignmentId),
         }),
         queryClient.invalidateQueries({
-          queryKey: studentKeys.assignments("all", "all", 1),
+          queryKey: ["student", "assignments"],
         }),
       ]);
     },
