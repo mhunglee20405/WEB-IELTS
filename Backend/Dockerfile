@@ -26,6 +26,7 @@ WORKDIR /app
 # Thiết lập môi trường production & giới hạn V8 heap 384MB tránh Render Free 512MB OOM Kill
 ENV NODE_ENV=production
 ENV PORT=3000
+ENV HEALTH_HEAP_THRESHOLD_MB=320
 ENV NODE_OPTIONS="--max-old-space-size=384"
 
 # Chỉ cài đặt production dependencies và dọn dẹp sạch npm cache để tối ưu dung lượng image
@@ -47,7 +48,7 @@ EXPOSE 3000
 
 # Healthcheck định kỳ kiểm tra trạng thái live của ứng dụng
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:3000/api/v1/health/live || exit 1
+  CMD sh -c 'wget -qO- "http://127.0.0.1:${PORT:-3000}/api/v1/health/live" || exit 1'
 
 # Khởi chạy thông qua tini để xử lý graceful shutdown
 ENTRYPOINT ["/sbin/tini", "--"]

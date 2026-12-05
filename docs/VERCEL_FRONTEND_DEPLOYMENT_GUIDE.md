@@ -41,7 +41,7 @@ Tài liệu này cung cấp toàn bộ quy trình triển khai ứng dụng Fron
 1. **URL của Backend:** Đảm bảo Backend trên Render đã triển khai thành công và có URL công khai, ví dụ:
    `https://ielts-lms-backend.onrender.com`
 2. **Kiểm tra CORS trên Backend Render:**
-   - Trong biến môi trường `CORS_ALLOWED_ORIGINS` của Backend trên Render, hãy đảm bảo có domain của Vercel (hoặc cho phép domain dạng `https://*.vercel.app` nếu cần).
+   - Trong biến môi trường `CORS_ALLOWED_ORIGINS` của Backend trên Render, hãy liệt kê chính xác domain của Vercel (phân tách bằng dấu phẩy, không dùng ký tự đại diện `*`, ví dụ: `https://web-ielts.vercel.app`).
 3. **Mã nguồn trên GitHub/GitLab:**
    - Đảm bảo mã nguồn frontend đã được push lên repository của bạn.
 
@@ -83,7 +83,10 @@ BACKEND_INTERNAL_URL=https://ielts-lms-backend.onrender.com
 # Khi dùng Rewrite Proxy, Client chỉ cần gọi /api/v1 cùng domain để loại bỏ hoàn toàn lỗi CORS
 NEXT_PUBLIC_API_BASE_URL=/api/v1
 
-# 4. Múi giờ mặc định cho hệ thống thi và hạn nộp bài
+# 4. Origin gọi thẳng khi tải lên file Audio (50MB) / Ảnh (10MB), tránh giới hạn 4.5MB của Vercel Proxy
+NEXT_PUBLIC_MEDIA_UPLOAD_ORIGIN=https://ielts-lms-backend.onrender.com
+
+# 5. Múi giờ mặc định cho hệ thống thi và hạn nộp bài
 NEXT_PUBLIC_DEFAULT_TIMEZONE=Asia/Ho_Chi_Minh
 ```
 
@@ -140,7 +143,7 @@ Sau khi deploy thành công, mở trang web trên Vercel và kiểm tra theo dan
 | STT | Luồng tính năng cần kiểm tra | Cách thực hiện | Kết quả mong đợi |
 | :---: | :--- | :--- | :--- |
 | **1** | **Tải trang chủ & Giao diện** | Truy cập `https://web-ielts.vercel.app` | Giao diện hiển thị sắc nét, CSS Tailwind nạp chuẩn, icon Lucide hiển thị đầy đủ |
-| **2** | **Đăng nhập hệ thống (Auth)** | Vào `/login`, nhập `admin@ielts-lms.edu.vn` / `Admin@123456` | Đăng nhập thành công, lưu Token vào Cookie/Store và chuyển hướng sang Dashboard |
+| **2** | **Đăng nhập hệ thống (Auth)** | Vào `/login`, nhập tài khoản Admin đã khởi tạo | Đăng nhập thành công, lưu phiên và chuyển hướng sang Dashboard |
 | **3** | **Bộ soạn thảo TinyMCE** | Vào trang Tạo đề thi `/teacher/question-bank/new` | Trình soạn thảo văn bản TinyMCE hiển thị mượt mà, không bị lỗi thiếu icon, skin hay styles |
 | **4** | **Kho đề thi & Sửa đề thi** | Vào `/teacher/question-bank`, bấm nút **Sửa** đề thi | Mở ra trang `/teacher/question-bank/[testId]/edit`, tải đầy đủ các passage và câu hỏi; lưu nháp hoặc cập nhật đề thành công |
 | **5** | **Giao diện làm bài IELTS** | Đăng nhập học viên, vào `/student/practice`, chọn 1 đề và bắt đầu làm bài | Giao diện 2 cột (Passage bên trái, Câu hỏi bên phải) cuộn độc lập mượt mà; phát âm thanh Listening chuẩn |

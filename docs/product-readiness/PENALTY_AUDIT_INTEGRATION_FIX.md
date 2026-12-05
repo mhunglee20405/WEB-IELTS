@@ -214,7 +214,7 @@ Nhật ký thực thi:
 Frontend URL: http://localhost:3000
 Backend API:  http://localhost:3001/api/v1
 ===============================================================
-🔑 Admin identity resolved: mhunguit2005@gmail.com (6afb53808dd7fafc86f17a12)
+🔑 Admin identity resolved: admin@ielts-lms.local (000000000000000000000001)
 
 [STEP 1] Navigating to /admin/audit...
   ✅ [PASS] Header title verified: "Kiểm toán & Hoàn tác điểm phạt"
