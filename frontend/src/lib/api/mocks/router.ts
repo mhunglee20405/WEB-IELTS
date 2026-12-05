@@ -24,9 +24,12 @@ import {
   type ReversePenaltyRequest,
   type ReviewTranslationRequest,
   type StudyHeartbeatRequest,
+  type StudentAssignmentSummary,
   type SubmissionResult,
   type SubmitAnswersRequest,
   type SubmitTranslationRequest,
+  type TranslationQueueItem,
+  type TranslationWorkspace,
   type UpdateAcademicPolicyRequest,
   type UpdateAssignmentRequest,
   type UpdateCourseRequest,
@@ -85,6 +88,62 @@ function getCurrentUser() {
   return (
     mockState.users.find((u) => u.id === mockState.currentUserId) ?? mockState.users[0]!
   );
+}
+
+function getOrCreateMockTranslationWorkspace(
+  sa: StudentAssignmentSummary,
+): {
+  workspace: TranslationWorkspace;
+  sampleTranslationHtml: string | null;
+} {
+  const saId = sa.studentAssignmentId;
+  const assignment = mockState.assignments.find((a) => a.id === sa.assignmentId);
+  const exercise = mockState.exercises.find((e) => e.id === assignment?.exerciseId);
+  const v2Test = assignment?.examTestId
+    ? mockState.examV2.tests.find((t) => t.id === assignment.examTestId)
+    : undefined;
+  const scopedParts = v2Test
+    ? assignment?.requiredScope === "PART" && assignment?.requiredPartId
+      ? v2Test.parts.filter((p) => p.id === assignment.requiredPartId)
+      : v2Test.parts
+    : [];
+  const passages = v2Test
+    ? scopedParts.map((p) => ({
+        passageId: p.id,
+        partNumber: p.partNumber,
+        title: p.title,
+        passageTitle: p.passageTitle ?? p.title,
+        passageHtml: p.passageHtml ?? "",
+        passageVocabs: mockState.examV2.passageVocabs[p.id] ?? [],
+      }))
+    : exercise
+      ? [
+          {
+            passageId: exercise.id,
+            partNumber: 1,
+            title: exercise.title,
+            passageTitle: exercise.title,
+            passageHtml: exercise.passageHtml ?? "",
+            passageVocabs: mockState.examV2.passageVocabs[exercise.id] ?? [],
+          },
+        ]
+      : [];
+  const workspace = (mockState.translations[saId] ??= {
+    translationId: `tr-${saId}`,
+    studentAssignmentId: saId,
+    ...(v2Test ? { examTestId: v2Test.id, testId: v2Test.id } : {}),
+    passageId: passages[0]?.passageId ?? exercise?.id,
+    passageTitle: passages[0]?.passageTitle ?? exercise?.title ?? sa.title,
+    passageHtml: passages[0]?.passageHtml ?? exercise?.passageHtml ?? "<p>Nội dung bài đọc.</p>",
+    passages,
+    passageVocabs: passages[0]?.passageVocabs ?? [],
+    draftText: "",
+    status: "not_started",
+  });
+  return {
+    workspace,
+    sampleTranslationHtml: scopedParts[0]?.sampleTranslationHtml ?? null,
+  };
 }
 
 export async function dispatchMockRequest<T>(options: MockDispatchOptions): Promise<T> {
@@ -1280,49 +1339,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     }
 
     if (subRoute?.startsWith("translation")) {
-      const assignment = mockState.assignments.find((a) => a.id === sa.assignmentId);
-      const exercise = mockState.exercises.find((e) => e.id === assignment?.exerciseId);
-      const v2Test = assignment?.examTestId
-        ? mockState.examV2.tests.find((t) => t.id === assignment.examTestId)
-        : undefined;
-      const scopedParts = v2Test
-        ? assignment?.requiredScope === "PART" && assignment?.requiredPartId
-          ? v2Test.parts.filter((p) => p.id === assignment.requiredPartId)
-          : v2Test.parts
-        : [];
-      const passages = v2Test
-        ? scopedParts.map((p) => ({
-            passageId: p.id,
-            partNumber: p.partNumber,
-            title: p.title,
-            passageTitle: p.passageTitle ?? p.title,
-            passageHtml: p.passageHtml ?? "",
-            passageVocabs: mockState.examV2.passageVocabs[p.id] ?? [],
-          }))
-        : exercise
-          ? [
-              {
-                passageId: exercise.id,
-                partNumber: 1,
-                title: exercise.title,
-                passageTitle: exercise.title,
-                passageHtml: exercise.passageHtml ?? "",
-                passageVocabs: mockState.examV2.passageVocabs[exercise.id] ?? [],
-              },
-            ]
-          : [];
-      const workspace = (mockState.translations[saId] ??= {
-        translationId: `tr-${saId}`,
-        studentAssignmentId: saId,
-        ...(v2Test ? { examTestId: v2Test.id, testId: v2Test.id } : {}),
-        passageId: passages[0]?.passageId ?? exercise?.id,
-        passageTitle: passages[0]?.passageTitle ?? exercise?.title ?? sa.title,
-        passageHtml: passages[0]?.passageHtml ?? exercise?.passageHtml ?? "<p>Nội dung bài đọc.</p>",
-        passages,
-        passageVocabs: passages[0]?.passageVocabs ?? [],
-        draftText: "",
-        status: "not_started",
-      });
+      const { workspace, sampleTranslationHtml } = getOrCreateMockTranslationWorkspace(sa);
       if (subRoute === "translation" && method === "GET") {
         return workspace as T;
       }
@@ -1339,8 +1356,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         workspace.status = "submitted";
         workspace.submittedAt = new Date().toISOString();
         workspace.sampleTranslationUnlocked = true;
-        workspace.sampleTranslationHtml =
-          scopedParts[0]?.sampleTranslationHtml ?? null;
+        workspace.sampleTranslationHtml = sampleTranslationHtml;
         sa.translationStatus = "submitted";
         return workspace as T;
       }
@@ -1369,6 +1385,15 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
           code: "INVALID_REQUESTED_DUE_AT",
           message: "Hạn nộp mới đề xuất phải sau hạn nộp hiện tại và ở tương lai.",
           requestId: `mock-ext-date-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      if (!Number.isNaN(currentDueMs) && requestedMs > currentDueMs + 7 * 24 * 60 * 60 * 1000) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "EXTENSION_HORIZON_EXCEEDED",
+          message: "Hạn nộp mới đề xuất không được vượt quá 7 ngày kể từ hạn hiện tại.",
+          requestId: `mock-ext-horizon-${Date.now()}`,
           timestamp: new Date().toISOString(),
         });
       }
@@ -1442,7 +1467,39 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     }
   }
 
-  // Translation teacher review
+  // Translation teacher queue & review
+  if (method === "GET" && pathname === "/translations/teacher-queue") {
+    const statusFilter = sp.get("status")?.trim();
+    const courseFilter = sp.get("courseId")?.trim();
+    const assignmentFilter = sp.get("assignmentId")?.trim();
+
+    const priorityOrder: Record<TranslationWorkspace["status"], number> = {
+      submitted: 0,
+      needs_revision: 1,
+      draft: 2,
+      reviewed: 3,
+      approved: 3,
+      not_started: 4,
+    };
+
+    const queueItems: TranslationQueueItem[] = mockState.studentAssignments
+      .filter(
+        (sa) =>
+          sa.exerciseType === "reading" &&
+          (sa.translationAvailable || sa.translationStatus !== "not_started") &&
+          (!courseFilter || sa.courseId === courseFilter) &&
+          (!assignmentFilter || sa.assignmentId === assignmentFilter),
+      )
+      .map((summary) => ({
+        summary,
+        workspace: getOrCreateMockTranslationWorkspace(summary).workspace,
+      }))
+      .filter((entry) => (!statusFilter ? true : entry.workspace.status === statusFilter))
+      .sort((a, b) => priorityOrder[a.workspace.status] - priorityOrder[b.workspace.status]);
+
+    return paginate(queueItems, sp) as T;
+  }
+
   const trReviewMatch = /^\/translations\/([^/]+)\/review$/.exec(pathname);
   if (trReviewMatch && (method === "POST" || method === "PATCH")) {
     const trId = trReviewMatch[1]!;

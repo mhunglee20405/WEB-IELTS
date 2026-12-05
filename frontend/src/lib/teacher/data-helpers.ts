@@ -5,6 +5,7 @@ import {
   penaltiesApi,
   studentAssignmentsApi,
   studySessionsApi,
+  translationsApi,
   usersApi,
 } from "@/lib/api/endpoints";
 import { resolveDirectUploadUrl } from "@/lib/api/client";
@@ -16,9 +17,12 @@ import type {
   PenaltyRecord,
   StudentAssignmentSummary,
   TeacherStudySummaryItem,
+  TranslationQueueItem,
   TranslationWorkspace,
 } from "@/lib/api/types";
 import { isMockApiMode } from "@/lib/env";
+
+export type { TranslationQueueItem };
 
 export interface TeacherStudentEntry extends CourseStudent {
   courses: Array<{
@@ -30,11 +34,6 @@ export interface TeacherStudentEntry extends CourseStudent {
   totalStudySeconds: number;
   last7DaysStudySeconds: number;
   lastActiveAt: string | null;
-}
-
-export interface TranslationQueueItem {
-  summary: StudentAssignmentSummary;
-  workspace: TranslationWorkspace;
 }
 
 export async function fetchAllCourses(): Promise<Course[]> {
@@ -191,6 +190,15 @@ function isIgnorableMissingResourceError(err: unknown): boolean {
 }
 
 export async function fetchTeacherTranslationQueue(): Promise<TranslationQueueItem[]> {
+  try {
+    const res = await translationsApi.getTeacherQueue({ limit: 100 });
+    return res.items;
+  } catch (err) {
+    if (!(err instanceof ApiError && err.statusCode === 404)) {
+      throw err;
+    }
+  }
+
   const assignments = await fetchAllTeacherAssignments();
   const readingAssignments = assignments.filter(
     (item) => item.exerciseType === "reading" || !item.exerciseType,

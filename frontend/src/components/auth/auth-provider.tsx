@@ -71,19 +71,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async function bootstrapSession() {
       let existingToken = tokenStore.getAccessToken();
       let existingRefreshToken = tokenStore.getRefreshToken();
+      const hasPresenceCookie = tokenStore.hasSessionPresenceCookie();
 
-      if (!existingToken && !existingRefreshToken && tokenStore.hasSessionPresenceCookie()) {
+      if (!existingToken && !existingRefreshToken && hasPresenceCookie) {
         const synced = await tokenStore.requestPeerSessionSync();
         if (cancelled) return;
         if (synced) {
           existingToken = synced.tokens.accessToken;
           existingRefreshToken = synced.tokens.refreshToken ?? null;
         }
+
+        if (!existingToken && !isMockApiMode()) {
+          try {
+            const refreshed = await authApi.refresh();
+            if (cancelled) return;
+            tokenStore.setTokens(refreshed);
+            existingToken = refreshed.accessToken;
+            existingRefreshToken = refreshed.refreshToken ?? null;
+          } catch {
+            if (cancelled) return;
+            tokenStore.clear();
+            setUser(null);
+            setStatus("unauthenticated");
+            return;
+          }
+        }
       }
 
       // If no session tokens exist at all, immediately mark as unauthenticated without network calls
       if (!existingToken && !existingRefreshToken) {
         if (!cancelled) {
+          if (hasPresenceCookie && isMockApiMode()) {
+            tokenStore.clear();
+          }
           setUser(null);
           setStatus("unauthenticated");
         }
@@ -101,15 +121,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       try {
         // If we have an existing access token, verify it with /auth/me
-        // If expired, client.ts automatically attempts refresh via existingRefreshToken
+        // If expired, client.ts automatically attempts refresh via existingRefreshToken or HttpOnly cookie
         const verifiedUser = await authApi.me();
         if (cancelled) return;
-        const currentTokens = {
-          accessToken: tokenStore.getAccessToken() ?? existingToken ?? "",
-          refreshToken: tokenStore.getRefreshToken() ?? existingRefreshToken ?? undefined,
-        };
-        if (currentTokens.accessToken) {
-          tokenStore.setSession({ user: verifiedUser, tokens: currentTokens });
+        const resolvedAccessToken = tokenStore.getAccessToken() ?? existingToken ?? "";
+        const resolvedRefreshToken =
+          tokenStore.getRefreshToken() ?? existingRefreshToken ?? undefined;
+        if (resolvedAccessToken) {
+          tokenStore.setSession({
+            user: verifiedUser,
+            tokens: {
+              accessToken: resolvedAccessToken,
+              ...(resolvedRefreshToken ? { refreshToken: resolvedRefreshToken } : {}),
+            },
+          });
         }
         setUser(verifiedUser);
         setStatus("authenticated");
@@ -147,7 +172,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     setLogoutFromPath(pathname);
     try {
-      if (tokenStore.getAccessToken()) {
+      if (tokenStore.getAccessToken() || tokenStore.hasSessionPresenceCookie()) {
         await authApi.logout();
       }
     } catch {

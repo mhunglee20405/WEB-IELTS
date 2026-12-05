@@ -581,6 +581,19 @@ export interface ReviewTranslationRequest {
   feedback?: string;
 }
 
+export interface TranslationQueueItem {
+  summary: StudentAssignmentSummary;
+  workspace: TranslationWorkspace;
+}
+
+export interface ListTeacherTranslationQueueQuery {
+  status?: string;
+  courseId?: string;
+  assignmentId?: string;
+  page?: number;
+  limit?: number;
+}
+
 export type ExtensionStatus = "pending" | "approved" | "rejected" | "cancelled";
 
 export interface ExtensionRequestItem {

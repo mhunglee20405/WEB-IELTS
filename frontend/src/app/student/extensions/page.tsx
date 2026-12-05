@@ -22,21 +22,83 @@ import {
 } from "@/lib/api/types";
 import { useNowMs } from "@/lib/time/use-now";
 import {
-  addDaysToDateKey,
-  formatDateKeyVi,
   formatVnDateTime,
   getMonthKeyInTimezone,
-  getVnDailyWindowSync,
   getZonedDateParts,
 } from "@/lib/time/vn-time";
 
-function getInclusiveDueDateKey(effectiveDueAtIso: string): string {
-  const dueMs = Date.parse(effectiveDueAtIso);
-  if (Number.isNaN(dueMs)) {
-    return getZonedDateParts(new Date()).dateKey;
+const MAX_EXTENSION_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_EXTENSION_MS = MAX_EXTENSION_DAYS * DAY_MS;
+
+function formatVnDateTimeLocalValue(input: Date | string | number): string {
+  const parts = getZonedDateParts(input, "Asia/Ho_Chi_Minh");
+  const yyyy = String(parts.year).padStart(4, "0");
+  const mm = String(parts.month).padStart(2, "0");
+  const dd = String(parts.day).padStart(2, "0");
+  const hh = String(parts.hour).padStart(2, "0");
+  const min = String(parts.minute).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+}
+
+function parseVnDateTimeLocalToUtcMs(localValue: string): number {
+  const trimmed = localValue.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
+  if (!match) {
+    return Number.NaN;
   }
-  // Effective due boundaries use exclusive next-day 00:00 UTC; subtract 1s to get inclusive VN date
-  return getZonedDateParts(dueMs - 1000).dateKey;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] ? Number(match[6]) : 0;
+
+  const utcShifted = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  if (
+    utcShifted.getUTCFullYear() !== year ||
+    utcShifted.getUTCMonth() !== month - 1 ||
+    utcShifted.getUTCDate() !== day
+  ) {
+    return Number.NaN;
+  }
+  // Asia/Ho_Chi_Minh has a fixed UTC+7 offset with no DST
+  return utcShifted.getTime() - 7 * 60 * 60 * 1000;
+}
+
+function computeDeadlineBoundsForAssignment(
+  assignment: StudentAssignmentSummary | null,
+  nowMs: number,
+): {
+  currentDueMs: number | null;
+  minDeadlineMs: number;
+  maxDeadlineMs: number | null;
+  minDeadlineLocalValue: string;
+  maxDeadlineLocalValue: string;
+  defaultRequestedLocalValue: string;
+} {
+  const rawDueMs = assignment ? Date.parse(assignment.effectiveDueAt) : Number.NaN;
+  const currentDueMs = Number.isNaN(rawDueMs) ? null : rawDueMs;
+  const baseFloorMs = currentDueMs !== null ? Math.max(currentDueMs, nowMs) : nowMs;
+  const minDeadlineMs = Math.ceil((baseFloorMs + 60_000) / 60_000) * 60_000;
+  const maxDeadlineMs = currentDueMs !== null ? currentDueMs + MAX_EXTENSION_MS : null;
+  const maxDeadlineLocalValue =
+    maxDeadlineMs !== null ? formatVnDateTimeLocalValue(maxDeadlineMs) : "";
+
+  const desiredDefaultMs = Math.ceil((baseFloorMs + DAY_MS) / 60_000) * 60_000;
+  const defaultRequestedLocalValue =
+    maxDeadlineMs !== null && desiredDefaultMs > maxDeadlineMs
+      ? maxDeadlineLocalValue
+      : formatVnDateTimeLocalValue(desiredDefaultMs);
+
+  return {
+    currentDueMs,
+    minDeadlineMs,
+    maxDeadlineMs,
+    minDeadlineLocalValue: formatVnDateTimeLocalValue(minDeadlineMs),
+    maxDeadlineLocalValue,
+    defaultRequestedLocalValue,
+  };
 }
 
 const EXTENSION_COLUMNS: DataTableColumn<ExtensionRequestItem>[] = [
@@ -107,7 +169,7 @@ interface ExtensionFormProps {
   initialSelectedId: string;
   usedThisMonth: number;
   maxPerMonth: number;
-  todayKey: string;
+  nowMs: number;
 }
 
 function ExtensionRequestForm({
@@ -115,7 +177,7 @@ function ExtensionRequestForm({
   initialSelectedId,
   usedThisMonth,
   maxPerMonth,
-  todayKey,
+  nowMs,
 }: ExtensionFormProps) {
   const queryClient = useQueryClient();
   const resolvedDefaultId =
@@ -134,15 +196,14 @@ function ExtensionRequestForm({
     [eligibleAssignments, selectedAssignmentId],
   );
 
-  const minTargetDate = useMemo(() => {
-    if (!selectedAssignment) return addDaysToDateKey(todayKey, 1);
-    const dueDateKey = getInclusiveDueDateKey(selectedAssignment.effectiveDueAt);
-    const nextAfterDue = addDaysToDateKey(dueDateKey, 1);
-    const tomorrowKey = addDaysToDateKey(todayKey, 1);
-    return nextAfterDue > tomorrowKey ? nextAfterDue : tomorrowKey;
-  }, [selectedAssignment, todayKey]);
+  const deadlineBounds = useMemo(
+    () => computeDeadlineBoundsForAssignment(selectedAssignment, nowMs),
+    [selectedAssignment, nowMs],
+  );
 
-  const [requestedDate, setRequestedDate] = useState<string>(() => minTargetDate);
+  const [requestedDateTime, setRequestedDateTime] = useState<string>(
+    () => deadlineBounds.defaultRequestedLocalValue,
+  );
   const [reason, setReason] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
@@ -150,14 +211,10 @@ function ExtensionRequestForm({
 
   const handleAssignmentSelect = (nextId: string) => {
     setSelectedAssignmentId(nextId);
-    const found = eligibleAssignments.find((a) => a.studentAssignmentId === nextId);
+    const found = eligibleAssignments.find((a) => a.studentAssignmentId === nextId) ?? null;
     if (found) {
-      const nextAfterDue = addDaysToDateKey(
-        getInclusiveDueDateKey(found.effectiveDueAt),
-        1,
-      );
-      const tomorrowKey = addDaysToDateKey(todayKey, 1);
-      setRequestedDate(nextAfterDue > tomorrowKey ? nextAfterDue : tomorrowKey);
+      const nextBounds = computeDeadlineBoundsForAssignment(found, Date.now());
+      setRequestedDateTime(nextBounds.defaultRequestedLocalValue);
     }
     setValidationError(null);
     setServerError(null);
@@ -200,17 +257,32 @@ function ExtensionRequestForm({
     setSuccessBanner(null);
     setServerError(null);
 
-    if (!selectedAssignmentId) {
+    if (!selectedAssignmentId || !selectedAssignment) {
       setValidationError("Vui lòng chọn một bài tập chưa đạt để xin gia hạn.");
       return;
     }
-    if (!requestedDate || !/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
-      setValidationError("Vui lòng chọn ngày hết hạn đề xuất hợp lệ.");
+    const requestedMs = parseVnDateTimeLocalToUtcMs(requestedDateTime);
+    if (!requestedDateTime || Number.isNaN(requestedMs)) {
+      setValidationError("Vui lòng chọn ngày giờ hết hạn đề xuất hợp lệ.");
       return;
     }
-    if (requestedDate < minTargetDate) {
+    const submitNowMs = Date.now();
+    const { currentDueMs, maxDeadlineMs } = computeDeadlineBoundsForAssignment(
+      selectedAssignment,
+      submitNowMs,
+    );
+    if ((currentDueMs !== null && requestedMs <= currentDueMs) || requestedMs <= submitNowMs) {
+      const floorIso = new Date(
+        Math.max(currentDueMs ?? submitNowMs, submitNowMs) + 60_000,
+      ).toISOString();
       setValidationError(
-        `Hạn nộp mới phải sau hạn nộp hiện tại (tối thiểu từ ngày ${formatDateKeyVi(minTargetDate)}).`,
+        `Hạn nộp mới phải sau hạn nộp hiện tại và ở tương lai (tối thiểu từ ${formatVnDateTime(floorIso)} GMT+7).`,
+      );
+      return;
+    }
+    if (maxDeadlineMs !== null && requestedMs > maxDeadlineMs) {
+      setValidationError(
+        `Hạn nộp mới không được vượt quá ${MAX_EXTENSION_DAYS} ngày kể từ hạn nộp hiện tại (tối đa đến ${formatVnDateTime(new Date(maxDeadlineMs).toISOString())} GMT+7).`,
       );
       return;
     }
@@ -225,7 +297,7 @@ function ExtensionRequestForm({
     }
 
     setValidationError(null);
-    const requestedDueAt = getVnDailyWindowSync(requestedDate).endExclusiveUtcIso;
+    const requestedDueAt = new Date(requestedMs).toISOString();
     requestMutation.mutate({
       studentAssignmentId: selectedAssignmentId,
       requestedDueAt,
@@ -305,24 +377,36 @@ function ExtensionRequestForm({
 
         <div className="space-y-1">
           <label htmlFor="ext-date" className="block text-xs font-medium text-slate-800 sm:text-sm">
-            Hạn nộp mới đề xuất (hết ngày giờ Việt Nam)
+            Hạn nộp mới đề xuất (giờ Việt Nam GMT+7)
           </label>
           <input
             id="ext-date"
-            type="date"
-            min={minTargetDate}
+            type="datetime-local"
+            min={deadlineBounds.minDeadlineLocalValue}
+            max={deadlineBounds.maxDeadlineLocalValue || undefined}
             disabled={isQuotaExhausted || eligibleAssignments.length === 0}
             aria-describedby="ext-date-hint"
-            value={requestedDate}
+            value={requestedDateTime}
             onChange={(e) => {
-              setRequestedDate(e.target.value);
+              setRequestedDateTime(e.target.value);
               setValidationError(null);
             }}
             className="lms-input h-9 py-1.5 text-sm"
           />
-          <p id="ext-date-hint" className="text-xs text-slate-600">
-            Hạn sau duyệt: hết 23:59 ngày{" "}
-            <strong>{formatDateKeyVi(requestedDate || minTargetDate)}</strong> (GMT+7).
+          <p id="ext-date-hint" className="text-xs text-slate-600 dark:text-slate-400">
+            Chỉ được gia hạn tối đa <strong>+{MAX_EXTENSION_DAYS} ngày</strong> kể từ hạn hiện tại
+            {deadlineBounds.maxDeadlineMs !== null ? (
+              <>
+                {" "}
+                (tối đa đến{" "}
+                <strong>
+                  {formatVnDateTime(new Date(deadlineBounds.maxDeadlineMs).toISOString())}
+                </strong>{" "}
+                GMT+7).
+              </>
+            ) : (
+              "."
+            )}
           </p>
         </div>
       </div>
@@ -374,7 +458,6 @@ function ExtensionsContent() {
   const initialSelectedId = searchParams.get("studentAssignmentId") ?? "";
   const [page, setPage] = useState(1);
   const nowMs = useNowMs(60_000);
-  const todayKey = getZonedDateParts(nowMs).dateKey;
   const currentMonthKey = getMonthKeyInTimezone(nowMs);
 
   const extensionsQuery = useQuery({
@@ -457,7 +540,7 @@ function ExtensionsContent() {
           initialSelectedId={initialSelectedId}
           usedThisMonth={usedThisMonth}
           maxPerMonth={maxPerMonth}
-          todayKey={todayKey}
+          nowMs={nowMs}
         />
       </QueryState>
 

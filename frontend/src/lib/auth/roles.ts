@@ -20,6 +20,12 @@ const PORTAL_HOMES: Record<PortalRole, string> = {
   admin: "/admin/users",
 };
 
+export const PORTAL_ALLOWED_ROLES: Record<PortalRole, PortalRole[]> = {
+  student: ["student"],
+  teacher: ["teacher"],
+  admin: ["admin"],
+};
+
 const PORTAL_NAV_ITEMS: Record<PortalRole, PortalNavEntry[]> = {
   student: [
     { href: "/student/dashboard", label: "Tổng quan" },

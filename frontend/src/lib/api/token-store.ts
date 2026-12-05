@@ -1,3 +1,4 @@
+import { isMockApiMode } from "@/lib/env";
 import type { AuthTokens, AuthUser } from "./types";
 
 export interface AuthSession {
@@ -14,6 +15,7 @@ type AuthSyncMessage =
 type SessionListener = (session: AuthSession | null) => void;
 
 const SESSION_STORAGE_KEY = "web_ielts_dev_session";
+const USER_META_STORAGE_KEY = "web_ielts_user_meta";
 const AUTH_SYNC_CHANNEL_NAME = "web_ielts_auth_sync";
 const ROLE_PRESENCE_COOKIE = "web_ielts_role";
 
@@ -23,14 +25,35 @@ let activeChannel: BroadcastChannel | null = null;
 let activeChannelCtor: typeof BroadcastChannel | null = null;
 const sessionListeners = new Set<SessionListener>();
 
+function normalizeInMemoryTokens(tokens: AuthTokens | null): AuthTokens | null {
+  if (!tokens) {
+    return null;
+  }
+  return {
+    accessToken: tokens.accessToken,
+    ...(tokens.refreshToken !== undefined ? { refreshToken: tokens.refreshToken } : {}),
+    ...(tokens.expiresIn !== undefined ? { expiresIn: tokens.expiresIn } : {}),
+  };
+}
+
+function toBroadcastTokens(tokens: AuthTokens): AuthTokens {
+  if (isMockApiMode()) {
+    return tokens;
+  }
+  return {
+    accessToken: tokens.accessToken,
+    ...(tokens.expiresIn !== undefined ? { expiresIn: tokens.expiresIn } : {}),
+  };
+}
+
 function writeRolePresenceCookie(session: AuthSession | null): void {
   if (typeof document === "undefined") {
     return;
   }
   try {
     if (session) {
-      const role = session.user.roles[0] ?? "student";
-      document.cookie = `${ROLE_PRESENCE_COOKIE}=${encodeURIComponent(role)}; Path=/; SameSite=Lax`;
+      const roles = session.user.roles.length > 0 ? session.user.roles : ["student"];
+      document.cookie = `${ROLE_PRESENCE_COOKIE}=${encodeURIComponent(roles.join(","))}; Path=/; SameSite=Lax`;
     } else {
       document.cookie = `${ROLE_PRESENCE_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
     }
@@ -44,10 +67,25 @@ function persistToSessionStorage(session: AuthSession | null): void {
     return;
   }
   try {
-    if (session) {
-      window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-    } else {
+    if (!session) {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      window.sessionStorage.removeItem(USER_META_STORAGE_KEY);
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      window.localStorage.removeItem(USER_META_STORAGE_KEY);
+      return;
+    }
+
+    if (isMockApiMode()) {
+      window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+      window.sessionStorage.removeItem(USER_META_STORAGE_KEY);
+    } else {
+      // Live mode hardening: NEVER write accessToken or refreshToken into Web Storage!
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      window.sessionStorage.setItem(
+        USER_META_STORAGE_KEY,
+        JSON.stringify({ user: session.user }),
+      );
     }
   } catch {
     // Ignore storage quota / privacy mode errors
@@ -71,18 +109,27 @@ function handleIncomingSyncMessage(event: MessageEvent<unknown>): void {
   }
 
   if (payload.type === "SESSION_UPDATED" && payload.session) {
-    memorySession = payload.session;
-    memoryTokens = payload.session.tokens;
-    persistToSessionStorage(payload.session);
-    writeRolePresenceCookie(payload.session);
-    notifyListeners(payload.session);
+    const normalizedTokens = normalizeInMemoryTokens(payload.session.tokens);
+    if (!normalizedTokens) {
+      return;
+    }
+    const nextSession: AuthSession = {
+      user: payload.session.user,
+      tokens: normalizedTokens,
+    };
+    memorySession = nextSession;
+    memoryTokens = normalizedTokens;
+    persistToSessionStorage(nextSession);
+    writeRolePresenceCookie(nextSession);
+    notifyListeners(nextSession);
     return;
   }
 
   if (payload.type === "TOKENS_UPDATED" && payload.tokens) {
-    memoryTokens = payload.tokens;
-    if (memorySession) {
-      memorySession = { user: memorySession.user, tokens: payload.tokens };
+    const normalizedTokens = normalizeInMemoryTokens(payload.tokens);
+    memoryTokens = normalizedTokens;
+    if (memorySession && normalizedTokens) {
+      memorySession = { user: memorySession.user, tokens: normalizedTokens };
       persistToSessionStorage(memorySession);
       notifyListeners(memorySession);
     }
@@ -100,8 +147,14 @@ function handleIncomingSyncMessage(event: MessageEvent<unknown>): void {
 
   if (payload.type === "REQUEST_SESSION") {
     const existing = memorySession ?? tokenStore.getSession();
-    if (existing) {
-      broadcastMessage({ type: "SESSION_UPDATED", session: existing });
+    if (existing && existing.tokens.accessToken) {
+      broadcastMessage({
+        type: "SESSION_UPDATED",
+        session: {
+          user: existing.user,
+          tokens: toBroadcastTokens(existing.tokens),
+        },
+      });
     }
   }
 }
@@ -150,14 +203,18 @@ export const tokenStore = {
     if (memorySession) {
       return memorySession;
     }
-    if (typeof window === "undefined") {
+    if (typeof window === "undefined" || !isMockApiMode()) {
       return null;
     }
     try {
       const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
       if (!raw) return null;
-      memorySession = JSON.parse(raw) as AuthSession;
-      memoryTokens = memorySession.tokens;
+      const parsed = JSON.parse(raw) as AuthSession;
+      if (!parsed?.tokens?.accessToken) {
+        return null;
+      }
+      memorySession = parsed;
+      memoryTokens = parsed.tokens;
       return memorySession;
     } catch {
       return null;
@@ -173,27 +230,38 @@ export const tokenStore = {
   },
 
   setTokens(tokens: AuthTokens | null): void {
-    memoryTokens = tokens;
-    if (memorySession && tokens) {
-      this.setSession({ user: memorySession.user, tokens });
+    const normalized = normalizeInMemoryTokens(tokens);
+    memoryTokens = normalized;
+    if (memorySession && normalized) {
+      this.setSession({ user: memorySession.user, tokens: normalized });
       return;
     }
-    if (tokens) {
-      broadcastMessage({ type: "TOKENS_UPDATED", tokens });
+    if (normalized) {
+      broadcastMessage({ type: "TOKENS_UPDATED", tokens: toBroadcastTokens(normalized) });
     }
   },
 
   setSession(session: AuthSession | null): void {
-    memorySession = session;
-    memoryTokens = session?.tokens ?? null;
-    persistToSessionStorage(session);
-    writeRolePresenceCookie(session);
-    if (session) {
-      broadcastMessage({ type: "SESSION_UPDATED", session });
+    const normalizedTokens = session ? normalizeInMemoryTokens(session.tokens) : null;
+    const normalizedSession: AuthSession | null =
+      session && normalizedTokens ? { user: session.user, tokens: normalizedTokens } : null;
+
+    memorySession = normalizedSession;
+    memoryTokens = normalizedTokens;
+    persistToSessionStorage(normalizedSession);
+    writeRolePresenceCookie(normalizedSession);
+    if (normalizedSession) {
+      broadcastMessage({
+        type: "SESSION_UPDATED",
+        session: {
+          user: normalizedSession.user,
+          tokens: toBroadcastTokens(normalizedSession.tokens),
+        },
+      });
     } else {
       broadcastMessage({ type: "SESSION_CLEARED" });
     }
-    notifyListeners(session);
+    notifyListeners(normalizedSession);
   },
 
   clear(): void {

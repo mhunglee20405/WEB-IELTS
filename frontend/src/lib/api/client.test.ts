@@ -23,6 +23,7 @@ describe("apiRequest HTTP client invariants", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+    Reflect.deleteProperty(window.navigator, "locks");
     tokenStore.clear();
     setUnauthorizedHandler(null);
   });
@@ -515,6 +516,138 @@ describe("apiRequest HTTP client invariants", () => {
     expect(lockCalls).toBe(1);
     const refreshCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/auth/refresh"));
     expect(refreshCalls).toHaveLength(0);
+  });
+
+  it("never writes accessToken or refreshToken to Web Storage in live mode while keeping mock mode sessionStorage intact", () => {
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+
+    vi.stubEnv("NEXT_PUBLIC_API_MODE", "live");
+    tokenStore.setSession({
+      user: {
+        id: "adm-01",
+        email: "admin@ielts.vn",
+        fullName: "Huỳnh Khôi",
+        roles: ["teacher", "admin"],
+        status: "active",
+        timezone: "Asia/Ho_Chi_Minh",
+      },
+      tokens: {
+        accessToken: "secret-live-access-xyz",
+        refreshToken: "secret-live-refresh-xyz",
+        expiresIn: 900,
+      },
+    });
+
+    // In-memory lifecycle works immediately
+    expect(tokenStore.getAccessToken()).toBe("secret-live-access-xyz");
+    expect(tokenStore.getRefreshToken()).toBe("secret-live-refresh-xyz");
+    // Multi-role presence cookie supports comma-separated roles
+    expect(decodeURIComponent(document.cookie)).toContain("web_ielts_role=teacher,admin");
+
+    // Verify ZERO tokens anywhere in sessionStorage or localStorage in live mode
+    const sessionDump = JSON.stringify(
+      Object.fromEntries(
+        Array.from({ length: window.sessionStorage.length }, (_, i) => {
+          const k = window.sessionStorage.key(i)!;
+          return [k, window.sessionStorage.getItem(k)];
+        }),
+      ),
+    );
+    const localDump = JSON.stringify(
+      Object.fromEntries(
+        Array.from({ length: window.localStorage.length }, (_, i) => {
+          const k = window.localStorage.key(i)!;
+          return [k, window.localStorage.getItem(k)];
+        }),
+      ),
+    );
+
+    expect(sessionDump).not.toContain("accessToken");
+    expect(sessionDump).not.toContain("refreshToken");
+    expect(sessionDump).not.toContain("secret-live-access-xyz");
+    expect(sessionDump).not.toContain("secret-live-refresh-xyz");
+    expect(localDump).not.toContain("accessToken");
+    expect(localDump).not.toContain("refreshToken");
+
+    tokenStore.clear();
+
+    // Mock mode still persists session into sessionStorage for mock E2E/unit demos
+    vi.stubEnv("NEXT_PUBLIC_API_MODE", "mock");
+    tokenStore.setSession({
+      user: {
+        id: "stu-01",
+        email: "student@ielts.vn",
+        fullName: "Khổng Phú Cường",
+        roles: ["student"],
+        status: "active",
+        timezone: "Asia/Ho_Chi_Minh",
+      },
+      tokens: {
+        accessToken: "mock-acc-01",
+        refreshToken: "mock-ref-01",
+      },
+    });
+    expect(window.sessionStorage.getItem("web_ielts_dev_session")).toContain("mock-acc-01");
+  });
+
+  it("performs cookie-backed silent POST /auth/refresh with {} body and credentials: 'include' when memory refreshToken is null but web_ielts_role cookie exists", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_MODE", "live");
+    tokenStore.clear();
+    document.cookie = "web_ielts_role=student; Path=/; SameSite=Lax";
+
+    expect(tokenStore.getAccessToken()).toBeNull();
+    expect(tokenStore.getRefreshToken()).toBeNull();
+    expect(tokenStore.hasSessionPresenceCookie()).toBe(true);
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/auth/refresh")) {
+        expect(init?.credentials).toBe("include");
+        expect(JSON.parse(String(init?.body ?? ""))).toEqual({});
+        return new Response(
+          JSON.stringify({ accessToken: "cookie-rotated-acc", expiresIn: 900 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      const authHeader = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      if (authHeader === "Bearer cookie-rotated-acc") {
+        return new Response(JSON.stringify({ items: ["course-1"] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ statusCode: 401, code: "UNAUTHORIZED" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await apiRequest<{ items: string[] }>({ method: "GET", path: "/courses" });
+    expect(result.items).toEqual(["course-1"]);
+    expect(tokenStore.getAccessToken()).toBe("cookie-rotated-acc");
+    expect(window.sessionStorage.getItem("web_ielts_dev_session")).toBeNull();
+
+    // Now verify 401 on cookie-backed /auth/refresh clears presence cookie and invokes unauthorized handler
+    const unauthorizedSpy = vi.fn();
+    setUnauthorizedHandler(unauthorizedSpy);
+    tokenStore.setTokens(null);
+    document.cookie = "web_ielts_role=student; Path=/; SameSite=Lax";
+
+    const failFetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ statusCode: 401, code: "REFRESH_EXPIRED" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", failFetchMock);
+
+    await expect(apiRequest({ method: "GET", path: "/courses" })).rejects.toMatchObject({
+      statusCode: 401,
+    });
+    expect(tokenStore.hasSessionPresenceCookie()).toBe(false);
+    expect(unauthorizedSpy).toHaveBeenCalledTimes(1);
   });
 });
 

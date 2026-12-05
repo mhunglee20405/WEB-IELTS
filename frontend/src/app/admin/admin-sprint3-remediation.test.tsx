@@ -206,7 +206,80 @@ describe("Sprint 3 — Admin Multi-Role, Self-Lockout Guard, Audit Logs & Queue 
     expect(screen.getAllByText(listRes.items[0]!.entityType).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("limits concurrency to <= 5 in fetchTeacherTranslationQueue, ignores 404/403, and rethrows 429/500/401", async () => {
+  it("fetches teacher translation queue in a single GET /translations/teacher-queue call and rethrows non-404 errors without legacy fallback", async () => {
+    const translationsApi = (
+      endpointsIndex as unknown as {
+        translationsApi?: {
+          getTeacherQueue: (query?: {
+            status?: string;
+            courseId?: string;
+            assignmentId?: string;
+            page?: number;
+            limit?: number;
+          }) => Promise<PaginatedResponse<{
+            summary: StudentAssignmentSummary;
+            workspace: {
+              translationId: string;
+              studentAssignmentId: string;
+              passageTitle: string;
+              passageHtml: string;
+              draftText: string;
+              status: string;
+            };
+          }>>;
+        };
+      }
+    ).translationsApi;
+
+    expect(translationsApi).toBeDefined();
+
+    const coursesSpy = vi.spyOn(coursesApi, "list");
+    const listStudentsSpy = vi.spyOn(assignmentsApi, "listStudents");
+    const getTransSpy = vi.spyOn(studentAssignmentsApi, "getTranslation");
+    const queueSpy = vi.spyOn(translationsApi!, "getTeacherQueue");
+
+    // Verify mock router handles GET /translations/teacher-queue in 1 call
+    const queue = await fetchTeacherTranslationQueue();
+    expect(queueSpy).toHaveBeenCalledTimes(1);
+    expect(queueSpy).toHaveBeenCalledWith({ limit: 100 });
+    expect(coursesSpy).not.toHaveBeenCalled();
+    expect(listStudentsSpy).not.toHaveBeenCalled();
+    expect(getTransSpy).not.toHaveBeenCalled();
+    expect(queue.length).toBeGreaterThanOrEqual(1);
+    expect(queue[0]?.workspace.translationId).toBe("tr-06");
+
+    // Non-404 errors (e.g. 429) must be rethrown immediately without triggering N+1 fallback
+    queueSpy.mockRejectedValueOnce(
+      new ApiError({
+        statusCode: 429,
+        code: "TOO_MANY_REQUESTS",
+        message: "Rate limited",
+      }),
+    );
+    await expect(fetchTeacherTranslationQueue()).rejects.toMatchObject({
+      statusCode: 429,
+    });
+    expect(coursesSpy).not.toHaveBeenCalled();
+  });
+
+  it("falls back to bounded-concurrency (<= 5) multi-call path ONLY when GET /translations/teacher-queue returns 404, ignoring per-item 404/403 and rethrowing 429", async () => {
+    const translationsApi = (
+      endpointsIndex as unknown as {
+        translationsApi?: {
+          getTeacherQueue: () => Promise<unknown>;
+        };
+      }
+    ).translationsApi;
+
+    expect(translationsApi).toBeDefined();
+    vi.spyOn(translationsApi!, "getTeacherQueue").mockRejectedValue(
+      new ApiError({
+        statusCode: 404,
+        code: "NOT_FOUND",
+        message: "Endpoint not deployed yet",
+      }),
+    );
+
     vi.spyOn(coursesApi, "list").mockResolvedValue({
       items: [
         {

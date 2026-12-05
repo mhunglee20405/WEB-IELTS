@@ -8,7 +8,7 @@ import StudentAssignmentTranslationPage from "@/app/student/assignments/[student
 import StudentExtensionsPage from "@/app/student/extensions/page";
 import StudentPenaltiesPage from "@/app/student/penalties/page";
 import { ApiError } from "@/lib/api/error";
-import { mediaApi, penaltiesApi, studentAssignmentsApi } from "@/lib/api/endpoints";
+import { assignmentsApi, extensionsApi, mediaApi, penaltiesApi, studentAssignmentsApi } from "@/lib/api/endpoints";
 import { resetMockStore } from "@/lib/api/mocks/router";
 import {
   clearExerciseDraft,
@@ -327,6 +327,127 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
       await screen.findByText(/Bạn đã sử dụng hết hạn mức 3 \/ 3 lượt gia hạn/i),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i })).toBeDisabled();
+  });
+
+  it("sets datetime-local max={effectiveDeadline + 7 days} in Asia/Ho_Chi_Minh and blocks > +7 days client-side", async () => {
+    const baseNowMs = Date.now();
+    // Create deterministic future effective deadlines so test stays valid at any wall-clock date:
+    // Use fixed future year 2027-06-10T10:30:00.000Z -> 2027-06-10T17:30 GMT+7 -> +7d = 2027-06-17T17:30
+    void baseNowMs;
+    const listMineSpy = vi.spyOn(assignmentsApi, "listMine").mockResolvedValue({
+      items: [
+        {
+          studentAssignmentId: "sa-ext-a",
+          assignmentId: "asg-ext-a",
+          courseId: "crs-01",
+          courseTitle: "IELTS Academic 6.5",
+          studentId: "stu-01",
+          studentName: "Khổng Phú Cường",
+          title: "Reading Horizon A",
+          exerciseType: "reading",
+          assignedDate: "2027-06-10",
+          openAt: "2027-06-09T23:00:00.000Z",
+          dueAt: "2027-06-10T10:30:00.000Z",
+          effectiveDueAt: "2027-06-10T10:30:00.000Z",
+          timezone: "Asia/Ho_Chi_Minh",
+          status: "not_started",
+          attemptsCount: 0,
+          bestScore: null,
+          passed: false,
+          answerReviewUnlocked: false,
+          translationAvailable: false,
+          translationStatus: "not_started",
+          penaltyApplied: false,
+        },
+        {
+          studentAssignmentId: "sa-ext-b",
+          assignmentId: "asg-ext-b",
+          courseId: "crs-01",
+          courseTitle: "IELTS Academic 6.5",
+          studentId: "stu-01",
+          studentName: "Khổng Phú Cường",
+          title: "Listening Horizon B",
+          exerciseType: "listening",
+          assignedDate: "2027-06-12",
+          openAt: "2027-06-11T23:00:00.000Z",
+          dueAt: "2027-06-12T02:00:00.000Z",
+          effectiveDueAt: "2027-06-12T02:00:00.000Z",
+          timezone: "Asia/Ho_Chi_Minh",
+          status: "not_started",
+          attemptsCount: 0,
+          bestScore: null,
+          passed: false,
+          answerReviewUnlocked: false,
+          translationAvailable: false,
+          translationStatus: "not_started",
+          penaltyApplied: false,
+        },
+      ],
+      page: 1,
+      limit: 100,
+      total: 2,
+      totalPages: 1,
+    });
+
+    const requestSpy = vi
+      .spyOn(extensionsApi, "requestForAssignment")
+      .mockResolvedValue({
+        id: "ext-horizon-ok",
+        studentAssignmentId: "sa-ext-b",
+        assignmentTitle: "Listening Horizon B",
+        studentId: "stu-01",
+        reason: "Em có lịch thi học kỳ trên trường nên xin gia hạn đúng hạn mức.",
+        currentDueAt: "2027-06-12T02:00:00.000Z",
+        requestedDueAt: "2027-06-19T02:00:00.000Z",
+        grantedDueAt: "2027-06-19T02:00:00.000Z",
+        status: "approved",
+        createdAt: new Date().toISOString(),
+      });
+
+    try {
+      renderWithQuery(<StudentExtensionsPage />);
+
+      const dateInput = (await screen.findByLabelText(
+        /Hạn nộp mới đề xuất/i,
+      )) as HTMLInputElement;
+      expect(dateInput).toHaveAttribute("type", "datetime-local");
+      // 2027-06-10T10:30:00.000Z in Asia/Ho_Chi_Minh (+07:00) is 2027-06-10T17:30 -> +7d = 2027-06-17T17:30
+      expect(dateInput).toHaveAttribute("max", "2027-06-17T17:30");
+      expect(document.getElementById("ext-date-hint")).toHaveTextContent(/7 ngày/i);
+
+      // Switching assignment updates max attribute dynamically:
+      // 2027-06-12T02:00:00.000Z in Asia/Ho_Chi_Minh (+07:00) is 2027-06-12T09:00 -> +7d = 2027-06-19T09:00
+      fireEvent.change(screen.getByLabelText(/Chọn bài tập cần gia hạn/i), {
+        target: { value: "sa-ext-b" },
+      });
+      expect(dateInput).toHaveAttribute("max", "2027-06-19T09:00");
+
+      const reasonField = screen.getByLabelText(/Lý do xin gia hạn/i);
+      fireEvent.change(reasonField, {
+        target: { value: "Em có lịch thi học kỳ trên trường nên xin gia hạn đúng hạn mức." },
+      });
+
+      // Enter > +7 days (1 minute past max horizon) -> blocked client-side with clear alert
+      fireEvent.change(dateInput, { target: { value: "2027-06-19T09:01" } });
+      fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(/7 ngày/i);
+      expect(requestSpy).not.toHaveBeenCalled();
+
+      // Enter exact +7 days boundary -> allowed and converts Asia/Ho_Chi_Minh to UTC ISO
+      fireEvent.change(dateInput, { target: { value: "2027-06-19T09:00" } });
+      fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i }));
+
+      await waitFor(() => {
+        expect(requestSpy).toHaveBeenCalledWith("sa-ext-b", {
+          requestedDueAt: "2027-06-19T02:00:00.000Z",
+          reason: "Em có lịch thi học kỳ trên trường nên xin gia hạn đúng hạn mức.",
+        });
+      });
+    } finally {
+      listMineSpy.mockRestore();
+      requestSpy.mockRestore();
+    }
   });
 
   it("renders positive penalty total and audited reversal history on /student/penalties", async () => {

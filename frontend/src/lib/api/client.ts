@@ -75,7 +75,7 @@ async function attemptTokenRefresh(usedAccessToken?: string | null): Promise<str
   }
 
   const currentRefreshToken = tokenStore.getRefreshToken();
-  if (!currentRefreshToken) {
+  if (!currentRefreshToken && !tokenStore.hasSessionPresenceCookie()) {
     return null;
   }
 
@@ -91,29 +91,41 @@ async function attemptTokenRefresh(usedAccessToken?: string | null): Promise<str
       }
 
       const activeRefreshToken = tokenStore.getRefreshToken();
-      if (!activeRefreshToken) {
+      const hasPresenceCookie = tokenStore.hasSessionPresenceCookie();
+      if (!activeRefreshToken && !hasPresenceCookie) {
         return null;
       }
       const existingSession = tokenStore.getSession();
+      const didConcurrentPeerRotate = (): boolean => {
+        if (activeRefreshToken !== null) {
+          return tokenStore.getRefreshToken() !== activeRefreshToken;
+        }
+        const latestAcc = tokenStore.getAccessToken();
+        return Boolean(latestAcc && latestAcc !== postLockAccessToken);
+      };
+
       try {
         const response = await fetch(buildUrl("/auth/refresh"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refreshToken: activeRefreshToken }),
+          body: JSON.stringify(
+            activeRefreshToken ? { refreshToken: activeRefreshToken } : {},
+          ),
           credentials: "include",
         });
 
         if (!response.ok) {
-          if (tokenStore.getRefreshToken() === activeRefreshToken) {
-            tokenStore.clear();
-            onUnauthorizedHandler?.();
+          if (didConcurrentPeerRotate()) {
+            return tokenStore.getAccessToken();
           }
+          tokenStore.clear();
+          onUnauthorizedHandler?.();
           return null;
         }
 
         const raw = await response.json();
         const tokens = (raw && typeof raw === "object" && "data" in raw ? raw.data : raw) as AuthTokens;
-        if (tokenStore.getRefreshToken() === activeRefreshToken) {
+        if (!didConcurrentPeerRotate()) {
           if (existingSession) {
             tokenStore.setSession({
               user: existingSession.user,
@@ -125,10 +137,11 @@ async function attemptTokenRefresh(usedAccessToken?: string | null): Promise<str
         }
         return tokens.accessToken;
       } catch {
-        if (tokenStore.getRefreshToken() === activeRefreshToken) {
-          tokenStore.clear();
-          onUnauthorizedHandler?.();
+        if (didConcurrentPeerRotate()) {
+          return tokenStore.getAccessToken();
         }
+        tokenStore.clear();
+        onUnauthorizedHandler?.();
         return null;
       }
     };
