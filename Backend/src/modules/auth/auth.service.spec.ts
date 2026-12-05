@@ -4,7 +4,13 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { UnauthorizedException, BadRequestException, ConflictException } from '@nestjs/common';
 import { EventEmitter } from 'events';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { AuthService } from './auth.service';
+import { AuthController } from './auth.controller';
+import { LoginDto } from './dto/login.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { AuditService } from '../audit/audit.service';
 import { MailService } from '../mail/mail.service';
 import { User } from 'src/database/schemas/user.schema';
@@ -469,6 +475,210 @@ describe('AuthService', () => {
       expect(auditService.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'USER_PASSWORD_RESET_REQUESTED' }),
       );
+    });
+  });
+
+  describe('Sprint 0 Auth Remediation (HMAC, 19MB Argon2id, Family Replay, mustChangePassword, Redis Self-Healing)', () => {
+    it('enforces @MaxLength(128) on LoginDto, ChangePasswordDto, and ResetPasswordDto and allows standard punctuation in ChangePasswordDto', async () => {
+      const overlong = 'Aa1.' + 'x'.repeat(125); // 129 chars
+
+      const badLogin = plainToInstance(LoginDto, {
+        email: 'student@example.com',
+        password: overlong,
+      });
+      expect((await validate(badLogin)).map((e) => e.property)).toContain('password');
+
+      const badReset = plainToInstance(ResetPasswordDto, {
+        token: 'valid-token.secret',
+        newPassword: overlong,
+      });
+      expect((await validate(badReset)).map((e) => e.property)).toContain('newPassword');
+
+      const badChange = plainToInstance(ChangePasswordDto, {
+        currentPassword: overlong,
+        newPassword: overlong,
+      });
+      const changeErrProps = (await validate(badChange)).map((e) => e.property);
+      expect(changeErrProps).toEqual(expect.arrayContaining(['currentPassword', 'newPassword']));
+
+      for (const punctuationPw of [
+        'ValidPass123.',
+        'ValidPass123+',
+        'ValidPass123=',
+        'ValidPass123~',
+        'ValidPass123(ok)',
+        'LongValidPass123.' + 'a'.repeat(80), // >64 and <=128 chars
+      ]) {
+        const dto = plainToInstance(ChangePasswordDto, {
+          currentPassword: 'OldPassword123!',
+          newPassword: punctuationPw,
+        });
+        expect(await validate(dto)).toEqual([]);
+      }
+    });
+
+    it('uses HMAC-SHA256 (hmac: prefix) for refresh and reset tokens while maintaining backward-compat for legacy $argon2 token hashes', async () => {
+      const loginRes = await authService.login({
+        email: 'test@example.com',
+        password: 'password123',
+      });
+      const [tokenId] = loginRes.refreshToken.split('.');
+      const storedEntry = (authService as any).fallbackStore.get(`auth:refresh:${tokenId}`);
+      expect(storedEntry).toBeDefined();
+      const parsedRefresh = JSON.parse(storedEntry.payload);
+      expect(parsedRefresh.tokenHash).toMatch(/^hmac:[0-9a-f]{64}$/);
+
+      // Verify refresh succeeds with HMAC token
+      const rotated = await authService.refresh(loginRes.refreshToken);
+      expect(rotated.refreshToken).not.toBe(loginRes.refreshToken);
+
+      // Verify backward compatibility with legacy $argon2 refresh token record
+      const legacyTokenId = 'legacy-token-id';
+      const legacyRawSecret = 'legacy-raw-secret';
+      const legacyArgonHash = await argon2.hash(legacyRawSecret, {
+        type: argon2.argon2id,
+        memoryCost: 19456,
+        timeCost: 2,
+        parallelism: 1,
+      });
+      (authService as any).fallbackStore.set(`auth:refresh:${legacyTokenId}`, {
+        payload: JSON.stringify({
+          userId: '507f1f77bcf86cd799439011',
+          tokenHash: legacyArgonHash,
+          family: 'legacy-family',
+        }),
+        expiresAt: Date.now() + 60_000,
+      });
+
+      const legacyRefreshed = await authService.refresh(`${legacyTokenId}.${legacyRawSecret}`);
+      expect(legacyRefreshed.accessToken).toBe('mock_access_token');
+
+      // Verify forgotPassword stores HMAC reset token hash
+      await authService.forgotPassword({ email: 'test@example.com' });
+      const { resetToken } = mailService.renderTemplate.mock.calls[0][1];
+      const [resetId] = resetToken.split('.');
+      const storedReset = (authService as any).fallbackStore.get(`auth:reset:${resetId}`);
+      expect(JSON.parse(storedReset.payload).tokenHash).toMatch(/^hmac:[0-9a-f]{64}$/);
+    });
+
+    it('uses bounded 19MB Argon2id (m=19456,t=2,p=1) and clears mustChangePassword=false on changePassword and resetPassword', async () => {
+      mockUser.mustChangePassword = true;
+      await authService.changePassword('507f1f77bcf86cd799439011', {
+        currentPassword: 'password123',
+        newPassword: 'UpdatedPass2026.',
+      });
+      expect(mockUser.passwordHash).toContain('$argon2id$v=19$m=19456,t=2,p=1$');
+      expect(mockUser.mustChangePassword).toBe(false);
+
+      mockUser.mustChangePassword = true;
+      await authService.forgotPassword({ email: 'test@example.com' });
+      const { resetToken } = mailService.renderTemplate.mock.calls[0][1];
+      await authService.resetPassword({
+        token: resetToken,
+        newPassword: 'ResetBounded2026+',
+      });
+      expect(mockUser.passwordHash).toContain('$argon2id$v=19$m=19456,t=2,p=1$');
+      expect(mockUser.mustChangePassword).toBe(false);
+    });
+
+    it('includes mustChangePassword in AuthService.login userSummary and AuthController.me', async () => {
+      mockUser.mustChangePassword = true;
+      const loginRes = await authService.login({
+        email: 'test@example.com',
+        password: 'password123',
+      });
+      expect(loginRes.user.mustChangePassword).toBe(true);
+
+      const controller = new AuthController(authService);
+      const meRes = await controller.me(mockUser);
+      expect((meRes as any).mustChangePassword).toBe(true);
+    });
+
+    it('detects refresh token replay on a rotated token and revokes the entire session family immediately', async () => {
+      const loginRes = await authService.login({
+        email: 'test@example.com',
+        password: 'password123',
+      });
+
+      // Legitimate or attacker rotation: token1 -> token2
+      const rotated = await authService.refresh(loginRes.refreshToken);
+      expect(rotated.refreshToken).toBeDefined();
+
+      // Replay of already-consumed token1 MUST fail AND revoke the active token2 in the same family
+      await expect(authService.refresh(loginRes.refreshToken)).rejects.toThrow(
+        UnauthorizedException,
+      );
+
+      // Subsequent attempt to use token2 from the compromised family MUST ALSO fail!
+      await expect(authService.refresh(rotated.refreshToken)).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('defaults frontendUrl to http://localhost:3000 in forgotPassword and does not block on slow SMTP sendMail', async () => {
+      let resolveSlowSmtp!: (val: { messageId: string }) => void;
+      mailService.sendMail.mockReturnValueOnce(
+        new Promise<{ messageId: string }>((resolve) => {
+          resolveSlowSmtp = resolve;
+        }),
+      );
+
+      const res = await authService.forgotPassword({ email: 'test@example.com' });
+      expect(res.ok).toBe(true);
+      expect(mailService.renderTemplate).toHaveBeenCalledWith(
+        'password-reset',
+        expect.objectContaining({
+          resetUrl: expect.stringMatching(
+            /^http:\/\/localhost:3000\/reset-password\?token=/,
+          ),
+        }),
+      );
+
+      resolveSlowSmtp({ messageId: 'late-msg' });
+    });
+
+    it('evicts expired entries from fallbackStore when size exceeds 500 and toggles isRedisConnected across close/ready events', async () => {
+      const store: Map<string, { payload: string; expiresAt: number }> = (authService as any)
+        .fallbackStore;
+      const past = Date.now() - 10_000;
+      for (let i = 0; i < 505; i++) {
+        store.set(`expired:${i}`, { payload: '{}', expiresAt: past });
+      }
+      expect(store.size).toBe(505);
+
+      await (authService as any).setStoreKey('fresh:key', '{"ok":true}', 60);
+      expect(store.size).toBe(1);
+      expect(store.has('fresh:key')).toBe(true);
+
+      // Verify Redis event self-healing on injected EventEmitter client
+      const emitterRedis: any = Object.assign(new EventEmitter(), {
+        set: jest.fn().mockResolvedValue('OK'),
+        del: jest.fn().mockResolvedValue(1),
+        get: jest.fn().mockResolvedValue(null),
+        eval: jest.fn().mockResolvedValue(null),
+        quit: jest.fn().mockResolvedValue('OK'),
+      });
+
+      const healingModule: TestingModule = await Test.createTestingModule({
+        providers: [
+          AuthService,
+          { provide: getModelToken(User.name), useValue: userModel },
+          { provide: JwtService, useValue: { sign: jest.fn().mockReturnValue('jwt') } },
+          { provide: AuditService, useValue: auditService },
+          { provide: ConfigService, useValue: configService },
+          { provide: 'AUTH_REDIS_CLIENT', useValue: emitterRedis },
+        ],
+      }).compile();
+
+      const healingAuth = healingModule.get<AuthService>(AuthService);
+      await healingAuth.onModuleInit();
+      expect((healingAuth as any).isRedisConnected).toBe(true);
+
+      emitterRedis.emit('close');
+      expect((healingAuth as any).isRedisConnected).toBe(false);
+
+      emitterRedis.emit('ready');
+      expect((healingAuth as any).isRedisConnected).toBe(true);
     });
   });
 });

@@ -22,7 +22,7 @@ import {
   TeacherProfileDocument,
 } from 'src/database/schemas/teacher-profile.schema';
 import { UserRole, UserStatus } from 'src/database/schemas/enums';
-import { AuthService } from '../auth/auth.service';
+import { AuthService, PASSWORD_ARGON2_OPTIONS } from '../auth/auth.service';
 import { AuditService } from '../audit/audit.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto, UpdateUserStatusDto, UpdateOwnProfileDto } from './dto/update-user.dto';
@@ -90,9 +90,10 @@ export class UsersService {
       throw new ConflictException('Email already exists');
     }
 
-    const passwordHash = await argon2.hash(createUserDto.password, {
-      type: argon2.argon2id,
-    });
+    const passwordHash = await argon2.hash(
+      createUserDto.password,
+      PASSWORD_ARGON2_OPTIONS,
+    );
 
     const effectiveRole =
       createUserDto.role ||
@@ -135,6 +136,9 @@ export class UsersService {
     status?: UserStatus,
     search?: string,
   ): Promise<PaginatedUsers> {
+    const safePage = Math.max(1, Math.floor(Number(page) || 1));
+    const safeLimit = Math.min(100, Math.max(1, Math.floor(Number(limit) || 20)));
+
     const filter: Record<string, unknown> = {};
     if (role) filter['role'] = role;
     if (status) filter['status'] = status;
@@ -150,22 +154,16 @@ export class UsersService {
       this.userModel
         .find(filter)
         .select('-passwordHash')
-        .skip((page - 1) * limit)
-        .limit(limit)
+        .skip((safePage - 1) * safeLimit)
+        .limit(safeLimit)
         .sort({ createdAt: -1 })
         .exec(),
       this.userModel.countDocuments(filter).exec(),
     ]);
 
-    const sanitizedItems = items.map((u) => {
-      const obj = u.toObject() as unknown as Record<string, unknown>;
-      delete obj['passwordHash'];
-      obj['id'] = (u._id as Types.ObjectId).toHexString();
-      obj['roles'] = [obj['role']];
-      return obj;
-    });
+    const sanitizedItems = items.map((u) => this.sanitize(u));
 
-    return { items: sanitizedItems as any, total, page, limit };
+    return { items: sanitizedItems as any, total, page: safePage, limit: safeLimit };
   }
 
   async listActiveTeachers(search?: string): Promise<PaginatedUsers> {
@@ -231,7 +229,7 @@ export class UsersService {
     delete updatePayload.roles;
 
     const user = await this.userModel
-      .findByIdAndUpdate(id, { $set: updatePayload }, { new: true })
+      .findByIdAndUpdate(id, { $set: updatePayload }, { new: true, runValidators: true })
       .select('-passwordHash')
       .exec();
     if (!user) {
@@ -245,7 +243,7 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
     const user = await this.userModel
-      .findByIdAndUpdate(id, { $set: { status: dto.status } }, { new: true })
+      .findByIdAndUpdate(id, { $set: { status: dto.status } }, { new: true, runValidators: true })
       .select('-passwordHash')
       .exec();
     if (!user) {
@@ -267,7 +265,7 @@ export class UsersService {
     }
 
     const user = await this.userModel
-      .findByIdAndUpdate(id, { $set: updatePayload }, { new: true })
+      .findByIdAndUpdate(id, { $set: updatePayload }, { new: true, runValidators: true })
       .select('-passwordHash')
       .exec();
     if (!user) {
@@ -320,9 +318,7 @@ export class UsersService {
       temporaryPassword = this.generateTemporaryPassword();
     }
 
-    user.passwordHash = await argon2.hash(temporaryPassword, {
-      type: argon2.argon2id,
-    });
+    user.passwordHash = await argon2.hash(temporaryPassword, PASSWORD_ARGON2_OPTIONS);
     user.mustChangePassword = dto?.requirePasswordChange ?? true;
     user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     await user.save();

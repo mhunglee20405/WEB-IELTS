@@ -13,9 +13,11 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import * as crypto from 'crypto';
 import * as argon2 from 'argon2';
 import { v4 as uuidv4 } from 'uuid';
 import Redis from 'ioredis';
+import { buildRedisConnectionOptions } from 'src/config/redis.util';
 import { User, UserDocument } from 'src/database/schemas/user.schema';
 import { UserStatus } from 'src/database/schemas/enums';
 import { LoginDto } from './dto/login.dto';
@@ -25,6 +27,21 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { AuditService } from '../audit/audit.service';
 import { MailService } from '../mail/mail.service';
+
+/**
+ * OWASP-compliant bounded Argon2id configuration (~19MB RAM instead of 64MB)
+ * to prevent V8/native OOM spikes on constrained 512MB cloud containers.
+ */
+export const PASSWORD_ARGON2_OPTIONS: argon2.Options = {
+  type: argon2.argon2id,
+  memoryCost: 19456,
+  timeCost: 2,
+  parallelism: 1,
+};
+
+const FALLBACK_STORE_EVICT_THRESHOLD = 500;
+const FALLBACK_STORE_MAX_ENTRIES = 5000;
+const USED_TOKEN_MARKER_MAX_TTL_SECONDS = 24 * 60 * 60;
 
 export interface TokenPair {
   accessToken: string;
@@ -60,42 +77,52 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       this.configService.get<string>('redis.keyPrefix', 'ielts:customer:') ?? 'ielts:customer:';
   }
 
+  private attachRedisLifecycleListeners(client: Redis): void {
+    if (typeof client?.on !== 'function') {
+      return;
+    }
+    client.on('ready', () => {
+      this.isRedisConnected = true;
+    });
+    client.on('error', () => {
+      this.isRedisConnected = false;
+    });
+    client.on('close', () => {
+      this.isRedisConnected = false;
+    });
+    client.on('end', () => {
+      this.isRedisConnected = false;
+    });
+  }
+
   async onModuleInit() {
     if (this.injectedRedis) {
       this.redisClient = this.injectedRedis;
       this.isRedisConnected = true;
+      this.attachRedisLifecycleListeners(this.injectedRedis);
       return;
     }
 
-    // Attempt Redis connection
-    const host = this.configService.get<string>('redis.host', 'localhost');
-    const port = this.configService.get<number>('redis.port', 6379);
-    const password = this.configService.get<string>('redis.password', '') || undefined;
-
     try {
       const client = new Redis({
-        host,
-        port,
-        password,
+        ...buildRedisConnectionOptions(this.configService),
         keyPrefix: this.redisKeyPrefix,
         lazyConnect: true,
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,
-        retryStrategy: () => null,
+        retryStrategy: (times: number) => Math.min(times * 500, 5000),
       });
 
-      client.on('error', (err) => {
-        this.isRedisConnected = false;
-      });
+      this.redisClient = client;
+      this.attachRedisLifecycleListeners(client);
 
       await client.connect();
-      this.redisClient = client;
       this.isRedisConnected = true;
       this.logger.log('AuthService: Redis connected for refresh token store');
     } catch (err: any) {
       this.isRedisConnected = false;
       this.logger.warn(
-        `AuthService: Redis unavailable (${err?.message || err}). Falling back to memory store.`,
+        `AuthService: Redis unavailable (${err?.message || err}). Falling back to memory store (auto-reconnect active).`,
       );
     }
   }
@@ -103,11 +130,71 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy() {
     if (this.redisClient && !this.injectedRedis) {
       try {
-        await this.redisClient.quit();
+        if (this.isRedisConnected) {
+          await this.redisClient.quit();
+        } else {
+          this.redisClient.disconnect();
+        }
       } catch {
-        // ignore on shutdown
+        try {
+          this.redisClient.disconnect();
+        } catch {
+          // ignore on shutdown
+        }
+      } finally {
+        this.redisClient = null;
+        this.isRedisConnected = false;
       }
     }
+  }
+
+  async hashPassword(plainPassword: string): Promise<string> {
+    return argon2.hash(plainPassword, PASSWORD_ARGON2_OPTIONS);
+  }
+
+  private hashTokenSecret(rawSecret: string): string {
+    const hmacKey =
+      this.configService.get<string>('jwt.refreshSecret') ||
+      this.configService.get<string>('jwt.accessSecret') ||
+      'fallback-hmac-secret';
+    const digest = crypto.createHmac('sha256', hmacKey).update(rawSecret).digest('hex');
+    return `hmac:${digest}`;
+  }
+
+  private async verifyTokenSecret(storedHash: string, rawSecret: string): Promise<boolean> {
+    if (!storedHash || typeof storedHash !== 'string') {
+      return false;
+    }
+
+    if (storedHash.startsWith('hmac:')) {
+      const expectedHex = storedHash.slice('hmac:'.length);
+      const computedHex = this.hashTokenSecret(rawSecret).slice('hmac:'.length);
+      if (
+        expectedHex.length === 0 ||
+        expectedHex.length !== computedHex.length ||
+        expectedHex.length % 2 !== 0
+      ) {
+        return false;
+      }
+      try {
+        return crypto.timingSafeEqual(
+          Buffer.from(expectedHex, 'hex'),
+          Buffer.from(computedHex, 'hex'),
+        );
+      } catch {
+        return false;
+      }
+    }
+
+    if (storedHash.startsWith('$argon2')) {
+      try {
+        return await argon2.verify(storedHash, rawSecret);
+      } catch {
+        return false;
+      }
+    }
+
+    return false;
   }
 
   async validateUser(email: string, password: string): Promise<UserDocument> {
@@ -145,6 +232,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       status: user.status,
       phone: user.phone,
       timezone: 'Asia/Ho_Chi_Minh',
+      mustChangePassword: Boolean(user.mustChangePassword),
     };
     return {
       ...tokens,
@@ -154,8 +242,8 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Refreshes token pair with atomic rotation and replay detection.
-   * If token is already used or revoked, the atomic get-and-del returns null and rejects with 401.
+   * Refreshes token pair with atomic rotation and token-family replay detection.
+   * Replaying an already-rotated tokenId revokes the entire session family immediately.
    */
   async refresh(refreshToken: string): Promise<TokenPair> {
     if (!refreshToken || typeof refreshToken !== 'string') {
@@ -178,6 +266,13 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     // Atomically retrieve and delete token to prevent concurrent replay race conditions
     const rawPayload = await this.atomicGetAndDel(key);
     if (!rawPayload) {
+      const compromisedFamily = await this.getStoreKey(`auth:used:${tokenId}`);
+      if (compromisedFamily) {
+        await this.revokeTokenFamily(compromisedFamily);
+        this.logger.warn(
+          `Refresh token replay detected for tokenId=${tokenId}; revoked session family=${compromisedFamily}`,
+        );
+      }
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
@@ -188,9 +283,12 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       throw new UnauthorizedException('Invalid refresh token record');
     }
 
-    // Verify secret signature
-    const isMatch = await argon2.verify(record.tokenHash, rawSecret);
+    // Verify secret signature (HMAC-SHA256 or legacy Argon2id)
+    const isMatch = await this.verifyTokenSecret(record.tokenHash, rawSecret);
     if (!isMatch) {
+      if (record.family) {
+        await this.revokeTokenFamily(record.family);
+      }
       throw new UnauthorizedException('Invalid refresh token');
     }
 
@@ -199,11 +297,30 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       .exec();
 
     if (!user) {
+      if (record.family) {
+        await this.revokeTokenFamily(record.family);
+      }
       throw new UnauthorizedException('User not found or inactive');
+    }
+
+    const refreshExpiresIn = this.configService.get<string>('jwt.refreshExpiresIn', '7d');
+    const ttlSeconds = Math.max(1, Math.floor(this.parseDuration(refreshExpiresIn) / 1000));
+    const usedTtlSeconds = Math.min(ttlSeconds, USED_TOKEN_MARKER_MAX_TTL_SECONDS);
+
+    if (record.family) {
+      await this.setStoreKey(`auth:used:${tokenId}`, record.family, usedTtlSeconds);
     }
 
     // Rotate: issue a new token pair in the same token family
     return this.generateTokenPair(user, record.family);
+  }
+
+  private async revokeTokenFamily(family: string): Promise<void> {
+    const activeTokenId = await this.getStoreKey(`auth:family:${family}`);
+    await this.deleteStoreKey(`auth:family:${family}`);
+    if (activeTokenId) {
+      await this.deleteStoreKey(`auth:refresh:${activeTokenId}`);
+    }
   }
 
   /**
@@ -216,7 +333,19 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 
     const tokenId = refreshToken.includes('.') ? refreshToken.split('.')[0] : refreshToken;
     const key = `auth:refresh:${tokenId}`;
-    await this.deleteStoreKey(key);
+    const rawPayload = await this.atomicGetAndDel(key);
+    if (rawPayload) {
+      try {
+        const parsed = JSON.parse(rawPayload) as Partial<StoredRefreshToken>;
+        if (parsed.family) {
+          await this.deleteStoreKey(`auth:family:${parsed.family}`);
+        }
+      } catch {
+        // ignore malformed record
+      }
+    } else {
+      await this.deleteStoreKey(key);
+    }
   }
 
   /**
@@ -224,15 +353,23 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
    */
   async revokeAllUserSessions(userId: string): Promise<void> {
     // 1. In-memory store cleanup
+    const revokedFamilies = new Set<string>();
     for (const [key, value] of this.fallbackStore.entries()) {
+      if (!key.startsWith('auth:refresh:')) continue;
       try {
         const parsed = JSON.parse(value.payload);
         if (parsed.userId === userId) {
           this.fallbackStore.delete(key);
+          if (parsed.family) {
+            revokedFamilies.add(parsed.family);
+          }
         }
       } catch {
         // ignore
       }
+    }
+    for (const family of revokedFamilies) {
+      this.fallbackStore.delete(`auth:family:${family}`);
     }
 
     // 2. Redis store cleanup
@@ -353,6 +490,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       status: user.status,
       phone: user.phone,
       timezone: 'Asia/Ho_Chi_Minh',
+      mustChangePassword: Boolean(user.mustChangePassword),
       createdAt: (user as any).createdAt,
       updatedAt: (user as any).updatedAt,
     };
@@ -369,9 +507,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
    * Secure password change for authenticated user:
    * - Requires and verifies current password
    * - Rejects password reuse
-   * - Hashes new password with Argon2id
-   * - Increments tokenVersion (immediate invalidation of all existing access tokens)
-   * - Revokes all refresh tokens in Redis
+   * - Hashes new password with bounded 19MB Argon2id
+   * - Clears mustChangePassword = false
+   * - Increments tokenVersion & revokes all refresh tokens
    * - Records sanitized audit log event
    */
   async changePassword(
@@ -393,14 +531,8 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Mật khẩu mới không được trùng với mật khẩu hiện tại.');
     }
 
-    const newPasswordHash = await argon2.hash(dto.newPassword, {
-      type: argon2.argon2id,
-      memoryCost: 65536,
-      timeCost: 3,
-      parallelism: 1,
-    });
-
-    user.passwordHash = newPasswordHash;
+    user.passwordHash = await this.hashPassword(dto.newPassword);
+    user.mustChangePassword = false;
     user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
 
@@ -428,7 +560,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     if (user) {
       const tokenId = uuidv4();
       const rawSecret = uuidv4();
-      const tokenHash = await argon2.hash(rawSecret, { type: argon2.argon2id });
+      const tokenHash = this.hashTokenSecret(rawSecret);
       const resetPayload = JSON.stringify({
         userId: (user._id as Types.ObjectId).toHexString(),
         tokenHash,
@@ -437,13 +569,11 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       await this.setStoreKey(`auth:reset:${tokenId}`, resetPayload, 15 * 60);
 
       const resetToken = `${tokenId}.${rawSecret}`;
-      const frontendUrl = (this.configService.get<string>('frontendUrl', '') || '').replace(
-        /\/+$/,
-        '',
-      );
-      const resetUrl = frontendUrl
-        ? `${frontendUrl}/reset-password?token=${encodeURIComponent(resetToken)}`
-        : '';
+      const rawFrontendUrl =
+        this.configService.get<string>('frontendUrl', 'http://localhost:3000') ||
+        'http://localhost:3000';
+      const frontendUrl = rawFrontendUrl.replace(/\/+$/, '');
+      const resetUrl = `${frontendUrl}/reset-password?token=${encodeURIComponent(resetToken)}`;
 
       if (this.mailService) {
         try {
@@ -453,13 +583,20 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
             resetUrl,
             expiresInMinutes: 15,
           });
-          await this.mailService.sendMail({
-            to: user.email,
-            ...rendered,
+          // Dispatch asynchronously so SMTP latency cannot leak account existence via response timing
+          void Promise.resolve(
+            this.mailService.sendMail({
+              to: user.email,
+              ...rendered,
+            }),
+          ).catch((err: any) => {
+            this.logger.warn(
+              `Failed to send password reset email to ${user.email}: ${err?.message || err}`,
+            );
           });
         } catch (err: any) {
           this.logger.warn(
-            `Failed to send password reset email to ${user.email}: ${err?.message || err}`,
+            `Failed to prepare password reset email to ${user.email}: ${err?.message || err}`,
           );
         }
       }
@@ -499,7 +636,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Mã đặt lại mật khẩu không hợp lệ.');
     }
 
-    const valid = await argon2.verify(parsed.tokenHash, rawSecret);
+    const valid = await this.verifyTokenSecret(parsed.tokenHash, rawSecret);
     if (!valid) {
       throw new BadRequestException('Mã đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.');
     }
@@ -509,7 +646,8 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       throw new UnauthorizedException('Tài khoản không tồn tại hoặc đã bị vô hiệu hóa.');
     }
 
-    user.passwordHash = await argon2.hash(dto.newPassword, { type: argon2.argon2id });
+    user.passwordHash = await this.hashPassword(dto.newPassword);
+    user.mustChangePassword = false;
     user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
 
@@ -546,7 +684,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 
     const tokenId = uuidv4();
     const rawSecret = uuidv4();
-    const tokenHash = await argon2.hash(rawSecret, { type: argon2.argon2id });
+    const tokenHash = this.hashTokenSecret(rawSecret);
     const family = existingFamily || uuidv4();
     const fullRefreshToken = `${tokenId}.${rawSecret}`;
 
@@ -560,12 +698,49 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     };
 
     await this.setStoreKey(`auth:refresh:${tokenId}`, JSON.stringify(storedData), ttlSeconds);
+    await this.setStoreKey(`auth:family:${family}`, tokenId, ttlSeconds);
 
     return {
       accessToken,
       refreshToken: fullRefreshToken,
       expiresIn: accessExpiresIn,
     };
+  }
+
+  private evictExpiredFallbackEntries(): void {
+    const now = Date.now();
+    for (const [key, entry] of this.fallbackStore.entries()) {
+      if (entry.expiresAt <= now) {
+        this.fallbackStore.delete(key);
+      }
+    }
+    if (this.fallbackStore.size > FALLBACK_STORE_MAX_ENTRIES) {
+      const excess = this.fallbackStore.size - FALLBACK_STORE_MAX_ENTRIES;
+      let removed = 0;
+      for (const key of this.fallbackStore.keys()) {
+        this.fallbackStore.delete(key);
+        removed++;
+        if (removed >= excess) break;
+      }
+    }
+  }
+
+  private async getStoreKey(key: string): Promise<string | null> {
+    if (this.isRedisConnected && this.redisClient && typeof this.redisClient.get === 'function') {
+      try {
+        return await this.redisClient.get(key);
+      } catch (err) {
+        this.logger.warn(`Redis get failed, falling back to local store: ${err}`);
+      }
+    }
+
+    const entry = this.fallbackStore.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      this.fallbackStore.delete(key);
+      return null;
+    }
+    return entry.payload;
   }
 
   private async atomicGetAndDel(key: string): Promise<string | null> {
@@ -589,7 +764,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     const entry = this.fallbackStore.get(key);
     if (!entry) return null;
     this.fallbackStore.delete(key);
-    if (entry.expiresAt < Date.now()) {
+    if (entry.expiresAt <= Date.now()) {
       return null;
     }
     return entry.payload;
@@ -603,6 +778,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       } catch (err) {
         this.logger.warn(`Redis set failed, saving to fallback store: ${err}`);
       }
+    }
+    if (this.fallbackStore.size >= FALLBACK_STORE_EVICT_THRESHOLD) {
+      this.evictExpiredFallbackEntries();
     }
     this.fallbackStore.set(key, {
       payload,

@@ -21,9 +21,10 @@ export class CreateUserDto {
   @IsEmail()
   email: string;
 
-  @ApiProperty({ example: 'SecurePass@123', minLength: 8 })
+  @ApiProperty({ example: 'SecurePass@123', minLength: 8, maxLength: 128 })
   @IsString()
   @MinLength(8)
+  @MaxLength(128)
   password: string;
 
   @ApiPropertyOptional({ enum: UserRole })
@@ -31,9 +32,10 @@ export class CreateUserDto {
   @IsEnum(UserRole)
   role?: UserRole;
 
-  @ApiPropertyOptional({ type: [String] })
+  @ApiPropertyOptional({ enum: UserRole, isArray: true })
   @IsOptional()
   @IsArray()
+  @IsEnum(UserRole, { each: true })
   roles?: UserRole[];
 
   @ApiPropertyOptional({ example: '+84901234567' })

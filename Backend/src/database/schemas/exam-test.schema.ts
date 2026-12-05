@@ -270,3 +270,4 @@ ExamTestSchema.index({ createdBy: 1, status: 1 });
 ExamTestSchema.index({ skill: 1, status: 1 });
 ExamTestSchema.index({ allowedModes: 1, status: 1 });
 ExamTestSchema.index({ difficulty: 1, status: 1 });
+ExamTestSchema.index({ 'parts._id': 1 });

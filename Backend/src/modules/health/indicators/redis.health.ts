@@ -1,56 +1,74 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { HealthIndicator, HealthIndicatorResult, HealthCheckError } from '@nestjs/terminus';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+import { buildRedisConnectionOptions } from 'src/config/redis.util';
 
 @Injectable()
-export class RedisHealthIndicator extends HealthIndicator {
+export class RedisHealthIndicator extends HealthIndicator implements OnModuleDestroy {
   private readonly logger = new Logger(RedisHealthIndicator.name);
+  private client: Redis | null = null;
 
   constructor(private readonly configService: ConfigService) {
     super();
   }
 
-  async isHealthy(key: string): Promise<HealthIndicatorResult> {
-    const nodeEnv = this.configService.get<string>('nodeEnv', 'development');
-    const redisRequired = process.env.REDIS_REQUIRED === 'true' || nodeEnv === 'production';
-    const host = this.configService.get<string>('redis.host', 'localhost');
-    const port = this.configService.get<number>('redis.port', 6379);
-    const password = this.configService.get<string>('redis.password', '') || undefined;
-
-    let client: Redis | null = null;
-    try {
-      client = new Redis({
-        host,
-        port,
-        password,
+  private getOrCreateClient(): Redis {
+    if (!this.client) {
+      this.client = new Redis({
+        ...buildRedisConnectionOptions(this.configService),
         connectTimeout: 1500,
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,
-        retryStrategy: () => null,
+        retryStrategy: (times: number) => Math.min(times * 500, 5000),
         lazyConnect: true,
       });
-      client.on('error', () => {
-        // Handled explicitly via connect()/ping() try-catch below
-      });
+      if (typeof this.client.on === 'function') {
+        this.client.on('error', () => {
+          // Handled via connect()/ping() try-catch in isHealthy()
+        });
+      }
+    }
+    return this.client;
+  }
 
-      await client.connect();
+  async onModuleDestroy(): Promise<void> {
+    if (!this.client) {
+      return;
+    }
+    const current = this.client;
+    this.client = null;
+    try {
+      if (current.status === 'ready') {
+        await current.quit();
+      } else {
+        current.disconnect();
+      }
+    } catch {
+      try {
+        current.disconnect();
+      } catch {
+        // ignore on shutdown
+      }
+    }
+  }
+
+  async isHealthy(key: string): Promise<HealthIndicatorResult> {
+    const nodeEnv = this.configService.get<string>('nodeEnv', 'development');
+    const redisRequired = process.env.REDIS_REQUIRED === 'true' || nodeEnv === 'production';
+
+    const client = this.getOrCreateClient();
+    try {
+      if (client.status === 'wait' || client.status === 'end') {
+        await client.connect();
+      }
       const pong = await client.ping();
-      await client.quit();
 
       if (pong === 'PONG') {
         return this.getStatus(key, true);
       }
       throw new Error(`Unexpected Redis response: ${pong}`);
     } catch (err: any) {
-      if (client) {
-        try {
-          client.disconnect();
-        } catch {
-          // ignore
-        }
-      }
-
       if (!redisRequired) {
         this.logger.debug(
           `Redis optional in ${nodeEnv} mode (offline: ${err.message}); reporting degraded-ready.`,

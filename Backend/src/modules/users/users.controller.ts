@@ -111,14 +111,16 @@ export class UsersController {
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Update user (Admin only)' })
   async update(@Param('id') id: string, @Body() updateDto: UpdateUserDto) {
-    return this.usersService.update(id, updateDto);
+    const updated = await this.usersService.update(id, updateDto);
+    return this.usersService.sanitize(updated);
   }
 
   @Patch(':id/status')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Update user status (Admin only)' })
   async updateStatus(@Param('id') id: string, @Body() dto: UpdateUserStatusDto) {
-    return this.usersService.updateStatus(id, dto);
+    const updated = await this.usersService.updateStatus(id, dto);
+    return this.usersService.sanitize(updated);
   }
 
   @Post(':id/reset-password')

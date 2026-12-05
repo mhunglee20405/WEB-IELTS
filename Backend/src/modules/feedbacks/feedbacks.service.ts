@@ -16,6 +16,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { createHash } from 'crypto';
 import Redis from 'ioredis';
 import { Model, Types } from 'mongoose';
+import { buildRedisConnectionOptions } from 'src/config/redis.util';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
 import { FeedbackCategory, FeedbackStatus, UserRole } from 'src/database/schemas/enums';
 import { Feedback, FeedbackDocument } from 'src/database/schemas/feedback.schema';
@@ -77,7 +78,26 @@ export class FeedbacksService implements OnModuleInit, OnModuleDestroy {
     if (this.injectedRedis) {
       this.redisClient = this.injectedRedis;
       this.isRedisConnected = true;
+      this.attachRedisLifecycleListeners(this.injectedRedis);
     }
+  }
+
+  private attachRedisLifecycleListeners(client: Redis): void {
+    if (typeof client?.on !== 'function') {
+      return;
+    }
+    client.on('ready', () => {
+      this.isRedisConnected = true;
+    });
+    client.on('error', () => {
+      this.isRedisConnected = false;
+    });
+    client.on('close', () => {
+      this.isRedisConnected = false;
+    });
+    client.on('end', () => {
+      this.isRedisConnected = false;
+    });
   }
 
   async onModuleInit() {
@@ -87,42 +107,26 @@ export class FeedbacksService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    const host = this.configService?.get<string>('redis.host', 'localhost') ?? 'localhost';
-    const port = this.configService?.get<number>('redis.port', 6379) ?? 6379;
-    const password = this.configService?.get<string>('redis.password', '') || undefined;
-
-    let client: Redis | null = null;
     try {
-      client = new Redis({
-        host,
-        port,
-        password,
+      const client = new Redis({
+        ...buildRedisConnectionOptions(this.configService),
         keyPrefix: this.redisKeyPrefix,
         lazyConnect: true,
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,
-        retryStrategy: () => null,
+        retryStrategy: (times: number) => Math.min(times * 500, 5000),
       });
 
-      client.on('error', () => {
-        this.isRedisConnected = false;
-      });
+      this.redisClient = client;
+      this.attachRedisLifecycleListeners(client);
 
       await client.connect();
-      this.redisClient = client;
       this.isRedisConnected = true;
       this.logger.log('FeedbacksService: Redis connected for daily rate limit store');
     } catch (err: any) {
-      if (client) {
-        try {
-          client.disconnect();
-        } catch {
-          // ignore cleanup errors
-        }
-      }
       this.isRedisConnected = false;
       this.logger.warn(
-        `FeedbacksService: Redis unavailable (${err?.message || err}). Falling back to memory store.`,
+        `FeedbacksService: Redis unavailable (${err?.message || err}). Falling back to memory store (auto-reconnect active).`,
       );
     }
   }
@@ -130,9 +134,20 @@ export class FeedbacksService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy() {
     if (this.redisClient && !this.injectedRedis) {
       try {
-        await this.redisClient.quit();
+        if (this.isRedisConnected) {
+          await this.redisClient.quit();
+        } else {
+          this.redisClient.disconnect();
+        }
       } catch {
-        // ignore on shutdown
+        try {
+          this.redisClient.disconnect();
+        } catch {
+          // ignore on shutdown
+        }
+      } finally {
+        this.redisClient = null;
+        this.isRedisConnected = false;
       }
     }
   }

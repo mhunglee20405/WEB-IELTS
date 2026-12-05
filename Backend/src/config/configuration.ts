@@ -10,6 +10,7 @@ export const validationSchema = Joi.object({
   MONGODB_URI: Joi.string().required(),
   MONGODB_DNS_SERVERS: Joi.string().allow('').optional(),
 
+  REDIS_URL: Joi.string().allow('').optional(),
   REDIS_HOST: Joi.string().default('localhost'),
   REDIS_PORT: Joi.number().default(6379),
   REDIS_PASSWORD: Joi.string().allow('').default(''),
@@ -20,13 +21,16 @@ export const validationSchema = Joi.object({
   JWT_REFRESH_SECRET: Joi.string().min(32).required(),
   JWT_REFRESH_EXPIRES_IN: Joi.string().default('7d'),
 
-  SMTP_HOST: Joi.string().required(),
+  SMTP_HOST: Joi.string().allow('').optional(),
   SMTP_PORT: Joi.number().default(587),
   SMTP_SECURE: Joi.boolean().default(false),
-  SMTP_USER: Joi.string().required(),
-  SMTP_PASS: Joi.string().required(),
+  SMTP_USER: Joi.string().allow('').optional(),
+  SMTP_PASS: Joi.string().allow('').optional(),
   MAIL_FROM_NAME: Joi.string().default('IELTS LMS'),
-  MAIL_FROM_ADDRESS: Joi.string().email({ tlds: { allow: false } }).required(),
+  MAIL_FROM_ADDRESS: Joi.string()
+    .email({ tlds: { allow: false } })
+    .allow('')
+    .optional(),
 
   STORAGE_TYPE: Joi.string().valid('disk', 's3').default('disk'),
   STORAGE_LOCAL_PATH: Joi.string().default('./uploads'),
@@ -35,13 +39,18 @@ export const validationSchema = Joi.object({
   SEED_ADMIN_PASSWORD: Joi.string().min(8).allow('').optional(),
   SEED_ADMIN_FULLNAME: Joi.string().allow('').optional(),
 
+  FRONTEND_URL: Joi.string().allow('').default('http://localhost:3000'),
+  PUBLIC_API_URL: Joi.string().allow('').optional(),
   CORS_ALLOWED_ORIGINS: Joi.string().default('http://localhost:3000'),
+  HEALTH_HEAP_THRESHOLD_MB: Joi.number().default(320),
 });
 
 export default () => ({
   nodeEnv: process.env.NODE_ENV || 'development',
   port: parseInt(process.env.PORT || '3000', 10),
   apiPrefix: process.env.API_PREFIX || 'api/v1',
+  frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
+  publicApiUrl: process.env.PUBLIC_API_URL || '',
 
   mongodb: {
     uri: process.env.MONGODB_URI,
@@ -49,6 +58,7 @@ export default () => ({
   },
 
   redis: {
+    url: process.env.REDIS_URL || '',
     host: process.env.REDIS_HOST || 'localhost',
     port: parseInt(process.env.REDIS_PORT || '6379', 10),
     password: process.env.REDIS_PASSWORD || '',
@@ -90,11 +100,14 @@ export default () => ({
   },
 
   cors: {
-    allowedOrigins: (process.env.CORS_ALLOWED_ORIGINS || 'http://localhost:3000').split(','),
+    allowedOrigins: (process.env.CORS_ALLOWED_ORIGINS || 'http://localhost:3000')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
   },
 
   health: {
-    heapThresholdMb: parseInt(process.env.HEALTH_HEAP_THRESHOLD_MB || '768', 10),
+    heapThresholdMb: parseInt(process.env.HEALTH_HEAP_THRESHOLD_MB || '320', 10),
   },
 });
 

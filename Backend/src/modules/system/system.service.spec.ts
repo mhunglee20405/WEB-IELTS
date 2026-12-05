@@ -2,7 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
 import { ConflictException, UnauthorizedException, BadRequestException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { SystemService } from './system.service';
+import { BootstrapAdminDto } from './dto/bootstrap-admin.dto';
 import { User } from 'src/database/schemas/user.schema';
 import { UserRole, UserStatus } from 'src/database/schemas/enums';
 import { createVnDailyAssignmentBounds } from 'src/common/utils/timezone.util';
@@ -204,6 +207,44 @@ describe('SystemService', () => {
       await expect(
         (service as any).updateAcademicSettings({ dailyOpenTimeHm: '25:99' }),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('BootstrapAdminDto & 19MB Argon2id', () => {
+    it('allows punctuation symbols (. + = ~ ( )) up to 128 chars in BootstrapAdminDto and rejects >128 chars', async () => {
+      for (const pw of ['AdminPass2026.', 'AdminPass2026+~=(ok)', 'A1.' + 'b'.repeat(90)]) {
+        const valid = plainToInstance(BootstrapAdminDto, {
+          fullName: 'System Admin',
+          email: 'admin@example.com',
+          password: pw,
+        });
+        expect(await validate(valid)).toEqual([]);
+      }
+
+      const tooLong = plainToInstance(BootstrapAdminDto, {
+        fullName: 'System Admin',
+        email: 'admin@example.com',
+        password: 'A1.' + 'b'.repeat(126),
+      });
+      expect((await validate(tooLong)).map((e) => e.property)).toContain('password');
+    });
+
+    it('hashes initial admin password with bounded 19MB Argon2id (m=19456,t=2,p=1)', async () => {
+      mockConfigService.get.mockReturnValue('SETUP_SECRET_123');
+      mockUserModel.countDocuments.mockReturnValue({ exec: jest.fn().mockResolvedValue(0) });
+      mockUserModel.findOne
+        .mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(null) })
+        .mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(null) });
+
+      await service.bootstrapAdmin({
+        email: 'admin@customer.com',
+        fullName: 'Initial Admin',
+        password: 'AdminPass2026.(ok)',
+        setupToken: 'SETUP_SECRET_123',
+      });
+
+      const createdPayload = mockUserModel.mock.calls[0][0];
+      expect(createdPayload.passwordHash).toContain('$argon2id$v=19$m=19456,t=2,p=1$');
     });
   });
 });

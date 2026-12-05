@@ -21,13 +21,15 @@ export class BootstrapAdminDto {
 
   @ApiProperty({
     example: 'AdminPass@2026!',
-    description: 'Minimum 8 characters, at least 1 uppercase, 1 lowercase, 1 digit, and 1 special character',
+    minLength: 8,
+    maxLength: 128,
+    description: '8-128 characters, at least 1 uppercase, 1 lowercase, 1 digit, and 1 special character',
   })
   @IsString()
   @MinLength(8)
-  @MaxLength(64)
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^_\-])[A-Za-z\d@$!%*?&#^_\-]{8,}$/, {
-    message: 'Mật khẩu phải chứa ít nhất 8 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt (@$!%*?&#^_-).',
+  @MaxLength(128)
+  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s]).{8,128}$/, {
+    message: 'Mật khẩu phải chứa từ 8 đến 128 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt.',
   })
   password: string;
 

@@ -80,4 +80,6 @@ TranslationSubmissionSchema.index(
   },
 );
 TranslationSubmissionSchema.index({ studentId: 1, status: 1 });
+TranslationSubmissionSchema.index({ assignmentId: 1, submittedAt: -1 });
+TranslationSubmissionSchema.index({ testId: 1, status: 1, submittedAt: -1 });
 

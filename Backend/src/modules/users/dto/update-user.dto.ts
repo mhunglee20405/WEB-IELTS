@@ -25,9 +25,10 @@ export class UpdateUserDto {
   @IsEnum(UserRole)
   role?: UserRole;
 
-  @ApiPropertyOptional({ type: [String] })
+  @ApiPropertyOptional({ enum: UserRole, isArray: true })
   @IsOptional()
   @IsArray()
+  @IsEnum(UserRole, { each: true })
   roles?: UserRole[];
 
   @ApiPropertyOptional({ example: 'Asia/Ho_Chi_Minh' })

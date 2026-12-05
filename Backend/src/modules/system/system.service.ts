@@ -26,6 +26,7 @@ import {
   SystemSettingsDocument,
 } from 'src/database/schemas/system-settings.schema';
 import { UserRole, UserStatus } from 'src/database/schemas/enums';
+import { PASSWORD_ARGON2_OPTIONS } from '../auth/auth.service';
 import { AuditService } from '../audit/audit.service';
 import { BootstrapAdminDto } from './dto/bootstrap-admin.dto';
 import { UpdateAcademicSettingsDto } from './dto/update-academic-settings.dto';
@@ -362,13 +363,8 @@ export class SystemService implements OnModuleInit {
         throw new ConflictException('Email này đã được sử dụng bởi một tài khoản khác trong hệ thống.');
       }
 
-      // 4. Secure Argon2id password hash
-      const hashedPassword = await argon2.hash(dto.password, {
-        type: argon2.argon2id,
-        memoryCost: 65536,
-        timeCost: 3,
-        parallelism: 1,
-      });
+      // 4. Secure bounded 19MB Argon2id password hash
+      const hashedPassword = await argon2.hash(dto.password, PASSWORD_ARGON2_OPTIONS);
 
       // 5. Persist initial Administrator
       const adminUser = new this.userModel({
