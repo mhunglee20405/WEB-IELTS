@@ -45,18 +45,21 @@ export function isAnsweredValue(val: ExamAnswerValue | undefined | null): boolea
 
 export function serializeAttemptAnswers(
   raw: Record<string, ExamAnswerValue | undefined>,
+  dirtyQuestionIds?: Iterable<string>,
 ): Record<string, ExamAnswerValue> {
+  const dirtySet = dirtyQuestionIds ? new Set(dirtyQuestionIds) : null;
   const out: Record<string, ExamAnswerValue> = {};
   for (const [questionId, value] of Object.entries(raw)) {
     if (value === undefined) continue;
+    const isExplicitlyDirty = dirtySet?.has(questionId) ?? false;
     if (Array.isArray(value)) {
       const cleaned = [...new Set(value.map((v) => v.trim()).filter(Boolean))];
-      if (cleaned.length > 0) {
+      if (cleaned.length > 0 || isExplicitlyDirty) {
         out[questionId] = cleaned;
       }
     } else {
       const trimmed = value.trim();
-      if (trimmed.length > 0) {
+      if (trimmed.length > 0 || isExplicitlyDirty) {
         out[questionId] = trimmed;
       }
     }

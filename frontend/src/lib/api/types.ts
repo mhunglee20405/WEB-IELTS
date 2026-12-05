@@ -264,7 +264,23 @@ export interface UpdateLessonRequest {
   meetUrl?: string;
 }
 
-export type ExerciseType = "reading" | "listening";
+export type ExerciseType = "reading" | "listening" | "vocabulary" | "grammar";
+
+export function getExerciseTypeLabel(
+  exerciseType?: ExerciseType | string | null,
+): "Reading" | "Listening" | "Vocabulary" | "Grammar" {
+  switch ((exerciseType ?? "reading").toLowerCase()) {
+    case "listening":
+      return "Listening";
+    case "vocabulary":
+      return "Vocabulary";
+    case "grammar":
+      return "Grammar";
+    case "reading":
+    default:
+      return "Reading";
+  }
+}
 export type ExerciseStatus = "draft" | "published" | "archived";
 export type QuestionType = "mcq" | "tfng" | "ynng" | "fill_blank" | "matching" | "short_answer";
 

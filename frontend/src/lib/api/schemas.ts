@@ -252,7 +252,7 @@ export const LessonSchema = z
     message: "endTime must be strictly after startTime",
   });
 
-export const ExerciseTypeSchema = z.enum(["reading", "listening"]);
+export const ExerciseTypeSchema = z.enum(["reading", "listening", "vocabulary", "grammar"]);
 export const ExerciseStatusSchema = z.enum(["draft", "published", "archived"]);
 export const QuestionTypeSchema = z.preprocess((val) => {
   if (typeof val !== "string") return val;

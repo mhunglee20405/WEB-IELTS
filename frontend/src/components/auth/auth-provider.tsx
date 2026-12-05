@@ -26,6 +26,7 @@ export interface AuthContextValue {
   login: (payload: LoginRequest) => Promise<AuthUser>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<AuthUser | null>;
+  updateUser?: (patch: Partial<AuthUser>) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -52,11 +53,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   useEffect(() => {
+    return tokenStore.subscribe((syncedSession) => {
+      if (syncedSession) {
+        setUser(syncedSession.user);
+        setStatus("authenticated");
+      } else {
+        queryClient.clear();
+        setUser(null);
+        setStatus("unauthenticated");
+      }
+    });
+  }, [queryClient]);
+
+  useEffect(() => {
     let cancelled = false;
 
     async function bootstrapSession() {
-      const existingToken = tokenStore.getAccessToken();
-      const existingRefreshToken = tokenStore.getRefreshToken();
+      let existingToken = tokenStore.getAccessToken();
+      let existingRefreshToken = tokenStore.getRefreshToken();
+
+      if (!existingToken && !existingRefreshToken && tokenStore.hasSessionPresenceCookie()) {
+        const synced = await tokenStore.requestPeerSessionSync();
+        if (cancelled) return;
+        if (synced) {
+          existingToken = synced.tokens.accessToken;
+          existingRefreshToken = synced.tokens.refreshToken ?? null;
+        }
+      }
 
       // If no session tokens exist at all, immediately mark as unauthenticated without network calls
       if (!existingToken && !existingRefreshToken) {
@@ -162,6 +185,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const updateUser = useCallback((patch: Partial<AuthUser>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const nextUser: AuthUser = { ...prev, ...patch };
+      const accessToken = tokenStore.getAccessToken();
+      if (accessToken) {
+        tokenStore.setSession({
+          user: nextUser,
+          tokens: {
+            accessToken,
+            refreshToken: tokenStore.getRefreshToken() ?? undefined,
+          },
+        });
+      }
+      return nextUser;
+    });
+  }, []);
+
   const isLoggingOut = logoutFromPath !== null && pathname === logoutFromPath;
 
   const value = useMemo<AuthContextValue>(
@@ -172,8 +213,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       logout,
       refreshUser,
+      updateUser,
     }),
-    [status, user, isLoggingOut, login, logout, refreshUser],
+    [status, user, isLoggingOut, login, logout, refreshUser, updateUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -18,10 +18,12 @@ import {
   countWords,
   isAnsweredValue,
 } from "@/lib/exam/question-meta";
-import { isSafeExternalUrl } from "@/lib/sanitize/html";
+import { resolveBackendMediaUrl } from "@/lib/api/client";
+import { isSafeMediaOrDiagramUrl } from "@/lib/sanitize/html";
 import { cn } from "@/lib/utils/cn";
 
 export interface ListeningExamViewProps {
+  attemptId?: string;
   parts: ExamPartPublic[];
   activePartId: string;
   onSelectPart: (partId: string) => void;
@@ -115,6 +117,7 @@ function wrapSelectionInHighlight(container: HTMLElement): boolean {
 }
 
 export function ListeningExamView({
+  attemptId,
   parts,
   activePartId,
   onSelectPart,
@@ -284,9 +287,11 @@ export function ListeningExamView({
             return (
               <div key={`player-${part.id}`} className={isCurrent ? "block" : "hidden"}>
                 <ExamListeningPlayer
+                  attemptId={attemptId}
                   sectionTitle={part.title}
                   audioAsset={part.audioAsset}
                   disabled={disabled || !isCurrent}
+                  isActive={isCurrent}
                   compact
                 />
               </div>
@@ -441,6 +446,7 @@ function ListeningSplitGroupBlock({
               const parent = mark.parentNode;
               while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
               parent.removeChild(mark);
+              parent.normalize();
             }
           }}
           className={cn(
@@ -485,11 +491,12 @@ function ListeningSplitGroupBlock({
             </div>
           )}
 
-          {group.diagramImageUrl && isSafeExternalUrl(group.diagramImageUrl) && (
+          {group.diagramImageUrl &&
+            isSafeMediaOrDiagramUrl(resolveBackendMediaUrl(group.diagramImageUrl)) && (
             <figure className="rounded-lg border border-slate-200 bg-white p-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={group.diagramImageUrl}
+                src={resolveBackendMediaUrl(group.diagramImageUrl)}
                 alt={group.title ?? "Sơ đồ bài nghe"}
                 className="max-h-72 w-full rounded object-contain"
               />
@@ -578,6 +585,7 @@ function ListeningSplitGroupBlock({
             const parent = mark.parentNode;
             while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
             parent.removeChild(mark);
+            parent.normalize();
             return;
           }
           // Clicking a numbered blank focuses corresponding input in Right Column
@@ -667,11 +675,12 @@ function ListeningSplitGroupBlock({
           </div>
         )}
 
-        {group.diagramImageUrl && isSafeExternalUrl(group.diagramImageUrl) && (
+        {group.diagramImageUrl &&
+          isSafeMediaOrDiagramUrl(resolveBackendMediaUrl(group.diagramImageUrl)) && (
           <figure className="rounded-lg border border-slate-200 bg-white p-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={group.diagramImageUrl}
+              src={resolveBackendMediaUrl(group.diagramImageUrl)}
               alt={group.title ?? "Sơ đồ bài nghe"}
               className="max-h-72 w-full rounded object-contain"
             />

@@ -57,12 +57,19 @@ export default function StudentExamResultPage() {
   const reviewQuery = useQuery({
     queryKey: examKeys.attemptReview(attemptId),
     queryFn: () => examAttemptsApi.getReview(attemptId),
-    enabled: Boolean(result?.answerReviewAvailable ?? true),
+    enabled: Boolean(result && result.answerReviewAvailable),
   });
 
   const eligibilityQuery = useQuery({
-    queryKey: examKeys.translationEligibility(result?.testId ?? ""),
-    queryFn: () => readingTranslationsApi.getEligibility(result!.testId),
+    queryKey: examKeys.translationEligibility(
+      result?.testId ?? "",
+      result?.studentAssignmentId ?? undefined,
+    ),
+    queryFn: () =>
+      readingTranslationsApi.getEligibility(
+        result!.testId,
+        result?.studentAssignmentId ?? undefined,
+      ),
     enabled: Boolean(result && result.skill === "READING"),
   });
 
@@ -137,7 +144,11 @@ export default function StudentExamResultPage() {
                     result.translationEligible &&
                     primaryTranslatePassageId && (
                       <Link
-                        href={`/student/reading/${encodeURIComponent(result.testId)}/translate/${encodeURIComponent(primaryTranslatePassageId)}`}
+                        href={
+                          result.studentAssignmentId
+                            ? `/student/reading/${encodeURIComponent(result.testId)}/translate/${encodeURIComponent(primaryTranslatePassageId)}?studentAssignmentId=${encodeURIComponent(result.studentAssignmentId)}`
+                            : `/student/reading/${encodeURIComponent(result.testId)}/translate/${encodeURIComponent(primaryTranslatePassageId)}`
+                        }
                         data-testid="result-translate-cta"
                         className="rise-btn-diagonal inline-flex min-h-10 items-center gap-1.5 border border-black bg-black px-5 py-2 text-xs font-bold tracking-[0.12em] text-white uppercase hover:bg-[#1A1A1A] dark:border-white dark:bg-white dark:text-black"
                       >
@@ -270,7 +281,8 @@ export default function StudentExamResultPage() {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {result.partBreakdown.map((part) => {
-                      const partPassed = part.percentage >= result.passThresholdPercent;
+                      const thresholdPercent = result.passThresholdPercent ?? 70;
+                      const partPassed = part.percentage >= thresholdPercent;
                       return (
                         <tr key={part.partId}>
                           <td className="px-4 py-2.5 font-medium text-slate-900">
@@ -284,7 +296,9 @@ export default function StudentExamResultPage() {
                           </td>
                           <td className="px-4 py-2.5 text-right">
                             <Badge variant={partPassed ? "success" : "warning"}>
-                              {partPassed ? "Đạt ≥ 70%" : "Dưới 70%"}
+                              {partPassed
+                                ? `Đạt ≥ ${thresholdPercent}%`
+                                : `Dưới ${thresholdPercent}%`}
                             </Badge>
                           </td>
                         </tr>
@@ -335,7 +349,11 @@ export default function StudentExamResultPage() {
                     {eligiblePassages.map((p) => (
                       <Link
                         key={p.passageId}
-                        href={`/student/reading/${encodeURIComponent(result.testId)}/translate/${encodeURIComponent(p.passageId)}`}
+                        href={
+                          result.studentAssignmentId
+                            ? `/student/reading/${encodeURIComponent(result.testId)}/translate/${encodeURIComponent(p.passageId)}?studentAssignmentId=${encodeURIComponent(result.studentAssignmentId)}`
+                            : `/student/reading/${encodeURIComponent(result.testId)}/translate/${encodeURIComponent(p.passageId)}`
+                        }
                         className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-blue-200 bg-white px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-50"
                       >
                         <Languages className="h-3.5 w-3.5" />
@@ -392,6 +410,7 @@ export default function StudentExamResultPage() {
                 <div
                   ref={readingReviewPassageRef}
                   onMouseUp={captureReadingSelection}
+                  onTouchEnd={captureReadingSelection}
                   className="max-h-[420px] select-text overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 text-[15px] leading-7 text-slate-800 shadow-2xs"
                 >
                   <p className="mb-3 text-sm font-bold text-slate-900">
@@ -602,7 +621,7 @@ export default function StudentExamResultPage() {
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <p className="whitespace-pre-line text-sm font-semibold text-slate-900 leading-snug">
                               <span className="mr-2 inline-flex h-6 min-w-6 items-center justify-center rounded bg-slate-900 px-1.5 text-xs text-white">
-                                {item.questionNumber}
+                                {item.questionNumber ?? (item as { number?: number }).number}
                               </span>
                               {item.prompt}
                             </p>

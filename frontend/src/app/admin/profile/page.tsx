@@ -23,7 +23,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 
-const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^_\-])[A-Za-z\d@$!%*?&#^_\-]{8,}$/;
+const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s]).{8,128}$/;
 
 function resolveProfileErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {

@@ -20,7 +20,7 @@ import { StudyStreakHeatmap } from "@/components/student/study-streak-heatmap";
 import { AnimatedCount, QueryState } from "@/components/ui";
 import { dashboardApi } from "@/lib/api/endpoints";
 import { studentKeys } from "@/lib/api/query-keys";
-import { PASS_SCORE_THRESHOLD } from "@/lib/api/types";
+import { PASS_SCORE_THRESHOLD, getExerciseTypeLabel } from "@/lib/api/types";
 import { useNowMs } from "@/lib/time/use-now";
 import { formatDateKeyVi, getZonedDateParts } from "@/lib/time/vn-time";
 
@@ -405,7 +405,7 @@ export default function StudentDashboardPage() {
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0 space-y-0.5">
                               <span className="text-[11px] font-semibold tracking-[0.15em] text-[#525252] uppercase dark:text-[#A3A3A3]">
-                                {scoreItem.exerciseType === "reading" ? "READING" : "LISTENING"}
+                                {getExerciseTypeLabel(scoreItem.exerciseType).toUpperCase()}
                               </span>
                               <p className="truncate text-sm font-bold">
                                 {scoreItem.title}

@@ -37,6 +37,21 @@ function deriveOffsetMs(
   return 0;
 }
 
+function computeRemainingSeconds(
+  expiresMs: number,
+  srvTime?: string,
+  initRemaining?: number,
+): number {
+  if (typeof initRemaining === "number" && Number.isFinite(initRemaining)) {
+    return Math.max(0, Math.floor(initRemaining));
+  }
+  if (Number.isFinite(expiresMs)) {
+    const offsetMs = deriveOffsetMs(expiresMs, srvTime, undefined);
+    return Math.max(0, Math.floor((expiresMs - (Date.now() + offsetMs)) / 1000));
+  }
+  return 0;
+}
+
 export function useExamTimer({
   expiresAt,
   serverTime,
@@ -45,15 +60,14 @@ export function useExamTimer({
   onExpire,
 }: UseExamTimerOptions): UseExamTimerResult {
   const onExpireRef = useRef(onExpire);
-  const offsetMsRef = useRef(0);
+  const expiresMs = useMemo(() => Date.parse(expiresAt), [expiresAt]);
+  const offsetMsRef = useRef<number>(
+    deriveOffsetMs(expiresMs, serverTime, initialRemainingSeconds),
+  );
   const hasFiredExpireRef = useRef(false);
 
-  const expiresMs = useMemo(() => Date.parse(expiresAt), [expiresAt]);
-
   const [remainingSeconds, setRemainingSeconds] = useState<number>(() =>
-    typeof initialRemainingSeconds === "number" && Number.isFinite(initialRemainingSeconds)
-      ? Math.max(0, Math.floor(initialRemainingSeconds))
-      : 0,
+    computeRemainingSeconds(expiresMs, serverTime, initialRemainingSeconds),
   );
 
   useEffect(() => {
@@ -79,11 +93,23 @@ export function useExamTimer({
       }
     };
 
+    const handleVisibilityChange = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        tick();
+      }
+    };
+
     const initTimer = window.setTimeout(tick, 0);
     const intervalId = window.setInterval(tick, 1000);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
     return () => {
       window.clearTimeout(initTimer);
       window.clearInterval(intervalId);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
     };
   }, [active, expiresMs, initialRemainingSeconds]);
 

@@ -300,44 +300,61 @@ export function ReadingExamView({
             )}
           </header>
 
-          <div
-            key={`${activePart.id}-${highlightResetCounter}`}
-            ref={passageContainerRef}
-            onMouseUp={() => {
-              if (highlightEnabled && passageContainerRef.current) {
-                wrapReadingSelectionInHighlight(passageContainerRef.current);
-              } else if (enableVocabNotebook) {
-                captureSelection();
-              }
-            }}
-            onClick={(e) => {
-              const target = e.target as HTMLElement;
-              const mark = target.closest("mark[data-ielts-hl]");
-              if (mark && mark.parentNode) {
-                const parent = mark.parentNode;
-                while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
-                parent.removeChild(mark);
-              }
-            }}
-            className={cn(
-              "font-reading reading-measure select-text space-y-4 text-[var(--text-primary)] pb-28",
-              largeFont ? "!text-[18px] !leading-[1.75]" : "",
-            )}
-          >
-            {activePart.paragraphs && activePart.paragraphs.length > 0 ? (
-              activePart.paragraphs.map((para) => (
-                <div key={para.label} className="flex items-start gap-3">
-                  <span className="mt-1 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-xs border border-[var(--border-subtle)] bg-[var(--surface-page)] px-1.5 font-sans text-xs font-bold text-[var(--text-primary)]">
-                    {para.label}
-                  </span>
-                  <p className="flex-1">{para.text}</p>
+          <div ref={passageContainerRef}>
+            {parts.map((part) => {
+              const isCurrentPart = part.id === activePart.id;
+              return (
+                <div
+                  key={`${part.id}-${highlightResetCounter}`}
+                  onMouseUp={(e) => {
+                    if (highlightEnabled) {
+                      wrapReadingSelectionInHighlight(e.currentTarget);
+                    } else if (enableVocabNotebook) {
+                      captureSelection();
+                    }
+                  }}
+                  onTouchEnd={() => {
+                    if (!highlightEnabled && enableVocabNotebook) {
+                      captureSelection();
+                    }
+                  }}
+                  onClick={(e) => {
+                    const target = e.target as HTMLElement;
+                    const mark = target.closest("mark[data-ielts-hl]");
+                    if (mark && mark.parentNode) {
+                      const parent = mark.parentNode;
+                      while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+                      parent.removeChild(mark);
+                      parent.normalize();
+                    }
+                  }}
+                  className={cn(
+                    isCurrentPart ? "block" : "hidden",
+                    "font-reading reading-measure select-text space-y-4 text-[var(--text-primary)] pb-28",
+                    largeFont ? "!text-[18px] !leading-[1.75]" : "",
+                  )}
+                >
+                  {part.paragraphs && part.paragraphs.length > 0 ? (
+                    part.paragraphs.map((para) => (
+                      <div key={para.label} className="flex items-start gap-3">
+                        <span className="mt-1 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-xs border border-[var(--border-subtle)] bg-[var(--surface-page)] px-1.5 font-sans text-xs font-bold text-[var(--text-primary)]">
+                          {para.label}
+                        </span>
+                        <p className="flex-1">{para.text}</p>
+                      </div>
+                    ))
+                  ) : part.passageHtml ? (
+                    <SafeHtml
+                      html={part.passageHtml}
+                      preset="richText"
+                      className="font-reading reading-measure"
+                    />
+                  ) : (
+                    <p className="text-sm text-[var(--text-secondary)]">Chưa có nội dung bài đọc.</p>
+                  )}
                 </div>
-              ))
-            ) : activePart.passageHtml ? (
-              <SafeHtml html={activePart.passageHtml} preset="richText" className="font-reading reading-measure" />
-            ) : (
-              <p className="text-sm text-[var(--text-secondary)]">Chưa có nội dung bài đọc.</p>
-            )}
+              );
+            })}
           </div>
         </article>
 

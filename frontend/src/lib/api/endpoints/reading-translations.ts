@@ -17,16 +17,23 @@ export interface ListTeacherReadingTranslationsQuery {
 }
 
 export const readingTranslationsApi = {
-  getEligibility(testId: string): Promise<ReadingTranslationEligibilityResponse> {
-    const qs = buildQueryString({ testId });
+  getEligibility(
+    testId: string,
+    studentAssignmentId?: string,
+  ): Promise<ReadingTranslationEligibilityResponse> {
+    const qs = buildQueryString({ testId, studentAssignmentId });
     return apiRequest<ReadingTranslationEligibilityResponse>({
       method: "GET",
       path: `/reading-translations/eligibility${qs}`,
     });
   },
 
-  getPassage(passageId: string, testId?: string): Promise<ReadingTranslationDetail> {
-    const qs = testId ? buildQueryString({ testId }) : "";
+  getPassage(
+    passageId: string,
+    testId?: string,
+    studentAssignmentId?: string,
+  ): Promise<ReadingTranslationDetail> {
+    const qs = buildQueryString({ testId, studentAssignmentId });
     return apiRequest<ReadingTranslationDetail>({
       method: "GET",
       path: `/reading-translations/${encodeURIComponent(passageId)}${qs}`,

@@ -20,10 +20,10 @@ import { ReadingExamView } from "@/components/exam/reading-exam-view";
 import { Badge, Button, QueryState } from "@/components/ui";
 import { createIdempotencyKey } from "@/lib/api/client";
 import { examAttemptsApi } from "@/lib/api/endpoints/exam-attempts";
-import { getFriendlyErrorMessage } from "@/lib/api/error";
+import { getFriendlyErrorMessage, normalizeApiError } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
 import type { ExamAttemptDetail } from "@/lib/api/types";
-import { countAnsweredQuestions } from "@/lib/exam/question-meta";
+import { countAnsweredQuestions, serializeAttemptAnswers } from "@/lib/exam/question-meta";
 import { clearCachedExamDraft, useExamAutosave } from "@/lib/exam/use-exam-autosave";
 import { useExamTimer } from "@/lib/exam/use-exam-timer";
 
@@ -77,6 +77,7 @@ function ActiveExamWorkspace({
     : (attempt.parts[0]?.id ?? "");
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
   const [submitOpen, setSubmitOpen] = useState(false);
+  const [isSubmitPending, setIsSubmitPending] = useState(false);
   const [serverLocked, setServerLocked] = useState(
     attempt.status === "SUBMITTED" || attempt.status === "EXPIRED",
   );
@@ -95,7 +96,7 @@ function ActiveExamWorkspace({
       if (isUntimed || autoExpiredRef.current) return;
       autoExpiredRef.current = true;
       setServerLocked(true);
-      void executeSubmit(true);
+      void executeSubmit();
     },
   });
 
@@ -104,7 +105,7 @@ function ActiveExamWorkspace({
     initialAnswers: attempt.answers,
     initialFlaggedIds: attempt.flaggedQuestionIds ?? [],
     initialRevision: attempt.revision,
-    disabled: isLocked || timer.isExpired,
+    disabled: isLocked || (!isUntimed && timer.isExpired) || isSubmitPending,
     onServerSync: ({ serverTime, remainingSeconds }) => {
       timer.syncServerClock(serverTime, remainingSeconds);
     },
@@ -114,8 +115,24 @@ function ActiveExamWorkspace({
   });
 
   const submitMutation = useMutation({
+    onMutate: () => {
+      setIsSubmitPending(true);
+    },
     mutationFn: async () => {
-      const flushed = await autosave.flushBeforeSubmit();
+      let flushed: {
+        revision: number;
+        answers: ExamAttemptDetail["answers"];
+        flaggedQuestionIds: string[];
+      };
+      try {
+        flushed = await autosave.flushBeforeSubmit();
+      } catch {
+        flushed = {
+          revision: autosave.revision,
+          answers: serializeAttemptAnswers(autosave.answers),
+          flaggedQuestionIds: [...autosave.flaggedIds],
+        };
+      }
       return examAttemptsApi.submit(
         attempt.attemptId,
         {
@@ -131,21 +148,22 @@ function ActiveExamWorkspace({
       setSubmitOpen(false);
       onCompleted();
     },
+    onSettled: () => {
+      setIsSubmitPending(false);
+    },
   });
 
-  const executeSubmit = useCallback(
-    async (isAutoExpire = false) => {
-      if (submitMutation.isPending) return;
-      try {
-        await submitMutation.mutateAsync();
-      } catch {
-        if (isAutoExpire) {
-          onCompleted();
-        }
+  const executeSubmit = useCallback(async () => {
+    if (submitMutation.isPending) return;
+    try {
+      await submitMutation.mutateAsync();
+    } catch (err) {
+      if (normalizeApiError(err).code === "ATTEMPT_ALREADY_SUBMITTED") {
+        clearCachedExamDraft(attempt.attemptId);
+        onCompleted();
       }
-    },
-    [onCompleted, submitMutation],
-  );
+    }
+  }, [attempt.attemptId, onCompleted, submitMutation]);
 
   const flaggedSet = useMemo(() => new Set(autosave.flaggedIds), [autosave.flaggedIds]);
   const answeredCount = countAnsweredQuestions(autosave.answers);
@@ -212,7 +230,7 @@ function ActiveExamWorkspace({
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => void executeSubmit(false)}
+            onClick={() => void executeSubmit()}
           >
             Thử nộp lại
           </Button>
@@ -239,6 +257,7 @@ function ActiveExamWorkspace({
           />
         ) : attempt.skill === "LISTENING" ? (
           <ListeningExamView
+            attemptId={attempt.attemptId}
             parts={attempt.parts}
             activePartId={activePartId}
             onSelectPart={setSelectedPartId}
@@ -282,7 +301,7 @@ function ActiveExamWorkspace({
         flaggedCount={autosave.flaggedIds.length}
         isSubmitting={submitMutation.isPending}
         onClose={() => setSubmitOpen(false)}
-        onConfirm={() => void executeSubmit(false)}
+        onConfirm={() => void executeSubmit()}
       />
     </div>
   );

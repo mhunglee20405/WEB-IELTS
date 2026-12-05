@@ -132,6 +132,16 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     return { ok: true } as T;
   }
 
+  if (method === "PATCH" && pathname === "/auth/change-password") {
+    const user = getCurrentUser();
+    user.mustChangePassword = false;
+    user.updatedAt = new Date().toISOString();
+    return {
+      success: true,
+      message: "Đổi mật khẩu thành công!",
+    } as T;
+  }
+
   if (method === "POST" && (pathname === "/auth/forgot-password" || pathname === "/auth/reset-password")) {
     return { ok: true } as T;
   }
@@ -943,7 +953,11 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     const derivedSkillType = examTest
       ? examTest.skill === "LISTENING"
         ? ("listening" as const)
-        : ("reading" as const)
+        : examTest.skill === "VOCABULARY"
+          ? ("vocabulary" as const)
+          : examTest.skill === "GRAMMAR"
+            ? ("grammar" as const)
+            : ("reading" as const)
       : exercise!.type;
     const derivedSourceTitle = examTest?.title ?? exercise!.title;
     const created = {
@@ -1157,7 +1171,14 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
           passed: sa.passed,
           score: sa.bestScore ?? 0,
           title: assignment?.title ?? v2Test.title,
-          exerciseType: v2Test.skill === "LISTENING" ? "listening" : "reading",
+          exerciseType:
+            v2Test.skill === "LISTENING"
+              ? "listening"
+              : v2Test.skill === "VOCABULARY"
+                ? "vocabulary"
+                : v2Test.skill === "GRAMMAR"
+                  ? "grammar"
+                  : "reading",
           examTestId: v2Test.id,
           testId: v2Test.id,
           passageId: passages[0]?.passageId,

@@ -9,8 +9,10 @@ import StudentDashboardPage from "@/app/student/dashboard/page";
 import StudentNotificationsPage from "@/app/student/notifications/page";
 import StudentProfilePage from "@/app/student/profile/page";
 import { ApiError } from "@/lib/api/error";
-import { usersApi } from "@/lib/api/endpoints";
+import { dashboardApi, usersApi } from "@/lib/api/endpoints";
 import { resetMockStore } from "@/lib/api/mocks/router";
+import type { ExerciseType } from "@/lib/api/types";
+import { AssignmentCard } from "./assignment-card";
 import { LessonCard } from "./lesson-card";
 
 const mockRefreshUser = vi.fn().mockResolvedValue(null);
@@ -200,5 +202,120 @@ describe("Phase 3 Student Portal pages & domain safety", () => {
 
     updateOwnSpy.mockRestore();
     updateByIdSpy.mockRestore();
+  });
+
+  it("renders accurate Vocabulary and Grammar labels on AssignmentCard and StudentDashboardPage without mislabeling as Listening", async () => {
+    const dashboardSpy = vi.spyOn(dashboardApi, "getStudentDashboard").mockResolvedValueOnce({
+      todayExercises: [
+        {
+          studentAssignmentId: "sa-vocab-1",
+          assignmentId: "asg-vocab-1",
+          courseId: "crs-01",
+          courseTitle: "IELTS 6.5",
+          title: "Academic Vocabulary Set 1",
+          exerciseType: "vocabulary" as ExerciseType,
+          assignedDate: "2026-12-05",
+          openAt: "2026-12-04T23:00:00.000Z",
+          dueAt: "2026-12-06T23:00:00.000Z",
+          effectiveDueAt: "2026-12-06T23:00:00.000Z",
+          timezone: "Asia/Ho_Chi_Minh",
+          status: "not_started",
+          attemptsCount: 0,
+          bestScore: null,
+          passed: false,
+          answerReviewUnlocked: false,
+          translationAvailable: false,
+          translationStatus: "not_started",
+          penaltyApplied: false,
+        },
+        {
+          studentAssignmentId: "sa-gram-1",
+          assignmentId: "asg-gram-1",
+          courseId: "crs-01",
+          courseTitle: "IELTS 6.5",
+          title: "Complex Clauses Grammar Drill",
+          exerciseType: "grammar" as ExerciseType,
+          assignedDate: "2026-12-05",
+          openAt: "2026-12-04T23:00:00.000Z",
+          dueAt: "2026-12-06T23:00:00.000Z",
+          effectiveDueAt: "2026-12-06T23:00:00.000Z",
+          timezone: "Asia/Ho_Chi_Minh",
+          status: "not_started",
+          attemptsCount: 0,
+          bestScore: null,
+          passed: false,
+          answerReviewUnlocked: false,
+          translationAvailable: false,
+          translationStatus: "not_started",
+          penaltyApplied: false,
+        },
+      ],
+      upcomingDeadlines: [],
+      upcomingLessons: [],
+      recentScores: [
+        {
+          studentAssignmentId: "sa-vocab-done",
+          title: "Vocab Quiz 0",
+          exerciseType: "vocabulary" as ExerciseType,
+          score: 85,
+          passed: true,
+        },
+        {
+          studentAssignmentId: "sa-gram-done",
+          title: "Grammar Quiz 0",
+          exerciseType: "grammar" as ExerciseType,
+          score: 80,
+          passed: true,
+        },
+      ],
+      activePenaltiesCount: 0,
+      extensionsUsedThisMonth: 0,
+      maxExtensionsPerMonth: 3,
+      unreadNotificationsCount: 0,
+    });
+
+    try {
+      const dash = renderWithQuery(<StudentDashboardPage />);
+
+      expect(await screen.findByText("Vocabulary")).toBeInTheDocument();
+      expect(screen.getByText("Grammar")).toBeInTheDocument();
+      expect(screen.getByText("VOCABULARY")).toBeInTheDocument();
+      expect(screen.getByText("GRAMMAR")).toBeInTheDocument();
+      expect(screen.queryByText("Listening")).not.toBeInTheDocument();
+      expect(screen.queryByText("LISTENING")).not.toBeInTheDocument();
+      dash.unmount();
+    } finally {
+      dashboardSpy.mockRestore();
+    }
+
+    // Direct AssignmentCard check as well
+    const { unmount } = render(
+      <AssignmentCard
+        nowMs={Date.parse("2026-12-05T10:00:00.000Z")}
+        item={{
+          studentAssignmentId: "sa-v2",
+          assignmentId: "asg-v2",
+          courseId: "crs-01",
+          courseTitle: "IELTS",
+          title: "Lexical Resource Quiz",
+          exerciseType: "vocabulary" as ExerciseType,
+          assignedDate: "2026-12-05",
+          openAt: "2026-12-05T00:00:00.000Z",
+          dueAt: "2026-12-05T23:59:00.000Z",
+          effectiveDueAt: "2026-12-05T23:59:00.000Z",
+          timezone: "Asia/Ho_Chi_Minh",
+          status: "not_started",
+          attemptsCount: 0,
+          bestScore: null,
+          passed: false,
+          answerReviewUnlocked: false,
+          translationAvailable: false,
+          translationStatus: "not_started",
+          penaltyApplied: false,
+        }}
+      />,
+    );
+    expect(screen.getByText("Vocabulary")).toBeInTheDocument();
+    unmount();
   });
 });

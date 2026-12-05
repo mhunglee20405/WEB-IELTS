@@ -1,7 +1,21 @@
-import { BookOpen, CalendarClock, CheckCircle2, Headphones, Lock, RotateCcw, ShieldAlert } from "lucide-react";
+import {
+  BookOpen,
+  CalendarClock,
+  CheckCircle2,
+  FileText,
+  Headphones,
+  Languages,
+  Lock,
+  RotateCcw,
+  ShieldAlert,
+} from "lucide-react";
 import Link from "next/link";
 import { buttonVariants, MetaTag, StatusBadge } from "@/components/ui";
-import { PASS_SCORE_THRESHOLD, type StudentAssignmentSummary } from "@/lib/api/types";
+import {
+  PASS_SCORE_THRESHOLD,
+  getExerciseTypeLabel,
+  type StudentAssignmentSummary,
+} from "@/lib/api/types";
 import {
   formatBalancedDuration,
   formatDateKeyVi,
@@ -60,15 +74,31 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
         ? "Làm lại bài"
         : "Bắt đầu làm bài";
 
-  const SkillIcon = item.exerciseType === "reading" ? BookOpen : Headphones;
+  const SkillIcon =
+    item.exerciseType === "reading"
+      ? BookOpen
+      : item.exerciseType === "listening"
+        ? Headphones
+        : item.exerciseType === "vocabulary"
+          ? Languages
+          : FileText;
+
+  const skillTagVariant =
+    item.exerciseType === "reading"
+      ? "accent"
+      : item.exerciseType === "listening"
+        ? "info"
+        : item.exerciseType === "vocabulary"
+          ? "success"
+          : "warning";
 
   return (
     <article className="lms-card lms-card-split gap-3 px-4 py-3">
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          <MetaTag variant={item.exerciseType === "reading" ? "accent" : "info"}>
+          <MetaTag variant={skillTagVariant}>
             <SkillIcon className="h-3.5 w-3.5" aria-hidden={true} />
-            {item.exerciseType === "reading" ? "Reading" : "Listening"}
+            {getExerciseTypeLabel(item.exerciseType)}
           </MetaTag>
           <StatusBadge
             status={badgeStatus}

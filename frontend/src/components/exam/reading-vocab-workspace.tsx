@@ -83,7 +83,10 @@ export function usePassageSelectionCapture(
     }
 
     const contextSentence = extractContextSentence(blockText, rawText, offsetStart);
-    const rect = range.getBoundingClientRect();
+    const rect =
+      typeof range.getBoundingClientRect === "function"
+        ? range.getBoundingClientRect()
+        : blockEl.getBoundingClientRect();
     const centerLeft = Math.min(
       Math.max(96, rect.left + rect.width / 2),
       window.innerWidth - 110,
@@ -100,6 +103,40 @@ export function usePassageSelectionCapture(
   const clearCandidate = useCallback(() => {
     setCandidate(null);
   }, []);
+
+  useEffect(() => {
+    if (!candidate || typeof window === "undefined" || typeof document === "undefined") {
+      return;
+    }
+
+    const handleScroll = () => {
+      setCandidate(null);
+    };
+
+    const handlePointerOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (
+        target instanceof Element &&
+        target.closest('[data-testid="vocab-selection-popover"]')
+      ) {
+        return;
+      }
+      if (containerRef.current?.contains(target)) {
+        return;
+      }
+      setCandidate(null);
+    };
+
+    window.addEventListener("scroll", handleScroll, true);
+    document.addEventListener("mousedown", handlePointerOutside);
+    document.addEventListener("touchstart", handlePointerOutside);
+    return () => {
+      window.removeEventListener("scroll", handleScroll, true);
+      document.removeEventListener("mousedown", handlePointerOutside);
+      document.removeEventListener("touchstart", handlePointerOutside);
+    };
+  }, [candidate, containerRef]);
 
   return {
     candidate,
@@ -1151,6 +1188,7 @@ export function ContextualPassageReader({
       <div
         ref={passageRef}
         onMouseUp={captureSelection}
+        onTouchEnd={captureSelection}
         className={cn("select-text", passageContainerClassName)}
       >
         {passages.length > 1 && (

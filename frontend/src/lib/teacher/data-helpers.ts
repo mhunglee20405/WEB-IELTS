@@ -7,7 +7,7 @@ import {
   studySessionsApi,
   usersApi,
 } from "@/lib/api/endpoints";
-import { resolveBackendMediaUrl } from "@/lib/api/client";
+import { resolveDirectUploadUrl } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/error";
 import type {
   Assignment,
@@ -324,7 +324,7 @@ function uploadFileWithXhr(
   mimeType: string,
   onProgress: (percent: number) => void,
 ): Promise<void> {
-  const resolvedUrl = resolveBackendMediaUrl(url);
+  const resolvedUrl = resolveDirectUploadUrl(url);
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", resolvedUrl, true);

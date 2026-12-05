@@ -1,5 +1,5 @@
 import { isMockApiMode } from "../../env";
-import { apiRequest, buildQueryString, resolveBackendMediaUrl } from "../client";
+import { apiRequest, buildQueryString, resolveDirectUploadUrl } from "../client";
 import { ApiError } from "../error";
 import { ExamTestDetailStudentSchema } from "../schemas";
 import type {
@@ -83,7 +83,7 @@ function uploadFileToSignedUrl(
   mimeType: string,
   onProgress?: (percent: number) => void,
 ): Promise<void> {
-  const resolvedUrl = resolveBackendMediaUrl(uploadUrl);
+  const resolvedUrl = resolveDirectUploadUrl(uploadUrl);
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", resolvedUrl, true);

@@ -133,6 +133,7 @@ const APP_TITLE_SUFFIX = "IELTS Academic LMS";
 const EXACT_ROUTE_TITLES: Record<string, string> = {
   "/": "Điều hướng cổng học tập",
   "/login": "Đăng nhập hệ thống",
+  "/change-password": "Đổi mật khẩu bảo mật",
   "/unauthorized": "Không đủ quyền truy cập",
   "/student/dashboard": "Tổng quan học tập",
   "/student/calendar": "Lịch học trực tuyến",

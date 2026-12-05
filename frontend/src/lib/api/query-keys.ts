@@ -91,10 +91,14 @@ export const examKeys = {
   attemptDetail: (attemptId: string) => ["exam", "attempt", attemptId] as const,
   attemptResult: (attemptId: string) => ["exam", "attempt", attemptId, "result"] as const,
   attemptReview: (attemptId: string) => ["exam", "attempt", attemptId, "review"] as const,
-  translationEligibility: (testId: string) =>
-    ["exam", "translation-eligibility", testId] as const,
-  translationPassage: (passageId: string) =>
-    ["exam", "translation-passage", passageId] as const,
+  translationEligibility: (testId: string, studentAssignmentId?: string) =>
+    studentAssignmentId
+      ? (["exam", "translation-eligibility", testId, studentAssignmentId] as const)
+      : (["exam", "translation-eligibility", testId] as const),
+  translationPassage: (passageId: string, testId?: string, studentAssignmentId?: string) =>
+    studentAssignmentId || testId
+      ? (["exam", "translation-passage", passageId, testId ?? "all", studentAssignmentId ?? "none"] as const)
+      : (["exam", "translation-passage", passageId] as const),
   teacherBankRoot: ["teacher", "exam-tests"] as const,
   teacherBankList: (skill?: string, status?: string, search?: string) =>
     ["teacher", "exam-tests", skill ?? "ALL", status ?? "ALL", search ?? ""] as const,

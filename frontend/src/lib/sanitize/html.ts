@@ -61,7 +61,55 @@ type ElementWithSanitizer = Element & {
   ) => void;
 };
 
-const SAFE_IMAGE_SRC_RE = /^(?:https?:\/\/|\/(?!\/))/i;
+const SAFE_IMAGE_SRC_RE = /^(?:https?:\/\/|\/(?![/\\]))/i;
+const DANGEROUS_STYLE_DECL_RE = /(?:\bposition\s*:\s*fixed\b|url\s*\(|expression\s*\()/i;
+
+function splitCssDeclarations(rawStyle: string): string[] {
+  const withoutComments = rawStyle.replace(/\/\*[\s\S]*?\*\//g, "");
+  const declarations: string[] = [];
+  let current = "";
+  let parenDepth = 0;
+  let quoteChar: "'" | '"' | null = null;
+
+  for (let i = 0; i < withoutComments.length; i += 1) {
+    const ch = withoutComments[i]!;
+    if (quoteChar) {
+      current += ch;
+      if (ch === quoteChar && withoutComments[i - 1] !== "\\") {
+        quoteChar = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quoteChar = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ")" && parenDepth > 0) {
+      parenDepth -= 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ";" && parenDepth === 0) {
+      const trimmed = current.trim();
+      if (trimmed) declarations.push(trimmed);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+
+  const trailing = current.trim();
+  if (trailing) {
+    declarations.push(trailing);
+  }
+  return declarations;
+}
 
 function stripDisallowedImageSources(root: ParentNode): void {
   const images = root.querySelectorAll("img");
@@ -73,28 +121,68 @@ function stripDisallowedImageSources(root: ParentNode): void {
   });
 }
 
+function stripDangerousInlineStyles(root: ParentNode): void {
+  const styledNodes = root.querySelectorAll("[style]");
+  styledNodes.forEach((el) => {
+    const rawStyle = el.getAttribute("style") ?? "";
+    if (!rawStyle.trim()) {
+      el.removeAttribute("style");
+      return;
+    }
+    const declarations = splitCssDeclarations(rawStyle);
+    const safeDeclarations = declarations.filter((decl) => !DANGEROUS_STYLE_DECL_RE.test(decl));
+    if (safeDeclarations.length === 0) {
+      el.removeAttribute("style");
+    } else if (safeDeclarations.length !== declarations.length) {
+      el.setAttribute("style", safeDeclarations.join("; "));
+    }
+  });
+}
+
+function postProcessDetachedTree(root: ParentNode): void {
+  stripDisallowedImageSources(root);
+  stripDangerousInlineStyles(root);
+}
+
 /**
- * Safely parses and inserts untrusted HTML into an element.
- * Uses the native Sanitizer API (`Element.prototype.setHTML`) when supported,
- * and dynamically falls back to DOMPurify configured to match native behavior
- * (`ALLOW_ARIA_ATTR: false`, `ALLOW_DATA_ATTR: false`, `KEEP_CONTENT: false`).
+ * Safely parses and inserts untrusted HTML into an element via an inert detached `<template>`
+ * BEFORE moving sanitized nodes into the live DOM (`element.replaceChildren(template.content)`).
  */
 export async function safeSetHtml(
   element: Element,
   html: string,
   preset: SanitizePreset = "richText",
+  shouldAbort?: () => boolean,
 ): Promise<void> {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return;
+  }
+  if (shouldAbort?.()) {
+    return;
+  }
+
   const { elements, attributes } = SANITIZE_CONFIGS[preset];
 
   if (typeof Element !== "undefined" && "setHTML" in Element.prototype) {
-    (element as ElementWithSanitizer).setHTML(html, {
+    const template = document.createElement("template");
+    const detachedHost = template.content.ownerDocument.createElement("div");
+    (detachedHost as unknown as ElementWithSanitizer).setHTML(html, {
       sanitizer: { elements, attributes },
     });
-    stripDisallowedImageSources(element);
+    postProcessDetachedTree(detachedHost);
+    template.content.append(...Array.from(detachedHost.childNodes));
+    if (shouldAbort?.()) {
+      return;
+    }
+    element.replaceChildren(template.content);
     return;
   }
 
   const DOMPurify = await loadDOMPurify();
+  if (shouldAbort?.()) {
+    return;
+  }
+
   const clean = DOMPurify.sanitize(html, {
     ALLOWED_TAGS: [...elements, "#text"],
     ALLOWED_ATTR: attributes,
@@ -102,8 +190,11 @@ export async function safeSetHtml(
     ALLOW_DATA_ATTR: false,
     KEEP_CONTENT: false,
   });
-  element.innerHTML = clean;
-  stripDisallowedImageSources(element);
+
+  const template = document.createElement("template");
+  template.innerHTML = clean;
+  postProcessDetachedTree(template.content);
+  element.replaceChildren(template.content);
 }
 
 /**
@@ -118,19 +209,20 @@ export async function sanitizeHtml(
     return "";
   }
 
-  if (typeof window === "undefined") {
+  if (typeof window === "undefined" || typeof document === "undefined") {
     return escapeHtmlText(html);
   }
 
   const { elements, attributes } = SANITIZE_CONFIGS[preset];
 
   if ("setHTML" in Element.prototype) {
-    const scratch = document.createElement("div");
-    (scratch as unknown as ElementWithSanitizer).setHTML(html, {
+    const template = document.createElement("template");
+    const detachedHost = template.content.ownerDocument.createElement("div");
+    (detachedHost as unknown as ElementWithSanitizer).setHTML(html, {
       sanitizer: { elements, attributes },
     });
-    stripDisallowedImageSources(scratch);
-    return scratch.innerHTML;
+    postProcessDetachedTree(detachedHost);
+    return detachedHost.innerHTML;
   }
 
   const DOMPurify = await loadDOMPurify();
@@ -141,10 +233,10 @@ export async function sanitizeHtml(
     ALLOW_DATA_ATTR: false,
     KEEP_CONTENT: false,
   });
-  const scratch = document.createElement("div");
-  scratch.innerHTML = clean;
-  stripDisallowedImageSources(scratch);
-  return scratch.innerHTML;
+  const template = document.createElement("template");
+  template.innerHTML = clean;
+  postProcessDetachedTree(template.content);
+  return template.innerHTML;
 }
 
 export function escapeHtmlText(value: string): string {
@@ -169,7 +261,38 @@ export function isSafeExternalUrl(rawUrl: string): boolean {
 }
 
 /**
- * Validates HTTPS-only external URLs (such as Google Meet links and signed audio URLs).
+ * Validates diagram and media image URLs, accepting relative paths (`/api/v1/media/...`, `/images/...`),
+ * `https://` URLs, and local development `http://localhost` / `127.0.0.1` URLs.
+ */
+export function isSafeMediaOrDiagramUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (/^\/(?![/\\])/.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:") {
+      return true;
+    }
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "[::1]")
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates HTTPS-only external URLs (such as Google Meet links).
  */
 export function isHttpsUrl(rawUrl: string): boolean {
   try {
@@ -190,7 +313,7 @@ const SAFE_MOCK_AUDIO_DATA_URL_RE =
 export function isSafeAudioStreamUrl(rawUrl: string, allowMockDataUrl = false): boolean {
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith("/")) return true;
+  if (/^\/(?![/\\])/.test(trimmed)) return true;
   if (allowMockDataUrl && SAFE_MOCK_AUDIO_DATA_URL_RE.test(trimmed)) return true;
   return isSafeExternalUrl(trimmed);
 }
