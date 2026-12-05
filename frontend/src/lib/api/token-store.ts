@@ -51,11 +51,15 @@ function writeRolePresenceCookie(session: AuthSession | null): void {
     return;
   }
   try {
+    const secureFlag =
+      typeof window !== "undefined" && window.location?.protocol === "https:"
+        ? "; Secure"
+        : "";
     if (session) {
       const roles = session.user.roles.length > 0 ? session.user.roles : ["student"];
-      document.cookie = `${ROLE_PRESENCE_COOKIE}=${encodeURIComponent(roles.join(","))}; Path=/; SameSite=Lax`;
+      document.cookie = `${ROLE_PRESENCE_COOKIE}=${encodeURIComponent(roles.join(","))}; Path=/; Max-Age=604800; SameSite=Lax${secureFlag}`;
     } else {
-      document.cookie = `${ROLE_PRESENCE_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
+      document.cookie = `${ROLE_PRESENCE_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secureFlag}`;
     }
   } catch {
     // Ignore cookie write failures in restricted sandboxes

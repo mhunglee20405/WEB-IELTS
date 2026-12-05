@@ -128,4 +128,24 @@ describe("AuthProvider live-mode F5 reload silent cookie refresh", () => {
     });
     expect(tokenStore.hasSessionPresenceCookie()).toBe(false);
   });
+
+  it("writes 7-day Max-Age=604800 on web_ielts_role cookie so session restore survives browser restarts", () => {
+    const cookieSpy = vi.spyOn(document, "cookie", "set");
+    tokenStore.setSession({
+      user: {
+        id: "stu-01",
+        email: "student@ielts.vn",
+        fullName: "Khổng Phú Cường",
+        roles: ["student"],
+        status: "active",
+        timezone: "Asia/Ho_Chi_Minh",
+      },
+      tokens: { accessToken: "acc-7d", expiresIn: 900 },
+    });
+
+    const written = cookieSpy.mock.calls.map(([c]) => String(c));
+    expect(
+      written.some((c) => c.includes("web_ielts_role=student") && c.includes("Max-Age=604800")),
+    ).toBe(true);
+  });
 });

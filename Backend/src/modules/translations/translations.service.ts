@@ -461,6 +461,9 @@ export class TranslationsService {
           : undefined;
         const translatedText = sub.translatedText || '';
 
+        const resolvedTitle =
+          assignment.title || snapshot?.title || examTest?.title || 'Reading Assignment';
+
         return {
           _sortTimeMs: sub.submittedAt
             ? new Date(sub.submittedAt).getTime()
@@ -472,8 +475,8 @@ export class TranslationsService {
           summary: {
             studentAssignmentId,
             assignmentId: asgIdStr,
-            assignmentTitle:
-              assignment.title || snapshot?.title || examTest?.title || 'Reading Assignment',
+            title: resolvedTitle,
+            assignmentTitle: resolvedTitle,
             courseId: courseIdStr,
             courseTitle: course?.title || course?.code || '',
             studentId: studentIdStr,
@@ -482,14 +485,23 @@ export class TranslationsService {
             exerciseId: exerciseIdStr,
             exerciseType: 'reading' as const,
             assignedDate,
+            openAt: availableAt || '',
             availableAt,
+            dueAt: deadlineAt || '',
             deadlineAt,
+            effectiveDueAt: effectiveDeadlineAt || deadlineAt || '',
             effectiveDeadlineAt,
+            timezone: 'Asia/Ho_Chi_Minh' as const,
             status: saStatus,
             bestScore: sa?.bestScore ?? null,
+            passThreshold: targetScorePercent,
             targetScorePercent,
+            attemptsCount: attemptCount,
             attemptCount,
+            passed: isTargetAchieved,
             isTargetAchieved,
+            answerReviewUnlocked: isTargetAchieved,
+            penaltyApplied: Boolean(sa?.isOverduePenaltyApplied || sa?.penaltyApplied),
             translationAvailable: true,
             translationStatus: effectiveStatus,
           },

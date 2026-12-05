@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, type MouseEvent, type ReactNode } from "react";
 import { AlertTriangle, HelpCircle, X } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
+import { isTopOpenDialog, pushOpenDialog, removeOpenDialog } from "./modal-dialog";
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -61,10 +62,37 @@ export function ConfirmDialog({
       if (!dialog.open) {
         dialog.showModal();
       }
-    } else if (dialog.open) {
-      dialog.close("cancel");
+      pushOpenDialog(dialog);
+    } else {
+      removeOpenDialog(dialog);
+      if (dialog.open) {
+        dialog.close("programmatic");
+      }
     }
+
+    return () => {
+      removeOpenDialog(dialog);
+    };
   }, [open, lightDismiss]);
+
+  useEffect(() => {
+    if (!open || isSubmitting) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      const dialog = dialogRef.current;
+      if (!dialog || !dialog.open || !isTopOpenDialog(dialog)) {
+        return;
+      }
+      event.preventDefault();
+      dialog.close("cancel");
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, isSubmitting]);
 
   const handleDialogClose = () => {
     const dialog = dialogRef.current;
@@ -72,8 +100,12 @@ export function ConfirmDialog({
       onClose();
       return;
     }
+    removeOpenDialog(dialog);
     const reason = dialog.returnValue;
     dialog.returnValue = "";
+    if (reason === "programmatic") {
+      return;
+    }
     if (reason === "confirm") {
       void onConfirm();
     } else {

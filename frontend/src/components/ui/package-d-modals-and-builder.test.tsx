@@ -412,4 +412,77 @@ describe("Package D — ModalDialog Unification & God-Component Decomposition", 
     expect(typeof listGroupMod.ListeningGroupCard).toBe("function");
     expect(typeof listPreviewMod.ListeningPreviewModal).toBe("function");
   });
+
+  it("closes ConfirmDialog first on Escape when stacked over ModalDialog, and preserves vocab item IDs across ExamTestBuilder saves", async () => {
+    const { ConfirmDialog, ModalDialog } = await import("@/components/ui");
+    const parentClose = vi.fn();
+    const confirmClose = vi.fn();
+
+    render(
+      <>
+        <ModalDialog open title="Parent Drawer" size="drawer-right" onClose={parentClose}>
+          <p>Drawer body</p>
+        </ModalDialog>
+        <ConfirmDialog
+          open
+          title="Delete word?"
+          description="Confirm removal"
+          onConfirm={vi.fn()}
+          onClose={confirmClose}
+        />
+      </>,
+    );
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(confirmClose).toHaveBeenCalledTimes(1);
+    expect(parentClose).not.toHaveBeenCalled();
+
+    // Also verify ExamTestBuilder forwards existing vocab IDs & stores newly returned vocab IDs
+    const { vocabularyApi } = await import("@/lib/api/endpoints");
+    const { teacherExamTestsApi } = await import("@/lib/api/endpoints/teacher-exam-tests");
+    const existingTest = await teacherExamTestsApi.getById("exam-read-full-01");
+
+    vi.spyOn(vocabularyApi, "getTeacherPassageVocabs").mockResolvedValue({
+      passageId: existingTest.parts[0]!.id,
+      items: [
+        {
+          id: "507f1f77bcf86cd799439088",
+          passageId: existingTest.parts[0]!.id,
+          word: "corridor",
+          partOfSpeech: "n",
+          meaningVi: "hành lang sinh thái",
+        },
+      ],
+    });
+    const syncSpy = vi.spyOn(vocabularyApi, "syncTeacherPassageVocabs").mockResolvedValue({
+      passageId: existingTest.parts[0]!.id,
+      items: [
+        {
+          id: "507f1f77bcf86cd799439088",
+          passageId: existingTest.parts[0]!.id,
+          word: "corridor",
+          partOfSpeech: "n",
+          meaningVi: "hành lang sinh thái",
+        },
+      ],
+    });
+
+    const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ExamTestBuilder initialTest={existingTest} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Từ vựng Passage 1 \(1 từ\)/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId("teacher-save-draft-btn"));
+    await waitFor(() => {
+      expect(syncSpy).toHaveBeenCalled();
+    });
+    expect(syncSpy.mock.calls[0]?.[1]?.items?.[0]?.id).toBe("507f1f77bcf86cd799439088");
+  });
 });

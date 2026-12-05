@@ -213,16 +213,18 @@ export function ExamTestBuilder({
 
       const savedDetail = await teacherExamTestsApi.getById(testId);
       let vocabSyncFailed = false;
+      const syncedVocabsByPartIndex = new Map<number, DraftPart["vocabs"]>();
       if (skill === "READING") {
         for (let i = 0; i < savedDetail.parts.length; i++) {
           const savedPart = savedDetail.parts[i];
           const draftVocabs = parts[i]?.vocabs;
           if (savedPart && draftVocabs !== undefined) {
             try {
-              await vocabularyApi.syncTeacherPassageVocabs(savedPart.id, {
+              const syncRes = await vocabularyApi.syncTeacherPassageVocabs(savedPart.id, {
                 testId: savedDetail.id,
                 partNumber: savedPart.partNumber,
                 items: draftVocabs.map((v) => ({
+                  ...(v.id ? { id: v.id } : {}),
                   word: v.word.trim(),
                   partOfSpeech: v.partOfSpeech,
                   ipa: v.ipa.trim() || undefined,
@@ -231,6 +233,18 @@ export function ExamTestBuilder({
                   contextSentence: v.contextSentence.trim() || undefined,
                 })),
               });
+              syncedVocabsByPartIndex.set(
+                i,
+                syncRes.items.map((item) => ({
+                  id: item.id,
+                  word: item.word,
+                  partOfSpeech: item.partOfSpeech,
+                  ipa: item.ipa ?? "",
+                  meaningVi: item.meaningVi,
+                  paraphraseNote: item.paraphraseNote ?? "",
+                  contextSentence: item.contextSentence ?? "",
+                })),
+              );
             } catch {
               vocabSyncFailed = true;
             }
@@ -241,14 +255,19 @@ export function ExamTestBuilder({
         setVocabSyncWarning(VOCAB_SYNC_WARNING_MESSAGE);
       }
 
-      return savedDetail;
+      return { savedDetail, syncedVocabsByPartIndex };
     },
-    onSuccess: (saved) => {
+    onSuccess: ({ savedDetail: saved, syncedVocabsByPartIndex }) => {
       setDirty(false);
       setParts((prev) =>
         prev.map((draftPart, idx) => {
           const serverPart = saved.parts[idx];
-          return serverPart ? { ...draftPart, id: serverPart.id } : draftPart;
+          const syncedVocabs = syncedVocabsByPartIndex.get(idx);
+          return {
+            ...draftPart,
+            ...(serverPart ? { id: serverPart.id } : {}),
+            ...(syncedVocabs !== undefined ? { vocabs: syncedVocabs } : {}),
+          };
         }),
       );
       void queryClient.invalidateQueries({ queryKey: examKeys.teacherBankRoot });
@@ -271,7 +290,7 @@ export function ExamTestBuilder({
 
   const validateAndPublishMutation = useMutation({
     mutationFn: async (alsoPublish: boolean) => {
-      const saved = await saveDraftMutation.mutateAsync();
+      const { savedDetail: saved } = await saveDraftMutation.mutateAsync();
       const validation = await teacherExamTestsApi.validate(saved.id);
       setValidationResult(validation);
       if (!validation.valid) {

@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils/cn";
 
 const openDialogStack: HTMLDialogElement[] = [];
 
-function pushOpenDialog(dialog: HTMLDialogElement) {
+export function pushOpenDialog(dialog: HTMLDialogElement) {
   const existingIdx = openDialogStack.indexOf(dialog);
   if (existingIdx !== -1) {
     openDialogStack.splice(existingIdx, 1);
@@ -14,11 +14,16 @@ function pushOpenDialog(dialog: HTMLDialogElement) {
   openDialogStack.push(dialog);
 }
 
-function removeOpenDialog(dialog: HTMLDialogElement) {
+export function removeOpenDialog(dialog: HTMLDialogElement) {
   const idx = openDialogStack.indexOf(dialog);
   if (idx !== -1) {
     openDialogStack.splice(idx, 1);
   }
+}
+
+export function isTopOpenDialog(dialog: HTMLDialogElement): boolean {
+  const topDialog = openDialogStack[openDialogStack.length - 1];
+  return !topDialog || topDialog === dialog;
 }
 
 export type ModalDialogSize = "md" | "lg" | "drawer-right" | "fullscreen" | "bare";
