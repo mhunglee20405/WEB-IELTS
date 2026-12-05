@@ -70,8 +70,8 @@ export class AssignmentsController {
   }
 
   @Get()
-  @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  @ApiOperation({ summary: 'List assignments (Admin or assigned Teacher only)' })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT)
+  @ApiOperation({ summary: 'List assignments (scoped by role)' })
   findAll(@CurrentUser() actor: UserDocument, @Query() query: AssignmentQueryDto) {
     return this.assignmentsService.findAll(actor, query);
   }

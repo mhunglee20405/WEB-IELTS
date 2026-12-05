@@ -47,31 +47,33 @@ describe('Global Rate Limiting, Swagger & CORS Hardening (Group 3)', () => {
       }).compile();
       await moduleRef.init();
 
-      const guard = moduleRef.get(ThrottlerGuard);
+      try {
+        const guard = moduleRef.get(ThrottlerGuard);
 
-      const makeContext = (handler: (...args: any[]) => unknown, ip: string) =>
-        ({
-          getHandler: () => handler,
-          getClass: () => AuthController,
-          switchToHttp: () => ({
-            getRequest: () => ({ ip, headers: {} }),
-            getResponse: () => ({ header: jest.fn(), setHeader: jest.fn() }),
-          }),
-        }) as any;
+        const makeContext = (handler: (...args: any[]) => unknown, ip: string) =>
+          ({
+            getHandler: () => handler,
+            getClass: () => AuthController,
+            switchToHttp: () => ({
+              getRequest: () => ({ ip, headers: {} }),
+              getResponse: () => ({ header: jest.fn(), setHeader: jest.fn() }),
+            }),
+          }) as any;
 
-      const loginCtx = makeContext(AuthController.prototype.login, '203.0.113.10');
-      for (let i = 0; i < 10; i++) {
-        await expect(guard.canActivate(loginCtx)).resolves.toBe(true);
+        const loginCtx = makeContext(AuthController.prototype.login, '203.0.113.10');
+        for (let i = 0; i < 10; i++) {
+          await expect(guard.canActivate(loginCtx)).resolves.toBe(true);
+        }
+        await expect(guard.canActivate(loginCtx)).rejects.toThrow(ThrottlerException);
+
+        const refreshCtx = makeContext(AuthController.prototype.refresh, '203.0.113.11');
+        for (let i = 0; i < 30; i++) {
+          await expect(guard.canActivate(refreshCtx)).resolves.toBe(true);
+        }
+        await expect(guard.canActivate(refreshCtx)).rejects.toThrow(ThrottlerException);
+      } finally {
+        await moduleRef.close();
       }
-      await expect(guard.canActivate(loginCtx)).rejects.toThrow(ThrottlerException);
-
-      const refreshCtx = makeContext(AuthController.prototype.refresh, '203.0.113.11');
-      for (let i = 0; i < 30; i++) {
-        await expect(guard.canActivate(refreshCtx)).resolves.toBe(true);
-      }
-      await expect(guard.canActivate(refreshCtx)).rejects.toThrow(ThrottlerException);
-
-      await moduleRef.close();
     });
   });
 

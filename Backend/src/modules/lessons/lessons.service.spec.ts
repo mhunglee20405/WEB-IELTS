@@ -382,5 +382,28 @@ describe('LessonsService', () => {
       expect(directFalse.hidePast).toBe(false);
     });
   });
+
+  describe('Zero write-on-GET guarantee', () => {
+    it('never triggers syncCourseWeeklyLessons or ensureRollingLessonsForCourses during findByCourse or findMine', async () => {
+      const syncSpy = jest.fn().mockResolvedValue(0);
+      const ensureRollingSpy = jest.fn().mockResolvedValue(undefined);
+      (coursesService as any).syncCourseWeeklyLessons = syncSpy;
+      (coursesService as any).ensureRollingLessonsForCourses = ensureRollingSpy;
+
+      await service.findByCourse(courseId.toHexString(), studentActor, {
+        page: 1,
+        limit: 20,
+        to: '2026-12-31T00:00:00.000Z',
+      });
+      await service.findMine(studentActor, {
+        page: 1,
+        limit: 20,
+        to: '2026-12-31T00:00:00.000Z',
+      });
+
+      expect(syncSpy).not.toHaveBeenCalled();
+      expect(ensureRollingSpy).not.toHaveBeenCalled();
+    });
+  });
 });
 

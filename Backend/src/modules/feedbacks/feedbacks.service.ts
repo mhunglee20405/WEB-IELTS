@@ -107,6 +107,9 @@ export class FeedbacksService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const isTestEnv =
+      (this.configService?.get<string>('nodeEnv') || process.env.NODE_ENV) === 'test';
+
     try {
       const client = new Redis({
         ...buildRedisConnectionOptions(this.configService),
@@ -114,7 +117,7 @@ export class FeedbacksService implements OnModuleInit, OnModuleDestroy {
         lazyConnect: true,
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,
-        retryStrategy: (times: number) => Math.min(times * 500, 5000),
+        retryStrategy: isTestEnv ? () => null : (times: number) => Math.min(times * 500, 5000),
       });
 
       this.redisClient = client;
@@ -125,6 +128,13 @@ export class FeedbacksService implements OnModuleInit, OnModuleDestroy {
       this.logger.log('FeedbacksService: Redis connected for daily rate limit store');
     } catch (err: any) {
       this.isRedisConnected = false;
+      if (isTestEnv && this.redisClient) {
+        try {
+          this.redisClient.disconnect();
+        } catch {
+          // ignore test-mode disconnect error
+        }
+      }
       this.logger.warn(
         `FeedbacksService: Redis unavailable (${err?.message || err}). Falling back to memory store (auto-reconnect active).`,
       );

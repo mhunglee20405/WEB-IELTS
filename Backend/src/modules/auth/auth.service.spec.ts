@@ -517,6 +517,20 @@ describe('AuthService', () => {
         });
         expect(await validate(dto)).toEqual([]);
       }
+
+      // Minor 4: ResetPasswordDto must enforce uppercase + lowercase + digit + special complexity
+      for (const weakResetPw of ['alllowercase1!', 'ALLUPPERCASE1!', 'NoDigitsHere!', 'NoSpecial1234']) {
+        const weakDto = plainToInstance(ResetPasswordDto, {
+          token: 'valid-token.secret',
+          newPassword: weakResetPw,
+        });
+        expect((await validate(weakDto)).map((e) => e.property)).toContain('newPassword');
+      }
+      const strongResetDto = plainToInstance(ResetPasswordDto, {
+        token: 'valid-token.secret',
+        newPassword: 'StrongReset@2026',
+      });
+      expect(await validate(strongResetDto)).toEqual([]);
     });
 
     it('uses HMAC-SHA256 (hmac: prefix) for refresh and reset tokens while maintaining backward-compat for legacy $argon2 token hashes', async () => {

@@ -277,6 +277,116 @@ export class MediaService {
   }> {
     const { req, bucketName, diskSubdir, objectKey, maxBytes, existingGridFsId, metadata } = params;
     const bucket = this.getGridFsBucket(bucketName);
+    const MIN_MAGIC_HEADER_BYTES = 12;
+
+    const validateHeaderBuffer = (buf: Buffer): boolean =>
+      bucketName === 'audio_files' ? hasValidAudioMagicBytes(buf) : hasValidImageMagicBytes(buf);
+    const invalidSigMessage =
+      bucketName === 'audio_files'
+        ? 'Invalid audio file signature'
+        : 'Invalid image file signature';
+
+    const pumpValidatedStream = (
+      targetStream: NodeJS.WritableStream & {
+        on: (event: string, listener: (...args: any[]) => void) => any;
+        once: (event: string, listener: (...args: any[]) => void) => any;
+      },
+      abortCleanup: () => void,
+    ): Promise<number> =>
+      new Promise<number>((resolve, reject) => {
+        let receivedBytes = 0;
+        let aborted = false;
+        let headerChecked = false;
+        let headerBuf = Buffer.alloc(0);
+
+        const failWith = (err: Error) => {
+          if (aborted) return;
+          aborted = true;
+          abortCleanup();
+          reject(err);
+        };
+
+        const writeWithBackpressure = (buf: Buffer) => {
+          const ok = targetStream.write(buf);
+          if (!ok && typeof req.pause === 'function' && typeof req.resume === 'function') {
+            req.pause();
+            targetStream.once('drain', () => {
+              if (!aborted) {
+                req.resume();
+              }
+            });
+          }
+        };
+
+        req.on('data', (chunk: Buffer) => {
+          if (aborted || !chunk || chunk.length === 0) return;
+
+          receivedBytes += chunk.length;
+          if (receivedBytes > maxBytes) {
+            failWith(
+              new PayloadTooLargeException(
+                `Uploaded file exceeds maximum size limit of ${Math.round(maxBytes / (1024 * 1024))}MB`,
+              ),
+            );
+            return;
+          }
+
+          if (!headerChecked) {
+            headerBuf = headerBuf.length === 0 ? Buffer.from(chunk) : Buffer.concat([headerBuf, chunk]);
+            if (headerBuf.length >= MIN_MAGIC_HEADER_BYTES) {
+              headerChecked = true;
+              if (!validateHeaderBuffer(headerBuf)) {
+                failWith(new BadRequestException(invalidSigMessage));
+                return;
+              }
+              const toFlush = headerBuf;
+              headerBuf = Buffer.alloc(0);
+              writeWithBackpressure(toFlush);
+            }
+            return;
+          }
+
+          writeWithBackpressure(chunk);
+        });
+
+        req.on('end', () => {
+          if (aborted) return;
+
+          if (receivedBytes <= 0) {
+            failWith(new BadRequestException('Uploaded payload is empty'));
+            return;
+          }
+
+          if (!headerChecked) {
+            headerChecked = true;
+            if (!validateHeaderBuffer(headerBuf)) {
+              failWith(new BadRequestException(invalidSigMessage));
+              return;
+            }
+            const toFlush = headerBuf;
+            headerBuf = Buffer.alloc(0);
+            targetStream.write(toFlush);
+          }
+
+          targetStream.end();
+        });
+
+        req.on('error', (err: Error) => {
+          failWith(err);
+        });
+
+        targetStream.on('error', (err: Error) => {
+          if (!aborted) {
+            aborted = true;
+            reject(err);
+          }
+        });
+        targetStream.on('finish', () => {
+          if (!aborted) {
+            resolve(receivedBytes);
+          }
+        });
+      });
 
     if (bucket) {
       if (existingGridFsId) {
@@ -284,62 +394,9 @@ export class MediaService {
       }
 
       const uploadStream = bucket.openUploadStream(objectKey, { metadata });
-      let receivedBytes = 0;
-      let aborted = false;
-      let headerChecked = false;
-
-      await new Promise<void>((resolve, reject) => {
-        req.on('data', (chunk: Buffer) => {
-          if (aborted || !chunk || chunk.length === 0) return;
-
-          if (!headerChecked) {
-            headerChecked = true;
-            const isValid =
-              bucketName === 'audio_files'
-                ? hasValidAudioMagicBytes(chunk)
-                : hasValidImageMagicBytes(chunk);
-            if (!isValid) {
-              aborted = true;
-              req.unpipe(uploadStream);
-              uploadStream.abort().catch(() => undefined);
-              reject(
-                new BadRequestException(
-                  bucketName === 'audio_files'
-                    ? 'Invalid audio file signature'
-                    : 'Invalid image file signature',
-                ),
-              );
-              return;
-            }
-          }
-
-          receivedBytes += chunk.length;
-          if (receivedBytes > maxBytes) {
-            aborted = true;
-            req.unpipe(uploadStream);
-            uploadStream.abort().catch(() => undefined);
-            reject(
-              new PayloadTooLargeException(
-                `Uploaded file exceeds maximum size limit of ${Math.round(maxBytes / (1024 * 1024))}MB`,
-              ),
-            );
-          }
-        });
-
-        req.on('error', (err: Error) => {
-          uploadStream.abort().catch(() => undefined);
-          reject(err);
-        });
-
-        uploadStream.on('error', reject);
-        uploadStream.on('finish', resolve);
-        req.pipe(uploadStream);
+      const receivedBytes = await pumpValidatedStream(uploadStream as any, () => {
+        uploadStream.abort().catch(() => undefined);
       });
-
-      if (receivedBytes <= 0) {
-        await bucket.delete(uploadStream.id as Types.ObjectId).catch(() => undefined);
-        throw new BadRequestException('Uploaded payload is empty');
-      }
 
       return {
         useGridFs: true,
@@ -355,9 +412,6 @@ export class MediaService {
     const targetPath = path.join(uploadsDir, objectKey);
     const writeStream = fs.createWriteStream(targetPath);
 
-    let receivedBytes = 0;
-    let aborted = false;
-    let headerChecked = false;
     const cleanupTargetFile = () => {
       writeStream.once('close', () => {
         fs.unlink(targetPath, () => undefined);
@@ -366,56 +420,7 @@ export class MediaService {
       fs.unlink(targetPath, () => undefined);
     };
 
-    await new Promise<void>((resolve, reject) => {
-      req.on('data', (chunk: Buffer) => {
-        if (aborted || !chunk || chunk.length === 0) return;
-
-        if (!headerChecked) {
-          headerChecked = true;
-          const isValid =
-            bucketName === 'audio_files'
-              ? hasValidAudioMagicBytes(chunk)
-              : hasValidImageMagicBytes(chunk);
-          if (!isValid) {
-            aborted = true;
-            req.unpipe(writeStream);
-            cleanupTargetFile();
-            reject(
-              new BadRequestException(
-                bucketName === 'audio_files'
-                  ? 'Invalid audio file signature'
-                  : 'Invalid image file signature',
-              ),
-            );
-            return;
-          }
-        }
-
-        receivedBytes += chunk.length;
-        if (receivedBytes > maxBytes) {
-          aborted = true;
-          req.unpipe(writeStream);
-          cleanupTargetFile();
-          reject(
-            new PayloadTooLargeException(
-              `Uploaded file exceeds maximum size limit of ${Math.round(maxBytes / (1024 * 1024))}MB`,
-            ),
-          );
-        }
-      });
-      req.on('error', (err: Error) => {
-        cleanupTargetFile();
-        reject(err);
-      });
-      writeStream.on('error', reject);
-      writeStream.on('finish', resolve);
-      req.pipe(writeStream);
-    });
-
-    if (receivedBytes <= 0) {
-      fs.unlink(targetPath, () => undefined);
-      throw new BadRequestException('Uploaded payload is empty');
-    }
+    const receivedBytes = await pumpValidatedStream(writeStream, cleanupTargetFile);
 
     return {
       useGridFs: false,

@@ -15,6 +15,7 @@ import {
 import { MailModule } from 'src/modules/mail/mail.module';
 import { DeadlinesModule } from 'src/modules/deadlines/deadlines.module';
 import { NotificationsModule } from 'src/modules/notifications/notifications.module';
+import { CoursesModule } from 'src/modules/courses/courses.module';
 import { QUEUE_DEADLINES, QUEUE_EMAIL, QUEUE_REMINDERS } from './jobs.constants';
 import { EmailProcessor } from './processors/email.processor';
 import { DeadlineProcessor } from './processors/deadline.processor';
@@ -41,6 +42,7 @@ import { JobsController } from './jobs.controller';
     MailModule,
     DeadlinesModule,
     NotificationsModule,
+    CoursesModule,
   ],
   controllers: [JobsController],
   providers: [

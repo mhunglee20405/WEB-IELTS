@@ -76,6 +76,49 @@ export class ExtensionsService {
     @Optional() private auditService?: AuditService,
   ) {}
 
+  private async decrementAndClampPenaltyCache(
+    studentId: Types.ObjectId,
+    deltaPointsToSubtract: number,
+    session: any,
+  ): Promise<void> {
+    const reversalDelta = -Math.abs(deltaPointsToSubtract);
+    if (typeof this.studentProfileModel.findOneAndUpdate === 'function') {
+      const decQuery = this.studentProfileModel.findOneAndUpdate(
+        { userId: studentId },
+        { $inc: { penaltyPointsCache: reversalDelta } },
+        { new: true, session },
+      );
+      const updatedProfile =
+        typeof (decQuery as any)?.exec === 'function'
+          ? await (decQuery as any).exec()
+          : await decQuery;
+      if (updatedProfile && updatedProfile.penaltyPointsCache < 0) {
+        const clampQuery = this.studentProfileModel.findOneAndUpdate(
+          { userId: studentId, penaltyPointsCache: { $lt: 0 } },
+          { $set: { penaltyPointsCache: 0 } },
+          { new: true, session },
+        );
+        if (typeof (clampQuery as any)?.exec === 'function') {
+          await (clampQuery as any).exec();
+        } else {
+          await clampQuery;
+        }
+      }
+      return;
+    }
+
+    await this.studentProfileModel.updateOne(
+      { userId: studentId },
+      { $inc: { penaltyPointsCache: reversalDelta } },
+      { session },
+    );
+    await this.studentProfileModel.updateOne(
+      { userId: studentId, penaltyPointsCache: { $lt: 0 } },
+      { $set: { penaltyPointsCache: 0 } },
+      { session },
+    );
+  }
+
   async create(dto: CreateExtensionRequestDto, student: UserDocument) {
     if (student.role !== UserRole.STUDENT) {
       throw new ForbiddenException('Only students can submit extension requests');
@@ -261,10 +304,10 @@ export class ExtensionsService {
           activePenalty.reversalReason = reversalReason;
           await activePenalty.save({ session });
 
-          await this.studentProfileModel.updateOne(
-            { userId: txSa.studentId },
-            { $inc: { penaltyPointsCache: -activePenalty.deltaPoints } },
-            { session },
+          await this.decrementAndClampPenaltyCache(
+            txSa.studentId,
+            activePenalty.deltaPoints,
+            session,
           );
         }
 
@@ -660,10 +703,10 @@ export class ExtensionsService {
             activePenalty.reversalReason = reversal.reason;
             await activePenalty.save({ session });
 
-            await this.studentProfileModel.updateOne(
-              { userId: studentAssignment.studentId },
-              { $inc: { penaltyPointsCache: -activePenalty.deltaPoints } },
-              { session },
+            await this.decrementAndClampPenaltyCache(
+              studentAssignment.studentId,
+              activePenalty.deltaPoints,
+              session,
             );
           }
 

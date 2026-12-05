@@ -1090,6 +1090,8 @@ export class AssignmentsService implements OnModuleInit {
         }
         filter.courseId = new Types.ObjectId(query.courseId);
       }
+    } else if (actor.role === UserRole.STUDENT) {
+      return this.findMine(actor, query);
     } else {
       throw new ForbiddenException('Students must view their assignments via /assignments/mine');
     }
@@ -1152,54 +1154,6 @@ export class AssignmentsService implements OnModuleInit {
 
     const page = Math.max(1, query.page || 1);
     const limit = Math.min(100, Math.max(1, query.limit || 20));
-
-    // Ensure active enrollments have student assignments dispatched
-    try {
-      const activeEnrollments = await this.enrollmentModel
-        .find({
-          studentId: student._id,
-          status: EnrollmentStatus.ACTIVE,
-        })
-        .select('courseId')
-        .exec();
-
-      if (activeEnrollments.length > 0) {
-        const activeCourseIds = activeEnrollments.map((e) => e.courseId);
-        const nonDraftAssignments = await this.assignmentModel
-          .find({
-            courseId: { $in: activeCourseIds },
-            status: { $in: [AssignmentStatus.PUBLISHED, AssignmentStatus.SCHEDULED, AssignmentStatus.AVAILABLE] },
-          })
-          .select('_id deadlineAt')
-          .exec();
-
-        if (nonDraftAssignments.length > 0) {
-          const existingSAs = await this.studentAssignmentModel
-            .find({
-              studentId: student._id,
-              assignmentId: { $in: nonDraftAssignments.map((a) => a._id) },
-            })
-            .select('assignmentId')
-            .exec();
-
-          const existingSet = new Set(existingSAs.map((sa) => sa.assignmentId.toString()));
-          const missing = nonDraftAssignments.filter((a) => !existingSet.has(a._id.toString()));
-
-          if (missing.length > 0) {
-            const toInsert = missing.map((a) => ({
-              assignmentId: a._id,
-              studentId: student._id,
-              originalDeadlineAt: a.deadlineAt,
-              effectiveDeadlineAt: a.deadlineAt,
-              status: StudentAssignmentStatus.NOT_STARTED,
-            }));
-            await this.studentAssignmentModel.insertMany(toInsert, { ordered: false });
-          }
-        }
-      }
-    } catch (backfillErr: any) {
-      this.logger.warn(`findMine on-the-fly backfill failed: ${backfillErr.message}`);
-    }
 
     const saFilter: Record<string, any> = {
       studentId: student._id,

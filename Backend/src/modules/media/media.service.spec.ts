@@ -516,6 +516,59 @@ describe('MediaService & MediaController Security', () => {
         new BadRequestException('Invalid image file signature'),
       );
     });
+
+    it('accumulates 12-byte magic-byte header across fragmented tiny TCP chunks for WebP and M4A without false rejection (Minor 3)', async () => {
+      const assetId = new Types.ObjectId();
+      const objectKey = `${assetId.toHexString()}-diagram.webp`;
+      const expires = Date.now() + 60_000;
+      const sig = computeTestSig('images', assetId.toHexString(), objectKey, expires);
+
+      const assetDoc: any = {
+        _id: assetId,
+        objectKey,
+        filename: 'diagram.webp',
+        mimeType: 'image/webp',
+        fileSize: 15,
+        status: ImageAssetStatus.PENDING,
+        expiresAt: new Date(expires),
+        uploadedBy: teacher._id,
+        save: jest.fn().mockResolvedValue(undefined),
+      };
+      imageAssetModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(assetDoc),
+      });
+
+      const reqStream: any = new PassThrough();
+      reqStream.query = { expires: String(expires), sig };
+
+      const uploadPromise = service.handleImageBinaryUpload(
+        objectKey,
+        reqStream,
+        'http://localhost:3001',
+      );
+
+      const webpChunks = [
+        Buffer.from('RI'),
+        Buffer.from('FF'),
+        Buffer.from([0, 0, 0, 0]),
+        Buffer.from('WEBP'),
+        Buffer.from([1, 2, 3]),
+      ];
+      for (const ch of webpChunks) {
+        reqStream.write(ch);
+      }
+      reqStream.end();
+
+      const result = await uploadPromise;
+      expect(result.ok).toBe(true);
+      expect(result.sizeBytes).toBe(15);
+      expect(assetDoc.status).toBe(ImageAssetStatus.READY);
+
+      const createdFile = `${process.cwd()}/uploads/images/${objectKey}`;
+      if (fs.existsSync(createdFile)) {
+        fs.unlinkSync(createdFile);
+      }
+    });
   });
 
   describe('Host header safety & stream cleanup', () => {

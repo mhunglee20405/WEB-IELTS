@@ -590,6 +590,118 @@ describe('CoursesService', () => {
       expect(insertedLessons[0].endAt.toISOString()).toBe('2026-12-09T14:30:00.000Z');
     });
 
+    it('runs syncCourseWeeklyLessons AFTER runInTransaction completes on type-switching update and tolerates 11000 duplicate-key errors idempotently', async () => {
+      const events: string[] = [];
+      jest.spyOn(service as any, 'runInTransaction').mockImplementation(async (fn: any) => {
+        events.push('tx:start');
+        const res = await fn({ id: 'mock-tx-session' });
+        events.push('tx:commit');
+        return res;
+      });
+
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleCourse,
+          _id: courseId,
+          type: 'group',
+          teacherId: teacherAId,
+          status: CourseStatus.ACTIVE,
+        }),
+      });
+      enrollmentModel.countDocuments.mockReturnValue({
+        session: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue(1),
+      });
+      (enrollmentModel as any).updateMany = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+      });
+
+      const updatedDoc = {
+        ...sampleCourse,
+        _id: courseId,
+        code: 'IELTS-TX-01',
+        title: 'Switched Course',
+        type: 'one_to_one',
+        status: CourseStatus.ACTIVE,
+        startAt: new Date('2026-12-07T00:00:00+07:00'),
+        weeklySchedule: [{ dayOfWeek: 1, startTimeHm: '19:30', endTimeHm: '21:00' }],
+      };
+      courseModel.findByIdAndUpdate.mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockImplementation(async () => {
+            events.push('tx:updated');
+            return updatedDoc;
+          }),
+        }),
+      });
+
+      lessonModel.deleteMany = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ deletedCount: 0 }),
+      });
+      lessonModel.find = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([]),
+          }),
+        }),
+      });
+      lessonModel.insertMany = jest.fn().mockImplementation(async (_docs: any[], opts?: any) => {
+        events.push(`sync:insertMany:${Boolean(opts?.ordered === false)}`);
+        const dupErr: any = new Error('E11000 duplicate key error');
+        dupErr.code = 11000;
+        dupErr.insertedDocs = [];
+        throw dupErr;
+      });
+
+      await expect(
+        service.update(
+          courseId.toHexString(),
+          {
+            type: 'one_to_one' as any,
+            weeklySchedule: [{ dayOfWeek: 1, startTimeHm: '19:30', endTimeHm: '21:00' }],
+          },
+          adminActor,
+        ),
+      ).resolves.toBeDefined();
+
+      expect(events).toEqual([
+        'tx:start',
+        'tx:updated',
+        'tx:commit',
+        'sync:insertMany:true',
+      ]);
+    });
+
+    it('syncAllActiveCourseWeeklyLessons populates 8-week (56-day) rolling future lessons across active courses', async () => {
+      const refNow = new Date('2026-12-07T00:00:00+07:00'); // Monday
+      const activeCourseDoc = {
+        _id: courseId,
+        code: 'IELTS-8WK',
+        title: 'Rolling 8 Weeks',
+        status: CourseStatus.ACTIVE,
+        weeklySchedule: [{ dayOfWeek: 1, startTimeHm: '19:00', endTimeHm: '20:30' }],
+      };
+      courseModel.find.mockReturnValue({
+        exec: jest.fn().mockResolvedValue([activeCourseDoc]),
+      });
+      lessonModel.find = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([]),
+          }),
+        }),
+      });
+      let insertedDocs: any[] = [];
+      lessonModel.insertMany = jest.fn().mockImplementation(async (docs: any[]) => {
+        insertedDocs = docs;
+        return docs;
+      });
+
+      await (service as any).syncAllActiveCourseWeeklyLessons(refNow);
+      // 8 weeks inclusive from Monday -> 9 Mondays (day 0, 7, 14, 21, 28, 35, 42, 49, 56) >= 8 slots (> 7 slots of 6-week window)
+      expect(insertedDocs.length).toBeGreaterThanOrEqual(8);
+    });
+
     it('populates accurate active studentCount in findAll and findById from active enrollments', async () => {
       const course2Id = new Types.ObjectId();
       courseModel.find.mockReturnValue({

@@ -141,13 +141,7 @@ export class LessonsService {
     actor: UserDocument,
     query: LessonQueryDto,
   ): Promise<PaginatedLessons> {
-    const course = await this.coursesService.verifyCourseAccess(courseId, actor);
-    if (typeof (this.coursesService as any).syncCourseWeeklyLessons === 'function') {
-      await (this.coursesService as any).syncCourseWeeklyLessons(course, {
-        replaceUntouchedFuture: false,
-        horizonDate: query.to ? new Date(query.to) : undefined,
-      });
-    }
+    await this.coursesService.verifyCourseAccess(courseId, actor);
 
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
@@ -198,16 +192,6 @@ export class LessonsService {
       if (!requestedAllowed) {
         throw new ForbiddenException('You do not have access to lessons for this course');
       }
-    }
-
-    if (typeof (this.coursesService as any).ensureRollingLessonsForCourses === 'function') {
-      const targetCourseIds = query.courseId
-        ? [new Types.ObjectId(query.courseId)]
-        : allowedCourseIds;
-      await (this.coursesService as any).ensureRollingLessonsForCourses(
-        targetCourseIds,
-        query.to ? new Date(query.to) : undefined,
-      );
     }
 
     const filter = this.buildFilter(query);

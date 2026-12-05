@@ -103,6 +103,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const isTestEnv =
+      (this.configService.get<string>('nodeEnv') || process.env.NODE_ENV) === 'test';
+
     try {
       const client = new Redis({
         ...buildRedisConnectionOptions(this.configService),
@@ -110,7 +113,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
         lazyConnect: true,
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,
-        retryStrategy: (times: number) => Math.min(times * 500, 5000),
+        retryStrategy: isTestEnv ? () => null : (times: number) => Math.min(times * 500, 5000),
       });
 
       this.redisClient = client;
@@ -121,6 +124,13 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       this.logger.log('AuthService: Redis connected for refresh token store');
     } catch (err: any) {
       this.isRedisConnected = false;
+      if (isTestEnv && this.redisClient) {
+        try {
+          this.redisClient.disconnect();
+        } catch {
+          // ignore test-mode disconnect error
+        }
+      }
       this.logger.warn(
         `AuthService: Redis unavailable (${err?.message || err}). Falling back to memory store (auto-reconnect active).`,
       );
@@ -328,7 +338,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   /**
    * Revokes refresh token on logout (idempotent).
    */
-  async logout(refreshToken: string): Promise<void> {
+  async logout(refreshToken?: string): Promise<void> {
     if (!refreshToken || typeof refreshToken !== 'string') {
       return;
     }
@@ -488,7 +498,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       fullName: user.fullName,
       email: user.email,
       role: user.role,
-      roles: [user.role],
+      roles: Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role],
       status: user.status,
       phone: user.phone,
       timezone: 'Asia/Ho_Chi_Minh',

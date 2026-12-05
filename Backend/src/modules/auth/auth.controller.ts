@@ -4,13 +4,23 @@ import {
   Patch,
   Body,
   Get,
+  Req,
+  Res,
+  Optional,
   UseGuards,
   HttpCode,
   HttpStatus,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { AuthGuard } from '@nestjs/passport';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import type { Request, Response } from 'express';
+import { Types } from 'mongoose';
+import { JWT_COOKIE_NAME } from 'src/common/constants';
+import { CurrentUser } from 'src/common/decorators/current-user.decorator';
+import { UserDocument } from 'src/database/schemas/user.schema';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
@@ -18,36 +28,173 @@ import { ChangeEmailDto } from './dto/change-email.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
-import { CurrentUser } from 'src/common/decorators/current-user.decorator';
-import { UserDocument } from 'src/database/schemas/user.schema';
-import { Types } from 'mongoose';
+
+const ROLE_COOKIE_NAME = 'web_ielts_role';
+const DEFAULT_REFRESH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    @Optional() private readonly configService?: ConfigService,
+  ) {}
+
+  private isProductionEnv(): boolean {
+    const env = this.configService?.get<string>('nodeEnv') || process.env.NODE_ENV;
+    return env === 'production';
+  }
+
+  private parseRefreshMaxAgeMs(): number {
+    const raw = this.configService?.get<string>('jwt.refreshExpiresIn');
+    if (!raw || typeof raw !== 'string') {
+      return DEFAULT_REFRESH_MAX_AGE_MS;
+    }
+    const match = raw.trim().match(/^(\d+)([smhd])$/);
+    if (!match) {
+      return DEFAULT_REFRESH_MAX_AGE_MS;
+    }
+    const value = parseInt(match[1], 10);
+    const multipliers: Record<string, number> = {
+      s: 1000,
+      m: 60 * 1000,
+      h: 60 * 60 * 1000,
+      d: 24 * 60 * 60 * 1000,
+    };
+    return value * (multipliers[match[2]] || 1000);
+  }
+
+  private extractRolesFromAccessToken(accessToken?: string): string[] | undefined {
+    if (!accessToken || typeof accessToken !== 'string') {
+      return undefined;
+    }
+    const parts = accessToken.split('.');
+    if (parts.length < 2 || !parts[1]) {
+      return undefined;
+    }
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      if (Array.isArray(payload?.roles) && payload.roles.length > 0) {
+        return payload.roles.map((r: unknown) => String(r));
+      }
+      if (typeof payload?.role === 'string' && payload.role) {
+        return [payload.role];
+      }
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+
+  setAuthCookies(
+    res: Response | undefined,
+    refreshToken: string | undefined,
+    roles?: string[],
+  ): void {
+    if (!res || typeof res.cookie !== 'function') {
+      return;
+    }
+    const isProd = this.isProductionEnv();
+    const maxAge = this.parseRefreshMaxAgeMs();
+
+    if (refreshToken) {
+      res.cookie(JWT_COOKIE_NAME, refreshToken, {
+        httpOnly: true,
+        secure: isProd,
+        sameSite: 'lax',
+        path: '/',
+        maxAge,
+      });
+    }
+
+    if (roles && roles.length > 0) {
+      res.cookie(ROLE_COOKIE_NAME, roles.join(','), {
+        httpOnly: false,
+        secure: isProd,
+        sameSite: 'lax',
+        path: '/',
+        maxAge,
+      });
+    }
+  }
+
+  clearAuthCookies(res: Response | undefined): void {
+    if (!res || typeof res.clearCookie !== 'function') {
+      return;
+    }
+    const isProd = this.isProductionEnv();
+    res.clearCookie(JWT_COOKIE_NAME, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: 'lax',
+      path: '/',
+    });
+    res.clearCookie(ROLE_COOKIE_NAME, {
+      httpOnly: false,
+      secure: isProd,
+      sameSite: 'lax',
+      path: '/',
+    });
+  }
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @Throttle({ login: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: 'Login with email and password' })
-  async login(@Body() loginDto: LoginDto) {
-    return this.authService.login(loginDto);
+  async login(
+    @Body() loginDto: LoginDto,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const result = await this.authService.login(loginDto);
+    const roles: string[] | undefined =
+      Array.isArray(result.user?.roles) && result.user.roles.length > 0
+        ? result.user.roles
+        : result.user?.role
+          ? [result.user.role]
+          : undefined;
+    this.setAuthCookies(res, result.refreshToken, roles);
+    return result;
   }
 
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 30, ttl: 60000 } })
   @ApiOperation({ summary: 'Refresh access token' })
-  async refresh(@Body() dto: RefreshTokenDto) {
-    return this.authService.refresh(dto.refreshToken);
+  async refresh(
+    @Body() refreshDto?: RefreshTokenDto,
+    @Req() req?: Request,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const rawToken = refreshDto?.refreshToken || req?.cookies?.[JWT_COOKIE_NAME];
+    if (!rawToken) {
+      this.clearAuthCookies(res);
+      throw new UnauthorizedException('Refresh token is required');
+    }
+
+    try {
+      const tokens = await this.authService.refresh(rawToken);
+      const roles = this.extractRolesFromAccessToken(tokens.accessToken);
+      this.setAuthCookies(res, tokens.refreshToken, roles);
+      return tokens;
+    } catch (err) {
+      if (err instanceof UnauthorizedException) {
+        this.clearAuthCookies(res);
+      }
+      throw err;
+    }
   }
 
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Logout and revoke refresh token' })
-  async logout(@Body() dto: RefreshTokenDto) {
-    await this.authService.logout(dto.refreshToken);
+  async logout(
+    @Body() body?: RefreshTokenDto,
+    @Req() req?: Request,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const rawToken = body?.refreshToken || req?.cookies?.[JWT_COOKIE_NAME];
+    await this.authService.logout(rawToken);
+    this.clearAuthCookies(res);
     return { message: 'Logged out successfully' };
   }
 
@@ -95,9 +242,20 @@ export class AuthController {
   async changeEmail(
     @CurrentUser() user: UserDocument,
     @Body() dto: ChangeEmailDto,
+    @Res({ passthrough: true }) res?: Response,
   ) {
     const userId = (user._id as Types.ObjectId).toHexString();
-    return this.authService.changeEmail(userId, dto);
+    const result = await this.authService.changeEmail(userId, dto);
+    const roles: string[] | undefined =
+      Array.isArray((result.user as any)?.roles) && (result.user as any).roles.length > 0
+        ? ((result.user as any).roles as string[])
+        : Array.isArray(user.roles) && user.roles.length > 0
+          ? user.roles
+          : user.role
+            ? [user.role]
+            : this.extractRolesFromAccessToken(result.tokens?.accessToken);
+    this.setAuthCookies(res, result.tokens?.refreshToken, roles);
+    return result;
   }
 
   @Patch('change-password')
@@ -108,9 +266,17 @@ export class AuthController {
   async changePassword(
     @CurrentUser() user: UserDocument,
     @Body() dto: ChangePasswordDto,
+    @Res({ passthrough: true }) res?: Response,
   ) {
     const userId = (user._id as Types.ObjectId).toHexString();
-    return this.authService.changePassword(userId, dto);
+    const result = await this.authService.changePassword(userId, dto);
+    const roles: string[] | undefined =
+      Array.isArray(user.roles) && user.roles.length > 0
+        ? user.roles
+        : user.role
+          ? [user.role]
+          : this.extractRolesFromAccessToken(result.tokens?.accessToken);
+    this.setAuthCookies(res, result.tokens?.refreshToken, roles);
+    return result;
   }
 }
-

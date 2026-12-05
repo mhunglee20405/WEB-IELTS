@@ -306,7 +306,30 @@ export class VocabularyService {
           : undefined;
     const partNumber = dto.partNumber ?? meta.partNumber;
 
+    const existingIds = new Set<string>();
+    if (typeof this.passageVocabModel.find === 'function') {
+      const existingQuery = this.passageVocabModel.find({ passageId: cleanPassageId });
+      if (existingQuery) {
+        const selQuery =
+          typeof (existingQuery as any)?.select === 'function'
+            ? (existingQuery as any).select('_id')
+            : existingQuery;
+        const leanQuery =
+          typeof (selQuery as any)?.lean === 'function' ? (selQuery as any).lean() : selQuery;
+        const existingDocs =
+          typeof (leanQuery as any)?.exec === 'function'
+            ? await (leanQuery as any).exec()
+            : await leanQuery;
+        for (const doc of existingDocs || []) {
+          if (doc?._id) {
+            existingIds.add(extractObjectId(doc._id));
+          }
+        }
+      }
+    }
+
     const seen = new Set<string>();
+    const usedIds = new Set<string>();
     const payloads: Record<string, any>[] = [];
 
     for (let idx = 0; idx < (dto.items || []).length; idx++) {
@@ -318,7 +341,19 @@ export class VocabularyService {
         continue;
       }
       seen.add(normalized);
+
+      const candidateId = rawItem.id?.trim();
+      const shouldPreserveId =
+        Boolean(candidateId) &&
+        Types.ObjectId.isValid(candidateId!) &&
+        existingIds.has(candidateId!) &&
+        !usedIds.has(candidateId!);
+      if (shouldPreserveId) {
+        usedIds.add(candidateId!);
+      }
+
       payloads.push({
+        ...(shouldPreserveId ? { _id: new Types.ObjectId(candidateId!) } : {}),
         passageId: cleanPassageId,
         testId: resolvedTestId,
         partNumber,

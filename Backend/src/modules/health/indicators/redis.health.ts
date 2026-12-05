@@ -15,12 +15,14 @@ export class RedisHealthIndicator extends HealthIndicator implements OnModuleDes
 
   private getOrCreateClient(): Redis {
     if (!this.client) {
+      const isTestEnv =
+        (this.configService.get<string>('nodeEnv') || process.env.NODE_ENV) === 'test';
       this.client = new Redis({
         ...buildRedisConnectionOptions(this.configService),
         connectTimeout: 1500,
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,
-        retryStrategy: (times: number) => Math.min(times * 500, 5000),
+        retryStrategy: isTestEnv ? () => null : (times: number) => Math.min(times * 500, 5000),
         lazyConnect: true,
       });
       if (typeof this.client.on === 'function') {

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { createVnDailyBounds, formatVnDateTime } from 'src/common/utils/timezone.util';
@@ -14,6 +14,7 @@ import {
   NotificationDocument,
 } from 'src/database/schemas/notification.schema';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
+import { CoursesService } from 'src/modules/courses/courses.service';
 
 export interface AssignmentReminderResult {
   checkedCourses: number;
@@ -57,6 +58,8 @@ export class AssignmentReminderService {
     @InjectModel(Notification.name)
     private readonly notificationModel: Model<NotificationDocument>,
     private readonly notificationsService: NotificationsService,
+    @Optional()
+    private readonly coursesService?: CoursesService,
   ) {}
 
   /**
@@ -80,6 +83,19 @@ export class AssignmentReminderService {
    * to the assigned teacher when no assignment is scheduled in the upcoming 7 VN days.
    */
   async checkAndRemindTeachers(now: Date = new Date()): Promise<AssignmentReminderResult> {
+    if (
+      this.coursesService &&
+      typeof this.coursesService.syncAllActiveCourseWeeklyLessons === 'function'
+    ) {
+      try {
+        await this.coursesService.syncAllActiveCourseWeeklyLessons(now);
+      } catch (err: any) {
+        this.logger.warn(
+          `Failed rolling weekly lesson sync during scheduled check: ${err?.message || err}`,
+        );
+      }
+    }
+
     const isoWeek = this.getVnIsoWeek(now);
     const todayVn = formatVnDateTime(now).slice(0, 10);
     const windowStartDateVn = shiftVnDate(todayVn, 1);

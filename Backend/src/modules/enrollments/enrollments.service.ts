@@ -18,6 +18,7 @@ import {
   StudentAssignmentDocument,
 } from 'src/database/schemas/student-assignment.schema';
 import {
+  AssignmentStatus,
   CourseStatus,
   CourseType,
   EnrollmentStatus,
@@ -155,6 +156,7 @@ export class EnrollmentsService {
           throw new ConflictException('Student is already enrolled in this course');
         }
 
+        await this.backfillStudentAssignmentsOnEnroll(courseObjectId, studentObjectId);
         this.dispatchEnrollmentEvents(course, studentId, reactivated._id, actor);
         return reactivated;
       }
@@ -169,6 +171,7 @@ export class EnrollmentsService {
       });
 
       const saved = await enrollment.save();
+      await this.backfillStudentAssignmentsOnEnroll(courseObjectId, studentObjectId);
       this.dispatchEnrollmentEvents(course, studentId, saved._id, actor);
       return saved;
     } catch (error: unknown) {
@@ -299,6 +302,106 @@ export class EnrollmentsService {
     ]);
 
     return { items, total, page, limit };
+  }
+
+  private async backfillStudentAssignmentsOnEnroll(
+    courseObjectId: Types.ObjectId,
+    studentObjectId: Types.ObjectId,
+  ): Promise<void> {
+    if (!this.assignmentModel || !this.studentAssignmentModel) {
+      return;
+    }
+
+    try {
+      const asgQuery = this.assignmentModel.find({
+        courseId: courseObjectId,
+        status: {
+          $in: [
+            AssignmentStatus.PUBLISHED,
+            AssignmentStatus.SCHEDULED,
+            AssignmentStatus.AVAILABLE,
+          ],
+        },
+      });
+      const selAsgQuery =
+        typeof (asgQuery as any)?.select === 'function'
+          ? (asgQuery as any).select('_id deadlineAt')
+          : asgQuery;
+      const activeAssignments: any[] =
+        typeof (selAsgQuery as any)?.exec === 'function'
+          ? await (selAsgQuery as any).exec()
+          : await selAsgQuery;
+
+      if (!Array.isArray(activeAssignments) || activeAssignments.length === 0) {
+        return;
+      }
+
+      const assignmentIds = activeAssignments.map((a) => a._id);
+      const saQuery = this.studentAssignmentModel.find({
+        studentId: studentObjectId,
+        assignmentId: { $in: assignmentIds },
+      });
+      const selSaQuery =
+        typeof (saQuery as any)?.select === 'function'
+          ? (saQuery as any).select('assignmentId status')
+          : saQuery;
+      const existingSAs: any[] =
+        typeof (selSaQuery as any)?.exec === 'function'
+          ? await (selSaQuery as any).exec()
+          : await selSaQuery;
+
+      const existingSet = new Set<string>();
+      const excusedAssignmentIds: Types.ObjectId[] = [];
+      for (const sa of existingSAs || []) {
+        if (sa?.assignmentId) {
+          existingSet.add(String(sa.assignmentId));
+          if (sa.status === StudentAssignmentStatus.EXCUSED) {
+            excusedAssignmentIds.push(sa.assignmentId);
+          }
+        }
+      }
+
+      if (
+        excusedAssignmentIds.length > 0 &&
+        typeof this.studentAssignmentModel.updateMany === 'function'
+      ) {
+        const reactivateQuery = this.studentAssignmentModel.updateMany(
+          {
+            studentId: studentObjectId,
+            assignmentId: { $in: excusedAssignmentIds },
+            status: StudentAssignmentStatus.EXCUSED,
+          },
+          { $set: { status: StudentAssignmentStatus.NOT_STARTED } },
+        );
+        if (typeof (reactivateQuery as any)?.exec === 'function') {
+          await (reactivateQuery as any).exec();
+        } else {
+          await reactivateQuery;
+        }
+      }
+
+      const missing = activeAssignments.filter((a) => !existingSet.has(String(a._id)));
+      if (missing.length > 0 && typeof this.studentAssignmentModel.insertMany === 'function') {
+        const toInsert = missing.map((a) => ({
+          assignmentId: a._id,
+          studentId: studentObjectId,
+          originalDeadlineAt: a.deadlineAt,
+          effectiveDeadlineAt: a.deadlineAt,
+          status: StudentAssignmentStatus.NOT_STARTED,
+        }));
+        try {
+          await this.studentAssignmentModel.insertMany(toInsert, { ordered: false });
+        } catch (err: any) {
+          if (!this.isMongoDuplicateKeyError(err)) {
+            throw err;
+          }
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `Failed to backfill StudentAssignments on enroll for student ${studentObjectId.toHexString()} in course ${courseObjectId.toHexString()}: ${err?.message || err}`,
+      );
+    }
   }
 
   private isMongoDuplicateKeyError(error: unknown): boolean {

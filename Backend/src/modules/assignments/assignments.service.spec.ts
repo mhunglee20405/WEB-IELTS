@@ -875,17 +875,10 @@ describe('AssignmentsService', () => {
       }
     });
 
-    it('findMine() includes AVAILABLE in backfill, hydrates Listening ExamTest, and reads penaltyApplied from penaltyAppliedAt', async () => {
-      fullEnrollmentModel.find.mockReturnValue({
-        select: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue([{ courseId }]),
-        }),
-      });
-      fullAssignmentModel.find.mockReturnValue({
-        select: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue([]),
-        }),
-      });
+    it('findMine() performs zero DB write backfill (no insertMany on GET), hydrates Listening ExamTest, and reads penaltyApplied from penaltyAppliedAt', async () => {
+      fullEnrollmentModel.find.mockClear();
+      fullAssignmentModel.find.mockClear();
+      fullStudentAssignmentModel.insertMany.mockClear();
 
       const saDoc: any = {
         _id: new Types.ObjectId(),
@@ -916,15 +909,9 @@ describe('AssignmentsService', () => {
 
       const res = await fullService.findMine(student1Actor, {});
 
-      // Check backfill included AssignmentStatus.AVAILABLE
-      const backfillFilter = fullAssignmentModel.find.mock.calls[0][0];
-      expect(backfillFilter.status.$in).toEqual(
-        expect.arrayContaining([
-          AssignmentStatus.PUBLISHED,
-          AssignmentStatus.SCHEDULED,
-          AssignmentStatus.AVAILABLE,
-        ]),
-      );
+      // Verify zero write-on-GET backfill inside findMine
+      expect(fullStudentAssignmentModel.insertMany).not.toHaveBeenCalled();
+      expect(fullEnrollmentModel.find).not.toHaveBeenCalled();
 
       // Ensure findMine did NOT populate exerciseId
       const populateArg = populateSpy.mock.calls[0][0];
@@ -1119,6 +1106,41 @@ describe('AssignmentsService', () => {
       expect(res.total).toBe(3);
       expect(res.limit).toBe(2);
       expect(res.totalPages).toBe(2);
+    });
+
+    it('accepts StudentAssignmentStatus and active -> published in AssignmentQueryDto and delegates STUDENT findAll to findMine (Minor 1)', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+
+      for (const statusInput of ['passed', 'not_started', 'in_progress', 'submitted', 'overdue', 'excused']) {
+        const parsed = await pipe.transform(
+          { status: statusInput },
+          { type: 'query', metatype: AssignmentQueryDtos.AssignmentQueryDto },
+        );
+        expect(parsed.status).toBe(statusInput);
+      }
+
+      const activeParsed = await pipe.transform(
+        { status: 'active' },
+        { type: 'query', metatype: AssignmentQueryDtos.AssignmentQueryDto },
+      );
+      expect(activeParsed.status).toBe(AssignmentStatus.PUBLISHED);
+
+      const findMineSpy = jest
+        .spyOn(fullService, 'findMine')
+        .mockResolvedValue({ items: [], total: 0, page: 1, limit: 20, totalPages: 0 } as any);
+      const studentRes = await fullService.findAll(student1Actor, {
+        status: StudentAssignmentStatus.PASSED as any,
+      });
+      expect(findMineSpy).toHaveBeenCalledWith(
+        student1Actor,
+        expect.objectContaining({ status: StudentAssignmentStatus.PASSED }),
+      );
+      expect(studentRes).toEqual({ items: [], total: 0, page: 1, limit: 20, totalPages: 0 });
     });
   });
 });

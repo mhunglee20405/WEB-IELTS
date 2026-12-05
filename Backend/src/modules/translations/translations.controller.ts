@@ -18,7 +18,10 @@ import {
 import { TranslationsService } from './translations.service';
 import { SubmitTranslationDto } from './dto/submit-translation.dto';
 import { ReviewTranslationDto } from './dto/review-translation.dto';
-import { TranslationQueryDto } from './dto/translation-query.dto';
+import {
+  TranslationQueryDto,
+  TranslationTeacherQueueQueryDto,
+} from './dto/translation-query.dto';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
@@ -69,6 +72,19 @@ export class TranslationsController {
     @CurrentUser() actor: UserDocument,
   ) {
     return this.translationsService.findAllForAssignment(id, query, actor);
+  }
+
+  @Get('translations/teacher-queue')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({
+    summary:
+      'Aggregated single-call teacher Reading translation review queue (Admin or course Teacher)',
+  })
+  getTeacherQueue(
+    @Query() query: TranslationTeacherQueueQueryDto,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.translationsService.getTeacherQueue(query, actor);
   }
 
   @Patch('translations/:id/review')

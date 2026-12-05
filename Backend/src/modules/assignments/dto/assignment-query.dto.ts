@@ -46,11 +46,11 @@ export class AssignmentQueryDto {
   @IsMongoId()
   courseId?: string;
 
-  @ApiPropertyOptional({ enum: AssignmentStatus })
+  @ApiPropertyOptional({ enum: VALID_STUDENT_QUERY_STATUSES })
   @IsOptional()
   @Transform(({ value }) => normalizeAssignmentQueryStatus(value))
-  @IsEnum(AssignmentStatus)
-  status?: AssignmentStatus;
+  @IsIn(VALID_STUDENT_QUERY_STATUSES)
+  status?: AssignmentStatus | StudentAssignmentStatus;
 
   @ApiPropertyOptional({ example: '2026-11-20', description: 'Filter by assigned VN date (YYYY-MM-DD)' })
   @IsOptional()
