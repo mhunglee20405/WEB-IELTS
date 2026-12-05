@@ -33,6 +33,7 @@ export interface PaginatedUsers {
   total: number;
   page: number;
   limit: number;
+  totalPages: number;
 }
 
 export interface AdminResetPasswordResult {
@@ -163,7 +164,13 @@ export class UsersService {
 
     const sanitizedItems = items.map((u) => this.sanitize(u));
 
-    return { items: sanitizedItems as any, total, page: safePage, limit: safeLimit };
+    return {
+      items: sanitizedItems as any,
+      total,
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.ceil(total / safeLimit),
+    };
   }
 
   async listActiveTeachers(search?: string): Promise<PaginatedUsers> {
@@ -194,11 +201,14 @@ export class UsersService {
       return obj;
     });
 
+    const total = sanitizedItems.length;
+    const limit = 100;
     return {
       items: sanitizedItems as any,
-      total: sanitizedItems.length,
+      total,
       page: 1,
-      limit: 100,
+      limit,
+      totalPages: Math.ceil(total / limit),
     };
   }
 

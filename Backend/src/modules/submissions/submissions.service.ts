@@ -191,7 +191,8 @@ export function gradeExamQuestion(
   }
 
   const normType = normalizeQuestionType(type);
-  const valStr = typeof studentAnswer === 'string' ? studentAnswer : String(studentAnswer || '');
+  const valStr =
+    studentAnswer === null || studentAnswer === undefined ? '' : String(studentAnswer);
 
   let isCorrect = false;
 

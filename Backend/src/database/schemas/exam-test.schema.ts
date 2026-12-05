@@ -75,6 +75,10 @@ export class ExamQuestion {
   /** Optional answer explanation shown to student after submission */
   @Prop({ trim: true })
   explanation?: string;
+
+  /** Max selections allowed for MULTIPLE_CHOICE_MULTIPLE */
+  @Prop()
+  maxSelections?: number;
 }
 
 export const ExamQuestionSchema = SchemaFactory.createForClass(ExamQuestion);
@@ -106,6 +110,14 @@ export class QuestionGroup {
   /** Max words allowed (completion types) */
   @Prop()
   maxWords?: number;
+
+  /** Max selections allowed for MULTIPLE_CHOICE_MULTIPLE */
+  @Prop()
+  maxSelections?: number;
+
+  /** Diagram / map / chart image URL for visual IELTS question groups */
+  @Prop()
+  diagramImageUrl?: string;
 
   /** Rich formatted HTML stimulus template containing numbered blanks (e.g. (1)_____) */
   @Prop()

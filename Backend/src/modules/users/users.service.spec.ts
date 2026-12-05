@@ -699,6 +699,55 @@ describe('UsersService', () => {
       expect(statusRes.id).toBe('507f1f77bcf86cd799439011');
       expect(statusRes.mustChangePassword).toBe(true);
     });
+
+    it('includes totalPages = Math.ceil(total / limit) in findAll and listActiveTeachers', async () => {
+      userModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          skip: jest.fn().mockReturnValue({
+            limit: jest.fn().mockReturnValue({
+              sort: jest.fn().mockReturnValue({
+                exec: jest.fn().mockResolvedValue([mockUser]),
+              }),
+            }),
+          }),
+        }),
+      });
+      userModel.countDocuments.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(45),
+      });
+
+      const pageRes: any = await service.findAll(1, 20);
+      expect(pageRes.total).toBe(45);
+      expect(pageRes.limit).toBe(20);
+      expect(pageRes.totalPages).toBe(3);
+
+      userModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          limit: jest.fn().mockReturnValue({
+            sort: jest.fn().mockReturnValue({
+              exec: jest.fn().mockResolvedValue([
+                {
+                  ...mockUser,
+                  _id: new Types.ObjectId('507f1f77bcf86cd799439011'),
+                  role: UserRole.TEACHER,
+                  toObject() {
+                    return {
+                      _id: this._id,
+                      fullName: 'Teacher 1',
+                      email: 't1@example.com',
+                      role: UserRole.TEACHER,
+                    };
+                  },
+                },
+              ]),
+            }),
+          }),
+        }),
+      });
+
+      const teachersRes: any = await service.listActiveTeachers();
+      expect(teachersRes.totalPages).toBe(1);
+    });
   });
 });
 

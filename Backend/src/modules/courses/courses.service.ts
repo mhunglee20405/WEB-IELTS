@@ -39,6 +39,7 @@ export interface PaginatedCourses {
   total: number;
   page: number;
   limit: number;
+  totalPages: number;
 }
 
 /** Validate IELTS band: 0–9 in 0.5 steps */
@@ -443,7 +444,13 @@ export class CoursesService {
 
     const formattedItems = await this.formatCourseListWithCounts(items);
 
-    return { items: formattedItems as any, total, page, limit };
+    return {
+      items: formattedItems as any,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / Math.max(1, limit)),
+    };
   }
 
   async findMine(student: UserDocument, query: CourseQueryDto): Promise<PaginatedCourses> {
@@ -478,7 +485,13 @@ export class CoursesService {
 
     const formattedItems = await this.formatCourseListWithCounts(items);
 
-    return { items: formattedItems as any, total, page, limit };
+    return {
+      items: formattedItems as any,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / Math.max(1, limit)),
+    };
   }
 
   async findById(id: string, actor: UserDocument): Promise<CourseDocument> {
@@ -762,7 +775,7 @@ export class CoursesService {
     page: number,
     limit: number,
     status?: EnrollmentStatus,
-  ): Promise<{ items: unknown[]; total: number; page: number; limit: number }> {
+  ): Promise<{ items: unknown[]; total: number; page: number; limit: number; totalPages: number }> {
     if (!Types.ObjectId.isValid(courseId)) throw new NotFoundException('Course not found');
 
     const course = await leanIfAvailable(this.courseModel.findById(courseId)).exec();
@@ -854,7 +867,13 @@ export class CoursesService {
       };
     });
 
-    return { items, total, page, limit };
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / Math.max(1, limit)),
+    };
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────

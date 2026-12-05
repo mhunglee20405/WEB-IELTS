@@ -421,7 +421,13 @@ describe('StudentAssignmentsController', () => {
 
     it('throws BadRequestException when existing translation is SUBMITTED', async () => {
       studentAssignmentModel.findById.mockReturnValue(
-        createChainableQuery({ _id: saId, studentId: studentAId, assignmentId }),
+        createChainableQuery({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId,
+          status: StudentAssignmentStatus.PASSED,
+          isTargetAchieved: true,
+        }),
       );
       translationModel.findOne.mockReturnValue(
         createChainableQuery({
@@ -439,7 +445,13 @@ describe('StudentAssignmentsController', () => {
 
     it('throws BadRequestException when existing translation is REVIEWED', async () => {
       studentAssignmentModel.findById.mockReturnValue(
-        createChainableQuery({ _id: saId, studentId: studentAId, assignmentId }),
+        createChainableQuery({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId,
+          status: StudentAssignmentStatus.PASSED,
+          isTargetAchieved: true,
+        }),
       );
       translationModel.findOne.mockReturnValue(
         createChainableQuery({
@@ -463,7 +475,13 @@ describe('StudentAssignmentsController', () => {
         save: jest.fn().mockResolvedValue(true),
       };
       studentAssignmentModel.findById.mockReturnValue(
-        createChainableQuery({ _id: saId, studentId: studentAId, assignmentId }),
+        createChainableQuery({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId,
+          status: StudentAssignmentStatus.PASSED,
+          isTargetAchieved: true,
+        }),
       );
       translationModel.findOne.mockReturnValue(createChainableQuery(existingDraft));
 
@@ -475,6 +493,23 @@ describe('StudentAssignmentsController', () => {
 
       expect(existingDraft.save).toHaveBeenCalled();
       expect(res.draftText).toBe('Updated draft');
+    });
+
+    it('blocks saveTranslationDraft when student has NOT passed the assignment (HIGH-01)', async () => {
+      studentAssignmentModel.findById.mockReturnValue(
+        createChainableQuery({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId,
+          status: StudentAssignmentStatus.SUBMITTED,
+          bestScore: 50,
+          isTargetAchieved: false,
+        }),
+      );
+
+      await expect(
+        controller.saveTranslationDraft(saId.toHexString(), { translatedText: 'not passed' }, studentA),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 
@@ -502,6 +537,48 @@ describe('StudentAssignmentsController', () => {
         controller.submitTranslation(saId.toHexString(), { translatedText: 'early' }, studentA),
       ).rejects.toThrow(ForbiddenException);
       expect(translationsService.submit).not.toHaveBeenCalled();
+    });
+
+    it('blocks submitTranslation when not passed (403) or below minTranslationWords (400)', async () => {
+      // 1. Not passed -> 403
+      studentAssignmentModel.findById.mockReturnValue(
+        createChainableQuery({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId,
+          status: StudentAssignmentStatus.SUBMITTED,
+          bestScore: 60,
+          isTargetAchieved: false,
+        }),
+      );
+
+      await expect(
+        controller.submitTranslation(
+          saId.toHexString(),
+          { translatedText: Array(35).fill('từ').join(' ') },
+          studentA,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 2. Passed, but fewer than minTranslationWords (30) -> 400
+      studentAssignmentModel.findById.mockReturnValue(
+        createChainableQuery({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId,
+          status: StudentAssignmentStatus.PASSED,
+          bestScore: 85,
+          isTargetAchieved: true,
+        }),
+      );
+
+      await expect(
+        controller.submitTranslation(
+          saId.toHexString(),
+          { translatedText: 'Quá ngắn chỉ có vài từ' },
+          studentA,
+        ),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 

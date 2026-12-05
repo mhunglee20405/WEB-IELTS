@@ -12,6 +12,7 @@ import { Assignment } from 'src/database/schemas/assignment.schema';
 import { StudentAssignment } from 'src/database/schemas/student-assignment.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
+  AssignmentStatus,
   ExerciseStatus,
   ExerciseType,
   QuestionType,
@@ -315,6 +316,32 @@ describe('ExercisesService', () => {
       // Critical check: answerSpecification and explanation are strictly stripped!
       expect(res.questions[0].answerSpecification).toBeUndefined();
       expect(res.questions[0].explanation).toBeUndefined();
+    });
+
+    it('rejects student access in findById when linked assignment is DRAFT or openAt is in the future (HIGH-04)', async () => {
+      exerciseModel.findById.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(mockExerciseDoc),
+        }),
+      });
+      const draftAsgId = new Types.ObjectId();
+      const futureAsgId = new Types.ObjectId();
+      assignmentModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            { _id: draftAsgId, status: AssignmentStatus.DRAFT },
+            {
+              _id: futureAsgId,
+              status: AssignmentStatus.PUBLISHED,
+              openAt: new Date(Date.now() + 3600_000),
+            },
+          ]),
+        }),
+      });
+
+      await expect(service.findById(exerciseId.toHexString(), studentActor)).rejects.toThrow(
+        ForbiddenException,
+      );
     });
   });
 

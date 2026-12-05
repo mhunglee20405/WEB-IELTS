@@ -628,5 +628,116 @@ describe('ExtensionsService', () => {
         }),
       );
     });
+
+    it('enforces max 7-day extension horizon & transactional .session(session) in create, and rejects past approvedDeadlineAt in review (HIGH-09)', async () => {
+      const sessionSpy = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleStudentAssignment,
+          effectiveDeadlineAt: futureEffectiveDeadline,
+          save: jest.fn().mockResolvedValue(true),
+        }),
+      });
+      studentAssignmentModel.findById.mockReturnValue({
+        session: sessionSpy,
+        exec: jest.fn().mockResolvedValue({
+          ...sampleStudentAssignment,
+          effectiveDeadlineAt: futureEffectiveDeadline,
+          save: jest.fn().mockResolvedValue(true),
+        }),
+      });
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: assignmentId, courseId }),
+      });
+      extensionModel.countDocuments.mockReturnValue({
+        session: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(0),
+        }),
+      });
+
+      // 8 days past effectiveDeadlineAt -> must throw BadRequestException
+      const eightDaysPastEffective = new Date(
+        futureEffectiveDeadline.getTime() + 8 * 24 * 60 * 60 * 1000,
+      );
+      await expect(
+        service.create(
+          {
+            studentAssignmentId: studentAssignmentId.toHexString(),
+            requestedDeadlineAt: eightDaysPastEffective.toISOString(),
+            reason: 'Xin gia hạn quá 7 ngày...',
+          },
+          studentActor,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Valid 3-day extension -> loads studentAssignment with .session(session) inside transaction
+      await service.create(
+        {
+          studentAssignmentId: studentAssignmentId.toHexString(),
+          requestedDeadlineAt: requestedDeadline.toISOString(),
+          reason: 'Xin gia hạn hợp lệ 3 ngày.',
+        },
+        studentActor,
+      );
+      expect(sessionSpy).toHaveBeenCalled();
+
+      // Past approvedDeadlineAt in review -> must throw BadRequestException
+      extensionModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: requestId,
+          studentId,
+          courseId,
+          studentAssignmentId,
+          requestedDeadlineAt: requestedDeadline,
+          status: ExtensionRequestStatus.PENDING,
+        }),
+      });
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: courseId, teacherId }),
+      });
+
+      await expect(
+        service.review(
+          requestId.toHexString(),
+          {
+            status: ExtensionRequestStatus.APPROVED,
+            approvedDeadlineAt: new Date(Date.now() - 60_000).toISOString(),
+          },
+          teacherActor,
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('includes totalPages = Math.ceil(total / limit) on ExtensionsService.findMine and findAll', async () => {
+      const makeChain = () => {
+        const q: any = {
+          populate: jest.fn().mockImplementation(() => q),
+          skip: jest.fn().mockImplementation(() => q),
+          limit: jest.fn().mockImplementation(() => q),
+          sort: jest.fn().mockImplementation(() => q),
+          exec: jest.fn().mockResolvedValue([]),
+        };
+        return q;
+      };
+      extensionModel.find.mockReturnValue(makeChain());
+      extensionModel.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(25),
+      });
+
+      const mineRes: any = await service.findMine(studentActor, { page: 1, limit: 10 });
+      expect(mineRes.totalPages).toBe(3);
+
+      courseModel.find = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([{ _id: courseId }]),
+        }),
+      });
+      extensionModel.find.mockReturnValue(makeChain());
+      extensionModel.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(25),
+      });
+
+      const allRes: any = await service.findAll(teacherActor, { page: 1, limit: 10 });
+      expect(allRes.totalPages).toBe(3);
+    });
   });
 });

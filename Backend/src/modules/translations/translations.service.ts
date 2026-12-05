@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -16,13 +17,18 @@ import {
   StudentAssignment,
   StudentAssignmentDocument,
 } from 'src/database/schemas/student-assignment.schema';
+import { ExamTest, ExamTestDocument } from 'src/database/schemas/exam-test.schema';
+import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   AssignmentStatus,
+  EnrollmentStatus,
   ExerciseType,
+  StudentAssignmentStatus,
   TranslationSubmissionStatus,
   UserRole,
 } from 'src/database/schemas/enums';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { SubmitTranslationDto } from './dto/submit-translation.dto';
 import { ReviewTranslationDto } from './dto/review-translation.dto';
 import { TranslationQueryDto } from './dto/translation-query.dto';
@@ -47,7 +53,23 @@ export class TranslationsService {
     @InjectModel(Course.name) private courseModel: Model<CourseDocument>,
     @InjectModel(StudentAssignment.name)
     private studentAssignmentModel: Model<StudentAssignmentDocument>,
+    @Optional()
+    @InjectModel(ExamTest.name)
+    private examTestModel?: Model<ExamTestDocument>,
+    @Optional()
+    @InjectModel(Enrollment.name)
+    private enrollmentModel?: Model<EnrollmentDocument>,
   ) {}
+
+  private isStudentAssignmentPassed(sa: any, assignment: any): boolean {
+    const targetScore =
+      assignment?.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
+    return Boolean(
+      sa?.isTargetAchieved ||
+        sa?.status === StudentAssignmentStatus.PASSED ||
+        (sa?.bestScore !== undefined && sa?.bestScore !== null && sa.bestScore >= targetScore),
+    );
+  }
 
   async submit(assignmentId: string, dto: SubmitTranslationDto, student: UserDocument) {
     if (student.role !== UserRole.STUDENT) {
@@ -98,12 +120,37 @@ export class TranslationsService {
       throw new ForbiddenException('You are not assigned to this assignment');
     }
 
+    if (!this.isStudentAssignmentPassed(studentAssignment, assignment)) {
+      const targetScore =
+        assignment.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
+      throw new ForbiddenException(
+        `Translation is locked until you achieve a PASS score (>= ${targetScore}%)`,
+      );
+    }
+
     const existing = await this.translationModel
       .findOne({ studentAssignmentId: studentAssignment._id })
       .exec();
 
     const status = dto.status || TranslationSubmissionStatus.SUBMITTED;
     const isSubmitted = status === TranslationSubmissionStatus.SUBMITTED;
+
+    if (isSubmitted) {
+      const minTranslationWords =
+        typeof (snapshot as any)?.minTranslationWords === 'number' &&
+        (snapshot as any).minTranslationWords >= 1
+          ? (snapshot as any).minTranslationWords
+          : 30;
+      const wordCount = String(dto.translatedText || '')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean).length;
+      if (wordCount < minTranslationWords) {
+        throw new BadRequestException(
+          `Bài dịch cần tối thiểu ${minTranslationWords} từ để hoàn thành và mở bài dịch mẫu (hiện có ${wordCount} từ).`,
+        );
+      }
+    }
 
     if (existing) {
       const normalizedStatus = String(existing.status || '').toLowerCase();
@@ -252,16 +299,53 @@ export class TranslationsService {
       throw new NotFoundException('Translation submission not found');
     }
 
-    if (submission.assignmentId) {
-      const assignment = await this.assignmentModel.findById(submission.assignmentId).exec();
-      if (assignment) {
-        const course = await this.courseModel.findById(assignment.courseId).exec();
-        if (actor.role === UserRole.TEACHER) {
-          const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
-          if (!isTeacher) {
-            throw new ForbiddenException('You do not teach this course');
+    if (actor.role === UserRole.TEACHER) {
+      let authorized = false;
+
+      if (submission.assignmentId) {
+        const assignment = await this.assignmentModel.findById(submission.assignmentId).exec();
+        if (assignment?.courseId) {
+          const course = await this.courseModel.findById(assignment.courseId).exec();
+          if (course && extractObjectId(course.teacherId) === extractObjectId(actor._id)) {
+            authorized = true;
           }
         }
+      }
+
+      if (!authorized && submission.testId && this.examTestModel) {
+        const examTest = await this.examTestModel.findById(submission.testId).exec();
+        if (examTest && extractObjectId(examTest.createdBy) === extractObjectId(actor._id)) {
+          authorized = true;
+        }
+      }
+
+      if (!authorized && submission.studentId && this.enrollmentModel) {
+        const coursesQuery = this.courseModel.find({ teacherId: actor._id });
+        const selectedCoursesQuery =
+          typeof (coursesQuery as any)?.select === 'function'
+            ? (coursesQuery as any).select('_id')
+            : coursesQuery;
+        const teacherCourses =
+          typeof (selectedCoursesQuery as any)?.exec === 'function'
+            ? await (selectedCoursesQuery as any).exec()
+            : await selectedCoursesQuery;
+        const teacherCourseIds = (teacherCourses || []).map((c: any) => c._id);
+        if (teacherCourseIds.length > 0) {
+          const activeEnrollment = await this.enrollmentModel
+            .findOne({
+              courseId: { $in: teacherCourseIds },
+              studentId: submission.studentId,
+              status: EnrollmentStatus.ACTIVE,
+            })
+            .exec();
+          if (activeEnrollment) {
+            authorized = true;
+          }
+        }
+      }
+
+      if (!authorized) {
+        throw new ForbiddenException('You do not teach this course');
       }
     }
 

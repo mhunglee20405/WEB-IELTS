@@ -11,7 +11,7 @@ import {
   UserVocabNotebook,
   VocabReviewStatus,
 } from 'src/database/schemas/user-vocab-notebook.schema';
-import { UserRole, UserStatus } from 'src/database/schemas/enums';
+import { ExamTestStatus, UserRole, UserStatus } from 'src/database/schemas/enums';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { VocabularyService } from './vocabulary.service';
 
@@ -22,6 +22,12 @@ describe('VocabularyService', () => {
   let examTestModel: any;
 
   const teacher = {
+    _id: new Types.ObjectId(),
+    role: UserRole.TEACHER,
+    status: UserStatus.ACTIVE,
+  } as unknown as UserDocument;
+
+  const otherTeacher = {
     _id: new Types.ObjectId(),
     role: UserRole.TEACHER,
     status: UserStatus.ACTIVE,
@@ -70,7 +76,16 @@ describe('VocabularyService', () => {
 
     examTestModel = {
       find: jest.fn().mockReturnValue(mockExecQuery([])),
-      findOne: jest.fn().mockReturnValue(mockExecQuery(null)),
+      findById: jest.fn().mockReturnValue(mockExecQuery(null)),
+      findOne: jest.fn().mockReturnValue(
+        mockExecQuery({
+          _id: new Types.ObjectId(),
+          title: 'Owned Test',
+          status: ExamTestStatus.PUBLISHED,
+          createdBy: teacher._id,
+          parts: [],
+        }),
+      ),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -142,6 +157,56 @@ describe('VocabularyService', () => {
       expect(res.items).toHaveLength(2);
       expect(res.items[0]!.word).toBe('mitigate');
       expect(res.items[1]!.word).toBe('resilient');
+    });
+
+    it('enforces parent ExamTest ownership on all teacher passage vocab methods and DRAFT check for students', async () => {
+      const passageId = new Types.ObjectId().toHexString();
+      const vocabId = new Types.ObjectId().toHexString();
+
+      await expect(
+        (service as any).listTeacherPassageVocabs(passageId, otherTeacher),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.createTeacherPassageVocab(
+          passageId,
+          { word: 'hack', meaningVi: 'xâm nhập' },
+          otherTeacher,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.syncTeacherPassageVocabs(passageId, { items: [] }, otherTeacher),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        (service as any).updateTeacherPassageVocab(
+          passageId,
+          vocabId,
+          { meaningVi: 'sửa lậu' },
+          otherTeacher,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        (service as any).deleteTeacherPassageVocab(passageId, vocabId, otherTeacher),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Student requesting passage vocabs for DRAFT test -> 403
+      examTestModel.findOne.mockReturnValueOnce(
+        mockExecQuery({
+          _id: new Types.ObjectId(),
+          title: 'Draft Test',
+          status: ExamTestStatus.DRAFT,
+          createdBy: teacher._id,
+          parts: [{ _id: new Types.ObjectId(passageId), title: 'P1', ordinal: 1 }],
+        }),
+      );
+      passageVocabModel.find.mockReturnValueOnce(mockExecQuery([]));
+
+      await expect(
+        (service as any).getStudentPassageVocabs(passageId, student),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 

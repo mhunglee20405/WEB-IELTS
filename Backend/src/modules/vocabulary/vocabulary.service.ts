@@ -19,6 +19,7 @@ import {
   VocabReviewStatus,
 } from 'src/database/schemas/user-vocab-notebook.schema';
 import { ExamTest, ExamTestDocument } from 'src/database/schemas/exam-test.schema';
+import { ExamTestStatus, UserRole } from 'src/database/schemas/enums';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { extractObjectId } from 'src/modules/exam-tests/mappers/exam-test.mapper';
 import {
@@ -44,6 +45,8 @@ export interface ResolvedPassageInfo {
   passageId: string;
   testId?: string;
   testTitle?: string;
+  testStatus?: string;
+  createdBy?: string;
   passageTitle?: string;
   partNumber?: number;
 }
@@ -112,7 +115,7 @@ export class VocabularyService {
 
     const test = await this.examTestModel
       .findOne({ 'parts._id': new Types.ObjectId(cleanId) })
-      .select('title parts._id parts.title parts.ordinal')
+      .select('title status createdBy parts._id parts.title parts.ordinal')
       .lean()
       .exec();
 
@@ -125,9 +128,50 @@ export class VocabularyService {
       passageId: cleanId,
       testId: extractObjectId(test._id),
       testTitle: test.title,
+      testStatus: test.status,
+      createdBy: test.createdBy ? extractObjectId(test.createdBy) : undefined,
       passageTitle: part?.title,
       partNumber: part?.ordinal,
     };
+  }
+
+  private async assertTeacherOwnsPassage(
+    passageId: string,
+    actor?: UserDocument,
+    explicitTestId?: string,
+  ): Promise<void> {
+    if (actor?.role === UserRole.ADMIN) {
+      return;
+    }
+    if (!actor || actor.role !== UserRole.TEACHER) {
+      throw new ForbiddenException('Only teachers or admins can manage passage vocabulary');
+    }
+    if (!this.examTestModel) {
+      throw new ForbiddenException('Cannot verify passage ownership');
+    }
+
+    const cleanId = passageId.trim();
+    let test: any = null;
+    if (
+      explicitTestId &&
+      Types.ObjectId.isValid(explicitTestId) &&
+      typeof this.examTestModel.findById === 'function'
+    ) {
+      const q = this.examTestModel.findById(explicitTestId);
+      const sel = typeof (q as any)?.select === 'function' ? (q as any).select('createdBy status parts._id') : q;
+      const ln = typeof (sel as any)?.lean === 'function' ? (sel as any).lean() : sel;
+      test = typeof (ln as any)?.exec === 'function' ? await (ln as any).exec() : await ln;
+    }
+    if (!test && Types.ObjectId.isValid(cleanId)) {
+      const q = this.examTestModel.findOne({ 'parts._id': new Types.ObjectId(cleanId) });
+      const sel = typeof (q as any)?.select === 'function' ? (q as any).select('createdBy status parts._id') : q;
+      const ln = typeof (sel as any)?.lean === 'function' ? (sel as any).lean() : sel;
+      test = typeof (ln as any)?.exec === 'function' ? await (ln as any).exec() : await ln;
+    }
+
+    if (!test || extractObjectId(test.createdBy) !== extractObjectId(actor._id)) {
+      throw new ForbiddenException('You do not have permission to manage vocabulary for this passage');
+    }
   }
 
   private async resolveManyPassageMetadata(
@@ -172,8 +216,11 @@ export class VocabularyService {
 
   // ─── Teacher: Passage Vocabulary Management ───────────────────────────────
 
-  async listTeacherPassageVocabs(passageId: string) {
+  async listTeacherPassageVocabs(passageId: string, actor?: UserDocument) {
     const cleanPassageId = passageId.trim();
+    if (actor) {
+      await this.assertTeacherOwnsPassage(cleanPassageId, actor);
+    }
     const docs = await this.passageVocabModel
       .find({ passageId: cleanPassageId })
       .sort({ order: 1, createdAt: 1 })
@@ -184,12 +231,21 @@ export class VocabularyService {
     };
   }
 
+  async addTeacherPassageVocab(
+    passageId: string,
+    dto: CreatePassageVocabItemDto,
+    actor: UserDocument,
+  ) {
+    return this.createTeacherPassageVocab(passageId, dto, actor);
+  }
+
   async createTeacherPassageVocab(
     passageId: string,
     dto: CreatePassageVocabItemDto,
     actor: UserDocument,
   ) {
     const cleanPassageId = passageId.trim();
+    await this.assertTeacherOwnsPassage(cleanPassageId, actor, dto.testId);
     const cleanWord = dto.word.trim().replace(/\s+/g, ' ');
     const normalizedWord = normalizeWordValue(cleanWord);
     const cleanMeaning = dto.meaningVi.trim();
@@ -240,6 +296,7 @@ export class VocabularyService {
     actor: UserDocument,
   ) {
     const cleanPassageId = passageId.trim();
+    await this.assertTeacherOwnsPassage(cleanPassageId, actor, dto.testId);
     const meta = await this.resolvePassageMetadata(cleanPassageId);
     const resolvedTestId =
       dto.testId && Types.ObjectId.isValid(dto.testId)
@@ -291,7 +348,11 @@ export class VocabularyService {
     passageId: string,
     vocabId: string,
     dto: UpdatePassageVocabItemDto,
+    actor?: UserDocument,
   ) {
+    if (actor) {
+      await this.assertTeacherOwnsPassage(passageId, actor);
+    }
     if (!Types.ObjectId.isValid(vocabId)) {
       throw new NotFoundException('Không tìm thấy từ vựng bài đọc.');
     }
@@ -343,7 +404,14 @@ export class VocabularyService {
     return this.mapPassageVocab(saved);
   }
 
-  async deleteTeacherPassageVocab(passageId: string, vocabId: string) {
+  async deleteTeacherPassageVocab(
+    passageId: string,
+    vocabId: string,
+    actor?: UserDocument,
+  ) {
+    if (actor) {
+      await this.assertTeacherOwnsPassage(passageId, actor);
+    }
     if (!Types.ObjectId.isValid(vocabId)) {
       throw new NotFoundException('Không tìm thấy từ vựng bài đọc.');
     }
@@ -361,7 +429,11 @@ export class VocabularyService {
 
   // ─── Student: Passage Recommended Vocab & Personal Notebook ───────────────
 
-  async getStudentPassageVocabs(passageId: string) {
+  async listPassageVocabsForStudent(passageId: string, actor?: UserDocument) {
+    return this.getStudentPassageVocabs(passageId, actor);
+  }
+
+  async getStudentPassageVocabs(passageId: string, actor?: UserDocument) {
     const cleanPassageId = passageId.trim();
     const [docs, meta] = await Promise.all([
       this.passageVocabModel
@@ -370,6 +442,21 @@ export class VocabularyService {
         .exec(),
       this.resolvePassageMetadata(cleanPassageId),
     ]);
+
+    if (!actor || actor.role === UserRole.STUDENT) {
+      if (meta.testStatus && meta.testStatus !== ExamTestStatus.PUBLISHED) {
+        throw new ForbiddenException('This exam test is not published');
+      }
+      if (!meta.testStatus && docs[0]?.testId && this.examTestModel && typeof this.examTestModel.findById === 'function') {
+        const q = this.examTestModel.findById(docs[0].testId);
+        const sel = typeof (q as any)?.select === 'function' ? (q as any).select('status') : q;
+        const ln = typeof (sel as any)?.lean === 'function' ? (sel as any).lean() : sel;
+        const parentTest = typeof (ln as any)?.exec === 'function' ? await (ln as any).exec() : await ln;
+        if (parentTest && parentTest.status !== ExamTestStatus.PUBLISHED) {
+          throw new ForbiddenException('This exam test is not published');
+        }
+      }
+    }
 
     return {
       passageId: cleanPassageId,

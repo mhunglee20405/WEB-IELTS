@@ -118,12 +118,13 @@ export class ExtensionsController {
   @ApiOperation({ summary: 'Decide on extension request (alias for :id/review)' })
   decide(
     @Param('id') id: string,
-    @Body() dto: any,
+    @Body() dto: ReviewExtensionRequestDto,
     @CurrentUser() actor: UserDocument,
   ) {
     const reviewDto: ReviewExtensionRequestDto = {
-      status: (dto.status || dto.decision || 'approved').toLowerCase(),
-      reviewNote: dto.reviewNote || dto.note || dto.reason || '',
+      status: dto.status || dto.decision || ExtensionRequestStatus.APPROVED,
+      reviewNote: dto.reviewNote || dto.decisionNote || dto.note || dto.reason || '',
+      approvedDeadlineAt: dto.approvedDeadlineAt,
     };
     return this.extensionsService.review(id, reviewDto, actor);
   }

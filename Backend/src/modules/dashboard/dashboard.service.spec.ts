@@ -513,5 +513,47 @@ describe('DashboardService & DashboardController', () => {
         testId: { $in: expect.arrayContaining([sharedTestId]) },
       });
     });
+
+    it('resolves actual skill exerciseType (not requiredScope FULL/PART) and courseTitle in getTeacherDashboard, and projects ExamTest queries with .select()', async () => {
+      const listeningTestId = new Types.ObjectId();
+      courseModel.find.mockReturnValue(
+        chain([{ _id: courseId, code: 'IELTS-65', title: 'IELTS Intensive 6.5' }]),
+      );
+      assignmentModel.find.mockReturnValue(
+        chain([
+          {
+            _id: assignmentId,
+            courseId,
+            examTestId: listeningTestId,
+            requiredScope: 'FULL',
+            title: 'Listening Section 1-4 Homework',
+            openAt: new Date(Date.now() - 3600_000),
+            deadlineAt: new Date(Date.now() + 86400_000),
+            createdAt: new Date(),
+          },
+        ]),
+      );
+
+      const scopedExamQuery = chain([{ _id: listeningTestId }]);
+      const hydrateExamQuery = chain([
+        {
+          _id: listeningTestId,
+          title: 'Cambridge 18 Listening Test 2',
+          skill: ExamSkill.LISTENING,
+          passScore: 70,
+        },
+      ]);
+      examTestModel.find
+        .mockReturnValueOnce(scopedExamQuery)
+        .mockReturnValueOnce(hydrateExamQuery);
+
+      const dash = await service.getTeacherDashboard(teacherActor);
+
+      expect(scopedExamQuery.select).toHaveBeenCalled();
+      expect(hydrateExamQuery.select).toHaveBeenCalled();
+      expect(dash.recentAssignments).toHaveLength(1);
+      expect(dash.recentAssignments[0].exerciseType).toBe('listening');
+      expect((dash.recentAssignments[0] as any).courseTitle).toBe('IELTS Intensive 6.5');
+    });
   });
 });

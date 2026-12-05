@@ -237,14 +237,20 @@ export class DashboardService {
       };
     }
 
+    const authoredQuery = this.examTestModel
+      ? this.examTestModel.find(
+          teacher.role === UserRole.ADMIN ? {} : { createdBy: teacher._id },
+        )
+      : null;
+    const selectedAuthoredQuery =
+      authoredQuery && typeof (authoredQuery as any).select === 'function'
+        ? (authoredQuery as any).select('_id title skill passScore createdBy')
+        : authoredQuery;
+
     const [courseAssignments, authoredTests] = await Promise.all([
       leanIfAvailable(this.assignmentModel.find({ courseId: { $in: courseIds } })).exec(),
-      this.examTestModel
-        ? leanIfAvailable(
-            this.examTestModel.find(
-              teacher.role === UserRole.ADMIN ? {} : { createdBy: teacher._id },
-            ),
-          ).exec()
+      selectedAuthoredQuery
+        ? leanIfAvailable(selectedAuthoredQuery).exec()
         : Promise.resolve([]),
     ]);
 
@@ -252,7 +258,9 @@ export class DashboardService {
     const usedTestIds = courseAssignments
       .flatMap((a: any) => [a.examTestId, a.exerciseId])
       .filter((id): id is Types.ObjectId => Boolean(id));
-    const authoredTestIds = authoredTests.map((t: any) => t._id as Types.ObjectId);
+    const authoredTestIds: Types.ObjectId[] = (authoredTests as any[]).map(
+      (t: any) => t._id as Types.ObjectId,
+    );
     const authoredIdSet = new Set(authoredTestIds.map((id) => extractObjectId(id)));
     const sharedUsedTestIds = usedTestIds.filter(
       (id) => !authoredIdSet.has(extractObjectId(id)),
@@ -537,6 +545,13 @@ export class DashboardService {
       ).exec(),
     ]);
 
+    const courseTitleMap = new Map<string, string>();
+    for (const c of courses as any[]) {
+      if (c?._id != null) {
+        courseTitleMap.set(extractObjectId(c._id), c.title || '');
+      }
+    }
+
     const recentAssignmentsDocs = [...scopedCounts.courseAssignments]
       .sort((a: any, b: any) => {
         const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
@@ -544,6 +559,9 @@ export class DashboardService {
         return bTime - aTime;
       })
       .slice(0, 10);
+
+    const refs = await this.hydrateStudentAssignmentRefs(recentAssignmentsDocs);
+    const allowedSkills = new Set(['reading', 'listening', 'vocabulary', 'grammar']);
 
     const nowMs = now.getTime();
     const recentAssignments = recentAssignmentsDocs.map((a: any) => {
@@ -559,12 +577,41 @@ export class DashboardService {
           effectiveStatus = 'expired';
         }
       }
+
+      const rawExerciseId = a.exerciseId != null ? extractObjectId(a.exerciseId) : '';
+      const rawExamTestId = a.examTestId != null ? extractObjectId(a.examTestId) : '';
+      const exe =
+        a.exerciseId &&
+        typeof a.exerciseId === 'object' &&
+        (a.exerciseId.title || a.exerciseId.type)
+          ? a.exerciseId
+          : rawExerciseId
+            ? refs.exerciseMap.get(rawExerciseId)
+            : undefined;
+      const examTest =
+        a.examTestId &&
+        typeof a.examTestId === 'object' &&
+        (a.examTestId.title || a.examTestId.skill)
+          ? a.examTestId
+          : (rawExamTestId ? refs.examTestMap.get(rawExamTestId) : undefined) ||
+            (rawExerciseId ? refs.examTestMap.get(rawExerciseId) : undefined);
+      const candidateSkill = String(
+        exe?.type ?? examTest?.skill?.toLowerCase() ?? a.exerciseSnapshot?.type ?? 'reading',
+      ).toLowerCase();
+      const resolvedExerciseType = allowedSkills.has(candidateSkill) ? candidateSkill : 'reading';
+      const courseIdStr = a.courseId != null ? extractObjectId(a.courseId) : '';
+      const courseTitle =
+        (a.courseId && typeof a.courseId === 'object' ? a.courseId.title : undefined) ||
+        courseTitleMap.get(courseIdStr) ||
+        '';
+
       return {
         id: extractObjectId(a._id),
-        courseId: extractObjectId(a.courseId),
+        courseId: courseIdStr,
+        courseTitle,
         title: a.title,
-        exerciseId: extractObjectId(a.exerciseId),
-        exerciseType: a.requiredScope || 'reading',
+        exerciseId: rawExerciseId || rawExamTestId,
+        exerciseType: resolvedExerciseType,
         assignedDate: a.assignedDate || formatVnDateTime(a.openAt).slice(0, 10),
         openAt: a.openAt ? new Date(a.openAt).toISOString() : '',
         dueAt: a.deadlineAt ? new Date(a.deadlineAt).toISOString() : '',

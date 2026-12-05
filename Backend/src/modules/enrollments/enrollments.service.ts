@@ -12,11 +12,17 @@ import { Model, Types } from 'mongoose';
 import { Course, CourseDocument } from 'src/database/schemas/course.schema';
 import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
 import { User, UserDocument } from 'src/database/schemas/user.schema';
+import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.schema';
+import {
+  StudentAssignment,
+  StudentAssignmentDocument,
+} from 'src/database/schemas/student-assignment.schema';
 import {
   CourseStatus,
   CourseType,
   EnrollmentStatus,
   NotificationType,
+  StudentAssignmentStatus,
   UserRole,
   UserStatus,
 } from 'src/database/schemas/enums';
@@ -33,6 +39,12 @@ export class EnrollmentsService {
     @InjectModel(User.name) private userModel: Model<UserDocument>,
     @Optional() private notificationsService?: NotificationsService,
     @Optional() private auditService?: AuditService,
+    @Optional()
+    @InjectModel(Assignment.name)
+    private assignmentModel?: Model<AssignmentDocument>,
+    @Optional()
+    @InjectModel(StudentAssignment.name)
+    private studentAssignmentModel?: Model<StudentAssignmentDocument>,
   ) {}
 
   /**
@@ -225,6 +237,44 @@ export class EnrollmentsService {
 
     if (!updated) {
       throw new NotFoundException('Active enrollment not found for this student in this course');
+    }
+
+    if (this.assignmentModel && this.studentAssignmentModel) {
+      const asgQuery = this.assignmentModel.find({
+        courseId: new Types.ObjectId(courseId),
+      });
+      const selectedAsgQuery =
+        typeof (asgQuery as any)?.select === 'function'
+          ? (asgQuery as any).select('_id')
+          : asgQuery;
+      const courseAssignments =
+        typeof (selectedAsgQuery as any)?.exec === 'function'
+          ? await (selectedAsgQuery as any).exec()
+          : await selectedAsgQuery;
+      const assignmentIds = (courseAssignments || []).map((a: any) => a._id);
+
+      if (assignmentIds.length > 0) {
+        const updateManyQuery = this.studentAssignmentModel.updateMany(
+          {
+            studentId: new Types.ObjectId(studentId),
+            assignmentId: { $in: assignmentIds },
+            status: {
+              $in: [
+                StudentAssignmentStatus.NOT_STARTED,
+                StudentAssignmentStatus.IN_PROGRESS,
+              ],
+            },
+          },
+          {
+            $set: { status: StudentAssignmentStatus.EXCUSED },
+          },
+        );
+        if (typeof (updateManyQuery as any)?.exec === 'function') {
+          await (updateManyQuery as any).exec();
+        } else {
+          await updateManyQuery;
+        }
+      }
     }
 
     return { message: 'Student removed from course', enrollment: updated };

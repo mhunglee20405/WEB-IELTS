@@ -1,6 +1,8 @@
 import {
   Injectable,
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   NotFoundException,
   PayloadTooLargeException,
   Optional,
@@ -9,6 +11,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import mongoose, { Connection, Model, Types } from 'mongoose';
+import * as crypto from 'crypto';
 import {
   AudioAsset,
   AudioAssetDocument,
@@ -27,11 +30,106 @@ import {
   ImageUploadIntentDto,
 } from './dto/media.dto';
 import { UserDocument } from 'src/database/schemas/user.schema';
+import { UserRole } from 'src/database/schemas/enums';
 import * as fs from 'fs';
 import * as path from 'path';
 
 const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const DEFAULT_DEV_SIGNING_SECRET = 'dev-media-signing-secret-fallback-32chars';
+
+function hasValidAudioMagicBytes(chunk: Buffer): boolean {
+  if (chunk.length >= 3 && chunk[0] === 0x49 && chunk[1] === 0x44 && chunk[2] === 0x33) {
+    return true; // ID3
+  }
+  if (chunk.length >= 2 && chunk[0] === 0xff && (chunk[1] & 0xe0) === 0xe0) {
+    return true; // MPEG ADTS / MP3 frame sync
+  }
+  if (
+    chunk.length >= 4 &&
+    chunk[0] === 0x52 &&
+    chunk[1] === 0x49 &&
+    chunk[2] === 0x46 &&
+    chunk[3] === 0x46
+  ) {
+    return true; // RIFF (WAV)
+  }
+  if (
+    chunk.length >= 4 &&
+    chunk[0] === 0x66 &&
+    chunk[1] === 0x4c &&
+    chunk[2] === 0x61 &&
+    chunk[3] === 0x43
+  ) {
+    return true; // fLaC
+  }
+  if (
+    chunk.length >= 4 &&
+    chunk[0] === 0x4f &&
+    chunk[1] === 0x67 &&
+    chunk[2] === 0x67 &&
+    chunk[3] === 0x53
+  ) {
+    return true; // OggS
+  }
+  if (
+    chunk.length >= 8 &&
+    chunk[4] === 0x66 &&
+    chunk[5] === 0x74 &&
+    chunk[6] === 0x79 &&
+    chunk[7] === 0x70
+  ) {
+    return true; // ftyp at offset 4 (MP4/M4A)
+  }
+  if (
+    chunk.length >= 4 &&
+    chunk[0] === 0x1a &&
+    chunk[1] === 0x45 &&
+    chunk[2] === 0xdf &&
+    chunk[3] === 0xa3
+  ) {
+    return true; // EBML (WebM)
+  }
+  return false;
+}
+
+function hasValidImageMagicBytes(chunk: Buffer): boolean {
+  if (
+    chunk.length >= 4 &&
+    chunk[0] === 0x89 &&
+    chunk[1] === 0x50 &&
+    chunk[2] === 0x4e &&
+    chunk[3] === 0x47
+  ) {
+    return true; // PNG
+  }
+  if (chunk.length >= 3 && chunk[0] === 0xff && chunk[1] === 0xd8 && chunk[2] === 0xff) {
+    return true; // JPEG
+  }
+  if (
+    chunk.length >= 4 &&
+    chunk[0] === 0x47 &&
+    chunk[1] === 0x49 &&
+    chunk[2] === 0x46 &&
+    chunk[3] === 0x38
+  ) {
+    return true; // GIF87a / GIF89a
+  }
+  if (
+    chunk.length >= 12 &&
+    chunk[0] === 0x52 &&
+    chunk[1] === 0x49 &&
+    chunk[2] === 0x46 &&
+    chunk[3] === 0x46 &&
+    chunk[8] === 0x57 &&
+    chunk[9] === 0x45 &&
+    chunk[10] === 0x42 &&
+    chunk[11] === 0x50
+  ) {
+    return true; // RIFF....WEBP
+  }
+  return false;
+}
 
 function getMimeFromFilename(filename: string): string {
   const lower = filename.toLowerCase();
@@ -83,6 +181,69 @@ export class MediaService {
     });
   }
 
+  private getSigningSecret(): string {
+    const configured = this.configService?.get<string>('jwt.accessSecret')?.trim();
+    return configured || DEFAULT_DEV_SIGNING_SECRET;
+  }
+
+  private signUploadIntent(
+    resource: 'audio' | 'images',
+    assetId: string,
+    objectKey: string,
+    expires: number | string,
+  ): string {
+    return crypto
+      .createHmac('sha256', this.getSigningSecret())
+      .update(`${resource}:${assetId}:${objectKey}:${expires}`)
+      .digest('hex');
+  }
+
+  private verifyUploadSignature(
+    resource: 'audio' | 'images',
+    assetId: string,
+    objectKey: string,
+    req: any,
+  ): void {
+    const rawExpires = req?.query?.expires;
+    const rawSig = req?.query?.sig;
+    if (
+      (typeof rawExpires !== 'string' && typeof rawExpires !== 'number') ||
+      typeof rawSig !== 'string' ||
+      !String(rawExpires).trim() ||
+      !rawSig.trim()
+    ) {
+      throw new ForbiddenException('Missing upload signature');
+    }
+
+    const expiresNum = Number(rawExpires);
+    if (!Number.isFinite(expiresNum) || expiresNum < Date.now()) {
+      throw new ForbiddenException('Upload signature has expired');
+    }
+
+    const expectedSig = this.signUploadIntent(
+      resource,
+      assetId,
+      objectKey,
+      String(rawExpires),
+    );
+    const providedBuf = Buffer.from(rawSig, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      throw new ForbiddenException('Invalid upload signature');
+    }
+  }
+
+  private attachStreamCleanup(res: any, stream: { destroy: () => void }): void {
+    if (typeof res?.on === 'function') {
+      res.on('close', () => {
+        stream.destroy();
+      });
+    }
+  }
+
   private buildApiMediaUrl(
     resource: 'audio' | 'images',
     subPath: string,
@@ -124,13 +285,37 @@ export class MediaService {
 
       const uploadStream = bucket.openUploadStream(objectKey, { metadata });
       let receivedBytes = 0;
-      let abortedForSize = false;
+      let aborted = false;
+      let headerChecked = false;
 
       await new Promise<void>((resolve, reject) => {
         req.on('data', (chunk: Buffer) => {
+          if (aborted || !chunk || chunk.length === 0) return;
+
+          if (!headerChecked) {
+            headerChecked = true;
+            const isValid =
+              bucketName === 'audio_files'
+                ? hasValidAudioMagicBytes(chunk)
+                : hasValidImageMagicBytes(chunk);
+            if (!isValid) {
+              aborted = true;
+              req.unpipe(uploadStream);
+              uploadStream.abort().catch(() => undefined);
+              reject(
+                new BadRequestException(
+                  bucketName === 'audio_files'
+                    ? 'Invalid audio file signature'
+                    : 'Invalid image file signature',
+                ),
+              );
+              return;
+            }
+          }
+
           receivedBytes += chunk.length;
-          if (receivedBytes > maxBytes && !abortedForSize) {
-            abortedForSize = true;
+          if (receivedBytes > maxBytes) {
+            aborted = true;
             req.unpipe(uploadStream);
             uploadStream.abort().catch(() => undefined);
             reject(
@@ -171,13 +356,46 @@ export class MediaService {
     const writeStream = fs.createWriteStream(targetPath);
 
     let receivedBytes = 0;
+    let aborted = false;
+    let headerChecked = false;
+    const cleanupTargetFile = () => {
+      writeStream.once('close', () => {
+        fs.unlink(targetPath, () => undefined);
+      });
+      writeStream.destroy();
+      fs.unlink(targetPath, () => undefined);
+    };
+
     await new Promise<void>((resolve, reject) => {
       req.on('data', (chunk: Buffer) => {
+        if (aborted || !chunk || chunk.length === 0) return;
+
+        if (!headerChecked) {
+          headerChecked = true;
+          const isValid =
+            bucketName === 'audio_files'
+              ? hasValidAudioMagicBytes(chunk)
+              : hasValidImageMagicBytes(chunk);
+          if (!isValid) {
+            aborted = true;
+            req.unpipe(writeStream);
+            cleanupTargetFile();
+            reject(
+              new BadRequestException(
+                bucketName === 'audio_files'
+                  ? 'Invalid audio file signature'
+                  : 'Invalid image file signature',
+              ),
+            );
+            return;
+          }
+        }
+
         receivedBytes += chunk.length;
         if (receivedBytes > maxBytes) {
+          aborted = true;
           req.unpipe(writeStream);
-          writeStream.destroy();
-          fs.unlink(targetPath, () => undefined);
+          cleanupTargetFile();
           reject(
             new PayloadTooLargeException(
               `Uploaded file exceeds maximum size limit of ${Math.round(maxBytes / (1024 * 1024))}MB`,
@@ -185,7 +403,10 @@ export class MediaService {
           );
         }
       });
-      req.on('error', reject);
+      req.on('error', (err: Error) => {
+        cleanupTargetFile();
+        reject(err);
+      });
       writeStream.on('error', reject);
       writeStream.on('finish', resolve);
       req.pipe(writeStream);
@@ -305,10 +526,18 @@ export class MediaService {
       uploadedBy: actor._id,
     });
 
+    const expires = expiresAtDate.getTime();
+    const sig = this.signUploadIntent('audio', assetId, objectKey, expires);
+    const baseUploadUrl = this.buildApiMediaUrl(
+      'audio',
+      `/upload/${encodeURIComponent(objectKey)}`,
+      requestOrigin,
+    );
+
     return {
       assetId,
       objectKey,
-      uploadUrl: this.buildApiMediaUrl('audio', `/upload/${encodeURIComponent(objectKey)}`, requestOrigin),
+      uploadUrl: `${baseUploadUrl}?expires=${expires}&sig=${sig}`,
       expiresAt: expiresAtDate.toISOString(),
     };
   }
@@ -327,11 +556,15 @@ export class MediaService {
       throw new NotFoundException('Audio upload intent not found or invalid key');
     }
 
-    if (
-      asset.status === AudioAssetStatus.PENDING &&
-      asset.expiresAt &&
-      asset.expiresAt.getTime() < Date.now()
-    ) {
+    this.verifyUploadSignature('audio', asset._id.toHexString(), asset.objectKey, req);
+
+    if (asset.status !== AudioAssetStatus.PENDING) {
+      throw new ConflictException(
+        'Media asset has already been uploaded and cannot be overwritten',
+      );
+    }
+
+    if (asset.expiresAt && asset.expiresAt.getTime() < Date.now()) {
       throw new BadRequestException('Upload URL has expired. Please start a new upload.');
     }
 
@@ -366,7 +599,7 @@ export class MediaService {
     };
   }
 
-  async completeUpload(dto: AudioUploadCompleteDto, _actor: UserDocument) {
+  async completeUpload(dto: AudioUploadCompleteDto, actor: UserDocument) {
     if (!Types.ObjectId.isValid(dto.assetId)) {
       return { ok: true };
     }
@@ -374,6 +607,13 @@ export class MediaService {
     const asset = await this.audioAssetModel.findById(dto.assetId).exec();
     if (!asset) {
       throw new NotFoundException('Audio asset not found');
+    }
+
+    if (
+      actor.role !== UserRole.ADMIN &&
+      String(asset.uploadedBy) !== String(actor._id)
+    ) {
+      throw new ForbiddenException('You do not have permission to complete this upload');
     }
 
     if (dto.durationSeconds !== undefined) {
@@ -440,6 +680,7 @@ export class MediaService {
             start,
             end: end + 1,
           });
+          this.attachStreamCleanup(res, downloadStream);
           downloadStream.on('error', (err) => {
             this.logger.warn(`GridFS range stream interrupted: ${err.message}`);
             if (!res.headersSent) res.status(500).end();
@@ -458,6 +699,7 @@ export class MediaService {
         });
 
         const downloadStream = bucket.openDownloadStream(asset.gridFsFileId);
+        this.attachStreamCleanup(res, downloadStream);
         downloadStream.on('error', (err) => {
           this.logger.warn(`GridFS stream interrupted: ${err.message}`);
           if (!res.headersSent) res.status(500).end();
@@ -511,7 +753,9 @@ export class MediaService {
         'Cross-Origin-Resource-Policy': 'cross-origin',
         'Cache-Control': 'private, max-age=3600',
       });
-      fs.createReadStream(filePath, { start, end }).pipe(res);
+      const rangeReadStream = fs.createReadStream(filePath, { start, end });
+      this.attachStreamCleanup(res, rangeReadStream);
+      rangeReadStream.pipe(res);
       return;
     }
 
@@ -522,7 +766,9 @@ export class MediaService {
       'Cross-Origin-Resource-Policy': 'cross-origin',
       'Cache-Control': 'private, max-age=3600',
     });
-    fs.createReadStream(filePath).pipe(res);
+    const fullReadStream = fs.createReadStream(filePath);
+    this.attachStreamCleanup(res, fullReadStream);
+    fullReadStream.pipe(res);
   }
 
   // ─── Image Upload & Streaming (for IELTS Diagrams, Maps, Charts) ──────────
@@ -565,10 +811,18 @@ export class MediaService {
       requestOrigin,
     );
 
+    const expires = expiresAtDate.getTime();
+    const sig = this.signUploadIntent('images', assetId, objectKey, expires);
+    const baseUploadUrl = this.buildApiMediaUrl(
+      'images',
+      `/upload/${encodeURIComponent(objectKey)}`,
+      requestOrigin,
+    );
+
     return {
       assetId,
       objectKey,
-      uploadUrl: this.buildApiMediaUrl('images', `/upload/${encodeURIComponent(objectKey)}`, requestOrigin),
+      uploadUrl: `${baseUploadUrl}?expires=${expires}&sig=${sig}`,
       streamUrl,
       expiresAt: expiresAtDate.toISOString(),
     };
@@ -592,11 +846,15 @@ export class MediaService {
       throw new NotFoundException('Image upload intent not found or invalid key');
     }
 
-    if (
-      asset.status === ImageAssetStatus.PENDING &&
-      asset.expiresAt &&
-      asset.expiresAt.getTime() < Date.now()
-    ) {
+    this.verifyUploadSignature('images', asset._id.toHexString(), asset.objectKey, req);
+
+    if (asset.status !== ImageAssetStatus.PENDING) {
+      throw new ConflictException(
+        'Media asset has already been uploaded and cannot be overwritten',
+      );
+    }
+
+    if (asset.expiresAt && asset.expiresAt.getTime() < Date.now()) {
       throw new BadRequestException('Image upload URL has expired. Please try again.');
     }
 
@@ -662,6 +920,7 @@ export class MediaService {
           'Cache-Control': 'public, max-age=31536000, immutable',
         });
         const downloadStream = bucket.openDownloadStream(asset.gridFsFileId);
+        this.attachStreamCleanup(res, downloadStream);
         downloadStream.on('error', (err) => {
           this.logger.warn(`GridFS image stream interrupted: ${err.message}`);
           if (!res.headersSent) res.status(500).end();
@@ -687,6 +946,8 @@ export class MediaService {
       'Cross-Origin-Resource-Policy': 'cross-origin',
       'Cache-Control': 'public, max-age=31536000, immutable',
     });
-    fs.createReadStream(filePath).pipe(res);
+    const imageReadStream = fs.createReadStream(filePath);
+    this.attachStreamCleanup(res, imageReadStream);
+    imageReadStream.pipe(res);
   }
 }

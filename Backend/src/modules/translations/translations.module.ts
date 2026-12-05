@@ -12,6 +12,8 @@ import {
   StudentAssignment,
   StudentAssignmentSchema,
 } from 'src/database/schemas/student-assignment.schema';
+import { ExamTest, ExamTestSchema } from 'src/database/schemas/exam-test.schema';
+import { Enrollment, EnrollmentSchema } from 'src/database/schemas/enrollment.schema';
 
 @Module({
   imports: [
@@ -20,6 +22,8 @@ import {
       { name: Assignment.name, schema: AssignmentSchema },
       { name: Course.name, schema: CourseSchema },
       { name: StudentAssignment.name, schema: StudentAssignmentSchema },
+      { name: ExamTest.name, schema: ExamTestSchema },
+      { name: Enrollment.name, schema: EnrollmentSchema },
     ]),
   ],
   controllers: [TranslationsController],

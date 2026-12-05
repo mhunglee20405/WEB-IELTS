@@ -5,6 +5,7 @@ import {
   IsNumber,
   IsInt,
   IsArray,
+  IsUrl,
   ValidateNested,
   Matches,
   Min,
@@ -50,7 +51,7 @@ export class WeeklyScheduleSlotDto {
   @ApiPropertyOptional({ example: 'https://meet.google.com/abc-defg-hij' })
   @Transform(emptyToUndefined)
   @IsOptional()
-  @IsString()
+  @IsUrl({ protocols: ['https'], require_protocol: true })
   @MaxLength(500)
   meetUrl?: string;
 }
@@ -143,7 +144,7 @@ export class CreateCourseDto {
   @ApiPropertyOptional({ example: 'https://meet.google.com/abc-defg-hij' })
   @Transform(emptyToUndefined)
   @IsOptional()
-  @IsString()
+  @IsUrl({ protocols: ['https'], require_protocol: true })
   @MaxLength(500)
   defaultMeetUrl?: string;
 

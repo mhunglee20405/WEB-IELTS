@@ -5,6 +5,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  ValidationPipe,
 } from '@nestjs/common';
 import { Types } from 'mongoose';
 import {
@@ -12,6 +13,7 @@ import {
   computeStudentAssignmentLifecycleStatus,
 } from './assignments.service';
 import { AssignmentsController } from './assignments.controller';
+import * as AssignmentQueryDtos from './dto/assignment-query.dto';
 import { Assignment } from 'src/database/schemas/assignment.schema';
 import { Course } from 'src/database/schemas/course.schema';
 import { Exercise } from 'src/database/schemas/exercise.schema';
@@ -1035,76 +1037,88 @@ describe('AssignmentsService', () => {
       expect(passed.scheduleStatus).toBe('COMPLETED');
     });
 
-    it('onModuleInit respects assignment.targetScorePercent instead of hardcoding >= 70', async () => {
-      const highTargetAsgId = new Types.ObjectId();
-      const defaultTargetAsgId = new Types.ObjectId();
-      const lowTargetAsgId = new Types.ObjectId();
-
-      const saHighTargetId = new Types.ObjectId();
-      const saDefaultTargetId = new Types.ObjectId();
-      const saLowTargetId = new Types.ObjectId();
-
-      // Candidate unpassed SAs with bestScore
-      fullStudentAssignmentModel.find.mockReturnValue({
-        select: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue([
-            { _id: saHighTargetId, assignmentId: highTargetAsgId, bestScore: 75 },
-            { _id: saDefaultTargetId, assignmentId: defaultTargetAsgId, bestScore: 75 },
-            { _id: saLowTargetId, assignmentId: lowTargetAsgId, bestScore: 55 },
-          ]),
-        }),
-      });
-
-      fullAssignmentModel.find.mockReturnValue({
-        select: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue([
-            { _id: highTargetAsgId, targetScorePercent: 85 },
-            { _id: defaultTargetAsgId }, // defaults to 70
-            { _id: lowTargetAsgId, targetScorePercent: 50 },
-          ]),
-        }),
-      });
-
-      submissionModel.aggregate.mockResolvedValue([
-        { _id: saHighTargetId, assignmentId: highTargetAsgId, count: 1, maxScore: 75 },
-        { _id: saDefaultTargetId, assignmentId: defaultTargetAsgId, count: 2, maxScore: 75 },
-      ]);
+    it('onModuleInit is lightweight and never mutates allowRetake=false or scans all submissions (HIGH-08)', async () => {
+      fullAssignmentModel.updateMany = jest.fn().mockResolvedValue({ modifiedCount: 0 });
+      fullStudentAssignmentModel.updateMany = jest.fn().mockResolvedValue({ modifiedCount: 0 });
+      submissionModel.aggregate = jest.fn();
 
       await fullService.onModuleInit();
 
-      // NEVER blindly updateMany with { bestScore: { $gte: 70 } }
-      for (const call of fullStudentAssignmentModel.updateMany.mock.calls) {
-        expect(JSON.stringify(call[0])).not.toContain('"$gte":70');
+      // Must NEVER overwrite allowRetake: false -> true
+      for (const call of fullAssignmentModel.updateMany.mock.calls) {
+        expect(JSON.stringify(call)).not.toContain('allowRetake');
+      }
+      // Must NEVER run unbounded full-collection submission scan on startup
+      expect(submissionModel.aggregate).not.toHaveBeenCalled();
+    });
+
+    it('transforms status=active to published on AssignmentQueryDto and validates StudentAssignmentStatus on StudentAssignmentQueryDto', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+
+      const teacherQuery = await pipe.transform(
+        { status: 'active' },
+        { type: 'query', metatype: AssignmentQueryDtos.AssignmentQueryDto },
+      );
+      expect(teacherQuery.status).toBe(AssignmentStatus.PUBLISHED);
+
+      const StudentQueryMetatype = (AssignmentQueryDtos as any).StudentAssignmentQueryDto;
+      expect(StudentQueryMetatype).toBeDefined();
+
+      for (const st of ['not_started', 'in_progress', 'submitted', 'passed', 'overdue', 'excused']) {
+        const parsed = await pipe.transform(
+          { status: st },
+          { type: 'query', metatype: StudentQueryMetatype },
+        );
+        expect(parsed.status).toBe(st);
       }
 
-      // saHighTargetId (bestScore/maxScore 75 < target 85) MUST NOT be promoted to PASSED
-      const highTargetUpdates = fullStudentAssignmentModel.updateOne.mock.calls.filter(
-        (c: any[]) => String(c[0]._id) === saHighTargetId.toHexString(),
-      );
-      for (const u of highTargetUpdates) {
-        expect(u[1].$set.status).not.toBe(StudentAssignmentStatus.PASSED);
-        expect(u[1].$set.isTargetAchieved).not.toBe(true);
-      }
+      await expect(
+        pipe.transform(
+          { status: 'invalid_unknown_status' },
+          { type: 'query', metatype: StudentQueryMetatype },
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
 
-      // saDefaultTargetId (75 >= 70) and saLowTargetId (55 >= 50) SHOULD be promoted
-      expect(fullStudentAssignmentModel.updateOne).toHaveBeenCalledWith(
-        { _id: saDefaultTargetId },
-        expect.objectContaining({
-          $set: expect.objectContaining({
-            isTargetAchieved: true,
-            status: StudentAssignmentStatus.PASSED,
+    it('includes totalPages = Math.ceil(total / limit) on AssignmentsService.findMine', async () => {
+      fullEnrollmentModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([]),
+        }),
+      });
+      const makeSa = (idx: number) => ({
+        _id: new Types.ObjectId(),
+        studentId: student1Id,
+        effectiveDeadlineAt: new Date(Date.now() + 86400_000),
+        status: StudentAssignmentStatus.NOT_STARTED,
+        assignmentId: {
+          _id: new Types.ObjectId(),
+          courseId: sampleCourse,
+          exerciseId: examTestId,
+          title: `Homework ${idx}`,
+          openAt: new Date(Date.now() - 3600_000),
+          deadlineAt: new Date(Date.now() + 86400_000),
+          status: AssignmentStatus.PUBLISHED,
+          allowRetake: true,
+        },
+      });
+      fullStudentAssignmentModel.find.mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([makeSa(1), makeSa(2), makeSa(3)]),
           }),
         }),
-      );
-      expect(fullStudentAssignmentModel.updateOne).toHaveBeenCalledWith(
-        { _id: saLowTargetId },
-        expect.objectContaining({
-          $set: expect.objectContaining({
-            isTargetAchieved: true,
-            status: StudentAssignmentStatus.PASSED,
-          }),
-        }),
-      );
+      });
+
+      const res: any = await fullService.findMine(student1Actor, { page: 1, limit: 2 });
+      expect(res.total).toBe(3);
+      expect(res.limit).toBe(2);
+      expect(res.totalPages).toBe(2);
     });
   });
 });

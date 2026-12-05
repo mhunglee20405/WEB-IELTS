@@ -44,7 +44,13 @@ export class LessonQueryDto {
     default: false,
   })
   @IsOptional()
-  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @Transform(({ obj, value }) => {
+    const raw = obj?.hidePast !== undefined ? obj.hidePast : value;
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    if (raw === false || raw === 'false' || raw === '0') return false;
+    if (raw === true || raw === 'true' || raw === '1') return true;
+    return Boolean(raw);
+  })
   @IsBoolean()
   hidePast?: boolean;
 }

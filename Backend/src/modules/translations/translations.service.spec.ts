@@ -16,6 +16,7 @@ import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   AssignmentStatus,
   ExerciseType,
+  StudentAssignmentStatus,
   TranslationSubmissionStatus,
   UserRole,
   UserStatus,
@@ -63,7 +64,13 @@ describe('TranslationsService', () => {
     _id: studentAssignmentId,
     assignmentId,
     studentId,
+    status: StudentAssignmentStatus.PASSED,
+    isTargetAchieved: true,
+    bestScore: 85,
   };
+
+  const VALID_LONG_TRANSLATION =
+    'Kính được sản xuất lần đầu tiên tại vùng Lưỡng Hà cổ đại cách đây hàng ngàn năm và dần trở thành vật liệu quan trọng trong kiến trúc hiện đại cũng như công nghệ quang học tiên tiến ngày nay.';
 
   beforeEach(async () => {
     function MockTranslationInstance(dto: any) {
@@ -157,7 +164,7 @@ describe('TranslationsService', () => {
 
       const res = await service.submit(
         assignmentId.toHexString(),
-        { translatedText: 'Kính được sản xuất lần đầu tiên tại Lưỡng Hà...' },
+        { translatedText: VALID_LONG_TRANSLATION },
         studentActor,
       );
 
@@ -165,6 +172,47 @@ describe('TranslationsService', () => {
       expect(res.translatedText).toContain('Lưỡng Hà');
       expect(res.status).toBe(TranslationSubmissionStatus.SUBMITTED);
       expect(res.originalPassage).toContain('Mesopotamia');
+    });
+
+    it('rejects submit when student has not passed the assignment (403) or word count < minTranslationWords (400)', async () => {
+      assignmentModel.findById.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(sampleReadingAssignment),
+        }),
+      });
+      studentAssignmentModel.findOne.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: studentAssignmentId,
+          assignmentId,
+          studentId,
+          status: StudentAssignmentStatus.SUBMITTED,
+          isTargetAchieved: false,
+          bestScore: 50,
+        }),
+      });
+
+      await expect(
+        service.submit(
+          assignmentId.toHexString(),
+          { translatedText: VALID_LONG_TRANSLATION },
+          studentActor,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      studentAssignmentModel.findOne.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(sampleStudentAssignment),
+      });
+      translationModel.findOne.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+
+      await expect(
+        service.submit(
+          assignmentId.toHexString(),
+          { translatedText: 'Bản dịch quá ngắn không đủ số từ tối thiểu.' },
+          studentActor,
+        ),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('rejects downgrading or overwriting an already SUBMITTED or REVIEWED translation', async () => {
@@ -205,7 +253,7 @@ describe('TranslationsService', () => {
         service.submit(
           assignmentId.toHexString(),
           {
-            translatedText: 'Cố tình ghi đè bản đã nộp',
+            translatedText: VALID_LONG_TRANSLATION,
             status: TranslationSubmissionStatus.SUBMITTED,
           },
           studentActor,
@@ -256,7 +304,7 @@ describe('TranslationsService', () => {
       const submittedRes = await service.submit(
         assignmentId.toHexString(),
         {
-          translatedText: 'Bản dịch hoàn chỉnh để nộp...',
+          translatedText: VALID_LONG_TRANSLATION,
           status: TranslationSubmissionStatus.SUBMITTED,
         },
         studentActor,
@@ -306,6 +354,34 @@ describe('TranslationsService', () => {
       expect(res.status).toBe(TranslationSubmissionStatus.REVIEWED);
       expect(res.teacherComment).toBe('Bản dịch rất tốt, văn phong mạch lạc.');
       expect(res.reviewedBy).toBe(teacherId.toHexString());
+    });
+
+    it('fails closed (403) when teacher reviews a submission without assignmentId or proven test/course ownership', async () => {
+      const orphanSubmission: any = {
+        _id: translationId,
+        studentId,
+        testId: new Types.ObjectId(),
+        translatedText: 'Exam V2 translation without assignmentId',
+        status: TranslationSubmissionStatus.SUBMITTED,
+        save: jest.fn(),
+      };
+      translationModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(orphanSubmission),
+      });
+      courseModel.find = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([]),
+        }),
+        exec: jest.fn().mockResolvedValue([]),
+      });
+
+      await expect(
+        service.review(
+          translationId.toHexString(),
+          { teacherComment: 'Unauthorized cross-teacher review' },
+          teacherActor,
+        ),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 

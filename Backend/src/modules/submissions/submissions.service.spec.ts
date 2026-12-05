@@ -196,6 +196,19 @@ describe('SubmissionsService', () => {
         awardedPoints: 0,
       });
     });
+
+    it('grades falsy numeric 0 and boolean false answers accurately in gradeExamQuestion', () => {
+      expect(gradeExamQuestion('SHORT_ANSWER', 0, { acceptedKeys: ['0'] }, 1)).toEqual({
+        isCorrect: true,
+        awardedPoints: 1,
+      });
+      expect(
+        gradeExamQuestion('TRUE_FALSE_NOT_GIVEN', false, { acceptedKeys: ['FALSE'] }, 1),
+      ).toEqual({
+        isCorrect: true,
+        awardedPoints: 1,
+      });
+    });
   });
 
   describe('submit', () => {

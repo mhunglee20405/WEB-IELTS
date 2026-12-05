@@ -93,7 +93,7 @@ export class TranslationsController {
   @ApiParam({ name: 'id', description: 'TranslationSubmission ObjectId' })
   reviewPost(
     @Param('id') id: string,
-    @Body() dto: any,
+    @Body() dto: ReviewTranslationDto,
     @CurrentUser() actor: UserDocument,
   ) {
     const reviewDto: ReviewTranslationDto = {

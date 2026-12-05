@@ -30,6 +30,7 @@ import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   ExamSkill,
   ExamMode,
+  ExamTestStatus,
   AttemptStatus,
   EnrollmentStatus,
   TranslationSubmissionStatus,
@@ -349,6 +350,10 @@ export class ReadingTranslationsService {
       throw new BadRequestException('Translation features are only available for Reading tests');
     }
 
+    if (student.role === UserRole.STUDENT && test.status !== ExamTestStatus.PUBLISHED) {
+      throw new ForbiddenException('This exam test is not published');
+    }
+
     const passThresholdPercent = await this.resolvePassThreshold(
       student._id as Types.ObjectId,
       test,
@@ -420,6 +425,15 @@ export class ReadingTranslationsService {
     };
   }
 
+  async getPassageForTranslation(
+    passageId: string,
+    testId: string | undefined,
+    studentAssignmentId: string | undefined,
+    student: UserDocument,
+  ) {
+    return this.getPassageTranslation(passageId, testId, studentAssignmentId, student);
+  }
+
   async getPassageTranslation(
     passageId: string,
     testId: string | undefined,
@@ -427,6 +441,9 @@ export class ReadingTranslationsService {
     student: UserDocument,
   ) {
     const { test, part } = await this.resolveTestAndPassage(passageId, testId);
+    if (student.role === UserRole.STUDENT && test.status !== ExamTestStatus.PUBLISHED) {
+      throw new ForbiddenException('This exam test is not published');
+    }
 
     const [unlockInfo, existing] = await Promise.all([
       this.checkPassageUnlockStatus(
@@ -460,8 +477,10 @@ export class ReadingTranslationsService {
       ordinal: part.ordinal,
       passageTitle: part.title,
       title: part.title,
-      passageHtml: part.contentHtml || '',
-      sourceContentHtml: part.contentHtml || '',
+      passageHtml:
+        student.role !== UserRole.STUDENT || unlockInfo.unlocked ? part.contentHtml || '' : '',
+      sourceContentHtml:
+        student.role !== UserRole.STUDENT || unlockInfo.unlocked ? part.contentHtml || '' : '',
       unlocked: unlockInfo.unlocked,
       status,
       revision: (existing as any)?.version || (existing as any)?.__v || 1,
@@ -482,6 +501,9 @@ export class ReadingTranslationsService {
 
   async saveDraft(passageId: string, dto: SaveTranslationDraftDto, student: UserDocument) {
     const { test } = await this.resolveTestAndPassage(passageId, dto.testId);
+    if (student.role === UserRole.STUDENT && test.status !== ExamTestStatus.PUBLISHED) {
+      throw new ForbiddenException('This exam test is not published');
+    }
 
     const filter: Record<string, any> = {
       studentId: student._id,
@@ -546,6 +568,9 @@ export class ReadingTranslationsService {
 
   async submitTranslation(passageId: string, dto: SubmitReadingTranslationDto, student: UserDocument) {
     const { test, part } = await this.resolveTestAndPassage(passageId, dto.testId);
+    if (student.role === UserRole.STUDENT && test.status !== ExamTestStatus.PUBLISHED) {
+      throw new ForbiddenException('This exam test is not published');
+    }
 
     const filter: Record<string, any> = {
       studentId: student._id,

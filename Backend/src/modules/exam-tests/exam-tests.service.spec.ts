@@ -563,5 +563,231 @@ describe('ExamTestsService', () => {
       );
     });
   });
+
+  describe('DRAFT cross-teacher isolation, maxSelections/diagramImageUrl, deleteQuestionGroup, archiveTest & replaceStructure', () => {
+    it('blocks non-owner teacher from reading another teacher DRAFT test in findByIdStudent and findPartStudent', async () => {
+      const partId = new Types.ObjectId();
+      const draftDoc: any = {
+        _id: new Types.ObjectId(),
+        title: 'Private Draft Test',
+        skill: ExamSkill.READING,
+        status: ExamTestStatus.DRAFT,
+        createdBy: teacherAId,
+        parts: [{ _id: partId, ordinal: 1, type: PartType.PASSAGE, title: 'P1', questionGroups: [] }],
+        toObject() {
+          return this;
+        },
+      };
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(draftDoc),
+      });
+
+      await expect(
+        service.findByIdStudent(draftDoc._id.toHexString(), teacherB),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.findPartStudent(draftDoc._id.toHexString(), partId.toHexString(), teacherB),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Owner teacherA is still allowed
+      const ownerView = await service.findByIdStudent(draftDoc._id.toHexString(), teacherA);
+      expect(ownerView.id).toBe(draftDoc._id.toHexString());
+    });
+
+    it('maps maxSelections and diagramImageUrl in student-safe and teacher-detailed mappers', async () => {
+      const partId = new Types.ObjectId();
+      const publishedDoc: any = {
+        _id: new Types.ObjectId(),
+        title: 'Diagram & Multi Test',
+        skill: ExamSkill.LISTENING,
+        status: ExamTestStatus.PUBLISHED,
+        createdBy: teacherAId,
+        parts: [
+          {
+            _id: partId,
+            ordinal: 1,
+            type: PartType.SECTION,
+            title: 'Section 1',
+            audioPlaybackUrl: '/audio/s1.wav',
+            questionGroups: [
+              {
+                _id: new Types.ObjectId(),
+                type: ExamQuestionType.MULTIPLE_CHOICE_MULTIPLE,
+                order: 1,
+                diagramImageUrl: '/api/v1/media/images/stream/floorplan.png',
+                questions: [
+                  {
+                    number: 1,
+                    prompt: 'Select TWO options',
+                    type: ExamQuestionType.MULTIPLE_CHOICE_MULTIPLE,
+                    points: 1,
+                    maxSelections: 2,
+                    options: [
+                      { key: 'A', text: 'A' },
+                      { key: 'B', text: 'B' },
+                      { key: 'C', text: 'C' },
+                    ],
+                    grading: { acceptedKeys: ['A', 'C'] },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        toObject() {
+          return this;
+        },
+      };
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(publishedDoc),
+      });
+
+      const studentPart = await service.findPartStudent(
+        publishedDoc._id.toHexString(),
+        partId.toHexString(),
+        student,
+      );
+      expect((studentPart.questionGroups[0] as any).diagramImageUrl).toBe(
+        '/api/v1/media/images/stream/floorplan.png',
+      );
+      expect(studentPart.questionGroups[0].questions[0].maxSelections).toBe(2);
+
+      const teacherDetailed = await service.findByIdTeacher(
+        publishedDoc._id.toHexString(),
+        teacherA,
+      );
+      expect((teacherDetailed.parts[0].questionGroups[0] as any).diagramImageUrl).toBe(
+        '/api/v1/media/images/stream/floorplan.png',
+      );
+    });
+
+    it('supports deleteQuestionGroup, archiveTest, and atomic replaceStructure preserving only owned part IDs', async () => {
+      const ownedPartId = new Types.ObjectId();
+      const foreignPartId = new Types.ObjectId();
+      const group1Id = new Types.ObjectId();
+      const group2Id = new Types.ObjectId();
+
+      const draftDoc: any = {
+        _id: new Types.ObjectId(),
+        title: 'Editable Draft',
+        skill: ExamSkill.READING,
+        status: ExamTestStatus.DRAFT,
+        createdBy: teacherAId,
+        parts: [
+          {
+            _id: ownedPartId,
+            ordinal: 1,
+            type: PartType.PASSAGE,
+            title: 'Passage 1',
+            contentHtml: '<p>Text</p>',
+            questionGroups: [
+              {
+                _id: group1Id,
+                type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+                order: 1,
+                questions: [{ number: 1, prompt: 'Q1', points: 1, grading: { acceptedKeys: ['TRUE'] } }],
+              },
+              {
+                _id: group2Id,
+                type: ExamQuestionType.SHORT_ANSWER,
+                order: 2,
+                questions: [{ number: 2, prompt: 'Q2', points: 1, grading: { acceptedKeys: ['ans'] } }],
+              },
+            ],
+          },
+        ],
+        toObject() {
+          return this;
+        },
+        save: jest.fn().mockImplementation(async function (this: any) {
+          return this;
+        }),
+      };
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(draftDoc),
+      });
+
+      // 1. deleteQuestionGroup
+      const afterDeleteGroup = await (service as any).deleteQuestionGroup(
+        draftDoc._id.toHexString(),
+        group1Id.toHexString(),
+        teacherA,
+      );
+      expect(afterDeleteGroup.parts[0].questionGroups).toHaveLength(1);
+      expect(afterDeleteGroup.totalQuestions).toBe(1);
+
+      // 2. replaceStructure: preserves ownedPartId, rejects reusing foreignPartId, single save()
+      draftDoc.save.mockClear();
+      const afterReplace = await (service as any).replaceStructure(
+        draftDoc._id.toHexString(),
+        {
+          parts: [
+            {
+              id: ownedPartId.toHexString(),
+              type: PartType.PASSAGE,
+              ordinal: 1,
+              title: 'Updated Passage 1',
+              contentHtml: '<p>Updated</p>',
+              questionGroups: [
+                {
+                  type: ExamQuestionType.MULTIPLE_CHOICE_MULTIPLE,
+                  order: 1,
+                  diagramImageUrl: '/api/v1/media/images/stream/chart.png',
+                  questions: [
+                    {
+                      number: 1,
+                      prompt: 'Pick 2',
+                      type: ExamQuestionType.MULTIPLE_CHOICE_MULTIPLE,
+                      points: 2,
+                      maxSelections: 2,
+                      options: [
+                        { key: 'A', text: 'A' },
+                        { key: 'B', text: 'B' },
+                      ],
+                      grading: { acceptedKeys: ['A', 'B'] },
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              id: foreignPartId.toHexString(),
+              type: PartType.PASSAGE,
+              ordinal: 2,
+              title: 'New Passage 2',
+              contentHtml: '<p>Second</p>',
+              questionGroups: [
+                {
+                  type: ExamQuestionType.SHORT_ANSWER,
+                  order: 1,
+                  questions: [
+                    {
+                      number: 2,
+                      prompt: 'Q2',
+                      type: ExamQuestionType.SHORT_ANSWER,
+                      points: 1,
+                      grading: { acceptedKeys: ['0'] },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        teacherA,
+      );
+
+      expect(draftDoc.save).toHaveBeenCalledTimes(1);
+      expect(afterReplace.parts).toHaveLength(2);
+      expect(afterReplace.parts[0].id).toBe(ownedPartId.toHexString());
+      expect(afterReplace.parts[1].id).not.toBe(foreignPartId.toHexString());
+      expect(afterReplace.totalQuestions).toBe(2);
+
+      // 3. archiveTest
+      const archived = await (service as any).archiveTest(draftDoc._id.toHexString(), teacherA);
+      expect(archived.status).toBe(ExamTestStatus.ARCHIVED);
+    });
+  });
 });
 

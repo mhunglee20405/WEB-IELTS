@@ -1,9 +1,18 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Types } from 'mongoose';
+import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
+import * as crypto from 'crypto';
 import { MediaService } from './media.service';
+import { MediaController, MediaImagesController } from './media.controller';
 import {
   AudioAsset,
   AudioAssetStatus,
@@ -18,14 +27,45 @@ import { UserDocument } from 'src/database/schemas/user.schema';
 import { UserRole, UserStatus } from 'src/database/schemas/enums';
 import * as fs from 'fs';
 
-describe('MediaService', () => {
+const TEST_SIGNING_SECRET = 'unit-test-jwt-access-secret-at-least-32-chars';
+
+function computeTestSig(
+  resource: 'audio' | 'images',
+  assetId: string,
+  objectKey: string,
+  expires: number,
+  secret = TEST_SIGNING_SECRET,
+): string {
+  return crypto
+    .createHmac('sha256', secret)
+    .update(`${resource}:${assetId}:${objectKey}:${expires}`)
+    .digest('hex');
+}
+
+describe('MediaService & MediaController Security', () => {
   let service: MediaService;
+  let controller: MediaController;
+  let imgController: MediaImagesController;
   let audioAssetModel: any;
   let imageAssetModel: any;
+  let configValues: Record<string, any>;
+  let configServiceMock: any;
 
   const teacher = {
     _id: new Types.ObjectId(),
     role: UserRole.TEACHER,
+    status: UserStatus.ACTIVE,
+  } as unknown as UserDocument;
+
+  const otherTeacher = {
+    _id: new Types.ObjectId(),
+    role: UserRole.TEACHER,
+    status: UserStatus.ACTIVE,
+  } as unknown as UserDocument;
+
+  const admin = {
+    _id: new Types.ObjectId(),
+    role: UserRole.ADMIN,
     status: UserStatus.ACTIVE,
   } as unknown as UserDocument;
 
@@ -40,8 +80,17 @@ describe('MediaService', () => {
       findOne: jest.fn(),
       findById: jest.fn(),
     };
+    configValues = {
+      'jwt.accessSecret': TEST_SIGNING_SECRET,
+      apiPrefix: 'api/v1',
+      publicApiUrl: '',
+    };
+    configServiceMock = {
+      get: jest.fn((key: string) => configValues[key]),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
+      controllers: [MediaController, MediaImagesController],
       providers: [
         MediaService,
         {
@@ -56,14 +105,20 @@ describe('MediaService', () => {
           provide: getConnectionToken(),
           useValue: { db: null },
         },
+        {
+          provide: ConfigService,
+          useValue: configServiceMock,
+        },
       ],
     }).compile();
 
     service = module.get<MediaService>(MediaService);
+    controller = module.get<MediaController>(MediaController);
+    imgController = module.get<MediaImagesController>(MediaImagesController);
   });
 
   describe('createUploadIntent', () => {
-    it('persists a PENDING AudioAsset record and returns absolute uploadUrl', async () => {
+    it('persists a PENDING AudioAsset record and returns HMAC-signed uploadUrl', async () => {
       audioAssetModel.create.mockImplementation(async (doc: any) => doc);
 
       const res = await service.createUploadIntent(
@@ -78,8 +133,10 @@ describe('MediaService', () => {
 
       expect(Types.ObjectId.isValid(res.assetId)).toBe(true);
       expect(res.objectKey).toBe(`${res.assetId}-section_1.mp3`);
+      const expires = new Date(res.expiresAt).getTime();
+      const expectedSig = computeTestSig('audio', res.assetId, res.objectKey, expires);
       expect(res.uploadUrl).toBe(
-        `http://localhost:3001/api/v1/media/audio/upload/${encodeURIComponent(res.objectKey)}`,
+        `http://localhost:3001/api/v1/media/audio/upload/${encodeURIComponent(res.objectKey)}?expires=${expires}&sig=${expectedSig}`,
       );
       expect(audioAssetModel.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -107,10 +164,14 @@ describe('MediaService', () => {
     });
   });
 
-  describe('handleBinaryUpload (disk fallback)', () => {
-    it('stores binary audio stream, marks AudioAsset READY, and records actualSize', async () => {
+  describe('handleBinaryUpload (HMAC, overwrite lock, magic bytes & disk fallback)', () => {
+    it('stores valid WAV binary stream when HMAC signature is valid', async () => {
       const assetId = new Types.ObjectId();
       const objectKey = `${assetId.toHexString()}-test_audio.wav`;
+      const expiresAt = new Date(Date.now() + 60_000);
+      const expires = expiresAt.getTime();
+      const sig = computeTestSig('audio', assetId.toHexString(), objectKey, expires);
+
       const assetDoc: any = {
         _id: assetId,
         objectKey,
@@ -118,7 +179,7 @@ describe('MediaService', () => {
         mimeType: 'audio/wav',
         fileSize: 16,
         status: AudioAssetStatus.PENDING,
-        expiresAt: new Date(Date.now() + 60_000),
+        expiresAt,
         uploadedBy: teacher._id,
         save: jest.fn().mockResolvedValue(undefined),
       };
@@ -126,7 +187,8 @@ describe('MediaService', () => {
         exec: jest.fn().mockResolvedValue(assetDoc),
       });
 
-      const reqStream = new PassThrough();
+      const reqStream: any = new PassThrough();
+      reqStream.query = { expires: String(expires), sig };
       reqStream.end(Buffer.from('RIFF....WAVEfmt '));
 
       const result = await service.handleBinaryUpload(
@@ -145,11 +207,137 @@ describe('MediaService', () => {
       expect(assetDoc.actualSize).toBe(16);
       expect(assetDoc.save).toHaveBeenCalled();
 
-      // Cleanup temporary file created during test
       const createdFile = `${process.cwd()}/uploads/audio/${objectKey}`;
       if (fs.existsSync(createdFile)) {
         fs.unlinkSync(createdFile);
       }
+    });
+
+    it('throws ForbiddenException when expires or sig query params are missing, tampered, or expired', async () => {
+      const assetId = new Types.ObjectId();
+      const objectKey = `${assetId.toHexString()}-test_audio.mp3`;
+      const assetDoc: any = {
+        _id: assetId,
+        objectKey,
+        filename: 'test_audio.mp3',
+        mimeType: 'audio/mpeg',
+        fileSize: 16,
+        status: AudioAssetStatus.PENDING,
+        expiresAt: new Date(Date.now() + 60_000),
+        uploadedBy: teacher._id,
+        save: jest.fn(),
+      };
+      audioAssetModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(assetDoc),
+      });
+
+      // Missing query params
+      const reqMissing: any = new PassThrough();
+      reqMissing.end(Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00'));
+      await expect(service.handleBinaryUpload(objectKey, reqMissing)).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      // Tampered signature
+      const futureExpires = Date.now() + 60_000;
+      const reqBadSig: any = new PassThrough();
+      reqBadSig.query = { expires: String(futureExpires), sig: 'deadbeef'.repeat(8) };
+      reqBadSig.end(Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00'));
+      await expect(service.handleBinaryUpload(objectKey, reqBadSig)).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      // Expired signature
+      const pastExpires = Date.now() - 5_000;
+      const expiredSig = computeTestSig('audio', assetId.toHexString(), objectKey, pastExpires);
+      const reqExpired: any = new PassThrough();
+      reqExpired.query = { expires: String(pastExpires), sig: expiredSig };
+      reqExpired.end(Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00'));
+      await expect(service.handleBinaryUpload(objectKey, reqExpired)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('throws ConflictException if AudioAsset is already READY (prevents overwrite)', async () => {
+      const assetId = new Types.ObjectId();
+      const objectKey = `${assetId.toHexString()}-ready.mp3`;
+      const expires = Date.now() + 60_000;
+      const sig = computeTestSig('audio', assetId.toHexString(), objectKey, expires);
+
+      audioAssetModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: assetId,
+          objectKey,
+          filename: 'ready.mp3',
+          mimeType: 'audio/mpeg',
+          fileSize: 16,
+          status: AudioAssetStatus.READY,
+          expiresAt: new Date(expires),
+          uploadedBy: teacher._id,
+        }),
+      });
+
+      const reqStream: any = new PassThrough();
+      reqStream.query = { expires: String(expires), sig };
+      reqStream.end(Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00'));
+
+      await expect(service.handleBinaryUpload(objectKey, reqStream)).rejects.toThrow(
+        ConflictException,
+      );
+    });
+
+    it('rejects invalid audio magic bytes with BadRequestException', async () => {
+      const assetId = new Types.ObjectId();
+      const objectKey = `${assetId.toHexString()}-evil.mp3`;
+      const expires = Date.now() + 60_000;
+      const sig = computeTestSig('audio', assetId.toHexString(), objectKey, expires);
+
+      audioAssetModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: assetId,
+          objectKey,
+          filename: 'evil.mp3',
+          mimeType: 'audio/mpeg',
+          fileSize: 32,
+          status: AudioAssetStatus.PENDING,
+          expiresAt: new Date(expires),
+          uploadedBy: teacher._id,
+          save: jest.fn(),
+        }),
+      });
+
+      const reqStream: any = new PassThrough();
+      reqStream.query = { expires: String(expires), sig };
+      reqStream.end(Buffer.from('<html><script>alert(1)</script></html>'));
+
+      await expect(service.handleBinaryUpload(objectKey, reqStream)).rejects.toThrow(
+        new BadRequestException('Invalid audio file signature'),
+      );
+    });
+  });
+
+  describe('completeUpload ownership check', () => {
+    it('throws ForbiddenException when another teacher tries to complete upload', async () => {
+      const assetId = new Types.ObjectId();
+      audioAssetModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: assetId,
+          status: AudioAssetStatus.READY,
+          uploadedBy: teacher._id,
+          save: jest.fn(),
+        }),
+      });
+
+      await expect(
+        service.completeUpload({ assetId: assetId.toHexString(), durationSeconds: 120 }, otherTeacher),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Admin is allowed
+      const adminRes = await service.completeUpload(
+        { assetId: assetId.toHexString(), durationSeconds: 120 },
+        admin,
+      );
+      expect(adminRes.ok).toBe(true);
     });
   });
 
@@ -194,7 +382,7 @@ describe('MediaService', () => {
   });
 
   describe('Image upload intent & binary storage', () => {
-    it('creates PENDING ImageAsset and returns absolute uploadUrl and streamUrl', async () => {
+    it('creates PENDING ImageAsset and returns HMAC-signed uploadUrl and plain streamUrl', async () => {
       imageAssetModel.create.mockImplementation(async (doc: any) => doc);
 
       const res = await service.createImageUploadIntent(
@@ -209,8 +397,10 @@ describe('MediaService', () => {
 
       expect(Types.ObjectId.isValid(res.assetId)).toBe(true);
       expect(res.objectKey).toBe(`${res.assetId}-campus_map.png`);
+      const expires = new Date(res.expiresAt).getTime();
+      const expectedSig = computeTestSig('images', res.assetId, res.objectKey, expires);
       expect(res.uploadUrl).toBe(
-        `http://localhost:3001/api/v1/media/images/upload/${encodeURIComponent(res.objectKey)}`,
+        `http://localhost:3001/api/v1/media/images/upload/${encodeURIComponent(res.objectKey)}?expires=${expires}&sig=${expectedSig}`,
       );
       expect(res.streamUrl).toBe(
         `http://localhost:3001/api/v1/media/images/stream/${encodeURIComponent(res.objectKey)}`,
@@ -240,17 +430,23 @@ describe('MediaService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('stores binary image stream on disk fallback, marks READY, and returns streamUrl', async () => {
+    it('stores valid PNG binary image stream with valid HMAC, marks READY, and blocks overwrite', async () => {
       const assetId = new Types.ObjectId();
       const objectKey = `${assetId.toHexString()}-map.png`;
+      const expires = Date.now() + 60_000;
+      const sig = computeTestSig('images', assetId.toHexString(), objectKey, expires);
+      const pngBytes = Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      ]);
+
       const assetDoc: any = {
         _id: assetId,
         objectKey,
         filename: 'map.png',
         mimeType: 'image/png',
-        fileSize: 12,
+        fileSize: pngBytes.length,
         status: ImageAssetStatus.PENDING,
-        expiresAt: new Date(Date.now() + 60_000),
+        expiresAt: new Date(expires),
         uploadedBy: teacher._id,
         save: jest.fn().mockResolvedValue(undefined),
       };
@@ -258,8 +454,9 @@ describe('MediaService', () => {
         exec: jest.fn().mockResolvedValue(assetDoc),
       });
 
-      const reqStream = new PassThrough();
-      reqStream.end(Buffer.from('PNG_DATA_123'));
+      const reqStream: any = new PassThrough();
+      reqStream.query = { expires: String(expires), sig };
+      reqStream.end(pngBytes);
 
       const result = await service.handleImageBinaryUpload(
         objectKey,
@@ -268,19 +465,166 @@ describe('MediaService', () => {
       );
 
       expect(result.ok).toBe(true);
-      expect(result.sizeBytes).toBe(12);
+      expect(result.sizeBytes).toBe(pngBytes.length);
       expect(result.streamUrl).toBe(
         `http://localhost:3001/api/v1/media/images/stream/${encodeURIComponent(objectKey)}`,
       );
       expect(assetDoc.status).toBe(ImageAssetStatus.READY);
       expect(assetDoc.storageDriver).toBe(ImageStorageDriver.DISK);
-      expect(assetDoc.actualSize).toBe(12);
+      expect(assetDoc.actualSize).toBe(pngBytes.length);
       expect(assetDoc.save).toHaveBeenCalled();
+
+      // Second upload attempt on READY asset must throw ConflictException
+      const overwriteStream: any = new PassThrough();
+      overwriteStream.query = { expires: String(expires), sig };
+      overwriteStream.end(pngBytes);
+      await expect(service.handleImageBinaryUpload(objectKey, overwriteStream)).rejects.toThrow(
+        ConflictException,
+      );
 
       const createdFile = `${process.cwd()}/uploads/images/${objectKey}`;
       if (fs.existsSync(createdFile)) {
         fs.unlinkSync(createdFile);
       }
+    });
+
+    it('rejects invalid image magic bytes with BadRequestException', async () => {
+      const assetId = new Types.ObjectId();
+      const objectKey = `${assetId.toHexString()}-fake.png`;
+      const expires = Date.now() + 60_000;
+      const sig = computeTestSig('images', assetId.toHexString(), objectKey, expires);
+
+      imageAssetModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: assetId,
+          objectKey,
+          filename: 'fake.png',
+          mimeType: 'image/png',
+          fileSize: 16,
+          status: ImageAssetStatus.PENDING,
+          expiresAt: new Date(expires),
+          uploadedBy: teacher._id,
+          save: jest.fn(),
+        }),
+      });
+
+      const reqStream: any = new PassThrough();
+      reqStream.query = { expires: String(expires), sig };
+      reqStream.end(Buffer.from('<svg onload=alert(1)>'));
+
+      await expect(service.handleImageBinaryUpload(objectKey, reqStream)).rejects.toThrow(
+        new BadRequestException('Invalid image file signature'),
+      );
+    });
+  });
+
+  describe('Host header safety & stream cleanup', () => {
+    it('prefers publicApiUrl over x-forwarded-host in MediaController & MediaImagesController', async () => {
+      configValues.publicApiUrl = 'https://api.ielts-official.edu';
+      const mediaSpy = jest
+        .spyOn(service, 'createUploadIntent')
+        .mockResolvedValue({ assetId: '1', objectKey: 'k', uploadUrl: 'u', expiresAt: '' });
+      const imageSpy = jest
+        .spyOn(service, 'createImageUploadIntent')
+        .mockResolvedValue({
+          assetId: '1',
+          objectKey: 'k',
+          uploadUrl: 'u',
+          streamUrl: 's',
+          expiresAt: '',
+        });
+
+      const poisonedReq = {
+        headers: {
+          'x-forwarded-host': 'evil.attacker.com',
+          'x-forwarded-proto': 'https',
+          host: 'evil.attacker.com',
+        },
+      };
+
+      await controller.createUploadIntent(
+        { filename: 'a.mp3', mimeType: 'audio/mpeg', fileSize: 100 },
+        teacher,
+        poisonedReq,
+      );
+      expect(mediaSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        teacher,
+        'https://api.ielts-official.edu',
+      );
+
+      await imgController.createImageUploadIntent(
+        { filename: 'a.png', mimeType: 'image/png', fileSize: 100 },
+        teacher,
+        poisonedReq,
+      );
+      expect(imageSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        teacher,
+        'https://api.ielts-official.edu',
+      );
+    });
+
+    it('destroys GridFS downloadStreams when client closes connection during streamAudio and streamImage', async () => {
+      const assetId = new Types.ObjectId();
+      const gridFsFileId = new Types.ObjectId();
+      const audioDownloadStream: any = Object.assign(new PassThrough(), {
+        destroy: jest.fn(),
+      });
+      const imageDownloadStream: any = Object.assign(new PassThrough(), {
+        destroy: jest.fn(),
+      });
+
+      const mockBucket = {
+        find: jest.fn().mockReturnValue({
+          next: jest.fn().mockResolvedValue({ length: 1000 }),
+        }),
+        openDownloadStream: jest
+          .fn()
+          .mockReturnValueOnce(audioDownloadStream)
+          .mockReturnValueOnce(imageDownloadStream),
+      };
+      jest.spyOn(service as any, 'getGridFsBucket').mockReturnValue(mockBucket);
+
+      audioAssetModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: assetId,
+          objectKey: 'audio.mp3',
+          filename: 'audio.mp3',
+          mimeType: 'audio/mpeg',
+          gridFsFileId,
+        }),
+      });
+      imageAssetModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: assetId,
+          objectKey: 'img.png',
+          filename: 'img.png',
+          mimeType: 'image/png',
+          gridFsFileId,
+        }),
+      });
+
+      const makeMockRes = () => {
+        const emitter = new EventEmitter();
+        const stream = new PassThrough();
+        return Object.assign(stream, {
+          status: jest.fn().mockReturnThis(),
+          set: jest.fn().mockReturnThis(),
+          on: emitter.on.bind(emitter),
+          emitClose: () => emitter.emit('close'),
+        });
+      };
+
+      const audioRes = makeMockRes();
+      await service.streamAudio('audio.mp3', { headers: { range: 'bytes=0-99' } }, audioRes);
+      audioRes.emitClose();
+      expect(audioDownloadStream.destroy).toHaveBeenCalled();
+
+      const imgRes = makeMockRes();
+      await service.streamImage('img.png', imgRes);
+      imgRes.emitClose();
+      expect(imageDownloadStream.destroy).toHaveBeenCalled();
     });
   });
 });
