@@ -49,12 +49,15 @@ export class StudySessionsController {
   }
 
   @Get('me/summary')
-  @Roles(UserRole.STUDENT)
+  @Roles(UserRole.STUDENT, UserRole.ADMIN)
   @ApiOperation({
-    summary: 'Get authenticated student study-time totals and 14-day breakdown',
+    summary: 'Get authenticated student study-time totals, streaks, and daily breakdown',
   })
-  getMySummary(@CurrentUser() student: UserDocument) {
-    return this.studySessionsService.getMySummary(student);
+  getMySummary(
+    @CurrentUser() student: UserDocument,
+    @Query() query?: StudentStudyDetailQueryDto,
+  ) {
+    return this.studySessionsService.getMySummary(student, query);
   }
 
   @Get('teacher/summary')

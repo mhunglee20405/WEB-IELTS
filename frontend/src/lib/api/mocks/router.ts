@@ -435,11 +435,48 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         passed: sa.passed,
       }));
 
+    const activeCourse = mockState.courses.find((c) => c.status === "active") ?? mockState.courses[0];
+    const gradedMine = mineAssignments.filter((sa) => sa.bestScore !== null);
+    const estimateBand = (pct: number) =>
+      pct >= 90 ? 8.5 : pct >= 82 ? 8.0 : pct >= 75 ? 7.5 : pct >= 68 ? 7.0 : pct >= 60 ? 6.5 : pct >= 52 ? 6.0 : pct >= 42 ? 5.5 : 5.0;
+    const skillBuckets = new Map<string, number[]>();
+    for (const sa of gradedMine) {
+      const arr = skillBuckets.get(sa.exerciseType) ?? [];
+      arr.push(sa.bestScore ?? 0);
+      skillBuckets.set(sa.exerciseType, arr);
+    }
+    const skillAverages = (["listening", "reading", "vocabulary", "grammar"] as const)
+      .filter((skill) => (skillBuckets.get(skill)?.length ?? 0) > 0)
+      .map((skill) => {
+        const scores = skillBuckets.get(skill)!;
+        const averageScore = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+        return {
+          skill,
+          averageScore,
+          estimatedBand: estimateBand(averageScore),
+          gradedCount: scores.length,
+        };
+      });
+    const avgAll =
+      gradedMine.length > 0
+        ? gradedMine.reduce((sum, sa) => sum + (sa.bestScore ?? 0), 0) / gradedMine.length
+        : null;
+    const entryBand = activeCourse?.startBand ?? 5.0;
+    const currentBand = avgAll !== null ? estimateBand(avgAll) : entryBand;
+    const targetBand = activeCourse?.targetBand ?? 6.5;
+
     return {
       todayExercises,
       upcomingDeadlines,
       upcomingLessons,
       recentScores,
+      bandJourney: {
+        entryBand,
+        currentBand,
+        targetBand,
+        ...(activeCourse?.title ? { courseTitle: activeCourse.title } : {}),
+      },
+      skillAverages,
       activePenaltiesCount: mockState.penalties.filter((p) => !p.reversed).length,
       extensionsUsedThisMonth,
       maxExtensionsPerMonth: mockState.academicSettings.maxExtensionsPerMonth,
@@ -1922,6 +1959,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
 
   if (method === "GET" && pathname === "/study-sessions/me/summary") {
     const user = getCurrentUser();
+    const days = Math.max(7, Math.min(365, Number(sp.get("days") ?? 14)));
     const summary = mockState.studyProfiles[user.id] ?? {
       totalStudySeconds: 0,
       todayStudySeconds: 0,
@@ -1929,7 +1967,39 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       lastActiveAt: null,
       dailyBreakdown: [],
     };
-    return summary as T;
+    const breakdown = summary.dailyBreakdown.slice(-days);
+    const activeDates = Array.from(
+      new Set(breakdown.filter((p) => p.studySeconds > 0).map((p) => p.dateVn)),
+    ).sort();
+    const activeSet = new Set(activeDates);
+    const todayKey = getZonedDateParts(new Date()).dateKey;
+    const shiftKey = (key: string, delta: number) => {
+      const [y, m, d] = key.split("-").map(Number);
+      const dt = new Date(Date.UTC(y ?? 2026, (m ?? 1) - 1, (d ?? 1) + delta, 12, 0, 0));
+      return getZonedDateParts(dt).dateKey;
+    };
+    let currentStreakDays = 0;
+    let cursor = activeSet.has(todayKey) ? todayKey : shiftKey(todayKey, -1);
+    while (activeSet.has(cursor) && currentStreakDays < 365) {
+      currentStreakDays += 1;
+      cursor = shiftKey(cursor, -1);
+    }
+    let longestStreakDays = activeDates.length > 0 ? 1 : 0;
+    let run = 1;
+    for (let i = 1; i < activeDates.length; i += 1) {
+      if (shiftKey(activeDates[i - 1]!, 1) === activeDates[i]) {
+        run += 1;
+        if (run > longestStreakDays) longestStreakDays = run;
+      } else {
+        run = 1;
+      }
+    }
+    return {
+      ...summary,
+      currentStreakDays,
+      longestStreakDays,
+      dailyBreakdown: breakdown,
+    } as T;
   }
 
   if (method === "GET" && pathname === "/study-sessions/teacher/summary") {
@@ -1961,7 +2031,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
   const studentStudyMatch = /^\/study-sessions\/students\/([^/]+)$/.exec(pathname);
   if (studentStudyMatch && method === "GET") {
     const studentId = studentStudyMatch[1]!;
-    const days = Math.max(7, Math.min(90, Number(sp.get("days") ?? 14)));
+    const days = Math.max(7, Math.min(365, Number(sp.get("days") ?? 14)));
     const profile = mockState.studyProfiles[studentId];
     if (!profile) {
       const user = mockState.users.find((u) => u.id === studentId);

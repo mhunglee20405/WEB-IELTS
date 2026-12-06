@@ -13,7 +13,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { Badge, Button, Card, PageHeader, QueryState, Tabs } from "@/components/ui";
+import { Badge, Button, buttonVariants, Card, PageHeader, QueryState, Tabs } from "@/components/ui";
 import { teacherExamTestsApi } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
@@ -170,14 +170,15 @@ export default function TeacherFullTestBuilderPage() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
-        title="Ghép Full Test IELTS"
+        lead="Ghép"
+        title="Full Test IELTS"
         subtitle="Ghép các Passage/Section có sẵn từ kho đề và đánh số câu hỏi liên tục."
         actions={
           <Link
             href="/teacher/question-bank"
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            className={buttonVariants({ variant: "secondary", size: "sm" })}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Quay lại Kho đề thi
@@ -185,8 +186,8 @@ export default function TeacherFullTestBuilderPage() {
         }
       />
 
-      <Card className="space-y-3 p-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <Card className="space-y-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <Tabs
             ariaLabel="Chọn kỹ năng ghép Full Test"
             items={[
@@ -207,11 +208,11 @@ export default function TeacherFullTestBuilderPage() {
           </Badge>
         </div>
 
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-3">
           <div className="md:col-span-2">
             <label
               htmlFor="full-test-title"
-              className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              className="mb-1.5 block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]"
             >
               Tiêu đề Full Test *
             </label>
@@ -220,13 +221,13 @@ export default function TeacherFullTestBuilderPage() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={`IELTS ${skill === "READING" ? "Reading" : "Listening"} Full Test Mới`}
-              className="lms-input h-9 w-full rounded-lg border border-slate-300 px-3 text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="lms-input h-11 w-full text-sm"
             />
           </div>
           <div>
             <label
               htmlFor="full-test-dur"
-              className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              className="mb-1.5 block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]"
             >
               Thời gian (phút)
             </label>
@@ -237,22 +238,22 @@ export default function TeacherFullTestBuilderPage() {
               max={180}
               value={durationMinutes}
               onChange={(e) => setDurationMinutes(Number(e.target.value) || 60)}
-              className="lms-input h-9 w-full rounded-lg border border-slate-300 px-3 text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="lms-input h-11 w-full text-sm tabular-nums"
             />
           </div>
         </div>
       </Card>
 
       {errorBanner && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+        <div className="rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-4 py-3 text-xs font-medium text-[#B3261E] dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]">
           {errorBanner}
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-5 lg:grid-cols-2">
         {/* Left: Available Pool */}
-        <Card className="space-y-3 p-4">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+        <Card className="space-y-4 p-6">
+          <h2 className="text-[15px] font-bold text-[#17161C] dark:text-[#F5F5F5]">
             1. Nguồn {skill === "READING" ? "Passages" : "Sections"} hiện có ({availablePool.length})
           </h2>
 
@@ -265,17 +266,17 @@ export default function TeacherFullTestBuilderPage() {
             emptyDescription="Hãy tạo ít nhất một Passage hoặc Section trước."
             onRetry={() => void listQuery.refetch()}
           >
-            <div className="max-h-[460px] space-y-2 overflow-y-auto pr-1">
+            <div className="max-h-[460px] space-y-2.5 overflow-y-auto pr-1">
               {availablePool.map((entry, idx) => (
                 <div
                   key={`${entry.sourceTestId}-${entry.part.id}-${idx}`}
-                  className="flex items-center justify-between gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50"
+                  className="flex items-center justify-between gap-3 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5]/75 px-3.5 py-2.5 dark:border-[#2B2936] dark:bg-[#22202B]"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <p className="truncate text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">
                       {entry.part.passageTitle ?? entry.part.title}
                     </p>
-                    <p className="truncate text-xs text-slate-600 dark:text-slate-400">
+                    <p className="truncate text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]">
                       Từ đề: {entry.sourceTestTitle} · {entry.part.questionCount} câu
                     </p>
                   </div>
@@ -297,23 +298,23 @@ export default function TeacherFullTestBuilderPage() {
         </Card>
 
         {/* Right: Assembled Full Test Order */}
-        <Card className="space-y-3 p-4">
+        <Card className="space-y-4 p-6">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+            <h2 className="text-[15px] font-bold text-[#17161C] dark:text-[#F5F5F5]">
               2. Cấu trúc Full Test sẽ tạo
             </h2>
-            <span className="text-xs font-medium text-slate-600 tabular-nums dark:text-slate-400">
+            <span className="text-xs font-medium tabular-nums text-[#66636F] dark:text-[#A39FB0]">
               {selectedParts.length} phần · {totalQuestions} câu
             </span>
           </div>
 
           {selectedParts.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
-              <Layers className="mb-1.5 h-6 w-6 text-slate-400 dark:text-slate-500" />
+            <div className="flex flex-col items-center justify-center rounded-[2px] border border-dashed border-[#C9C7D1] py-10 text-center text-xs text-[#66636F] dark:border-[#343242] dark:text-[#A39FB0]">
+              <Layers className="mb-2 h-6 w-6 text-[#5538EE] dark:text-[#A998FF]" />
               Nhấn &quot;Thêm&quot; ở cột bên trái để đưa các Passage/Section vào Full Test.
             </div>
           ) : (
-            <ol className="space-y-2">
+            <ol className="space-y-2.5">
               {selectedParts.map((entry, idx) => {
                 const startNum =
                   selectedParts
@@ -323,14 +324,14 @@ export default function TeacherFullTestBuilderPage() {
                 return (
                   <li
                     key={`${entry.part.id}-${idx}`}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/40 px-3 py-2 dark:border-blue-900/60 dark:bg-blue-950/30"
+                    className="flex items-center justify-between gap-2 rounded-[2px] border border-[#5538EE]/30 bg-[#ECE9FD]/55 px-3.5 py-2.5 dark:border-[#A998FF]/30 dark:bg-[#231C4A]/55"
                   >
                     <div className="min-w-0">
-                      <p className="text-[11px] font-bold uppercase text-blue-700 dark:text-blue-400">
+                      <p className="text-[11px] font-semibold tabular-nums text-[#3A22C4] dark:text-[#A998FF]">
                         {skill === "READING" ? `Passage ${idx + 1}` : `Section ${idx + 1}`} ·
                         Câu {startNum}–{Math.max(startNum, endNum)}
                       </p>
-                      <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <p className="truncate text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">
                         {entry.part.passageTitle ?? entry.part.title}
                       </p>
                     </div>
@@ -340,7 +341,7 @@ export default function TeacherFullTestBuilderPage() {
                         aria-label="Di chuyển lên"
                         disabled={idx === 0}
                         onClick={() => movePart(idx, -1)}
-                        className="rounded border border-slate-200 bg-white p-1.5 text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                        className="rounded-[2px] border border-[#C9C7D1] bg-white p-1.5 text-[#17161C] hover:border-[#5538EE] disabled:opacity-40 dark:border-[#343242] dark:bg-[#17161C] dark:text-[#E2E0E8]"
                       >
                         <ArrowUp className="h-3.5 w-3.5" />
                       </button>
@@ -349,7 +350,7 @@ export default function TeacherFullTestBuilderPage() {
                         aria-label="Di chuyển xuống"
                         disabled={idx === selectedParts.length - 1}
                         onClick={() => movePart(idx, 1)}
-                        className="rounded border border-slate-200 bg-white p-1.5 text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                        className="rounded-[2px] border border-[#C9C7D1] bg-white p-1.5 text-[#17161C] hover:border-[#5538EE] disabled:opacity-40 dark:border-[#343242] dark:bg-[#17161C] dark:text-[#E2E0E8]"
                       >
                         <ArrowDown className="h-3.5 w-3.5" />
                       </button>
@@ -359,7 +360,7 @@ export default function TeacherFullTestBuilderPage() {
                         onClick={() =>
                           setSelectedParts((prev) => prev.filter((_, i) => i !== idx))
                         }
-                        className="rounded border border-rose-200 bg-white p-1.5 text-rose-600 dark:border-rose-800 dark:bg-slate-900 dark:text-rose-400"
+                        className="rounded-[2px] border border-[#B3261E]/30 bg-white p-1.5 text-[#B3261E] hover:bg-[#FCE9E7] dark:border-[#FF9389]/30 dark:bg-[#17161C] dark:text-[#FF9389]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -370,9 +371,9 @@ export default function TeacherFullTestBuilderPage() {
             </ol>
           )}
 
-          <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <div className="flex flex-wrap justify-end gap-2 border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
             <Button
-              size="sm"
+              size="md"
               variant="secondary"
               loading={assembleMutation.isPending}
               disabled={selectedParts.length === 0}
@@ -381,7 +382,7 @@ export default function TeacherFullTestBuilderPage() {
               Tạo bản nháp &amp; Sửa tiếp
             </Button>
             <Button
-              size="sm"
+              size="md"
               variant="primary"
               loading={assembleMutation.isPending}
               disabled={selectedParts.length === 0}

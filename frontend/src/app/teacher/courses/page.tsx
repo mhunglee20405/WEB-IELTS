@@ -53,14 +53,15 @@ export default function TeacherCoursesPage() {
   const courses = query.data?.items ?? [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
-        title="Quản lý khóa học"
+        lead="Quản lý"
+        title="khóa học"
         subtitle="Theo dõi lớp 1:1, lớp nhóm và danh sách học viên ghi danh."
         actions={
           <Link
             href="/teacher/courses/new"
-            className={buttonVariants({ variant: "primary", size: "sm" })}
+            className={buttonVariants({ variant: "primary", size: "md" })}
           >
             <Plus className="h-4 w-4" aria-hidden={true} />
             Tạo khóa học mới
@@ -104,36 +105,36 @@ export default function TeacherCoursesPage() {
         emptyTitle="Chưa có khóa học nào phù hợp"
         emptyDescription="Tạo khóa học mới hoặc thay đổi từ khóa/bộ lọc trạng thái."
       >
-        <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
+        <div className="lms-card divide-y divide-[#E2E0E8] overflow-hidden p-0 dark:divide-[#2B2936]">
           {courses.map((course) => (
             <article
               key={course.id}
-              className="flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-slate-50/70 sm:flex-row sm:items-center sm:justify-between dark:hover:bg-slate-800/40"
+              className="flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-[#F5F5F5]/75 sm:flex-row sm:items-center sm:justify-between dark:hover:bg-[#22202B]/70"
             >
-              <div className="min-w-0 flex-1 space-y-1">
+              <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <MetaTag variant="code">{course.code}</MetaTag>
                   <MetaTag variant="format">
                     {course.courseType === "1:1" ? "Lớp 1:1" : "Lớp nhóm"}
                   </MetaTag>
                   <StatusBadge status={course.status} />
-                  <h2 className="text-sm font-semibold text-slate-950 dark:text-slate-100">
+                  <h2 className="text-[15px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
                     <Link
                       href={`/teacher/courses/${encodeURIComponent(course.id)}`}
-                      className="hover:text-blue-700 hover:underline dark:hover:text-blue-400"
+                      className="rise-link hover:text-[#5538EE] dark:hover:text-[#A998FF]"
                     >
                       {course.title}
                     </Link>
                   </h2>
                 </div>
-                <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-400">
-                  <span className="font-medium text-slate-700 tabular-nums dark:text-slate-300">
+                <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#66636F] dark:text-[#A39FB0]">
+                  <span className="font-medium tabular-nums text-[#47454F] dark:text-[#C9C7D1]">
                     Band {course.startBand ?? "—"} → {course.targetBand ?? "—"} ·{" "}
                     {course.studentCount ?? 0}
                     {course.courseType === "1:1" ? "/1" : ""} học viên
                   </span>
                   {course.weeklySchedule && course.weeklySchedule.length > 0 ? (
-                    <span className="inline-flex items-center gap-1 rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-800 dark:bg-blue-950/50 dark:text-blue-300">
+                    <span className="inline-flex items-center gap-1 rounded-[2px] bg-[#ECE9FD] px-2 py-0.5 text-[11px] font-medium text-[#3A22C4] dark:bg-[#231C4A] dark:text-[#A998FF]">
                       <CalendarClock className="h-3 w-3" aria-hidden={true} />
                       {course.weeklySchedule
                         .map((s) => `${SHORT_DAYS[s.dayOfWeek] ?? "Buổi"} ${s.startTimeHm}`)
@@ -141,14 +142,14 @@ export default function TeacherCoursesPage() {
                     </span>
                   ) : null}
                   {course.description ? (
-                    <span className="truncate text-slate-500 dark:text-slate-400">
+                    <span className="truncate text-[#66636F] dark:text-[#A39FB0]">
                       · {course.description}
                     </span>
                   ) : null}
                 </p>
               </div>
 
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <Link
                   href={`/teacher/courses/${encodeURIComponent(course.id)}`}
                   className={buttonVariants({ variant: "ghost", size: "sm" })}

@@ -58,6 +58,25 @@ import {
 import { leanIfAvailable } from 'src/common/utils/mongoose.util';
 import { extractObjectId } from 'src/modules/submissions/submissions.service';
 
+function estimateBandFromPercent(percent: number): number {
+  if (percent >= 90) return 8.5;
+  if (percent >= 82) return 8.0;
+  if (percent >= 75) return 7.5;
+  if (percent >= 68) return 7.0;
+  if (percent >= 60) return 6.5;
+  if (percent >= 52) return 6.0;
+  if (percent >= 42) return 5.5;
+  return 5.0;
+}
+
+function resolveUserRoles(user: UserDocument): UserRole[] {
+  const roles = (user as { roles?: unknown })?.roles;
+  if (Array.isArray(roles) && roles.length > 0) {
+    return roles as UserRole[];
+  }
+  return user?.role ? [user.role] : [];
+}
+
 @Injectable()
 export class DashboardService {
   constructor(
@@ -96,12 +115,28 @@ export class DashboardService {
     return typeof query.exec === 'function' ? await query.exec() : await query;
   }
 
-  private mapLessonSummary(l: any) {
+  private mapLessonSummary(
+    l: any,
+    courseMeta?: { title?: string; teacherName?: string },
+  ) {
     const startIso = l.startAt ? new Date(l.startAt).toISOString() : undefined;
     const endIso = l.endAt ? new Date(l.endAt).toISOString() : undefined;
+    const courseTitle =
+      courseMeta?.title ||
+      (l.courseId && typeof l.courseId === 'object' ? l.courseId.title : undefined);
+    const teacherName =
+      courseMeta?.teacherName ||
+      (l.courseId &&
+      typeof l.courseId === 'object' &&
+      l.courseId.teacherId &&
+      typeof l.courseId.teacherId === 'object'
+        ? l.courseId.teacherId.fullName
+        : undefined);
     return {
       id: extractObjectId(l._id),
       courseId: extractObjectId(l.courseId),
+      ...(courseTitle ? { courseTitle } : {}),
+      ...(teacherName ? { teacherName } : {}),
       title: l.title,
       description: l.content || l.description || '',
       content: l.content || '',
@@ -349,7 +384,7 @@ export class DashboardService {
       return { validSaDocs, refs };
     };
 
-    const fetchLessonsBranch = async () => {
+    const fetchLessonsAndCoursesBranch = async () => {
       const enrollments = await leanIfAvailable(
         this.enrollmentModel.find({
           studentId: student._id,
@@ -359,22 +394,42 @@ export class DashboardService {
       const enrolledCourseIds = enrollments.map((e: any) => e.courseId);
 
       if (enrolledCourseIds.length === 0) {
-        return [];
+        return { lessonDocs: [] as any[], enrolledCourses: [] as any[] };
       }
 
-      return leanIfAvailable(
-        this.lessonModel
-          .find({
-            courseId: { $in: enrolledCourseIds },
-            status: { $ne: LessonStatus.CANCELLED },
-            endAt: { $gte: now },
-          })
-          .sort({ startAt: 1 })
-          .limit(10),
-      ).exec();
+      const courseFindQuery = this.courseModel.find({
+        _id: { $in: enrolledCourseIds },
+      });
+      const coursePopulated =
+        typeof (courseFindQuery as any)?.populate === 'function'
+          ? (courseFindQuery as any).populate('teacherId', 'fullName')
+          : courseFindQuery;
+      const courseSelected =
+        typeof (coursePopulated as any)?.select === 'function'
+          ? (coursePopulated as any).select('title startBand targetBand teacherId status')
+          : coursePopulated;
+
+      const [lessonDocs, enrolledCourses] = await Promise.all([
+        leanIfAvailable(
+          this.lessonModel
+            .find({
+              courseId: { $in: enrolledCourseIds },
+              status: { $ne: LessonStatus.CANCELLED },
+              endAt: { $gte: now },
+            })
+            .sort({ startAt: 1 })
+            .limit(10),
+        ).exec(),
+        this.execQuery<any[]>(leanIfAvailable(courseSelected)),
+      ]);
+
+      return {
+        lessonDocs: lessonDocs || [],
+        enrolledCourses: enrolledCourses || [],
+      };
     };
 
-    const fetchCountsBranch = () =>
+    const fetchCountsAndProfileBranch = () =>
       Promise.all([
         this.penaltyModel.countDocuments({
           studentId: student._id,
@@ -386,16 +441,21 @@ export class DashboardService {
           userId: student._id,
           isRead: false,
         }),
+        typeof this.studentProfileModel?.findOne === 'function'
+          ? this.execQuery<any>(
+              leanIfAvailable(this.studentProfileModel.findOne({ userId: student._id })),
+            )
+          : Promise.resolve(null),
       ]);
 
     const [
       { validSaDocs, refs },
-      lessonDocs,
-      [activePenaltiesCount, extensionsUsedThisMonth, unreadNotificationsCount],
+      { lessonDocs, enrolledCourses },
+      [activePenaltiesCount, extensionsUsedThisMonth, unreadNotificationsCount, studentProfile],
     ] = await Promise.all([
       fetchAssignmentsBranch(),
-      fetchLessonsBranch(),
-      fetchCountsBranch(),
+      fetchLessonsAndCoursesBranch(),
+      fetchCountsAndProfileBranch(),
     ]);
 
     const submittedAtBySaId = new Map<string, string>();
@@ -469,16 +529,32 @@ export class DashboardService {
       };
     });
 
+    const courseMetaMap = new Map<string, { title?: string; teacherName?: string }>();
+    for (const c of enrolledCourses) {
+      if (c?._id != null) {
+        courseMetaMap.set(extractObjectId(c._id), {
+          title: c.title || undefined,
+          teacherName:
+            c.teacherId && typeof c.teacherId === 'object'
+              ? c.teacherId.fullName || undefined
+              : undefined,
+        });
+      }
+    }
+
     const todayExercises = formattedAssignments.filter(
       (a) => a.assignedDate === todayKey,
     );
     const upcomingDeadlines = formattedAssignments.filter(
       (a) => !a.passed && Date.parse(a.openAt) <= nowMs,
     );
-    const upcomingLessons = lessonDocs.map((l: any) => this.mapLessonSummary(l));
+    const upcomingLessons = lessonDocs.map((l: any) =>
+      this.mapLessonSummary(l, courseMetaMap.get(extractObjectId(l.courseId))),
+    );
 
-    const recentScores = formattedAssignments
-      .filter((a) => a.bestScore !== null)
+    const gradedAssignments = formattedAssignments.filter((a) => a.bestScore !== null);
+
+    const recentScores = gradedAssignments
       .slice(0, 5)
       .map((a) => ({
         studentAssignmentId: a.studentAssignmentId,
@@ -490,11 +566,84 @@ export class DashboardService {
         submittedAt: submittedAtBySaId.get(a.studentAssignmentId) || now.toISOString(),
       }));
 
+    // Compute per-skill average scores & estimated IELTS bands across ALL graded assignments
+    const skillScoresMap = new Map<string, number[]>();
+    for (const item of gradedAssignments) {
+      const skill = item.exerciseType;
+      if (
+        skill === 'reading' ||
+        skill === 'listening' ||
+        skill === 'vocabulary' ||
+        skill === 'grammar'
+      ) {
+        const list = skillScoresMap.get(skill) ?? [];
+        list.push(item.bestScore!);
+        skillScoresMap.set(skill, list);
+      }
+    }
+    const skillOrder: Array<'listening' | 'reading' | 'vocabulary' | 'grammar'> = [
+      'listening',
+      'reading',
+      'vocabulary',
+      'grammar',
+    ];
+    const skillAverages = skillOrder
+      .filter((skill) => (skillScoresMap.get(skill)?.length ?? 0) > 0)
+      .map((skill) => {
+        const scores = skillScoresMap.get(skill)!;
+        const averageScore = Math.round(
+          scores.reduce((sum, s) => sum + s, 0) / scores.length,
+        );
+        return {
+          skill,
+          averageScore,
+          estimatedBand: estimateBandFromPercent(averageScore),
+          gradedCount: scores.length,
+        };
+      });
+
+    // Resolve authoritative Band Journey from active enrolled course + StudentProfile + graded scores
+    const primaryCourse =
+      enrolledCourses.find((c: any) => c.status === CourseStatus.ACTIVE) ??
+      enrolledCourses[0];
+    const overallGradedBand =
+      gradedAssignments.length > 0
+        ? estimateBandFromPercent(
+            gradedAssignments.reduce((sum, a) => sum + a.bestScore!, 0) /
+              gradedAssignments.length,
+          )
+        : null;
+    const entryBand =
+      typeof primaryCourse?.startBand === 'number'
+        ? primaryCourse.startBand
+        : typeof studentProfile?.currentBand === 'number'
+          ? studentProfile.currentBand
+          : 5.0;
+    const currentBand =
+      typeof studentProfile?.currentBand === 'number'
+        ? studentProfile.currentBand
+        : overallGradedBand ?? entryBand;
+    const targetBand =
+      typeof studentProfile?.targetBand === 'number'
+        ? studentProfile.targetBand
+        : typeof primaryCourse?.targetBand === 'number'
+          ? primaryCourse.targetBand
+          : Number(Math.min(9.0, currentBand + 1.0).toFixed(1));
+
+    const bandJourney = {
+      entryBand,
+      currentBand,
+      targetBand,
+      ...(primaryCourse?.title ? { courseTitle: primaryCourse.title } : {}),
+    };
+
     return {
       todayExercises,
       upcomingDeadlines,
       upcomingLessons,
       recentScores,
+      bandJourney,
+      skillAverages,
       activePenaltiesCount,
       extensionsUsedThisMonth,
       maxExtensionsPerMonth: getRuntimeAcademicSettings().maxExtensionsPerMonth,
@@ -619,7 +768,12 @@ export class DashboardService {
       };
     });
 
-    const upcomingLessons = lessonDocs.map((l: any) => this.mapLessonSummary(l));
+    const upcomingLessons = lessonDocs.map((l: any) =>
+      this.mapLessonSummary(l, {
+        title: courseTitleMap.get(extractObjectId(l.courseId)),
+        teacherName: teacher.fullName,
+      }),
+    );
 
     return {
       activeCoursesCount: courses.length,
@@ -655,7 +809,7 @@ export class DashboardService {
         id: extractObjectId(student._id),
         email: student.email,
         fullName: student.fullName,
-        roles: [student.role],
+        roles: resolveUserRoles(student),
         role: student.role,
         status: student.status,
         timezone: 'Asia/Ho_Chi_Minh',
@@ -683,7 +837,7 @@ export class DashboardService {
         id: extractObjectId(teacher._id),
         email: teacher.email,
         fullName: teacher.fullName,
-        roles: [teacher.role],
+        roles: resolveUserRoles(teacher),
         role: teacher.role,
         status: teacher.status,
         timezone: 'Asia/Ho_Chi_Minh',

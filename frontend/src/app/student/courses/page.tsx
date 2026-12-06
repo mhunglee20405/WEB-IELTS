@@ -48,9 +48,10 @@ export default function StudentCoursesPage() {
   const courses = coursesQuery.data?.items ?? [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
-        title="Khóa học của tôi"
+        lead="Khóa học"
+        title="của tôi"
         subtitle="Các lớp IELTS 1:1 và lớp nhóm bạn đang theo học."
       />
 
@@ -81,8 +82,8 @@ export default function StudentCoursesPage() {
             {courses.map((course) => {
               const isOneOnOne = course.courseType === "1:1";
               return (
-                <Card key={course.id} as="article" className="justify-between gap-3 p-4">
-                  <div className="space-y-2">
+                <Card key={course.id} as="article" interactive className="justify-between gap-4 p-6">
+                  <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <MetaTag variant="code">{course.code}</MetaTag>
@@ -98,24 +99,28 @@ export default function StudentCoursesPage() {
                       <StatusBadge status={course.status} />
                     </div>
 
-                    <div className="space-y-0.5">
-                      <h2 className="text-base font-semibold text-slate-900">{course.title}</h2>
+                    <div className="space-y-1">
+                      <h2 className="text-lg font-semibold tracking-[-0.01em] text-black dark:text-white">
+                        {course.title}
+                      </h2>
                       {course.description ? (
-                        <p className="line-clamp-2 text-xs text-slate-600">{course.description}</p>
+                        <p className="line-clamp-2 text-xs leading-relaxed text-[#47454F] dark:text-[#C9C7D1]">
+                          {course.description}
+                        </p>
                       ) : null}
                     </div>
 
-                    <dl className="grid gap-1.5 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700 sm:grid-cols-2">
+                    <dl className="grid gap-2 rounded-[2px] bg-[#F5F5F5] px-3.5 py-3 text-xs text-[#47454F] sm:grid-cols-2 dark:bg-[#22202B] dark:text-[#C9C7D1]">
                       {typeof course.startBand === "number" ||
                       typeof course.targetBand === "number" ? (
                         <div className="flex items-center gap-1.5">
                           <GraduationCap
-                            className="h-3.5 w-3.5 shrink-0 text-blue-700"
+                            className="h-3.5 w-3.5 shrink-0 text-[#5538EE] dark:text-[#A998FF]"
                             aria-hidden={true}
                           />
                           <div>
                             <dt className="inline font-medium">Lộ trình Band: </dt>
-                            <dd className="inline font-semibold text-slate-900">
+                            <dd className="inline font-semibold text-black dark:text-white">
                               {course.startBand ?? "—"} &rarr; {course.targetBand ?? "—"}
                             </dd>
                           </div>
@@ -125,7 +130,7 @@ export default function StudentCoursesPage() {
                       {course.teacherName ? (
                         <div>
                           <dt className="inline font-medium">Giáo viên: </dt>
-                          <dd className="inline font-semibold text-slate-900">
+                          <dd className="inline font-semibold text-black dark:text-white">
                             {course.teacherName}
                           </dd>
                         </div>
@@ -148,10 +153,10 @@ export default function StudentCoursesPage() {
                     </dl>
                   </div>
 
-                  <CardFooter className="pt-2.5">
+                  <CardFooter className="pt-3">
                     <Link
                       href="/student/assignments"
-                      className={buttonVariants({ variant: "soft", size: "sm", className: "min-h-8" })}
+                      className={buttonVariants({ variant: "soft", size: "sm" })}
                     >
                       <BookOpen className="h-3.5 w-3.5" aria-hidden={true} />
                       Bài tập khóa học
@@ -159,7 +164,7 @@ export default function StudentCoursesPage() {
                     </Link>
                     <Link
                       href="/student/calendar"
-                      className={buttonVariants({ variant: "ghost", size: "sm", className: "min-h-8" })}
+                      className={buttonVariants({ variant: "ghost", size: "sm" })}
                     >
                       <Calendar className="h-3.5 w-3.5" aria-hidden={true} />
                       Xem lịch học

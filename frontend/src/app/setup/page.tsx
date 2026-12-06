@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { systemApi } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
-import { QueryState } from "@/components/ui";
+import { buttonVariants, QueryState } from "@/components/ui";
 
 const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s]).{8,128}$/;
 
@@ -89,17 +89,17 @@ export default function SetupPage() {
   const isAlreadyInitialized = statusQuery.data?.isInitialized;
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-12 sm:px-6 lg:px-8">
-      <div className="w-full max-w-md space-y-8">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-[#F5F5F5] px-4 py-12 sm:px-6 lg:px-8 dark:bg-black">
+      <div className="w-full max-w-md space-y-6">
         <div className="text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white shadow-lg shadow-blue-700/20">
+          <div className="rise-chamfer-sm mx-auto flex h-14 w-14 items-center justify-center bg-[#5538EE] text-white">
             <ShieldCheck className="h-8 w-8" aria-hidden={true} />
           </div>
-          <h1 className="mt-6 text-3xl font-extrabold tracking-tight text-slate-900">
+          <h1 className="mt-5 text-[28px] font-semibold tracking-tight text-[#17161C] dark:text-[#F5F5F5]">
             Khởi tạo Hệ thống
           </h1>
-          <p className="mt-2 text-sm text-slate-600">
-            Thiết lập tài khoản Quản trị viên Tối cao (Super Admin) đầu tiên cho WEB-IELTS.
+          <p className="mt-2 text-sm text-[#66636F] dark:text-[#A39FB0]">
+            Thiết lập tài khoản Quản trị viên Tối cao (Super Admin) đầu tiên cho RISE IELTS.
           </p>
         </div>
 
@@ -111,18 +111,18 @@ export default function SetupPage() {
           loadingLabel="Đang kiểm tra trạng thái hệ thống..."
         >
           {successMessage ? (
-            <div className="rounded-2xl border border-emerald-200 bg-white p-8 shadow-sm text-center space-y-4">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+            <div className="lms-card space-y-4 p-8 text-center">
+              <div className="rise-chamfer-sm mx-auto flex h-12 w-12 items-center justify-center bg-[#E3F3EC] text-[#0B6E4F] dark:bg-[#0E2E24] dark:text-[#5FD3A6]">
                 <CheckCircle2 className="h-6 w-6" aria-hidden={true} />
               </div>
-              <h2 className="text-lg font-bold text-slate-900">Khởi tạo Thành công!</h2>
-              <p className="text-sm text-slate-600">{successMessage}</p>
-              <p className="text-xs text-slate-700 font-mono">Tài khoản: {email}</p>
+              <h2 className="text-lg font-bold text-[#17161C] dark:text-[#F5F5F5]">Khởi tạo Thành công!</h2>
+              <p className="text-sm text-[#47454F] dark:text-[#C9C7D1]">{successMessage}</p>
+              <p className="font-mono text-xs text-[#66636F] dark:text-[#A39FB0]">Tài khoản: {email}</p>
               <div className="pt-2">
                 <button
                   type="button"
                   onClick={() => router.push("/login")}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-800"
+                  className={buttonVariants({ variant: "primary", size: "md", fullWidth: true })}
                 >
                   Đăng nhập với Quản trị viên mới
                   <ArrowRight className="h-4 w-4" aria-hidden={true} />
@@ -130,18 +130,18 @@ export default function SetupPage() {
               </div>
             </div>
           ) : isAlreadyInitialized ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm text-center space-y-4">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+            <div className="lms-card space-y-4 p-8 text-center">
+              <div className="rise-chamfer-sm mx-auto flex h-12 w-12 items-center justify-center bg-[#E3F3EC] text-[#0B6E4F] dark:bg-[#0E2E24] dark:text-[#5FD3A6]">
                 <CheckCircle2 className="h-6 w-6" aria-hidden={true} />
               </div>
-              <h2 className="text-lg font-bold text-slate-900">Hệ thống đã được khởi tạo</h2>
-              <p className="text-sm text-slate-600">
+              <h2 className="text-lg font-bold text-[#17161C] dark:text-[#F5F5F5]">Hệ thống đã được khởi tạo</h2>
+              <p className="text-sm text-[#47454F] dark:text-[#C9C7D1]">
                 Hệ thống đã có quản trị viên. Để đảm bảo an toàn, cổng thiết lập ban đầu đã được đóng vĩnh viễn.
               </p>
               <div className="pt-2">
                 <Link
                   href="/login"
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-800"
+                  className={buttonVariants({ variant: "primary", size: "md", fullWidth: true })}
                 >
                   Đi tới trang Đăng nhập
                   <ArrowRight className="h-4 w-4" aria-hidden={true} />
@@ -149,14 +149,14 @@ export default function SetupPage() {
               </div>
             </div>
           ) : (
-            <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+            <div className="lms-card p-8">
               <form onSubmit={handleSubmit} className="space-y-4">
                 {validationError ? (
                   <div
                     role="alert"
-                    className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-4 text-xs font-medium text-red-800"
+                    className="flex items-start gap-2.5 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] p-3.5 text-xs font-medium text-[#B3261E] dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
                   >
-                    <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" aria-hidden={true} />
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
                     <span>{validationError}</span>
                   </div>
                 ) : null}
@@ -164,19 +164,19 @@ export default function SetupPage() {
                 {bootstrapMutation.isError ? (
                   <div
                     role="alert"
-                    className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-4 text-xs font-medium text-red-800"
+                    className="flex items-start gap-2.5 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] p-3.5 text-xs font-medium text-[#B3261E] dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
                   >
-                    <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" aria-hidden={true} />
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
                     <span>{getFriendlyErrorMessage(bootstrapMutation.error)}</span>
                   </div>
                 ) : null}
 
                 <div>
-                  <label htmlFor="setup-fullname" className="block text-xs font-semibold text-slate-700">
-                    Họ và tên Quản trị viên <span className="text-red-700">*</span>
+                  <label htmlFor="setup-fullname" className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
+                    Họ và tên Quản trị viên <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
                   </label>
                   <div className="relative mt-1.5">
-                    <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600" aria-hidden={true} />
+                    <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" aria-hidden={true} />
                     <input
                       id="setup-fullname"
                       type="text"
@@ -184,17 +184,17 @@ export default function SetupPage() {
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Nguyễn Văn Quản Trị"
-                      className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                      className="lms-input h-11 w-full pl-10 text-sm"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="setup-email" className="block text-xs font-semibold text-slate-700">
-                    Địa chỉ Email Quản trị viên <span className="text-red-700">*</span>
+                  <label htmlFor="setup-email" className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
+                    Địa chỉ Email Quản trị viên <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
                   </label>
                   <div className="relative mt-1.5">
-                    <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600" aria-hidden={true} />
+                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" aria-hidden={true} />
                     <input
                       id="setup-email"
                       type="email"
@@ -202,34 +202,34 @@ export default function SetupPage() {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="admin@yourdomain.com"
-                      className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                      className="lms-input h-11 w-full pl-10 text-sm"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="setup-phone" className="block text-xs font-semibold text-slate-700">
+                  <label htmlFor="setup-phone" className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
                     Số điện thoại liên hệ
                   </label>
                   <div className="relative mt-1.5">
-                    <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600" aria-hidden={true} />
+                    <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" aria-hidden={true} />
                     <input
                       id="setup-phone"
                       type="tel"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="0901234567"
-                      className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                      className="lms-input h-11 w-full pl-10 text-sm"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="setup-password" className="block text-xs font-semibold text-slate-700">
-                    Mật khẩu quản trị <span className="text-red-700">*</span>
+                  <label htmlFor="setup-password" className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
+                    Mật khẩu quản trị <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
                   </label>
                   <div className="relative mt-1.5">
-                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600" aria-hidden={true} />
+                    <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" aria-hidden={true} />
                     <input
                       id="setup-password"
                       type="password"
@@ -237,20 +237,20 @@ export default function SetupPage() {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••••••"
-                      className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                      className="lms-input h-11 w-full pl-10 text-sm"
                     />
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-600">
+                  <p className="mt-1 text-[11px] text-[#66636F] dark:text-[#A39FB0]">
                     Tối thiểu 8 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt.
                   </p>
                 </div>
 
                 <div>
-                  <label htmlFor="setup-confirm-password" className="block text-xs font-semibold text-slate-700">
-                    Xác nhận mật khẩu <span className="text-red-700">*</span>
+                  <label htmlFor="setup-confirm-password" className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
+                    Xác nhận mật khẩu <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
                   </label>
                   <div className="relative mt-1.5">
-                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600" aria-hidden={true} />
+                    <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" aria-hidden={true} />
                     <input
                       id="setup-confirm-password"
                       type="password"
@@ -258,17 +258,17 @@ export default function SetupPage() {
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="••••••••••••"
-                      className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                      className="lms-input h-11 w-full pl-10 text-sm"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="setup-token" className="block text-xs font-semibold text-slate-700">
-                    Mã thiết lập (Setup Token) <span className="text-red-700">*</span>
+                  <label htmlFor="setup-token" className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
+                    Mã thiết lập (Setup Token) <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
                   </label>
                   <div className="relative mt-1.5">
-                    <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600" aria-hidden={true} />
+                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" aria-hidden={true} />
                     <input
                       id="setup-token"
                       type="password"
@@ -276,27 +276,27 @@ export default function SetupPage() {
                       value={setupToken}
                       onChange={(e) => setSetupToken(e.target.value)}
                       placeholder="Nhập mã từ tệp .bootstrap-token trên máy chủ"
-                      className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                      className="lms-input h-11 w-full pl-10 text-sm"
                     />
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Mã kích hoạt một lần được tạo tự động trong tệp <code className="bg-slate-100 px-1 py-0.5 rounded font-mono text-[10px] text-slate-800">.bootstrap-token</code> hoặc biến môi trường <code className="bg-slate-100 px-1 py-0.5 rounded font-mono text-[10px] text-slate-800">SETUP_TOKEN</code>.
+                  <p className="mt-1 text-[11px] text-[#66636F] dark:text-[#A39FB0]">
+                    Mã kích hoạt một lần được tạo tự động trong tệp <code className="rounded-[2px] bg-[#F5F5F5] px-1 py-0.5 font-mono text-[10px] text-[#17161C] dark:bg-[#22202B] dark:text-[#E2E0E8]">.bootstrap-token</code> hoặc biến môi trường <code className="rounded-[2px] bg-[#F5F5F5] px-1 py-0.5 font-mono text-[10px] text-[#17161C] dark:bg-[#22202B] dark:text-[#E2E0E8]">SETUP_TOKEN</code>.
                   </p>
                 </div>
 
-                <div className="pt-4">
+                <div className="pt-2">
                   <button
                     type="submit"
                     disabled={bootstrapMutation.isPending}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    className={buttonVariants({ variant: "primary", size: "md", fullWidth: true })}
                   >
                     {bootstrapMutation.isPending ? "Đang thiết lập..." : "Khởi tạo Quản trị viên"}
                     <ArrowRight className="h-4 w-4" aria-hidden={true} />
                   </button>
                 </div>
 
-                <div className="text-center pt-2">
-                  <Link href="/login" className="text-xs font-semibold text-blue-700 hover:underline">
+                <div className="pt-2 text-center">
+                  <Link href="/login" className="rise-link text-xs font-semibold text-[#5538EE] dark:text-[#A998FF]">
                     Quay lại trang Đăng nhập
                   </Link>
                 </div>

@@ -2,31 +2,33 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils/cn";
 
 export interface PageHeaderProps {
+  /** Optional Light-300 lead-in phrase rendered before the SemiBold-600 emphasis title (Brand 2.0 formula). */
+  lead?: string;
   title: string;
   subtitle?: string;
   actions?: ReactNode;
   className?: string;
 }
 
-export function PageHeader({ title, subtitle, actions, className }: PageHeaderProps) {
+export function PageHeader({ lead, title, actions, className }: PageHeaderProps) {
   return (
     <header
       className={cn(
-        "flex flex-col gap-3 border-b border-black/10 pb-3.5 sm:flex-row sm:items-end sm:justify-between dark:border-white/12",
+        "flex flex-col gap-3 border-b border-[#E2E0E8] pb-4 sm:flex-row sm:items-center sm:justify-between dark:border-[#2B2936]",
         className,
       )}
     >
-      <div className="min-w-0 space-y-1">
-        <h1 className="text-2xl font-bold tracking-tight text-[#0A0A0A] sm:text-3xl dark:text-white">
-          {title}
+      <div className="min-w-0">
+        <h1 className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] text-black dark:text-white">
+          {lead ? (
+            <>
+              <span className="font-light">{lead}</span>{" "}
+            </>
+          ) : null}
+          <span>{title}</span>
         </h1>
-        {subtitle ? (
-          <p className="text-xs font-normal leading-relaxed text-[#525252] sm:text-sm dark:text-[#A3A3A3]">
-            {subtitle}
-          </p>
-        ) : null}
       </div>
-      {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2.5">{actions}</div> : null}
     </header>
   );
 }

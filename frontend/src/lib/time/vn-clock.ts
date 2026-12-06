@@ -27,13 +27,12 @@ export function getVnIsoWeekNumber(date: Date): number {
 
 /**
  * Formats a Date in Vietnam timezone (`Asia/Ho_Chi_Minh`, UTC+7) as:
- * `HH:mm • Thứ <2..7 | Chủ nhật> • Tuần <WW> • DD/MM/YYYY`
+ * `HH:mm • Thứ <2..7 | Chủ nhật> • DD/MM/YYYY`
  */
 export function formatVnHeaderClock(date: Date): string {
   const { year, month, day, hour, minute } = getZonedDateParts(date, VN_CLOCK_TIMEZONE);
   const dayOfWeek = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
   const weekdayLabel = VN_WEEKDAY_LABELS[dayOfWeek] ?? "Chủ nhật";
-  const isoWeek = String(getVnIsoWeekNumber(date)).padStart(2, "0");
 
   const hh = String(hour).padStart(2, "0");
   const mm = String(minute).padStart(2, "0");
@@ -41,5 +40,5 @@ export function formatVnHeaderClock(date: Date): string {
   const mo = String(month).padStart(2, "0");
   const yyyy = String(year);
 
-  return `${hh}:${mm} • ${weekdayLabel} • Tuần ${isoWeek} • ${dd}/${mo}/${yyyy}`;
+  return `${hh}:${mm} • ${weekdayLabel} • ${dd}/${mo}/${yyyy}`;
 }

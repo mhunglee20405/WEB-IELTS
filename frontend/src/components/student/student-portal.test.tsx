@@ -170,8 +170,9 @@ describe("Phase 3 Student Portal pages & domain safety", () => {
     const nameInput = await screen.findByLabelText(/Họ và tên/i);
     expect(nameInput).toHaveValue("Khổng Phú Cường");
 
-    const timezoneField = screen.getByLabelText(/Múi giờ/i);
-    expect(timezoneField).toHaveAttribute("readonly");
+    const emailField = screen.getByLabelText(/Email tài khoản/i);
+    expect(emailField).toHaveAttribute("readonly");
+    expect(screen.queryByLabelText(/Múi giờ/i)).not.toBeInTheDocument();
 
     fireEvent.change(nameInput, { target: { value: "Khổng Phú Cường Updated" } });
     fireEvent.click(screen.getByRole("button", { name: /Lưu thay đổi/i }));

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ExternalLink, ShieldAlert, User, Video } from "lucide-react";
-import { MetaTag, StatusBadge } from "@/components/ui";
+import { buttonVariants, MetaTag, StatusBadge } from "@/components/ui";
 import type { Lesson } from "@/lib/api/types";
 import { isHttpsUrl } from "@/lib/sanitize/html";
 import { computeLiveLessonStatus } from "@/lib/time/lesson-status";
@@ -102,9 +102,9 @@ export function LessonCard({
               href={safeMeetUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="rise-btn-diagonal inline-flex min-h-[40px] items-center justify-center gap-1.5 border border-black bg-black px-4 py-2 text-xs font-semibold tracking-wider text-white uppercase hover:bg-[#1A1A1A] dark:border-white dark:bg-white dark:text-black"
+              className={buttonVariants({ variant: "soft", size: "sm", className: "min-h-[40px]" })}
             >
-              <span className="h-2 w-2 rounded-full bg-[#16A34A]" aria-hidden={true} />
+              <span className="h-2 w-2 rounded-full bg-[#0B6E4F] dark:bg-[#5FD3A6]" aria-hidden={true} />
               Vào lớp Google Meet
               <ExternalLink className="h-3.5 w-3.5" aria-hidden={true} />
               <span className="sr-only">: {lesson.title} (mở trong tab mới)</span>

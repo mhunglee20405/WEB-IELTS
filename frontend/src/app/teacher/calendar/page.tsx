@@ -181,11 +181,11 @@ function CompactAssignmentRow({ assignment }: { assignment: Assignment }) {
   const dateKey = getAssignmentDateKey(assignment);
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-xl border border-emerald-200/80 bg-white p-3.5 shadow-2xs transition-colors hover:border-emerald-300 sm:flex-row sm:items-center sm:justify-between">
+    <div className="lms-card lms-card-split gap-3 px-4 py-3.5">
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-1.5">
           {dateKey ? (
-            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 tabular-nums">
+            <span className="rounded-[2px] bg-[#E3F3EC] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#0B6E4F] dark:bg-[#0E2E24] dark:text-[#5FD3A6]">
               {formatDateKeyVi(dateKey)}
             </span>
           ) : null}
@@ -194,8 +194,10 @@ function CompactAssignmentRow({ assignment }: { assignment: Assignment }) {
           </MetaTag>
           <StatusBadge status={badge.status} labelOverride={badge.label} />
         </div>
-        <p className="truncate text-sm font-semibold text-slate-950">{assignment.title}</p>
-        <p className="text-xs text-slate-600">
+        <p className="truncate text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+          {assignment.title}
+        </p>
+        <p className="text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]">
           {assignment.courseTitle ? `${assignment.courseTitle} · ` : ""}
           Mở {formatVnDateTime(assignment.openAt)} · Hạn {formatVnDateTime(assignment.dueAt)}
         </p>
@@ -382,13 +384,14 @@ export default function TeacherCalendarPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Lịch giảng dạy & Giao bài tập"
+        lead="Lịch giảng dạy"
+        title="& Giao bài tập"
         subtitle="Theo dõi buổi học trực tuyến và lịch giao bài tập cho học viên theo múi giờ Việt Nam (GMT+7)."
         actions={
           <div className="flex flex-wrap gap-2">
             <Link
               href="/teacher/assignments/new"
-              className={buttonVariants({ variant: "soft" })}
+              className={buttonVariants({ variant: "soft", size: "md" })}
             >
               <Send className="h-4 w-4" aria-hidden={true} />
               Giao bài tập
@@ -396,7 +399,7 @@ export default function TeacherCalendarPage() {
             <button
               type="button"
               onClick={openCreateModal}
-              className={buttonVariants({ variant: "primary" })}
+              className={buttonVariants({ variant: "primary", size: "md" })}
             >
               <Plus className="h-4 w-4" aria-hidden={true} />
               Lên lịch buổi học
@@ -408,9 +411,9 @@ export default function TeacherCalendarPage() {
       {invalidCount > 0 ? (
         <div
           role="alert"
-          className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs font-medium text-amber-800"
+          className="flex items-center gap-2.5 rounded-[2px] border border-[#855400]/30 bg-[#FBF0D9] px-4 py-3 text-xs font-medium text-[#855400] dark:border-[#F2BD55]/30 dark:bg-[#33240C] dark:text-[#F2BD55]"
         >
-          <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden={true} />
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>
             Đã ẩn {invalidCount} buổi học có định dạng thời gian không hợp lệ từ máy chủ để bảo đảm tính chính xác của lịch giảng dạy.
           </span>
@@ -432,7 +435,7 @@ export default function TeacherCalendarPage() {
           aria-label="Lọc theo khóa học"
           value={courseFilter}
           onChange={(e) => setCourseFilter(e.target.value)}
-          className="h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+          className="lms-input h-11 w-full text-sm sm:w-48"
         >
           <option value="">Tất cả khóa học</option>
           {courses.map((course) => (
@@ -447,19 +450,19 @@ export default function TeacherCalendarPage() {
             type="button"
             onClick={() => handleNavigate(-1)}
             aria-label={mode === "week" ? "Tuần trước" : "Tháng trước"}
-            className={buttonVariants({ variant: "secondary", size: "sm", className: "min-w-[44px]" })}
+            className={buttonVariants({ variant: "secondary", size: "md", className: "h-11 min-h-11 w-11 p-0" })}
           >
             <ChevronLeft className="h-4 w-4" aria-hidden={true} />
           </button>
-          <span className="inline-flex h-11 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900">
-            <Calendar className="h-4 w-4 text-blue-700" aria-hidden={true} />
+          <span className="inline-flex h-11 items-center gap-2 rounded-[2px] border border-[#C9C7D1] bg-white px-3.5 text-sm font-semibold tabular-nums text-[#17161C] dark:border-[#343242] dark:bg-[#17161C] dark:text-[#F5F5F5]">
+            <Calendar className="h-4 w-4 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
             {rangeHeading}
           </span>
           <button
             type="button"
             onClick={() => handleNavigate(1)}
             aria-label={mode === "week" ? "Tuần sau" : "Tháng sau"}
-            className={buttonVariants({ variant: "secondary", size: "sm", className: "min-w-[44px]" })}
+            className={buttonVariants({ variant: "secondary", size: "md", className: "h-11 min-h-11 w-11 p-0" })}
           >
             <ChevronRight className="h-4 w-4" aria-hidden={true} />
           </button>
@@ -469,7 +472,7 @@ export default function TeacherCalendarPage() {
               setAnchorDateKey(todayKey);
               setSelectedDayKey(todayKey);
             }}
-            className={buttonVariants({ variant: "soft", size: "sm" })}
+            className={buttonVariants({ variant: "soft", size: "md", className: "h-11 min-h-11" })}
           >
             Hôm nay
           </button>
@@ -480,7 +483,7 @@ export default function TeacherCalendarPage() {
       <div
         role="group"
         aria-label="Lọc loại lịch hiển thị"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-[#E2E0E8] bg-white px-4 py-2.5 dark:border-[#2B2936] dark:bg-[#17161C]"
       >
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -488,14 +491,14 @@ export default function TeacherCalendarPage() {
             onClick={() => setLayer("all")}
             aria-pressed={layer === "all"}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
+              "inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 text-xs font-semibold transition-colors",
               layer === "all"
-                ? "bg-slate-900 text-white"
-                : "text-slate-700 hover:bg-slate-100",
+                ? "bg-black text-white dark:bg-[#F5F5F5] dark:text-black"
+                : "text-[#47454F] hover:bg-[#F5F5F5] dark:text-[#C9C7D1] dark:hover:bg-[#22202B]",
             )}
           >
             Tất cả
-            <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] tabular-nums">
+            <span className="rounded-[2px] bg-white/20 px-1.5 py-0.5 text-[10px] tabular-nums">
               {lessons.length + activeRangeAssignmentCount}
             </span>
           </button>
@@ -504,42 +507,42 @@ export default function TeacherCalendarPage() {
             onClick={() => setLayer("lessons")}
             aria-pressed={layer === "lessons"}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
+              "inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 text-xs font-semibold transition-colors",
               layer === "lessons"
-                ? "bg-blue-700 text-white"
-                : "text-slate-700 hover:bg-blue-50",
+                ? "bg-[#5538EE] text-white"
+                : "text-[#47454F] hover:bg-[#ECE9FD] dark:text-[#C9C7D1] dark:hover:bg-[#231C4A]",
             )}
           >
             <span
               className={cn(
                 "h-2 w-2 rounded-full",
-                layer === "lessons" ? "bg-white" : "bg-blue-600",
+                layer === "lessons" ? "bg-white" : "bg-[#5538EE]",
               )}
               aria-hidden={true}
             />
             Buổi học
-            <span className="tabular-nums opacity-85">({lessons.length})</span>
+            <span className="tabular-nums">({lessons.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setLayer("assignments")}
             aria-pressed={layer === "assignments"}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
+              "inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 text-xs font-semibold transition-colors",
               layer === "assignments"
-                ? "bg-emerald-700 text-white"
-                : "text-slate-700 hover:bg-emerald-50",
+                ? "bg-[#0B6E4F] text-white"
+                : "text-[#47454F] hover:bg-[#E3F3EC] dark:text-[#C9C7D1] dark:hover:bg-[#0E2E24]",
             )}
           >
             <span
               className={cn(
                 "h-2 w-2 rounded-full",
-                layer === "assignments" ? "bg-white" : "bg-emerald-600",
+                layer === "assignments" ? "bg-white" : "bg-[#0B6E4F]",
               )}
               aria-hidden={true}
             />
             Lịch giao bài
-            <span className="tabular-nums opacity-85">({activeRangeAssignmentCount})</span>
+            <span className="tabular-nums">({activeRangeAssignmentCount})</span>
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -549,10 +552,10 @@ export default function TeacherCalendarPage() {
               onClick={() => setShowPastLessons((prev) => !prev)}
               aria-pressed={showPastLessons}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                "inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1.5 text-xs font-semibold transition-colors",
                 showPastLessons
-                  ? "border-slate-300 bg-slate-100 text-slate-900"
-                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50",
+                  ? "border-[#5538EE]/40 bg-[#ECE9FD] text-[#3A22C4] dark:border-[#A998FF]/40 dark:bg-[#231C4A] dark:text-[#A998FF]"
+                  : "border-[#C9C7D1] bg-white text-[#47454F] hover:bg-[#F5F5F5] dark:border-[#343242] dark:bg-[#17161C] dark:text-[#C9C7D1]",
               )}
             >
               {showPastLessons ? (
@@ -568,7 +571,7 @@ export default function TeacherCalendarPage() {
               )}
             </button>
           ) : null}
-          <p className="hidden text-xs text-slate-500 sm:block">
+          <p className="hidden text-xs text-[#66636F] sm:block dark:text-[#A39FB0]">
             Nhấn buổi học để sửa/xóa · Nhấn bài tập để xem kết quả
           </p>
         </div>
@@ -593,22 +596,24 @@ export default function TeacherCalendarPage() {
                   key={dateKey}
                   aria-label={`${WEEKDAY_SHORT[idx]} ${formatDateKeyVi(dateKey)}`}
                   className={cn(
-                    "flex flex-col gap-2 rounded-xl border p-3",
-                    isToday ? "border-blue-400 bg-blue-50/40" : "border-slate-200 bg-white",
+                    "flex flex-col gap-2 rounded-[2px] border p-3",
+                    isToday
+                      ? "border-[#5538EE] bg-[#ECE9FD]/45 dark:border-[#A998FF] dark:bg-[#231C4A]/45"
+                      : "border-[#E2E0E8] bg-white dark:border-[#2B2936] dark:bg-[#17161C]",
                   )}
                 >
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                    <span className="text-xs font-semibold text-slate-700">
+                  <div className="flex items-center justify-between border-b border-[#E2E0E8] pb-2 dark:border-[#2B2936]">
+                    <span className="text-xs font-semibold tabular-nums text-[#17161C] dark:text-[#E2E0E8]">
                       {WEEKDAY_SHORT[idx]} · {formatDateKeyVi(dateKey).slice(0, 5)}
                     </span>
                     {isToday ? (
-                      <span className="rounded bg-blue-700 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      <span className="rounded-[2px] bg-[#5538EE] px-1.5 py-0.5 text-[10px] font-bold text-white">
                         Hôm nay
                       </span>
                     ) : null}
                   </div>
                   {isEmpty ? (
-                    <p className="text-xs text-slate-500">Trống lịch</p>
+                    <p className="text-xs text-[#66636F] dark:text-[#A39FB0]">Trống lịch</p>
                   ) : (
                     <ul className="space-y-1.5">
                       {dayLessons.map((lesson) => {
@@ -619,28 +624,28 @@ export default function TeacherCalendarPage() {
                               type="button"
                               onClick={() => openEditModal(lesson)}
                               className={cn(
-                                "w-full rounded-lg border p-2 text-left text-xs transition-colors",
+                                "w-full rounded-[2px] border p-2 text-left text-xs transition-colors",
                                 liveStatus === "live"
-                                  ? "border-emerald-300 bg-emerald-50 hover:bg-emerald-100 dark:border-emerald-700/70 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60"
+                                  ? "border-[#0B6E4F]/35 bg-[#E3F3EC] hover:bg-[#D4ECDF] dark:border-[#5FD3A6]/40 dark:bg-[#0E2E24]"
                                   : liveStatus === "completed" || liveStatus === "cancelled"
-                                    ? "border-slate-200 bg-slate-50 opacity-75 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:hover:bg-slate-800"
-                                    : "border-blue-200 bg-blue-50 hover:bg-blue-100 dark:border-blue-800/80 dark:bg-blue-950/60 dark:hover:bg-blue-900/60",
+                                    ? "border-[#E2E0E8] bg-[#F5F5F5] text-[#66636F] hover:bg-[#E2E0E8]/60 dark:border-[#2B2936] dark:bg-[#22202B]"
+                                    : "border-[#5538EE]/25 bg-[#ECE9FD] hover:bg-[#E1DCFC] dark:border-[#A998FF]/30 dark:bg-[#231C4A]",
                               )}
                             >
-                              <p className="flex items-center justify-between gap-1 font-semibold text-blue-950 dark:text-blue-200">
+                              <p className="flex items-center justify-between gap-1 font-semibold tabular-nums text-[#3A22C4] dark:text-[#A998FF]">
                                 <span className="inline-flex items-center gap-1">
-                                  <Video className="h-3 w-3 shrink-0 text-blue-700 dark:text-blue-300" aria-hidden={true} />
+                                  <Video className="h-3 w-3 shrink-0" aria-hidden={true} />
                                   <span>
                                     {formatVnTime(lesson.startTime)} – {formatVnTime(lesson.endTime)}
                                   </span>
                                 </span>
                                 {liveStatus === "live" ? (
-                                  <span className="rounded bg-emerald-600 px-1 py-0.5 text-[9px] font-bold text-white">
+                                  <span className="rounded-[2px] bg-[#0B6E4F] px-1 py-0.5 text-[9px] font-bold text-white">
                                     LIVE
                                   </span>
                                 ) : null}
                               </p>
-                              <p className="mt-0.5 line-clamp-2 font-medium text-slate-900 dark:text-slate-100">
+                              <p className="mt-0.5 line-clamp-2 font-medium text-[#17161C] dark:text-[#F5F5F5]">
                                 {lesson.title}
                               </p>
                             </button>
@@ -654,18 +659,18 @@ export default function TeacherCalendarPage() {
                           <li key={`asg-${asgId}`}>
                             <Link
                               href={`/teacher/assignments/${encodeURIComponent(asgId)}/results`}
-                              className="block w-full rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-left text-xs transition-colors hover:bg-emerald-100 dark:border-emerald-800/80 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60"
+                              className="block w-full rounded-[2px] border border-[#0B6E4F]/25 bg-[#E3F3EC] p-2 text-left text-xs transition-colors hover:bg-[#D4ECDF] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24]"
                             >
-                              <p className="flex items-center gap-1 font-semibold text-emerald-900 dark:text-emerald-300">
+                              <p className="flex items-center gap-1 font-semibold text-[#0B6E4F] dark:text-[#5FD3A6]">
                                 <ClipboardList
-                                  className="h-3 w-3 shrink-0 text-emerald-700 dark:text-emerald-400"
+                                  className="h-3 w-3 shrink-0"
                                   aria-hidden={true}
                                 />
                                 <span>
                                   {asg.exerciseType === "listening" ? "BT Listening" : "BT Reading"}
                                 </span>
                               </p>
-                              <p className="mt-0.5 line-clamp-2 font-medium text-slate-900 dark:text-slate-100">
+                              <p className="mt-0.5 line-clamp-2 font-medium text-[#17161C] dark:text-[#F5F5F5]">
                                 {asg.title}
                               </p>
                             </Link>
@@ -776,9 +781,9 @@ export default function TeacherCalendarPage() {
         </TabPanel>
 
         <TabPanel idPrefix={tabsPrefix} value="month" activeValue={mode} className="space-y-6">
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <div className="lms-card overflow-x-auto p-0">
             <div className="min-w-[640px]">
-              <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50 text-center text-xs font-semibold text-slate-700">
+              <div className="grid grid-cols-7 border-b border-[#E2E0E8] bg-[#F5F5F5] text-center text-xs font-semibold text-[#47454F] dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]">
                 {WEEKDAY_SHORT.map((dayLabel) => (
                   <div key={dayLabel} className="py-2.5">
                     {dayLabel}
@@ -808,19 +813,19 @@ export default function TeacherCalendarPage() {
                       aria-pressed={isSelected}
                       aria-label={`${formatDateKeyVi(cell.dateKey)}, ${dayLessons.length} buổi học, ${dayAssignments.length} bài tập`}
                       className={cn(
-                        "flex min-h-[96px] flex-col items-start gap-1 border-b border-r border-slate-200 p-2 text-left transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-700",
-                        !cell.inCurrentMonth && "bg-slate-50 text-slate-600",
-                        isSelected && "bg-blue-50/70 ring-2 ring-inset ring-blue-700",
+                        "flex min-h-[96px] flex-col items-start gap-1 border-b border-r border-[#E2E0E8] p-2 text-left transition-colors hover:bg-[#F5F5F5] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#5538EE] dark:border-[#2B2936] dark:hover:bg-[#22202B]",
+                        !cell.inCurrentMonth && "bg-[#F5F5F5]/70 text-[#66636F] dark:bg-[#111015]",
+                        isSelected && "bg-[#ECE9FD]/60 ring-2 ring-inset ring-[#5538EE] dark:bg-[#231C4A]/60 dark:ring-[#A998FF]",
                       )}
                     >
                       <span
                         className={cn(
-                          "inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold tabular-nums",
+                          "inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-xs font-semibold tabular-nums",
                           isToday
-                            ? "bg-blue-700 text-white"
+                            ? "bg-[#5538EE] text-white"
                             : cell.inCurrentMonth
-                              ? "text-slate-900"
-                              : "text-slate-600",
+                              ? "text-[#17161C] dark:text-[#F5F5F5]"
+                              : "text-[#66636F] dark:text-[#787485]",
                         )}
                       >
                         {Number(cell.dateKey.slice(8, 10))}
@@ -828,7 +833,7 @@ export default function TeacherCalendarPage() {
                       {visibleLessons.map((lesson) => (
                         <span
                           key={`m-l-${lesson.id}`}
-                          className="w-full truncate rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-950 dark:bg-blue-950/75 dark:text-blue-200"
+                          className="w-full truncate rounded-[2px] bg-[#ECE9FD] px-1.5 py-0.5 text-[11px] font-medium text-[#3A22C4] dark:bg-[#231C4A] dark:text-[#A998FF]"
                         >
                           {formatVnTime(lesson.startTime)} {lesson.title}
                         </span>
@@ -839,14 +844,14 @@ export default function TeacherCalendarPage() {
                         return (
                           <span
                             key={`m-a-${asgId}`}
-                            className="w-full truncate rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-medium text-emerald-950 dark:bg-emerald-950/75 dark:text-emerald-200"
+                            className="w-full truncate rounded-[2px] bg-[#E3F3EC] px-1.5 py-0.5 text-[11px] font-medium text-[#0B6E4F] dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
                           >
                             BT: {asg.title}
                           </span>
                         );
                       })}
                       {hiddenCount > 0 ? (
-                        <span className="text-[11px] font-semibold text-slate-700">
+                        <span className="text-[11px] font-semibold text-[#5538EE] dark:text-[#A998FF]">
                           +{hiddenCount} mục khác
                         </span>
                       ) : null}

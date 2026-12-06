@@ -70,7 +70,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
 
     expect(screen.queryByText(/GMT\+7/i)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/\d{2}:\d{2} • (Thứ [2-7]|Chủ nhật) • Tuần \d{2} • \d{2}\/\d{2}\/\d{4}/),
+      screen.getByText(/\d{2}:\d{2} • (Thứ [2-7]|Chủ nhật) • \d{2}\/\d{2}\/\d{4}/),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /chế độ|giao diện/i }),
@@ -87,13 +87,13 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     vi.setSystemTime(new Date("2026-11-27T06:45:00.000Z")); // 13:45 VN
 
     render(<Header brandLabel="IELTS Academic LMS" roleLabel="Học tập" />);
-    expect(screen.getByText("13:45 • Thứ 6 • Tuần 48 • 27/11/2026")).toBeInTheDocument();
+    expect(screen.getByText("13:45 • Thứ 6 • 27/11/2026")).toBeInTheDocument();
 
     act(() => {
       vi.advanceTimersByTime(60_000);
     });
 
-    expect(screen.getByText("13:46 • Thứ 6 • Tuần 48 • 27/11/2026")).toBeInTheDocument();
+    expect(screen.getByText("13:46 • Thứ 6 • 27/11/2026")).toBeInTheDocument();
   });
 
   it("renders SidebarNav where active and inactive items share identical font-weight and dimensions", () => {
@@ -110,8 +110,9 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     expect(inactiveLink.className).toContain("font-medium");
     expect(activeLink.className).toContain("min-h-[44px]");
     expect(inactiveLink.className).toContain("min-h-[44px]");
-    // Active uses #CCFF00 Volt inset accent indicator on Soft-Black (#0A0A0A) sidebar
-    expect(activeLink.className).toContain("shadow-[inset_3px_0_0_0_#CCFF00]");
+    // Active uses Brand 2.0 Rise Iris (#5538EE) chamfered highlight on Pure Ink (#000000) sidebar
+    expect(activeLink.className).toContain("bg-[#5538EE]");
+    expect(activeLink.className).toContain("rise-chamfer-sm");
   });
 
   it("renders Footer with copyright and accessible contextual documentation links", () => {

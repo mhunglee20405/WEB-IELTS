@@ -2,6 +2,7 @@
 
 import { AlertCircle, Inbox, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
+import { buttonVariants } from "./button";
 import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 
 export interface QueryStateProps {
@@ -20,18 +21,18 @@ export interface QueryStateProps {
 
 function DefaultSkeleton() {
   return (
-    <div className="space-y-3.5" aria-hidden="true">
+    <div className="space-y-4" aria-hidden="true">
       <div className="flex items-center justify-between gap-4">
-        <div className="lms-shimmer h-5 w-44 rounded-xs" />
-        <div className="lms-shimmer h-5 w-24 rounded-xs" />
+        <div className="lms-shimmer h-5 w-44 rounded-[2px]" />
+        <div className="lms-shimmer h-5 w-24 rounded-[2px]" />
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="lms-shimmer h-16 rounded-xs" />
-        <div className="lms-shimmer h-16 rounded-xs" />
-        <div className="lms-shimmer h-16 rounded-xs" />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="lms-shimmer h-20 rounded-[2px]" />
+        <div className="lms-shimmer h-20 rounded-[2px]" />
+        <div className="lms-shimmer h-20 rounded-[2px]" />
       </div>
-      <div className="lms-shimmer h-20 w-full rounded-xs" />
-      <div className="lms-shimmer h-20 w-full rounded-xs" />
+      <div className="lms-shimmer h-24 w-full rounded-[2px]" />
+      <div className="lms-shimmer h-24 w-full rounded-[2px]" />
     </div>
   );
 }
@@ -51,10 +52,7 @@ export function QueryState({
 }: QueryStateProps) {
   if (isLoading) {
     return (
-      <div
-        aria-busy="true"
-        className="rounded-sm border border-[#D4D4D4] bg-white p-5 dark:border-[#262626] dark:bg-[#0A0A0A]"
-      >
+      <div aria-busy="true" className="lms-card p-6">
         <span className="sr-only">{loadingLabel}</span>
         {skeleton ?? <DefaultSkeleton />}
       </div>
@@ -68,15 +66,22 @@ export function QueryState({
     return (
       <div
         role="alert"
-        className="flex flex-col items-start gap-3 rounded-sm border border-black bg-white p-6 text-black shadow-[inset_3px_0_0_0_#DC2626] dark:border-white dark:bg-[#0A0A0A] dark:text-white"
+        className="lms-card items-start gap-4 border-l-4 border-[#B3261E] bg-[#FCE9E7] p-6 text-black dark:border-[#FF9389] dark:bg-[#B3261E]/25 dark:text-white"
       >
         <div className="flex items-start gap-3">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#DC2626]" aria-hidden={true} />
+          <AlertCircle
+            className="mt-0.5 h-5 w-5 shrink-0 text-[#B3261E] dark:text-[#FF9389]"
+            aria-hidden={true}
+          />
           <div className="space-y-1">
-            <h2 className="text-base font-bold">Không thể tải dữ liệu</h2>
-            <p className="text-sm">{message}</p>
+            <h2 className="text-base font-semibold text-[#B3261E] dark:text-[#FF9389]">
+              Không thể tải dữ liệu
+            </h2>
+            <p className="text-sm text-[#47454F] dark:text-[#C9C7D1]">{message}</p>
             {requestId ? (
-              <p className="font-mono text-xs">Mã tra cứu: {requestId}</p>
+              <p className="font-mono text-xs text-[#66636F] dark:text-[#A5A2B2]">
+                Mã tra cứu: {requestId}
+              </p>
             ) : null}
           </div>
         </div>
@@ -84,7 +89,7 @@ export function QueryState({
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex min-h-10 items-center gap-2 rounded-sm border border-black bg-black px-4 py-2 text-xs font-semibold tracking-[0.12em] text-white uppercase hover:bg-[#1A1A1A] dark:border-white dark:bg-white dark:text-black"
+            className={buttonVariants({ variant: "soft", size: "sm" })}
           >
             <RefreshCw className="h-4 w-4" aria-hidden={true} />
             <span>Thử lại</span>
@@ -96,15 +101,15 @@ export function QueryState({
 
   if (isEmpty) {
     return (
-      <div className="flex flex-col items-center justify-center gap-3 rounded-sm border border-dashed border-black bg-white p-8 text-center dark:border-white dark:bg-[#0A0A0A]">
-        <div className="flex h-12 w-12 items-center justify-center border border-black bg-[#F5F5F5] text-black dark:border-white dark:bg-[#141414] dark:text-white">
+      <div className="lms-card items-center justify-center gap-3.5 px-6 py-10 text-center">
+        <div className="rise-chamfer-sm flex h-12 w-12 items-center justify-center bg-[#ECE9FD] text-[#5538EE] dark:bg-[#5538EE]/25 dark:text-[#A998FF]">
           <Inbox className="h-6 w-6" aria-hidden={true} />
         </div>
         <div className="space-y-1">
-          <h2 className="text-base font-bold text-black dark:text-white">
+          <h2 className="text-base font-semibold text-black dark:text-white">
             {emptyTitle}
           </h2>
-          <p className="max-w-md text-sm text-black dark:text-white">
+          <p className="max-w-md text-sm text-[#47454F] dark:text-[#C9C7D1]">
             {emptyDescription}
           </p>
         </div>

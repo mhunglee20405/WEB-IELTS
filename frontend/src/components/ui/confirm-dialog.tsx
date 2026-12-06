@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, type MouseEvent, type ReactNode } from "react";
 import { AlertTriangle, HelpCircle, X } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
+import { buttonVariants } from "./button";
 import { isTopOpenDialog, pushOpenDialog, removeOpenDialog } from "./modal-dialog";
 
 export interface ConfirmDialogProps {
@@ -168,10 +169,10 @@ export function ConfirmDialog({
           <div className="flex items-start gap-3">
             <div
               className={cn(
-                "flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
+                "rise-chamfer-sm flex h-10 w-10 shrink-0 items-center justify-center",
                 variant === "danger"
-                  ? "bg-red-100 text-red-700"
-                  : "bg-blue-100 text-blue-700",
+                  ? "bg-[#FCE9E7] text-[#B3261E] dark:bg-[#B3261E]/25 dark:text-[#FF9389]"
+                  : "bg-[#ECE9FD] text-[#5538EE] dark:bg-[#5538EE]/25 dark:text-[#A998FF]",
               )}
             >
               {variant === "danger" ? (
@@ -181,10 +182,10 @@ export function ConfirmDialog({
               )}
             </div>
             <div>
-              <h2 id={titleId} className="text-lg font-semibold text-slate-900">
+              <h2 id={titleId} className="text-lg font-semibold text-black dark:text-white">
                 {title}
               </h2>
-              <div id={descId} className="mt-2 text-sm leading-relaxed text-slate-700">
+              <div id={descId} className="mt-2 text-sm leading-relaxed text-[#47454F] dark:text-[#C9C7D1]">
                 {description}
               </div>
             </div>
@@ -195,19 +196,19 @@ export function ConfirmDialog({
             onClick={handleCancelClick}
             disabled={isSubmitting}
             aria-label="Đóng hộp thoại"
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] text-[#47454F] transition-colors hover:bg-[#ECE9FD] hover:text-black disabled:opacity-50 dark:text-[#C9C7D1] dark:hover:bg-[#22202B] dark:hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden={true} />
           </button>
         </div>
 
-        <div className="mt-6 flex flex-wrap justify-end gap-3">
+        <div className="mt-6 flex flex-wrap justify-end gap-2.5 border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
           <button
             type="button"
             autoFocus={variant === "danger"}
             disabled={isSubmitting}
             onClick={handleCancelClick}
-            className="inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50"
+            className={buttonVariants({ variant: "secondary", size: "md" })}
           >
             {cancelLabel}
           </button>
@@ -215,12 +216,10 @@ export function ConfirmDialog({
             type="button"
             disabled={isSubmitting}
             onClick={handleConfirmClick}
-            className={cn(
-              "inline-flex min-h-10 items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold text-white transition-colors disabled:opacity-50",
-              variant === "danger"
-                ? "bg-red-700 hover:bg-red-800"
-                : "bg-blue-700 hover:bg-blue-800",
-            )}
+            className={buttonVariants({
+              variant: variant === "danger" ? "danger" : "primary",
+              size: "md",
+            })}
           >
             {isSubmitting ? "Đang xử lý..." : confirmLabel}
           </button>

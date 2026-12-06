@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Flame } from "lucide-react";
+import { buttonVariants } from "@/components/ui";
 import { studySessionsApi } from "@/lib/api/endpoints";
 import { addDaysToDateKey, formatDateKeyVi } from "@/lib/time/vn-time";
 import { cn } from "@/lib/utils/cn";
@@ -30,7 +31,6 @@ function getIsoWeekdayIndex(dateKey: string): number {
   const [y, m, d] = dateKey.split("-").map(Number);
   if (!y || !m || !d) return 0;
   const utcDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-  // Monday = 0 ... Sunday = 6
   return (utcDay + 6) % 7;
 }
 
@@ -43,16 +43,16 @@ function resolveHeatLevel(minutes: number, isMilestone: boolean): 0 | 1 | 2 | 3 
 }
 
 const LEVEL_CLASSES: Record<0 | 1 | 2 | 3 | 4, string> = {
-  0: "bg-black/[0.06] dark:bg-white/[0.06]",
-  1: "bg-black/25 dark:bg-white/20",
-  2: "bg-black/50 dark:bg-white/45",
-  3: "bg-[#0A0A0A] dark:bg-white/80",
-  4: "bg-[#CCFF00] ring-1 ring-black/20 dark:ring-0",
+  0: "bg-[#E2E0E8] dark:bg-[#22202B]",
+  1: "bg-[#C9C7D1] dark:bg-[#3E3B4D]",
+  2: "bg-[#A998FF] dark:bg-[#5538EE]/60",
+  3: "bg-[#5538EE] dark:bg-[#826EFF]",
+  4: "bg-black dark:bg-[#A998FF]",
 };
 
 /**
- * GitHub-style Monochrome + Volt (#CCFF00) Study Streak Heatmap.
- * Embodies "Celebrate momentum, not perfection" using real study-session & assignment activity.
+ * RISE IELTS Brand Identity 2.0 Study Streak Heatmap.
+ * Purple-tinted neutral ramp culminating in Rise Iris (#5538EE) and Ink (#000000).
  */
 export function StudyStreakHeatmap({
   todayKey,
@@ -61,15 +61,15 @@ export function StudyStreakHeatmap({
   continueHref = "/student/practice",
 }: StudyStreakHeatmapProps) {
   const studyQuery = useQuery({
-    queryKey: ["student", "study-sessions", "summary"],
-    queryFn: () => studySessionsApi.getMySummary(),
+    queryKey: ["student", "study-sessions", "summary", TOTAL_DAYS],
+    queryFn: () => studySessionsApi.getMySummary(TOTAL_DAYS),
     staleTime: 60_000,
     retry: false,
   });
 
   const studyData = studyQuery.data;
 
-  const { weeks, activeStreakDays, weeklyMinutes } = useMemo(() => {
+  const { weeks, activeStreakDays, longestStreakDays, weeklyMinutes } = useMemo(() => {
     const secondsByDate = new Map<string, number>();
     for (const point of studyData?.dailyBreakdown ?? []) {
       if (point.dateVn && point.studySeconds > 0) {
@@ -82,7 +82,6 @@ export function StudyStreakHeatmap({
       milestoneSet.add(todayKey);
     }
 
-    // Align end of grid to the Sunday of the current week so columns match Mon..Sun cleanly
     const todayDow = getIsoWeekdayIndex(todayKey);
     const endGridKey = addDaysToDateKey(todayKey, 6 - todayDow);
     const startGridKey = addDaysToDateKey(endGridKey, -(TOTAL_DAYS - 1));
@@ -102,7 +101,6 @@ export function StudyStreakHeatmap({
       });
     }
 
-    // Compute consecutive active days up to today (or yesterday if today is still in progress)
     let streak = 0;
     let cursor = todayKey;
     const isDateActive = (k: string) =>
@@ -129,9 +127,17 @@ export function StudyStreakHeatmap({
             .filter((c) => c.dateKey <= todayKey && c.dateKey >= addDaysToDateKey(todayKey, -6))
             .reduce((acc, c) => acc + c.minutes, 0);
 
+    const serverStreak =
+      typeof studyData?.currentStreakDays === "number" ? studyData.currentStreakDays : 0;
+    const serverLongest =
+      typeof studyData?.longestStreakDays === "number" ? studyData.longestStreakDays : 0;
+    const resolvedStreak = Math.max(streak, serverStreak);
+    const resolvedLongest = Math.max(resolvedStreak, serverLongest);
+
     return {
       weeks: groupedWeeks,
-      activeStreakDays: streak,
+      activeStreakDays: resolvedStreak,
+      longestStreakDays: resolvedLongest,
       weeklyMinutes: computedWeeklyMin,
     };
   }, [studyData, todayKey, milestoneDateKeys, hasCompletedToday]);
@@ -139,29 +145,34 @@ export function StudyStreakHeatmap({
   return (
     <section
       aria-label="Biểu đồ chuỗi ngày học tập"
-      className="lms-card gap-4 p-4 sm:p-5"
+      className="lms-card gap-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 rounded-sm bg-[#0A0A0A] px-2.5 py-1 text-[12px] font-bold tracking-[0.15em] text-[#CCFF00] uppercase dark:bg-[#CCFF00] dark:text-[#0A0A0A]">
+            <span className="inline-flex items-center gap-1.5 rounded-[2px] bg-[#ECE9FD] px-2.5 py-1 text-xs font-semibold text-[#3A22C4] dark:bg-[#5538EE]/25 dark:text-[#A998FF]">
               <Flame className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{activeStreakDays} DAY STREAK</span>
+              <span>Chuỗi {activeStreakDays} ngày liên tiếp</span>
             </span>
-            <span className="text-xs font-medium text-[#525252] dark:text-[#A3A3A3]">
-              7 ngày qua: <strong className="font-semibold text-[#0A0A0A] dark:text-white">{weeklyMinutes} phút</strong> tích lũy
+            <span className="text-xs font-medium text-[#47454F] dark:text-[#C9C7D1]">
+              7 ngày qua: <strong className="font-semibold text-black dark:text-white">{weeklyMinutes} phút</strong> tích lũy
+              {longestStreakDays > 0 ? (
+                <>
+                  {" · "}Kỷ lục: <strong className="font-semibold text-black dark:text-white">{longestStreakDays} ngày</strong>
+                </>
+              ) : null}
             </span>
           </div>
-          <p className="text-xs text-[#525252] dark:text-[#A3A3A3]">
-            Celebrate momentum, not perfection — duy trì ít nhất 1 phiên luyện tập mỗi ngày.
+          <p className="text-xs text-[#66636F] dark:text-[#A5A2B2]">
+            Duy trì ít nhất một phiên luyện tập mỗi ngày để giữ nhịp tiến bộ ổn định.
           </p>
         </div>
 
         <Link
           href={continueHref}
-          className="rise-btn-diagonal inline-flex min-h-9 items-center gap-1.5 border border-[#0A0A0A] bg-[#0A0A0A] px-4 py-1.5 text-xs font-bold tracking-[0.12em] text-white uppercase hover:bg-[#1F1F1F] dark:border-[#CCFF00] dark:bg-[#CCFF00] dark:text-[#0A0A0A] dark:hover:bg-[#d8ff33]"
+          className={buttonVariants({ variant: "soft", size: "sm" })}
         >
-          <span>Continue Streak</span>
+          <span>Tiếp tục chuỗi học</span>
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
         </Link>
       </div>
@@ -170,7 +181,7 @@ export function StudyStreakHeatmap({
         <div className="flex items-center gap-2">
           <div
             aria-hidden="true"
-            className="grid grid-rows-7 gap-1.5 pr-1 text-[10px] font-medium text-[#525252] dark:text-[#A3A3A3]"
+            className="grid grid-rows-7 gap-1.5 pr-1 text-[11px] font-medium text-[#66636F] dark:text-[#A5A2B2]"
           >
             <span>T2</span>
             <span />
@@ -191,7 +202,7 @@ export function StudyStreakHeatmap({
                     className={cn(
                       "block h-3.5 w-3.5 rounded-[2px] transition-transform duration-150 hover:scale-125",
                       LEVEL_CLASSES[cell.level],
-                      cell.isToday && "outline-1 outline-offset-1 outline-[#0A0A0A] dark:outline-white",
+                      cell.isToday && "outline-2 outline-offset-1 outline-[#5538EE] dark:outline-[#A998FF]",
                     )}
                   />
                 ))}
@@ -202,7 +213,7 @@ export function StudyStreakHeatmap({
 
         <div
           aria-hidden="true"
-          className="hidden shrink-0 items-center gap-1.5 text-[11px] font-medium text-[#525252] md:flex dark:text-[#A3A3A3]"
+          className="hidden shrink-0 items-center gap-1.5 text-xs font-medium text-[#66636F] md:flex dark:text-[#A5A2B2]"
         >
           <span>Ít</span>
           {([0, 1, 2, 3, 4] as const).map((lvl) => (

@@ -45,13 +45,13 @@ export class StudentStudyDetailQueryDto {
   @ApiPropertyOptional({
     default: 14,
     minimum: 7,
-    maximum: 90,
+    maximum: 365,
     description: 'Number of Vietnam calendar days for daily breakdown',
   })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(7)
-  @Max(90)
+  @Max(365)
   days?: number = 14;
 }

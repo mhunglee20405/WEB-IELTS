@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  buttonVariants,
   DataTable,
   PageHeader,
   Pagination,
@@ -107,9 +108,9 @@ const EXTENSION_COLUMNS: DataTableColumn<ExtensionRequestItem>[] = [
     header: "Bài tập & Khóa học",
     renderCell: (row) => (
       <div>
-        <p className="font-semibold text-slate-900">{row.assignmentTitle}</p>
+        <p className="font-semibold text-[#17161C] dark:text-[#F5F5F5]">{row.assignmentTitle}</p>
         {row.courseTitle ? (
-          <p className="text-xs text-slate-600">{row.courseTitle}</p>
+          <p className="text-xs text-[#66636F] dark:text-[#A39FB0]">{row.courseTitle}</p>
         ) : null}
       </div>
     ),
@@ -118,11 +119,11 @@ const EXTENSION_COLUMNS: DataTableColumn<ExtensionRequestItem>[] = [
     key: "dates",
     header: "Mốc hạn nộp (GMT+7)",
     renderCell: (row) => (
-      <div className="space-y-0.5 text-xs">
-        <p className="text-slate-600">
-          Hạn cũ: <span className="font-medium">{formatVnDateTime(row.currentDueAt)}</span>
+      <div className="space-y-0.5 text-xs tabular-nums">
+        <p className="text-[#66636F] dark:text-[#A39FB0]">
+          Hạn cũ: <span className="font-medium text-[#17161C] dark:text-[#E2E0E8]">{formatVnDateTime(row.currentDueAt)}</span>
         </p>
-        <p className="font-semibold text-blue-900">
+        <p className="font-semibold text-[#3A22C4] dark:text-[#A998FF]">
           {row.status === "approved"
             ? `Hạn mới duyệt: ${formatVnDateTime(row.grantedDueAt || row.requestedDueAt)}`
             : `Xin dời đến: ${formatVnDateTime(row.requestedDueAt)}`}
@@ -137,10 +138,10 @@ const EXTENSION_COLUMNS: DataTableColumn<ExtensionRequestItem>[] = [
       const isSystemNote = Boolean(row.decisionNote?.startsWith("Hệ thống"));
       return (
         <div className="space-y-1 text-xs">
-          <p className="text-slate-800 dark:text-slate-200">{row.reason}</p>
+          <p className="text-[#17161C] dark:text-[#E2E0E8]">{row.reason}</p>
           {row.decisionNote ? (
-            <p className="rounded bg-slate-100 px-2 py-1 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-              <strong className="font-semibold">
+            <p className="rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-2.5 py-1.5 text-[#47454F] dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]">
+              <strong className="font-semibold text-[#17161C] dark:text-[#F5F5F5]">
                 {isSystemNote ? "Tự động:" : "Giảng viên:"}
               </strong>{" "}
               {row.decisionNote}
@@ -156,7 +157,7 @@ const EXTENSION_COLUMNS: DataTableColumn<ExtensionRequestItem>[] = [
     renderCell: (row) => (
       <div className="space-y-1">
         <StatusBadge status={row.status} />
-        <p className="text-xs text-slate-600">
+        <p className="text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]">
           Gửi lúc: {formatVnDateTime(row.createdAt)}
         </p>
       </div>
@@ -309,24 +310,19 @@ function ExtensionRequestForm({
     <form
       noValidate
       onSubmit={handleSubmit}
-      className="lms-card space-y-3.5 p-4"
+      className="lms-card space-y-5 p-6"
       aria-labelledby="extension-form-heading"
     >
-      <div className="space-y-0.5">
-        <h2 id="extension-form-heading" className="text-base font-semibold text-slate-900 dark:text-slate-100">
-          Xin gia hạn tự động
-        </h2>
-        <p className="text-xs text-slate-600 dark:text-slate-400">
-          Hệ thống tự động duyệt ngay khi bạn còn lượt (tối đa {maxPerMonth} lượt/tháng theo giờ Việt Nam, reset ngày 01 tháng sau) và thông báo cho giảng viên.
-        </p>
-      </div>
+      <h2 id="extension-form-heading" className="text-[18px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+        Xin gia hạn tự động
+      </h2>
 
       {successBanner ? (
         <div
           role="status"
-          className="flex items-start gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-950 sm:text-sm"
+          className="flex items-start gap-2.5 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-3.5 py-2.5 text-xs text-[#0B6E4F] sm:text-sm dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
         >
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden={true} />
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{successBanner}</span>
         </div>
       ) : null}
@@ -334,9 +330,9 @@ function ExtensionRequestForm({
       {validationError || serverError ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-950 sm:text-sm"
+          className="flex items-start gap-2.5 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
         >
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden={true} />
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{validationError ?? serverError}</span>
         </div>
       ) : null}
@@ -344,16 +340,16 @@ function ExtensionRequestForm({
       {isQuotaExhausted ? (
         <div
           role="alert"
-          className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 sm:text-sm dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+          className="rounded-[2px] border border-[#855400]/30 bg-[#FBF0D9] px-3.5 py-2.5 text-xs text-[#855400] sm:text-sm dark:border-[#F2BD55]/30 dark:bg-[#33240C] dark:text-[#F2BD55]"
         >
           Bạn đã sử dụng hết hạn mức {usedThisMonth} / {maxPerMonth} lượt gia hạn trong tháng
           này nên không thể xin gia hạn thêm. Hạn mức sẽ tự động đặt lại vào ngày 01 tháng sau.
         </div>
       ) : null}
 
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="space-y-1">
-          <label htmlFor="ext-assignment" className="block text-xs font-medium text-slate-800 sm:text-sm">
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-1.5">
+          <label htmlFor="ext-assignment" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
             Chọn bài tập cần gia hạn
           </label>
           <select
@@ -361,7 +357,7 @@ function ExtensionRequestForm({
             disabled={isQuotaExhausted || eligibleAssignments.length === 0}
             value={selectedAssignmentId}
             onChange={(e) => handleAssignmentSelect(e.target.value)}
-            className="lms-input h-9 py-1.5 text-sm"
+            className="lms-input h-11 text-sm"
           >
             {eligibleAssignments.length === 0 ? (
               <option value="">Không còn bài tập nào cần gia hạn</option>
@@ -375,8 +371,8 @@ function ExtensionRequestForm({
           </select>
         </div>
 
-        <div className="space-y-1">
-          <label htmlFor="ext-date" className="block text-xs font-medium text-slate-800 sm:text-sm">
+        <div className="space-y-1.5">
+          <label htmlFor="ext-date" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
             Hạn nộp mới đề xuất (giờ Việt Nam GMT+7)
           </label>
           <input
@@ -391,9 +387,9 @@ function ExtensionRequestForm({
               setRequestedDateTime(e.target.value);
               setValidationError(null);
             }}
-            className="lms-input h-9 py-1.5 text-sm"
+            className="lms-input h-11 text-sm"
           />
-          <p id="ext-date-hint" className="text-xs text-slate-600 dark:text-slate-400">
+          <p id="ext-date-hint" className="text-xs text-[#66636F] dark:text-[#A39FB0]">
             Chỉ được gia hạn tối đa <strong>+{MAX_EXTENSION_DAYS} ngày</strong> kể từ hạn hiện tại
             {deadlineBounds.maxDeadlineMs !== null ? (
               <>
@@ -411,31 +407,27 @@ function ExtensionRequestForm({
         </div>
       </div>
 
-      <div className="space-y-1">
+      <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <label htmlFor="ext-reason" className="block text-xs font-medium text-slate-800 sm:text-sm">
+          <label htmlFor="ext-reason" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
             Lý do xin gia hạn
           </label>
-          <span className="text-xs tabular-nums text-slate-600">
+          <span className="text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]">
             {reason.trim().length} / 500 ký tự
           </span>
         </div>
-        <p id="ext-reason-hint" className="text-xs text-slate-600 dark:text-slate-400">
-          Nêu ngắn gọn lý do (tối thiểu 10 ký tự) để hệ thống gửi thông báo về cho giảng viên.
-        </p>
         <textarea
           id="ext-reason"
           rows={3}
           disabled={isQuotaExhausted || eligibleAssignments.length === 0}
-          aria-describedby="ext-reason-hint"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           placeholder="Ví dụ: Em bị ốm và cần thêm 24 giờ để hoàn thành bài đọc và phần dịch..."
-          className="lms-input min-h-[80px] resize-y text-sm"
+          className="lms-input min-h-[88px] resize-y text-sm"
         />
       </div>
 
-      <div>
+      <div className="flex justify-end border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
         <button
           type="submit"
           disabled={
@@ -443,9 +435,9 @@ function ExtensionRequestForm({
             isQuotaExhausted ||
             eligibleAssignments.length === 0
           }
-          className="inline-flex h-9 min-h-9 items-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+          className={buttonVariants({ variant: "primary", size: "md" })}
         >
-          <Send className="h-3.5 w-3.5" aria-hidden={true} />
+          <Send className="h-4 w-4" aria-hidden={true} />
           {requestMutation.isPending ? "Đang gửi yêu cầu..." : "Gửi yêu cầu gia hạn"}
         </button>
       </div>
@@ -489,39 +481,40 @@ function ExtensionsContent() {
   const remainingQuota = Math.max(0, maxPerMonth - usedThisMonth);
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-6">
       <PageHeader
-        title="Gia hạn nộp bài"
+        lead="Gia hạn"
+        title="nộp bài"
         subtitle={`Hạn mức gia hạn tháng ${currentMonthKey} (Asia/Ho_Chi_Minh).`}
       />
 
-      <section aria-label="Hạn mức gia hạn tháng hiện tại" className="grid gap-3 sm:grid-cols-3">
-        <article className="lms-card gap-1 px-3.5 py-2.5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-600">
+      <section aria-label="Hạn mức gia hạn tháng hiện tại" className="grid gap-4 sm:grid-cols-3">
+        <article className="lms-card gap-2 px-5 py-4">
+          <div className="flex items-center justify-between text-[13px] font-medium text-[#66636F] dark:text-[#A39FB0]">
             <span>Đã sử dụng trong tháng</span>
-            <Clock className="h-4 w-4 text-amber-700" aria-hidden={true} />
+            <Clock className="h-4 w-4 text-[#855400] dark:text-[#F2BD55]" aria-hidden={true} />
           </div>
-          <p className="text-lg font-bold tabular-nums text-slate-900">
+          <p className="text-[28px] font-bold leading-none tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
             {usedThisMonth} / {maxPerMonth} lượt
           </p>
         </article>
 
-        <article className="lms-card gap-1 px-3.5 py-2.5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-600">
+        <article className="lms-card gap-2 px-5 py-4">
+          <div className="flex items-center justify-between text-[13px] font-medium text-[#66636F] dark:text-[#A39FB0]">
             <span>Lượt còn lại</span>
-            <CalendarClock className="h-4 w-4 text-blue-700" aria-hidden={true} />
+            <CalendarClock className="h-4 w-4 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
           </div>
-          <p className="text-lg font-bold tabular-nums text-slate-900">
+          <p className="text-[28px] font-bold leading-none tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
             {remainingQuota} lượt
           </p>
         </article>
 
-        <article className="lms-card gap-1 px-3.5 py-2.5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-600">
+        <article className="lms-card gap-2 px-5 py-4">
+          <div className="flex items-center justify-between text-[13px] font-medium text-[#66636F] dark:text-[#A39FB0]">
             <span>Bài tập đủ điều kiện xin gia hạn</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-700" aria-hidden={true} />
+            <CheckCircle2 className="h-4 w-4 text-[#0B6E4F] dark:text-[#5FD3A6]" aria-hidden={true} />
           </div>
-          <p className="text-lg font-bold tabular-nums text-slate-900">
+          <p className="text-[28px] font-bold leading-none tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
             {eligibleAssignments.length} bài
           </p>
         </article>
@@ -544,8 +537,10 @@ function ExtensionsContent() {
         />
       </QueryState>
 
-      <section aria-label="Lịch sử yêu cầu gia hạn" className="space-y-2.5">
-        <h2 className="text-base font-semibold text-slate-900">Lịch sử yêu cầu gia hạn</h2>
+      <section aria-label="Lịch sử yêu cầu gia hạn" className="space-y-3">
+        <h2 className="text-[18px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+          Lịch sử yêu cầu gia hạn
+        </h2>
         <DataTable
           caption="Danh sách các yêu cầu gia hạn bạn đã gửi trong hệ thống"
           columns={EXTENSION_COLUMNS}

@@ -1260,6 +1260,8 @@ export const StudySummarySchema = z.object({
   totalStudySeconds: z.number().int().min(0),
   todayStudySeconds: z.number().int().min(0),
   last7DaysStudySeconds: z.number().int().min(0),
+  currentStreakDays: z.number().int().min(0).optional(),
+  longestStreakDays: z.number().int().min(0).optional(),
   lastActiveAt: nullableIsoDateStringTransform,
   dailyBreakdown: z.array(DailyStudyPointSchema),
 });

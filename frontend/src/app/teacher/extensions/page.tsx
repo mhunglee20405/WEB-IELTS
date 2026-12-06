@@ -32,12 +32,12 @@ export default function TeacherExtensionsPage() {
       header: "Học viên & Bài tập",
       renderCell: (row) => (
         <div>
-          <p className="font-semibold text-slate-950 dark:text-slate-100">
+          <p className="font-semibold text-[#17161C] dark:text-[#F5F5F5]">
             {row.studentName ?? row.studentId}
           </p>
-          <p className="text-xs text-slate-700 dark:text-slate-300">{row.assignmentTitle}</p>
+          <p className="text-xs text-[#47454F] dark:text-[#C9C7D1]">{row.assignmentTitle}</p>
           {row.courseTitle ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">{row.courseTitle}</p>
+            <p className="text-xs text-[#66636F] dark:text-[#A39FB0]">{row.courseTitle}</p>
           ) : null}
         </div>
       ),
@@ -47,9 +47,9 @@ export default function TeacherExtensionsPage() {
       header: "Lý do & Ghi nhận hệ thống",
       renderCell: (row) => (
         <div className="max-w-md space-y-1 text-xs">
-          <p className="text-slate-700 dark:text-slate-300">{row.reason}</p>
+          <p className="text-[#17161C] dark:text-[#E2E0E8]">{row.reason}</p>
           {row.decisionNote ? (
-            <p className="rounded bg-slate-100 px-2 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+            <p className="rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-2.5 py-1 text-[#47454F] dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]">
               {row.decisionNote}
             </p>
           ) : null}
@@ -60,11 +60,11 @@ export default function TeacherExtensionsPage() {
       key: "requestedDueAt",
       header: "Hạn cũ → Hạn mới đã duyệt",
       renderCell: (row) => (
-        <div className="text-xs">
-          <p className="text-slate-600 dark:text-slate-400">
+        <div className="text-xs tabular-nums">
+          <p className="text-[#66636F] dark:text-[#A39FB0]">
             Hạn cũ: {formatVnDateTime(row.currentDueAt)}
           </p>
-          <p className="font-semibold text-blue-900 dark:text-blue-300">
+          <p className="font-semibold text-[#3A22C4] dark:text-[#A998FF]">
             → {formatVnDateTime(row.grantedDueAt || row.requestedDueAt)}
           </p>
         </div>
@@ -76,7 +76,7 @@ export default function TeacherExtensionsPage() {
       renderCell: (row) => (
         <div className="space-y-1">
           <StatusBadge status={row.status} />
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]">
             {formatVnDateTime(row.createdAt)}
           </p>
         </div>
@@ -85,9 +85,10 @@ export default function TeacherExtensionsPage() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
-        title="Lịch sử học viên gia hạn"
+        lead="Lịch sử"
+        title="học viên gia hạn"
         subtitle="Hệ thống tự động duyệt tối đa 3 lượt gia hạn/tháng cho mỗi học viên và gửi thông báo về cho giảng viên."
       />
 

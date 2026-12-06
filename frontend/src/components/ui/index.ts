@@ -19,6 +19,7 @@ export {
 export { PageHeader, type PageHeaderProps } from "./page-header";
 export { Pagination, type PaginationProps } from "./pagination";
 export { QueryState, type QueryStateProps } from "./query-state";
+export { RiseLogo, type RiseLogoProps } from "./rise-logo";
 export { SafeHtml, type SafeHtmlProps } from "./safe-html";
 export {
   RichTextEditor,

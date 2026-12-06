@@ -28,7 +28,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 const themeListeners = new Set<() => void>();
 const systemListeners = new Set<() => void>();
-let fallbackStoredTheme: ThemePreference = "dark";
+let fallbackStoredTheme: ThemePreference = "light";
 let activeMediaQueryMatch: boolean | null = null;
 let teardownSystemMedia: (() => void) | null = null;
 
@@ -38,7 +38,7 @@ function isValidThemePreference(value: unknown): value is ThemePreference {
 
 function readStoredTheme(): ThemePreference {
   if (typeof window === "undefined") {
-    return "dark";
+    return "light";
   }
   try {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -46,7 +46,7 @@ function readStoredTheme(): ThemePreference {
       fallbackStoredTheme = raw;
       return raw;
     }
-    return "dark";
+    return "light";
   } catch {
     return fallbackStoredTheme;
   }
@@ -115,7 +115,7 @@ function getThemeSnapshot(): ThemePreference {
 }
 
 function getThemeServerSnapshot(): ThemePreference {
-  return "dark";
+  return "light";
 }
 
 function subscribeSystemTheme(listener: () => void): () => void {
@@ -244,12 +244,12 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
       title={label}
       data-testid="theme-toggle"
       className={cn(
-        "inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-slate-50",
+        "inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-[#47454F] transition-colors hover:border-black hover:bg-[#ECE9FD] hover:text-black dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:bg-[#22202B] dark:hover:text-white",
         className,
       )}
     >
       {isDark ? (
-        <Sun className="h-4 w-4 text-[#CCFF00]" aria-hidden={true} />
+        <Sun className="h-4 w-4 text-[#A998FF]" aria-hidden={true} />
       ) : (
         <Moon className="h-4 w-4" aria-hidden={true} />
       )}

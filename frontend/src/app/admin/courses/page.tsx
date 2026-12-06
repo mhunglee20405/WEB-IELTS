@@ -87,11 +87,11 @@ export default function AdminCoursesPage() {
           <button
             type="button"
             onClick={() => setViewingStudentsCourse(row)}
-            className="text-left text-sm font-semibold text-blue-800 hover:underline"
+            className="rise-link text-left text-sm font-semibold text-[#3A22C4] hover:text-[#5538EE] dark:text-[#A998FF]"
           >
             {row.title}
           </button>
-          <p className="mt-0.5 font-mono text-[11px] text-slate-600">{row.code}</p>
+          <p className="mt-0.5 font-mono text-[11px] text-[#66636F] dark:text-[#A39FB0]">{row.code}</p>
         </div>
       ),
     },
@@ -162,7 +162,7 @@ export default function AdminCoursesPage() {
               disabled={approveMutation.isPending && approveMutation.variables === row.id}
               onClick={() => approveMutation.mutate(row.id)}
               aria-label={`Phê duyệt khóa ${row.code}`}
-              className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+              className="inline-flex min-h-9 items-center gap-1 rounded-[2px] bg-[#0B6E4F] px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-[#08573E] disabled:opacity-60"
             >
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden={true} />
               Phê duyệt
@@ -190,15 +190,16 @@ export default function AdminCoursesPage() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
-        title="Giám sát khóa học toàn hệ thống"
+        lead="Giám sát"
+        title="khóa học toàn hệ thống"
         subtitle="Theo dõi phân công giảng viên, sĩ số lớp và trạng thái vận hành."
         actions={
           <button
             type="button"
             onClick={() => setIsCreatingCourse(true)}
-            className={buttonVariants({ variant: "primary", size: "sm" })}
+            className={buttonVariants({ variant: "primary", size: "md" })}
           >
             <Plus className="h-4 w-4" aria-hidden={true} />
             Tạo khóa học mới
@@ -209,7 +210,7 @@ export default function AdminCoursesPage() {
       {feedback ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900"
+          className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-4 py-3 text-sm font-medium text-[#0B6E4F] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{feedback}</span>
@@ -224,7 +225,7 @@ export default function AdminCoursesPage() {
             setStatusFilter(e.target.value);
             setPage(1);
           }}
-          className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
+          className="lms-input h-11 w-full text-sm sm:w-48"
         >
           <option value="all">Tất cả trạng thái</option>
           <option value="pending_approval">Chờ quản trị phê duyệt</option>

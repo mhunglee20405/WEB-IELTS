@@ -361,6 +361,8 @@ describe('StudySessionsService', () => {
         totalStudySeconds: 42600,
         todayStudySeconds: 1860,
         last7DaysStudySeconds: 5460,
+        currentStreakDays: 1,
+        longestStreakDays: 1,
         lastActiveAt: '2026-11-27T07:05:00.000Z',
         dailyBreakdown: [
           { dateVn: '2026-11-17', studySeconds: 2400 },
@@ -368,6 +370,43 @@ describe('StudySessionsService', () => {
           { dateVn: '2026-11-27', studySeconds: 1860 },
         ],
       });
+    });
+
+    it('supports 98-day window for 14-week heatmap and computes currentStreakDays & longestStreakDays', async () => {
+      const now = new Date('2026-11-27T07:05:00.000Z'); // 2026-11-27 VN
+      jest.useFakeTimers().setSystemTime(now);
+
+      const student = makeUser(UserRole.STUDENT);
+      studentProfileModelMock.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          userId: student._id,
+          totalStudySeconds: 25000,
+          lastStudyHeartbeatAt: now,
+        }),
+      });
+
+      // Earlier 5-day streak (Oct 10..14) + current 3-day streak ending yesterday (Nov 24..26)
+      const dailyChain = mockFindChain([
+        { dateVn: '2026-10-10', studySeconds: 600 },
+        { dateVn: '2026-10-11', studySeconds: 600 },
+        { dateVn: '2026-10-12', studySeconds: 600 },
+        { dateVn: '2026-10-13', studySeconds: 600 },
+        { dateVn: '2026-10-14', studySeconds: 600 },
+        { dateVn: '2026-11-24', studySeconds: 900 },
+        { dateVn: '2026-11-25', studySeconds: 1200 },
+        { dateVn: '2026-11-26', studySeconds: 1500 },
+      ]);
+      studyDailyModelMock.find.mockReturnValue(dailyChain);
+
+      const result = await service.getMySummary(student, { days: 98 });
+
+      expect(studyDailyModelMock.find).toHaveBeenCalledWith({
+        studentId: student._id,
+        dateVn: { $gte: '2026-08-22', $lte: '2026-11-27' },
+      });
+      expect(result.currentStreakDays).toBe(3);
+      expect(result.longestStreakDays).toBe(5);
+      expect(result.dailyBreakdown).toHaveLength(8);
     });
   });
 
@@ -594,6 +633,8 @@ describe('StudySessionsService', () => {
         totalStudySeconds: 12000,
         todayStudySeconds: 900,
         last7DaysStudySeconds: 900,
+        currentStreakDays: 1,
+        longestStreakDays: 1,
         lastActiveAt: '2026-11-27T06:30:00.000Z',
         dailyBreakdown: [
           { dateVn: '2026-11-20', studySeconds: 1500 },
@@ -629,6 +670,8 @@ describe('StudySessionsService', () => {
         totalStudySeconds: 0,
         todayStudySeconds: 0,
         last7DaysStudySeconds: 0,
+        currentStreakDays: 0,
+        longestStreakDays: 0,
         lastActiveAt: null,
         dailyBreakdown: [],
       });
@@ -657,15 +700,15 @@ describe('StudySessionsService', () => {
       expect((await validate(badCourse)).map((e) => e.property)).toContain('courseId');
 
       const badDaysLow = plainToInstance(StudentStudyDetailQueryDto, { days: '6' });
-      const badDaysHigh = plainToInstance(StudentStudyDetailQueryDto, { days: '91' });
+      const badDaysHigh = plainToInstance(StudentStudyDetailQueryDto, { days: '366' });
       const defaultDays = plainToInstance(StudentStudyDetailQueryDto, {});
-      const validDays = plainToInstance(StudentStudyDetailQueryDto, { days: '30' });
+      const validDays = plainToInstance(StudentStudyDetailQueryDto, { days: '98' });
 
       expect((await validate(badDaysLow)).map((e) => e.property)).toContain('days');
       expect((await validate(badDaysHigh)).map((e) => e.property)).toContain('days');
       expect(defaultDays.days).toBe(14);
       expect(await validate(defaultDays)).toEqual([]);
-      expect(validDays.days).toBe(30);
+      expect(validDays.days).toBe(98);
       expect(await validate(validDays)).toEqual([]);
     });
   });

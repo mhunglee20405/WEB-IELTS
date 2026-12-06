@@ -709,11 +709,27 @@ export interface StudentRecentScore {
   submittedAt?: string;
 }
 
+export interface StudentBandJourney {
+  entryBand: number;
+  currentBand: number;
+  targetBand: number;
+  courseTitle?: string;
+}
+
+export interface StudentSkillAverage {
+  skill: ExerciseType;
+  averageScore: number;
+  estimatedBand: number;
+  gradedCount: number;
+}
+
 export interface StudentDashboardResponse {
   todayExercises: StudentAssignmentSummary[];
   upcomingDeadlines: StudentAssignmentSummary[];
   upcomingLessons: Lesson[];
   recentScores?: StudentRecentScore[];
+  bandJourney?: StudentBandJourney;
+  skillAverages?: StudentSkillAverage[];
   activePenaltiesCount: number;
   extensionsUsedThisMonth: number;
   maxExtensionsPerMonth: number;
@@ -1496,6 +1512,8 @@ export interface StudySummary {
   totalStudySeconds: number;
   todayStudySeconds: number;
   last7DaysStudySeconds: number;
+  currentStreakDays?: number;
+  longestStreakDays?: number;
   lastActiveAt?: string | null;
   dailyBreakdown: DailyStudyPoint[];
 }

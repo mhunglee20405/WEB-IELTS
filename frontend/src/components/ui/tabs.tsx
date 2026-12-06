@@ -1,6 +1,12 @@
 "use client";
 
-import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { cn } from "@/lib/utils/cn";
 
 export interface TabItem<T extends string = string> {
@@ -31,12 +37,19 @@ export function getTabIds(idPrefix: string, value: string): {
   };
 }
 
+interface TabRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /**
- * Accessible horizontal tablist per `modern-web-guidance` `tabs`:
+ * Accessible horizontal tablist with FLIP GPU-composited sliding indicator
+ * (`design-taste-frontend` `motion.md`, 240ms cubic-bezier(.65,0,.35,1)):
  * - Single non-wrapping scrollable strip (`overflow-x: auto`, never wraps rows).
  * - Roving `tabIndex` + ArrowLeft/ArrowRight/Home/End keyboard activation.
- * - Selected state indicated by `aria-selected="true"` and CSS `::after` `border-block-end`
- *   without shifting button width/font-weight.
+ * - Falls back cleanly to pure CSS indicator when layout rects are unavailable (SSR/JSDOM).
  */
 export function Tabs<T extends string = string>({
   ariaLabel,
@@ -49,7 +62,85 @@ export function Tabs<T extends string = string>({
 }: TabsProps<T>) {
   const autoId = useId();
   const resolvedPrefix = idPrefix ?? autoId;
+  const tablistRef = useRef<HTMLDivElement | null>(null);
+  const indicatorRef = useRef<HTMLSpanElement | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const prevRectRef = useRef<TabRect | null>(null);
+
+  useEffect(() => {
+    const tablist = tablistRef.current;
+    const indicator = indicatorRef.current;
+    const activeBtn = tabRefs.current[value] ?? null;
+    if (!tablist || !indicator || !activeBtn) return;
+
+    const positionIndicator = (animateFromPrevious: boolean) => {
+      const w = activeBtn.offsetWidth;
+      const h = activeBtn.offsetHeight;
+      if (w <= 0 || h <= 0) {
+        tablist.classList.remove("m-has-ind");
+        return;
+      }
+
+      const nextRect: TabRect = {
+        x: activeBtn.offsetLeft,
+        y: activeBtn.offsetTop,
+        w,
+        h,
+      };
+      tablist.classList.add("m-has-ind");
+
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      const prevRect = prevRectRef.current;
+      indicator.style.setProperty("--w", `${nextRect.w}px`);
+      indicator.style.setProperty("--h", `${nextRect.h}px`);
+
+      if (animateFromPrevious && prevRect && !reducedMotion) {
+        indicator.classList.add("is-jump");
+        indicator.style.setProperty("--x", `${prevRect.x}px`);
+        indicator.style.setProperty("--y", `${prevRect.y}px`);
+        indicator.style.setProperty("--sx", String(prevRect.w / nextRect.w));
+        indicator.style.setProperty("--sy", String(prevRect.h / nextRect.h));
+        void indicator.offsetWidth;
+        const rafId = window.requestAnimationFrame(() => {
+          indicator.classList.remove("is-jump");
+          indicator.style.setProperty("--x", `${nextRect.x}px`);
+          indicator.style.setProperty("--y", `${nextRect.y}px`);
+          indicator.style.setProperty("--sx", "1");
+          indicator.style.setProperty("--sy", "1");
+        });
+        prevRectRef.current = nextRect;
+        return () => window.cancelAnimationFrame(rafId);
+      } else {
+        indicator.classList.add("is-jump");
+        indicator.style.setProperty("--x", `${nextRect.x}px`);
+        indicator.style.setProperty("--y", `${nextRect.y}px`);
+        indicator.style.setProperty("--sx", "1");
+        indicator.style.setProperty("--sy", "1");
+      }
+
+      prevRectRef.current = nextRect;
+      return undefined;
+    };
+
+    const cleanupRaf = positionIndicator(true);
+
+    if (typeof ResizeObserver === "undefined") {
+      return cleanupRaf;
+    }
+    const observer = new ResizeObserver(() => {
+      positionIndicator(false);
+    });
+    observer.observe(tablist);
+    observer.observe(activeBtn);
+    return () => {
+      cleanupRaf?.();
+      observer.disconnect();
+    };
+  }, [value, items]);
 
   const scrollButtonIntoView = (button: HTMLButtonElement | null) => {
     if (!button || typeof button.scrollIntoView !== "function") {
@@ -105,11 +196,13 @@ export function Tabs<T extends string = string>({
 
   return (
     <div
+      ref={tablistRef}
       role="tablist"
       aria-label={ariaLabel}
       aria-orientation="horizontal"
       className={cn("lms-tablist", className)}
     >
+      <span ref={indicatorRef} aria-hidden="true" className="m-tab-ind" />
       {items.map((item, idx) => {
         const isSelected = item.id === value;
         const { tabId, panelId } = getTabIds(resolvedPrefix, item.id);
@@ -134,10 +227,10 @@ export function Tabs<T extends string = string>({
             {typeof item.count === "number" ? (
               <span
                 className={cn(
-                  "rounded-full px-1.5 py-0.5 text-xs font-medium tabular-nums",
+                  "rounded-[2px] px-1.5 py-0.5 text-xs font-medium tabular-nums",
                   isSelected
-                    ? "bg-blue-100 text-blue-900"
-                    : "bg-slate-100 text-slate-700",
+                    ? "bg-white/20 text-current"
+                    : "bg-[#E2E0E8] text-[#47454F] dark:bg-[#2B2936] dark:text-[#C9C7D1]",
                 )}
               >
                 {item.count}
@@ -178,7 +271,7 @@ export function TabPanel({
       aria-labelledby={tabId}
       tabIndex={0}
       className={cn(
-        "lms-tabpanel-enter rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700",
+        "lms-tabpanel-enter rounded-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5538EE] dark:focus-visible:outline-[#A998FF]",
         className,
       )}
     >
@@ -186,4 +279,3 @@ export function TabPanel({
     </div>
   );
 }
-
