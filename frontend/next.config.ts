@@ -13,6 +13,13 @@ const SECURITY_HEADERS = [
   {
     key: "Content-Security-Policy",
     value: [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' data: https://fonts.gstatic.com",
+      "img-src 'self' data: blob: https: http:",
+      "media-src 'self' data: blob: https: http:",
+      "connect-src 'self' https: http:",
       "object-src 'none'",
       "base-uri 'none'",
       "frame-ancestors 'none'",
@@ -27,6 +34,7 @@ const nextConfig: NextConfig = {
   compress: true,
   experimental: {
     optimizePackageImports: ["lucide-react", "@tanstack/react-query"],
+    proxyTimeout: 120_000,
   },
   async headers() {
     return [

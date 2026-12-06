@@ -23,7 +23,7 @@ export class HealthController {
     private redisHealth: RedisHealthIndicator,
     private configService: ConfigService,
   ) {
-    const thresholdMb = this.configService.get<number>('health.heapThresholdMb', 768);
+    const thresholdMb = this.configService.get<number>('health.heapThresholdMb', 320);
     this.heapThresholdBytes = thresholdMb * 1024 * 1024;
   }
 

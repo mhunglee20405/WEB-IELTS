@@ -550,6 +550,15 @@ describe('Phase 5: Submissions, Auto-Grading & Reading Translation (e2e)', () =>
 
       readingAssignmentId = asRes.body.data.id;
       createdAssignmentIds.push(readingAssignmentId);
+
+      // Student must pass the Reading assignment first before unlocking translation (HIGH-01)
+      await request(app.getHttpServer())
+        .post(`/api/v1/assignments/${readingAssignmentId}/submissions`)
+        .set('Authorization', `Bearer ${student1Token}`)
+        .send({
+          answers: [{ questionId: 'q-tr-1', value: 'A' }],
+        })
+        .expect(201);
     });
 
     it('submits Vietnamese translation for the Reading passage', async () => {

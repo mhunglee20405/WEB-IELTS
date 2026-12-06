@@ -131,7 +131,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
           queryKey: studentKeys.assignmentSubmissions(detail.studentAssignmentId),
         }),
         queryClient.invalidateQueries({
-          queryKey: studentKeys.assignments("all", "all", 1),
+          queryKey: ["student", "assignments"],
         }),
         queryClient.invalidateQueries({
           queryKey: studentKeys.dashboard,

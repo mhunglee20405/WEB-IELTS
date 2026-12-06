@@ -253,7 +253,7 @@ export function ExamHeader({
               className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
             >
               {roomTheme.examDark ? (
-                <Sun className="h-4 w-4 text-[#CCFF00]" aria-hidden="true" />
+                <Sun className="h-4 w-4 text-[#A998FF]" aria-hidden="true" />
               ) : (
                 <Moon className="h-4 w-4" aria-hidden="true" />
               )}
@@ -267,11 +267,6 @@ export function ExamHeader({
               disabled={isLocked || isSubmitting}
               onClick={onRequestSubmit}
               data-testid="exam-submit-open-btn"
-              className={
-                roomTheme?.examDark
-                  ? "!border-white !bg-white !text-[#0A0A0A]"
-                  : "!border-[#0A0A0A] !bg-[#0A0A0A] !text-white"
-              }
             >
               <Send className="h-3.5 w-3.5" />
               Nộp bài

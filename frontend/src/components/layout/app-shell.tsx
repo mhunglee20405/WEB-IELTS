@@ -13,6 +13,7 @@ import {
   type UIEvent,
 } from "react";
 import { X } from "lucide-react";
+import { RiseLogo } from "@/components/ui/rise-logo";
 import { CommandPalette } from "./command-palette";
 import { Header } from "./header";
 import { Sidebar, SidebarNav, type NavItem } from "./sidebar";
@@ -185,7 +186,14 @@ export function AppShell({
   }, []);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F5F5F5] text-[#0A0A0A] dark:bg-[#0A0A0A] dark:text-white">
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#F5F5F5] text-black dark:bg-black dark:text-white">
+      {/* Top Route Transition Sweep Bar — Rise Iris (#5538EE) */}
+      <div
+        key={`route-sweep-${pathname}`}
+        aria-hidden="true"
+        className="lms-route-bar lms-route-bar--sweep pointer-events-none fixed inset-x-0 top-0 z-50 h-[2.5px] origin-left"
+      />
+
       {/* Accessible skip link */}
       <a href="#main-content" className="skip-link">
         Bỏ qua đến nội dung chính
@@ -214,6 +222,8 @@ export function AppShell({
         <Sidebar
           navItems={navItems}
           pathname={pathname}
+          userName={userName}
+          roleLabel={roleLabel}
           collapsed={sidebarCollapsed}
           onToggleCollapse={toggleSidebarCollapsed}
         />
@@ -225,8 +235,11 @@ export function AppShell({
           onScroll={handleMainScroll}
           className="flex flex-1 flex-col h-full min-w-0 overflow-y-auto scroll-smooth"
         >
-          {/* Inner content with smooth page enter animation */}
-          <div key={pathname} className="lms-page-enter flex-1 p-3.5 md:p-5 lg:p-6">
+          {/* Inner content with full-width balanced padding and smooth page enter animation */}
+          <div
+            key={pathname}
+            className="lms-page-enter w-full flex-1 px-4 py-5 md:px-6 md:py-6 lg:px-8 lg:py-6"
+          >
             {children}
           </div>
 
@@ -254,16 +267,17 @@ export function AppShell({
         onClose={() => setDrawerOpen(false)}
         onClick={handleBackdropClick}
       >
-        <div className="flex h-full flex-col bg-[#0A0A0A] text-white">
-          <div className="flex h-14 items-center justify-between border-b border-white/12 px-4">
-            <h2 id={drawerTitleId} className="text-sm font-bold tracking-wider text-white uppercase">
-              {brandLabel}
+        <div className="flex h-full flex-col bg-black text-white">
+          <div className="flex h-14 items-center justify-between border-b border-[#22202B] px-4">
+            <h2 id={drawerTitleId} className="flex items-center">
+              <RiseLogo size="sm" tone="light" />
+              <span className="sr-only">{brandLabel}</span>
             </h2>
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
               aria-label="Đóng menu điều hướng"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-[#141414] text-white hover:border-white/40"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-[#2B2936] bg-[#17161C] text-white hover:border-[#A998FF]"
             >
               <X className="h-5 w-5" aria-hidden={true} />
             </button>

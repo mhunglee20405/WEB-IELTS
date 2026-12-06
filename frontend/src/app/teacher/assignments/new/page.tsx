@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowLeft, CalendarClock, CheckCircle2, Send } from "lucide-react";
-import { PageHeader, QueryState } from "@/components/ui";
+import { buttonVariants, PageHeader, QueryState } from "@/components/ui";
 import {
   assignmentsApi,
   coursesApi,
@@ -68,17 +68,17 @@ export default function TeacherNewAssignmentPage() {
     queryFn: () => teacherExamTestsApi.list({ status: "PUBLISHED", limit: 100 }),
   });
 
-  const settingsQuery = useQuery({
+  const academicSettingsQuery = useQuery({
     queryKey: systemKeys.settings,
     queryFn: () => systemApi.getSettings(),
   });
 
-  const openTimeHm = settingsQuery.data?.dailyOpenTimeHm ?? "06:00";
-  const windowHours = settingsQuery.data?.dailyWindowHours ?? 24;
+  const openTimeHm = academicSettingsQuery.data?.dailyOpenTimeHm ?? "06:00";
+  const windowHours = academicSettingsQuery.data?.dailyWindowHours ?? 24;
 
   const vnWindowPreview = useMemo(() => {
     try {
-      return getVnDailyWindowSync(assignedDate, openTimeHm, windowHours);
+      return getVnDailyWindowSync(assignedDate, { openTimeHm, windowHours });
     } catch {
       return null;
     }
@@ -155,7 +155,7 @@ export default function TeacherNewAssignmentPage() {
     [publishedExamTests, exerciseId],
   );
   const selectedTestDetailQuery = useQuery({
-    queryKey: ["teacher", "exam-tests", "detail", exerciseId],
+    queryKey: examKeys.teacherTestDetail(exerciseId),
     queryFn: () => teacherExamTestsApi.getById(exerciseId),
     enabled: Boolean(exerciseId && selectedV2TestFromList),
   });
@@ -241,7 +241,10 @@ export default function TeacherNewAssignmentPage() {
 
     setFieldErrors({});
     setBulkReport(null);
-    const bounds = getVnDailyWindowSync(parsed.data.assignedDate);
+    const bounds = getVnDailyWindowSync(parsed.data.assignedDate, {
+      openTimeHm,
+      windowHours,
+    });
     createMutation.mutate({
       courseIds: selectedCourseIds,
       payload: {
@@ -267,14 +270,15 @@ export default function TeacherNewAssignmentPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full space-y-6">
       <PageHeader
-        title="Giao bài tập hằng ngày"
+        lead="Giao bài tập"
+        title="hằng ngày"
         subtitle="Chọn khóa học, đề đã xuất bản và ngày giao. Hệ thống tự động mở lúc 06:00 sáng và kết thúc lúc 06:00 sáng hôm sau (24 giờ) GMT+7."
         actions={
           <Link
             href="/teacher/assignments"
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            className={buttonVariants({ variant: "secondary", size: "md" })}
           >
             <ArrowLeft className="h-4 w-4" aria-hidden={true} />
             Danh sách bài giao
@@ -292,7 +296,7 @@ export default function TeacherNewAssignmentPage() {
         }}
         loadingLabel="Đang tải khóa học và ngân hàng đề..."
       >
-        <form onSubmit={handleSubmit} noValidate className="lms-card space-y-5">
+        <form onSubmit={handleSubmit} noValidate className="lms-card mx-auto w-full max-w-4xl space-y-5 p-6">
           {createMutation.isError ? (
             <div
               role="alert"
@@ -686,31 +690,31 @@ export default function TeacherNewAssignmentPage() {
           ) : null}
 
           {vnWindowPreview ? (
-            <div className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-sm text-blue-950">
-              <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-blue-800" aria-hidden={true} />
+            <div className="flex items-start gap-3 rounded-[2px] border border-[#5538EE]/25 bg-[#ECE9FD]/75 p-4 text-sm text-[#17161C] dark:border-[#A998FF]/30 dark:bg-[#231C4A] dark:text-[#F5F5F5]">
+              <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
               <div className="space-y-1 text-xs">
-                <p className="font-semibold">
+                <p className="font-semibold text-[#3A22C4] dark:text-[#A998FF]">
                   Khung mở/đóng bài tự động theo giờ Việt Nam ({DEFAULT_TIMEZONE})
                 </p>
-                <p>
-                  Mở bài: <strong>{formatVnDateTime(vnWindowPreview.startUtcIso)}</strong> ({openTimeHm})
-                  · Hạn nộp: <strong>{formatVnDateTime(vnWindowPreview.endExclusiveUtcIso)}</strong> ({vnWindowPreview.displayEndTime}, {windowHours} giờ)
+                <p className="text-[#47454F] dark:text-[#C9C7D1]">
+                  Mở bài: <strong className="text-[#17161C] dark:text-[#F5F5F5]">{formatVnDateTime(vnWindowPreview.startUtcIso)}</strong> ({openTimeHm})
+                  · Hạn nộp: <strong className="text-[#17161C] dark:text-[#F5F5F5]">{formatVnDateTime(vnWindowPreview.endExclusiveUtcIso)}</strong> ({vnWindowPreview.displayEndTime}, {windowHours} giờ)
                 </p>
               </div>
             </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-4">
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
             <Link
               href="/teacher/assignments"
-              className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              className={buttonVariants({ variant: "secondary", size: "md" })}
             >
               Hủy
             </Link>
             <button
               type="submit"
               disabled={createMutation.isPending}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-blue-700 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+              className={buttonVariants({ variant: "primary", size: "md" })}
             >
               <Send className="h-4 w-4" aria-hidden={true} />
               {createMutation.isPending

@@ -9,7 +9,7 @@ export function Footer({ className }: FooterProps) {
     <footer
       role="contentinfo"
       className={cn(
-        "mt-auto shrink-0 border-t border-black/10 bg-white px-4 py-4 text-xs text-[#525252] md:px-8 dark:border-white/12 dark:bg-[#0A0A0A] dark:text-[#A3A3A3]",
+        "mt-auto shrink-0 border-t border-[#E2E0E8] bg-white px-4 py-4 text-xs text-[#47454F] md:px-8 dark:border-[#2B2936] dark:bg-[#17161C] dark:text-[#C9C7D1]",
         className,
       )}
     >
@@ -21,7 +21,7 @@ export function Footer({ className }: FooterProps) {
           <li>
             <a
               href="#user-guide"
-              className="font-medium underline-offset-4 hover:text-[#0A0A0A] hover:underline dark:hover:text-white"
+              className="rise-link font-medium hover:text-[#5538EE] dark:hover:text-[#A998FF]"
             >
               Hướng dẫn sử dụng
             </a>
@@ -29,7 +29,7 @@ export function Footer({ className }: FooterProps) {
           <li>
             <a
               href="#support"
-              className="font-medium underline-offset-4 hover:text-[#0A0A0A] hover:underline dark:hover:text-white"
+              className="rise-link font-medium hover:text-[#5538EE] dark:hover:text-[#A998FF]"
             >
               Hỗ trợ kỹ thuật
             </a>
@@ -37,7 +37,7 @@ export function Footer({ className }: FooterProps) {
           <li>
             <a
               href="#terms"
-              className="font-medium underline-offset-4 hover:text-[#0A0A0A] hover:underline dark:hover:text-white"
+              className="rise-link font-medium hover:text-[#5538EE] dark:hover:text-[#A998FF]"
             >
               Điều khoản dịch vụ
             </a>

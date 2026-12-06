@@ -11,6 +11,7 @@ import {
   Search,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme/theme-provider";
+import { RiseLogo } from "@/components/ui/rise-logo";
 import { formatVnHeaderClock } from "@/lib/time/vn-clock";
 import { cn } from "@/lib/utils/cn";
 
@@ -35,8 +36,9 @@ export interface HeaderProps {
 }
 
 /**
- * RISE IELTS Soft-Black (#0A0A0A) Stationary Navigation Header.
- * Prevents eye halation with #0A0A0A ground + 1px rgba(255,255,255,0.12) border.
+ * RISE IELTS Brand Identity 2.0 Stationary Header.
+ * Follows LMS ratio (Sáng 85 · Đen 10 · Iris 5): clean White surface on Light mode
+ * (#17161C on Dark) with crisp #E2E0E8 divider and pure Ink left brand rail.
  */
 export function Header({
   brandLabel = "RISE IELTS",
@@ -76,7 +78,7 @@ export function Header({
     <header
       data-scrolled={scrolled ? "true" : "false"}
       className={cn(
-        "sticky top-0 z-20 h-14 w-full shrink-0 border-b border-white/12 bg-[#0A0A0A] text-white",
+        "sticky top-0 z-20 h-14 w-full shrink-0 border-b border-[#E2E0E8] bg-white text-black dark:border-[#2B2936] dark:bg-[#17161C] dark:text-white",
         className,
       )}
     >
@@ -89,7 +91,7 @@ export function Header({
               aria-expanded={drawerOpen}
               aria-controls={drawerId}
               aria-label="Mở menu điều hướng"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-[#141414] text-white hover:border-white/40 lg:hidden"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-black hover:border-black hover:bg-[#ECE9FD] lg:hidden dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-white dark:hover:border-[#A998FF]"
             >
               <Menu className="h-4 w-4" aria-hidden={true} />
             </button>
@@ -102,7 +104,7 @@ export function Header({
               aria-expanded={!sidebarCollapsed}
               aria-label={sidebarCollapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"}
               title={sidebarCollapsed ? "Mở rộng menu (Ctrl+B)" : "Thu gọn menu (Ctrl+B)"}
-              className="hidden h-8 w-8 items-center justify-center rounded-md border border-white/12 bg-[#141414] text-[#A3A3A3] hover:border-white/40 hover:text-white lg:inline-flex"
+              className="hidden h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-[#47454F] hover:border-black hover:bg-[#ECE9FD] hover:text-black lg:inline-flex dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:text-white"
             >
               {sidebarCollapsed ? (
                 <PanelLeftOpen className="h-4 w-4" aria-hidden={true} />
@@ -114,22 +116,19 @@ export function Header({
 
           <Link
             href="/"
-            className="flex items-center gap-2.5 text-white no-underline"
+            aria-label={brandLabel}
+            className="flex items-center gap-2.5 text-black no-underline dark:text-white"
           >
-            <span
-              aria-hidden={true}
-              className="flex h-8 w-8 shrink-0 items-center justify-center bg-[#CCFF00] text-[#0A0A0A]"
-              style={{ clipPath: "polygon(0 0, 100% 0, 88% 100%, 0% 100%)" }}
-            >
-              <span className="rise-emblem text-base font-bold tracking-tighter">R</span>
-            </span>
-            <span className="text-sm font-bold tracking-tight uppercase sm:text-base">
-              {brandLabel}
-            </span>
+            <RiseLogo size="sm" tone="auto" />
+            {brandLabel !== "RISE IELTS" ? (
+              <span className="hidden text-xs font-medium text-[#47454F] xl:inline dark:text-[#C9C7D1]">
+                {brandLabel}
+              </span>
+            ) : null}
           </Link>
 
           {roleLabel ? (
-            <span className="hidden rounded-sm border border-white/12 bg-[#141414] px-2.5 py-0.5 text-[11px] font-semibold tracking-[0.15em] text-[#A3A3A3] uppercase sm:inline-flex">
+            <span className="hidden rounded-[2px] bg-[#ECE9FD] px-2.5 py-0.5 text-xs font-medium text-[#3A22C4] sm:inline-flex dark:bg-[#5538EE]/25 dark:text-[#A998FF]">
               {roleLabel}
             </span>
           ) : null}
@@ -142,11 +141,11 @@ export function Header({
               onClick={onOpenCommandPalette}
               aria-label="Tìm nhanh trang (Ctrl+K)"
               title="Tìm nhanh trang (Ctrl+K)"
-              className="hidden h-8 items-center gap-2 rounded-md border border-white/12 bg-[#141414] px-2.5 text-xs font-medium text-[#A3A3A3] hover:border-white/35 hover:text-white md:inline-flex"
+              className="hidden h-9 items-center gap-2 rounded-[2px] border border-[#C9C7D1] bg-[#F5F5F5] px-2.5 text-xs font-medium text-[#47454F] hover:border-[#5538EE] hover:bg-[#ECE9FD] hover:text-black md:inline-flex dark:border-[#3E3B4D] dark:bg-[#22202B] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:text-white"
             >
               <Search className="h-3.5 w-3.5" aria-hidden={true} />
               <span className="hidden xl:inline">Tìm nhanh</span>
-              <kbd className="rounded-xs border border-white/15 bg-[#0A0A0A] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+              <kbd className="rounded-[2px] border border-[#C9C7D1] bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#47454F] dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1]">
                 Ctrl K
               </kbd>
             </button>
@@ -156,19 +155,19 @@ export function Header({
             <span
               data-testid="vn-live-clock"
               aria-label={`Giờ Việt Nam: ${formattedClock}`}
-              className="hidden items-center gap-1.5 rounded-md border border-white/12 bg-[#141414] px-2.5 py-1 text-xs font-medium text-[#A3A3A3] tabular-nums sm:inline-flex"
+              className="hidden items-center gap-1.5 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-2.5 py-1.5 text-xs font-medium text-[#47454F] tabular-nums sm:inline-flex dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]"
             >
-              <Clock className="h-3.5 w-3.5 shrink-0 text-[#A3A3A3]" aria-hidden={true} />
+              <Clock className="h-3.5 w-3.5 shrink-0 text-[#66636F] dark:text-[#A5A2B2]" aria-hidden={true} />
               <span>{formattedClock}</span>
             </span>
           ) : (
             <span
               aria-hidden={true}
-              className="hidden h-7 w-52 rounded-md border border-white/10 bg-[#141414] sm:inline-flex"
+              className="hidden h-7 w-52 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] sm:inline-flex dark:border-[#2B2936] dark:bg-[#22202B]"
             />
           )}
 
-          <ThemeToggle className="h-9 w-9 rounded-md border-white/12 bg-[#141414] text-white hover:border-white/40 hover:bg-[#1C1C1C] hover:text-white dark:border-white/12 dark:bg-[#141414] dark:text-white dark:hover:border-white/40" />
+          <ThemeToggle />
 
           {notificationsHref ? (
             <Link
@@ -178,11 +177,11 @@ export function Header({
                   ? `Thông báo, ${unreadNotificationsCount} chưa đọc`
                   : "Thông báo"
               }
-              className="relative inline-flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-[#141414] text-white hover:border-white/40 hover:bg-[#1C1C1C]"
+              className="relative inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-[#47454F] hover:border-black hover:bg-[#ECE9FD] hover:text-black dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:text-white"
             >
               <Bell className="h-4 w-4" aria-hidden={true} />
               {unreadNotificationsCount > 0 ? (
-                <span className="absolute -top-1.5 -right-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
+                <span className="absolute -top-1.5 -right-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[#B3261E] px-1 text-[10px] font-semibold text-white">
                   {unreadNotificationsCount > 99 ? "99+" : unreadNotificationsCount}
                 </span>
               ) : null}
@@ -190,7 +189,7 @@ export function Header({
           ) : null}
 
           {userName ? (
-            <span className="hidden max-w-[160px] truncate text-xs font-semibold text-white sm:inline">
+            <span className="hidden max-w-[160px] truncate text-xs font-medium text-black sm:inline dark:text-white">
               {userName}
             </span>
           ) : null}

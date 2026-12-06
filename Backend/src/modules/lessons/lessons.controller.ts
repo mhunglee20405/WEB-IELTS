@@ -35,7 +35,7 @@ export class LessonsController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Create a lesson (with courseId in body)' })
   createDirect(
-    @Body() dto: CreateLessonDto & { courseId?: string },
+    @Body() dto: CreateLessonDto,
     @CurrentUser() actor: UserDocument,
   ) {
     const courseId = dto.courseId || '';
@@ -47,7 +47,7 @@ export class LessonsController {
   @ApiOperation({ summary: 'List lessons (mine or filtered by courseId)' })
   listDirect(
     @CurrentUser() actor: UserDocument,
-    @Query() query: LessonQueryDto & { courseId?: string },
+    @Query() query: LessonQueryDto,
   ) {
     if (query.courseId) {
       return this.lessonsService.findByCourse(query.courseId, actor, query);

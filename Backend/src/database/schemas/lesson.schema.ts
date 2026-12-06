@@ -55,4 +55,12 @@ export const LessonSchema = SchemaFactory.createForClass(Lesson);
 LessonSchema.index({ courseId: 1, startAt: 1 });
 LessonSchema.index({ startAt: 1 });
 LessonSchema.index({ status: 1 });
+LessonSchema.index(
+  { courseId: 1, scheduleSlotKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { scheduleSlotKey: { $type: 'string' } },
+    name: 'unique_course_schedule_slot_key',
+  },
+);
 

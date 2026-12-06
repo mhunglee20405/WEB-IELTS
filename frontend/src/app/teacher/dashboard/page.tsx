@@ -14,7 +14,9 @@ import {
 import { LessonCard } from "@/components/student/lesson-card";
 import {
   AnimatedCount,
+  buttonVariants,
   MetaTag,
+  PageHeader,
   QueryState,
   StatusBadge,
 } from "@/components/ui";
@@ -38,44 +40,30 @@ export default function TeacherDashboardPage() {
   const data = query.data;
 
   return (
-    <div className="space-y-5">
-      {/* RISE IELTS Soft-Black (#141414) Faculty Command Hero */}
-      <section
-        data-enter
-        aria-label="Điều hành giảng dạy"
-        className="rounded-lg border border-white/12 bg-[#141414] p-5 text-white sm:p-7"
-      >
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div className="space-y-2">
-            <p className="text-xs font-semibold tracking-[0.15em] text-[#CCFF00] uppercase">
-              RISE IELTS · FACULTY COMMAND
-            </p>
-            <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
-              Tổng quan Giảng viên
-            </h1>
-            <p className="max-w-2xl text-sm leading-relaxed text-[#A3A3A3]">
-              Điều phối lớp học, lịch dạy trực tuyến, ngân hàng đề CBT và kỷ luật nộp bài hằng ngày.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap gap-2.5">
+    <div className="space-y-6">
+      <PageHeader
+        lead="Tổng quan"
+        title="Giảng viên"
+        subtitle="Điều phối lớp học, lịch dạy trực tuyến, ngân hàng đề CBT và kỷ luật nộp bài hằng ngày."
+        actions={
+          <>
             <Link
               href="/teacher/question-bank/new"
-              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-white/15 bg-[#0A0A0A] px-4 py-2 text-xs font-semibold tracking-[0.12em] text-white uppercase hover:border-white/40"
+              className={buttonVariants({ variant: "secondary", size: "md" })}
             >
               <FilePlus2 className="h-4 w-4" aria-hidden={true} />
               Soạn đề mới
             </Link>
             <Link
               href="/teacher/assignments/new"
-              className="rise-btn-diagonal inline-flex min-h-10 items-center gap-2 border border-white bg-white px-5 py-2 text-xs font-bold tracking-[0.12em] text-[#0A0A0A] uppercase hover:bg-[#E5E5E5]"
+              className={buttonVariants({ variant: "primary", size: "md" })}
             >
               <Send className="h-4 w-4" aria-hidden={true} />
               Giao bài tập
             </Link>
-          </div>
-        </div>
-      </section>
+          </>
+        }
+      />
 
       <QueryState
         isLoading={query.isLoading}
@@ -85,26 +73,24 @@ export default function TeacherDashboardPage() {
         loadingLabel="Đang tải dữ liệu giảng dạy..."
       >
         {data ? (
-          <div className="space-y-5">
+          <div className="space-y-6">
             <section
               aria-label="Chỉ số giảng dạy trọng tâm"
-              className="grid gap-3.5 sm:grid-cols-3"
+              className="grid gap-5 sm:grid-cols-3"
             >
               <Link
                 href="/teacher/courses"
-                className="lms-card lms-card-interactive group justify-between gap-2 p-4 no-underline"
+                className="lms-card lms-card-interactive group justify-between gap-2 p-5 no-underline"
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold tracking-[0.15em] uppercase">
-                    Khóa học hoạt động
-                  </span>
-                  <BookOpen className="h-4 w-4" aria-hidden={true} />
+                <div className="flex items-center justify-between text-xs font-medium text-[#66636F] dark:text-[#A5A2B2]">
+                  <span>Khóa học hoạt động</span>
+                  <BookOpen className="h-4 w-4 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
-                  <p className="text-3xl font-bold tracking-tight tabular-nums">
+                  <p className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] tabular-nums">
                     <AnimatedCount value={data.activeCoursesCount} />
                   </p>
-                  <p className="inline-flex items-center gap-1 text-xs font-semibold">
+                  <p className="inline-flex items-center gap-1 text-xs font-medium text-[#5538EE] dark:text-[#A998FF]">
                     <span>Quản lý lớp</span>
                     <ArrowRight
                       className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1"
@@ -116,19 +102,17 @@ export default function TeacherDashboardPage() {
 
               <Link
                 href="/teacher/notifications"
-                className="lms-card lms-card-interactive group justify-between gap-2 p-4 no-underline"
+                className="lms-card lms-card-interactive group justify-between gap-2 p-5 no-underline"
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold tracking-[0.15em] uppercase">
-                    Thông báo chưa đọc
-                  </span>
-                  <Bell className="h-4 w-4" aria-hidden={true} />
+                <div className="flex items-center justify-between text-xs font-medium text-[#66636F] dark:text-[#A5A2B2]">
+                  <span>Thông báo chưa đọc</span>
+                  <Bell className="h-4 w-4 text-[#47454F] dark:text-[#C9C7D1]" aria-hidden={true} />
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
-                  <p className="text-3xl font-bold tracking-tight tabular-nums">
+                  <p className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] tabular-nums">
                     <AnimatedCount value={data.unreadNotificationsCount ?? 0} />
                   </p>
-                  <p className="inline-flex items-center gap-1 text-xs font-semibold">
+                  <p className="inline-flex items-center gap-1 text-xs font-medium text-[#47454F] group-hover:text-[#5538EE] dark:text-[#C9C7D1] dark:group-hover:text-[#A998FF]">
                     <span>Xem thông báo</span>
                     <ArrowRight
                       className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1"
@@ -140,24 +124,26 @@ export default function TeacherDashboardPage() {
 
               <Link
                 href="/teacher/assignments"
-                className={`lms-card lms-card-interactive group justify-between gap-2 p-4 no-underline ${
-                  data.overdueStudentsCount > 0 ? "shadow-[inset_3px_0_0_0_#DC2626]" : ""
+                className={`lms-card lms-card-interactive group justify-between gap-2 p-5 no-underline ${
+                  data.overdueStudentsCount > 0 ? "border-l-4 border-[#B3261E] dark:border-[#FF9389]" : ""
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold tracking-[0.15em] uppercase">
-                    Lượt nộp quá hạn
-                  </span>
+                <div className="flex items-center justify-between text-xs font-medium text-[#66636F] dark:text-[#A5A2B2]">
+                  <span>Lượt nộp quá hạn</span>
                   <AlertTriangle
-                    className={`h-4 w-4 ${data.overdueStudentsCount > 0 ? "text-[#DC2626]" : ""}`}
+                    className={`h-4 w-4 ${
+                      data.overdueStudentsCount > 0
+                        ? "text-[#B3261E] dark:text-[#FF9389]"
+                        : "text-[#47454F] dark:text-[#C9C7D1]"
+                    }`}
                     aria-hidden={true}
                   />
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
-                  <p className="text-3xl font-bold tracking-tight tabular-nums">
+                  <p className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] tabular-nums">
                     <AnimatedCount value={data.overdueStudentsCount} />
                   </p>
-                  <p className="inline-flex items-center gap-1 text-xs font-semibold">
+                  <p className="inline-flex items-center gap-1 text-xs font-medium text-[#47454F] group-hover:text-[#5538EE] dark:text-[#C9C7D1] dark:group-hover:text-[#A998FF]">
                     <span>Xem bài giao</span>
                     <ArrowRight
                       className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1"
@@ -168,15 +154,15 @@ export default function TeacherDashboardPage() {
               </Link>
             </section>
 
-            <div className="grid items-start gap-5 lg:grid-cols-2">
+            <div className="grid items-start gap-6 lg:grid-cols-2">
               <section className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4D4D4] pb-2 dark:border-[#262626]">
-                  <h2 className="text-lg font-semibold tracking-tight">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E0E8] pb-2.5 dark:border-[#2B2936]">
+                  <h2 className="text-xl leading-[30px] font-semibold tracking-[-0.01em]">
                     Buổi học sắp diễn ra ({data.upcomingLessons.length})
                   </h2>
                   <Link
                     href="/teacher/calendar"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-[0.12em] uppercase underline-offset-4 hover:underline"
+                    className="rise-link inline-flex items-center gap-1.5 text-xs font-medium text-[#5538EE] dark:text-[#A998FF]"
                   >
                     <CalendarPlus className="h-3.5 w-3.5" aria-hidden={true} />
                     Quản lý lịch dạy &amp; Google Meet
@@ -184,11 +170,11 @@ export default function TeacherDashboardPage() {
                 </div>
 
                 {data.upcomingLessons.length === 0 ? (
-                  <div className="lms-card py-4 text-sm">
+                  <div className="lms-card text-sm text-[#47454F] dark:text-[#C9C7D1]">
                     Chưa có buổi học nào được lên lịch sắp tới.
                   </div>
                 ) : (
-                  <div className="space-y-2.5">
+                  <div className="space-y-4">
                     {data.upcomingLessons.slice(0, 4).map((lesson) => (
                       <LessonCard
                         key={lesson.id}
@@ -201,24 +187,24 @@ export default function TeacherDashboardPage() {
               </section>
 
               <section className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4D4D4] pb-2 dark:border-[#262626]">
-                  <h2 className="text-lg font-semibold tracking-tight">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E0E8] pb-2.5 dark:border-[#2B2936]">
+                  <h2 className="text-xl leading-[30px] font-semibold tracking-[-0.01em]">
                     Bài tập đã giao gần đây ({data.recentAssignments.length})
                   </h2>
                   <Link
                     href="/teacher/assignments"
-                    className="text-xs font-semibold tracking-[0.12em] uppercase underline-offset-4 hover:underline"
+                    className="rise-link text-xs font-medium text-[#5538EE] dark:text-[#A998FF]"
                   >
                     Xem toàn bộ bài giao →
                   </Link>
                 </div>
 
                 {data.recentAssignments.length === 0 ? (
-                  <div className="lms-card py-4 text-sm">
+                  <div className="lms-card text-sm text-[#47454F] dark:text-[#C9C7D1]">
                     Chưa có bài giao nào trong các khóa học của bạn.
                   </div>
                 ) : (
-                  <div className="divide-y divide-[#D4D4D4] overflow-hidden rounded-sm border border-[#D4D4D4] bg-white dark:divide-[#262626] dark:border-[#262626] dark:bg-[#0A0A0A]">
+                  <div className="lms-card divide-y divide-[#E2E0E8] p-0 dark:divide-[#2B2936]">
                     {data.recentAssignments.slice(0, 4).map((assignment) => {
                       const openMs = new Date(assignment.openAt ?? "").getTime();
                       const dueMs = new Date(assignment.dueAt ?? "").getTime();
@@ -247,7 +233,7 @@ export default function TeacherDashboardPage() {
                       return (
                         <article
                           key={assignment.id}
-                          className="group flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                          className="group flex flex-col gap-1.5 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
                         >
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -261,11 +247,11 @@ export default function TeacherDashboardPage() {
                                   : "Reading"}
                               </MetaTag>
                               <StatusBadge status={badgeStatus} labelOverride={label} />
-                              <h3 className="truncate text-sm font-bold">
+                              <h3 className="truncate text-sm font-semibold text-black dark:text-white">
                                 {assignment.title}
                               </h3>
                             </div>
-                            <p className="text-xs">
+                            <p className="text-xs text-[#47454F] dark:text-[#C9C7D1]">
                               {assignment.courseTitle} · Ngày giao{" "}
                               {formatDateKeyVi(assignment.assignedDate)} · Hạn{" "}
                               {formatVnDateTime(assignment.dueAt, DEFAULT_TIMEZONE)}
@@ -273,7 +259,7 @@ export default function TeacherDashboardPage() {
                           </div>
                           <Link
                             href={`/teacher/assignments/${encodeURIComponent(assignment.id)}/results`}
-                            className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold underline-offset-4 hover:underline"
+                            className="rise-link inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[#5538EE] dark:text-[#A998FF]"
                           >
                             <span>Xem kết quả học viên</span>
                             <ArrowRight

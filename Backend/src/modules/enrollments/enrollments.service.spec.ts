@@ -8,13 +8,18 @@ import {
 } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { EnrollmentsService } from './enrollments.service';
+import { EnrollmentsModule } from './enrollments.module';
 import { Enrollment } from 'src/database/schemas/enrollment.schema';
 import { Course } from 'src/database/schemas/course.schema';
 import { User, UserDocument } from 'src/database/schemas/user.schema';
+import { Assignment } from 'src/database/schemas/assignment.schema';
+import { StudentAssignment } from 'src/database/schemas/student-assignment.schema';
 import {
+  AssignmentStatus,
   CourseStatus,
   CourseType,
   EnrollmentStatus,
+  StudentAssignmentStatus,
   UserRole,
   UserStatus,
 } from 'src/database/schemas/enums';
@@ -172,6 +177,89 @@ describe('EnrollmentsService', () => {
       expect(res.status).toBe(EnrollmentStatus.ACTIVE);
       expect(res.history).toHaveLength(2);
     });
+
+    it('creates StudentAssignment records for published/scheduled/available assignments in course when a student enrolls', async () => {
+      const asg1Id = new Types.ObjectId();
+      const asg2Id = new Types.ObjectId();
+      const deadline1 = new Date('2026-12-20T16:59:59.000Z');
+      const deadline2 = new Date('2026-12-25T16:59:59.000Z');
+
+      const mockAssignmentModel = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([
+              { _id: asg1Id, deadlineAt: deadline1, status: AssignmentStatus.PUBLISHED },
+              { _id: asg2Id, deadlineAt: deadline2, status: AssignmentStatus.SCHEDULED },
+            ]),
+          }),
+        }),
+      };
+      const mockStudentAssignmentModel = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([
+              { assignmentId: asg1Id, status: StudentAssignmentStatus.EXCUSED },
+            ]),
+          }),
+        }),
+        insertMany: jest.fn().mockResolvedValue([]),
+        updateMany: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+        }),
+      };
+
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          EnrollmentsService,
+          { provide: getModelToken(Enrollment.name), useValue: enrollmentModel },
+          { provide: getModelToken(Course.name), useValue: courseModel },
+          { provide: getModelToken(User.name), useValue: userModel },
+          { provide: getModelToken(Assignment.name), useValue: mockAssignmentModel },
+          {
+            provide: getModelToken(StudentAssignment.name),
+            useValue: mockStudentAssignmentModel,
+          },
+        ],
+      }).compile();
+
+      const fullEnrollService = module.get<EnrollmentsService>(EnrollmentsService);
+
+      await fullEnrollService.enroll(
+        courseId.toHexString(),
+        studentId.toHexString(),
+        teacherAActor,
+      );
+
+      expect(mockAssignmentModel.find).toHaveBeenCalledWith({
+        courseId: new Types.ObjectId(courseId.toHexString()),
+        status: {
+          $in: [
+            AssignmentStatus.PUBLISHED,
+            AssignmentStatus.SCHEDULED,
+            AssignmentStatus.AVAILABLE,
+          ],
+        },
+      });
+      expect(mockStudentAssignmentModel.insertMany).toHaveBeenCalledWith(
+        [
+          {
+            assignmentId: asg2Id,
+            studentId: new Types.ObjectId(studentId.toHexString()),
+            originalDeadlineAt: deadline2,
+            effectiveDeadlineAt: deadline2,
+            status: StudentAssignmentStatus.NOT_STARTED,
+          },
+        ],
+        { ordered: false },
+      );
+      expect(mockStudentAssignmentModel.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          studentId: new Types.ObjectId(studentId.toHexString()),
+          status: StudentAssignmentStatus.EXCUSED,
+        }),
+        { $set: { status: StudentAssignmentStatus.NOT_STARTED } },
+      );
+    });
   });
 
   describe('drop', () => {
@@ -200,6 +288,79 @@ describe('EnrollmentsService', () => {
       await expect(
         service.drop(courseId.toHexString(), studentId.toHexString(), teacherAActor),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('marks pending (NOT_STARTED / IN_PROGRESS) StudentAssignment records for dropped student + course as EXCUSED and registers schemas in EnrollmentsModule', async () => {
+      const asg1Id = new Types.ObjectId();
+      const asg2Id = new Types.ObjectId();
+      const mockAssignmentModel = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([{ _id: asg1Id }, { _id: asg2Id }]),
+          }),
+        }),
+      };
+      const mockStudentAssignmentModel = {
+        updateMany: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({ modifiedCount: 2 }),
+        }),
+      };
+
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          EnrollmentsService,
+          { provide: getModelToken(Enrollment.name), useValue: enrollmentModel },
+          { provide: getModelToken(Course.name), useValue: courseModel },
+          { provide: getModelToken(User.name), useValue: userModel },
+          { provide: getModelToken(Assignment.name), useValue: mockAssignmentModel },
+          {
+            provide: getModelToken(StudentAssignment.name),
+            useValue: mockStudentAssignmentModel,
+          },
+        ],
+      }).compile();
+
+      const fullDropService = module.get<EnrollmentsService>(EnrollmentsService);
+      enrollmentModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          status: EnrollmentStatus.DROPPED,
+          leftAt: new Date(),
+        }),
+      });
+
+      await fullDropService.drop(
+        courseId.toHexString(),
+        studentId.toHexString(),
+        teacherAActor,
+      );
+
+      expect(mockAssignmentModel.find).toHaveBeenCalledWith({
+        courseId: new Types.ObjectId(courseId.toHexString()),
+      });
+      expect(mockStudentAssignmentModel.updateMany).toHaveBeenCalledWith(
+        {
+          studentId: new Types.ObjectId(studentId.toHexString()),
+          assignmentId: { $in: [asg1Id, asg2Id] },
+          status: {
+            $in: [
+              StudentAssignmentStatus.NOT_STARTED,
+              StudentAssignmentStatus.IN_PROGRESS,
+            ],
+          },
+        },
+        {
+          $set: { status: StudentAssignmentStatus.EXCUSED },
+        },
+      );
+
+      const moduleImports = Reflect.getMetadata('imports', EnrollmentsModule) || [];
+      const serializedImports = JSON.stringify(
+        moduleImports.map((m: any) =>
+          (m?.providers || []).map((p: any) => p?.provide),
+        ),
+      );
+      expect(serializedImports).toContain(getModelToken(Assignment.name));
+      expect(serializedImports).toContain(getModelToken(StudentAssignment.name));
     });
   });
 });

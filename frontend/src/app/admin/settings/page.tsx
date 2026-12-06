@@ -180,19 +180,20 @@ export default function AdminSettingsPage() {
     DEFAULT_ACADEMIC_POLICY_SETTINGS.oneOnOneMaxStudents;
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-6">
       <PageHeader
-        title="Cấu hình & Sức khỏe hệ thống"
+        lead="Cấu hình"
+        title="& Sức khỏe hệ thống"
         subtitle="Trạng thái kết nối backend và tùy chỉnh 4 tham số quy chế học vụ cốt lõi."
         actions={
           <button
             type="button"
             disabled={healthQuery.isFetching}
             onClick={() => void healthQuery.refetch()}
-            className={buttonVariants({ variant: "secondary", size: "sm" })}
+            className={buttonVariants({ variant: "secondary", size: "md" })}
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${healthQuery.isFetching ? "animate-spin" : ""}`}
+              className={`h-4 w-4 ${healthQuery.isFetching ? "animate-spin" : ""}`}
               aria-hidden={true}
             />
             Kiểm tra lại trạng thái
@@ -202,12 +203,12 @@ export default function AdminSettingsPage() {
 
       <section
         aria-label="Trạng thái máy chủ backend"
-        className="grid gap-3 md:grid-cols-2"
+        className="grid gap-4 md:grid-cols-2"
       >
-        <div className="lms-card space-y-1.5 px-3.5 py-2.5">
+        <div className="lms-card space-y-2 p-5">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-slate-950">
-              <Activity className="h-4 w-4 shrink-0 text-blue-700" aria-hidden={true} />
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+              <Activity className="h-4 w-4 shrink-0 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
               Liveness Probe (/health/live)
             </h2>
             <StatusBadge
@@ -221,24 +222,24 @@ export default function AdminSettingsPage() {
               }
             />
           </div>
-          <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+          <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#66636F] dark:text-[#A39FB0]">
             <div>
               Phiên bản:{" "}
-              <strong className="text-slate-900">{live?.version ?? "—"}</strong>
+              <strong className="text-[#17161C] dark:text-[#F5F5F5]">{live?.version ?? "—"}</strong>
             </div>
             <div>
               Kiểm tra lúc:{" "}
-              <strong className="text-slate-900">
+              <strong className="tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
                 {live?.timestamp ? formatVnDateTime(live.timestamp) : "—"}
               </strong>
             </div>
           </dl>
         </div>
 
-        <div className="lms-card space-y-1.5 px-3.5 py-2.5">
+        <div className="lms-card space-y-2 p-5">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-slate-950">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden={true} />
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[#0B6E4F] dark:text-[#5FD3A6]" aria-hidden={true} />
               Readiness Probe (/health/ready)
             </h2>
             <StatusBadge
@@ -252,14 +253,14 @@ export default function AdminSettingsPage() {
               }
             />
           </div>
-          <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+          <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#66636F] dark:text-[#A39FB0]">
             <div>
               Chế độ API Frontend:{" "}
-              <strong className="uppercase text-slate-900">{env.NEXT_PUBLIC_API_MODE}</strong>
+              <strong className="uppercase text-[#17161C] dark:text-[#F5F5F5]">{env.NEXT_PUBLIC_API_MODE}</strong>
             </div>
             <div>
               Endpoint Base:{" "}
-              <code className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-800">
+              <code className="rounded-[2px] bg-[#F5F5F5] px-1.5 py-0.5 text-[#17161C] dark:bg-[#22202B] dark:text-[#E2E0E8]">
                 {env.NEXT_PUBLIC_API_BASE_URL}
               </code>
             </div>
@@ -267,18 +268,13 @@ export default function AdminSettingsPage() {
         </div>
       </section>
 
-      <section className="lms-card space-y-4 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-950">
-              Quy chế học vụ hệ thống (Đồng bộ Backend)
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-600">
-              Thay đổi có hiệu lực ngay cho các bài giao mới, lượt chấm điểm mới, hạn mức xin gia hạn và quét quá hạn kế tiếp.
-            </p>
-          </div>
+      <section className="lms-card space-y-5 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[18px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+            Quy chế học vụ hệ thống (Đồng bộ Backend)
+          </h2>
           {settingsQuery.data?.updatedAt ? (
-            <span className="text-xs text-slate-500">
+            <span className="text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]">
               Cập nhật lần cuối: {formatVnDateTime(settingsQuery.data.updatedAt)}
             </span>
           ) : null}
@@ -287,7 +283,7 @@ export default function AdminSettingsPage() {
         {validationError || saveSettingsMutation.isError ? (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2.5 text-xs font-medium text-red-900"
+            className="flex items-start gap-2.5 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-4 py-3 text-xs font-medium text-[#B3261E] dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
             <span>
@@ -299,30 +295,30 @@ export default function AdminSettingsPage() {
         {saveSuccessMessage ? (
           <div
             role="status"
-            className="flex items-start gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2.5 text-xs font-medium text-emerald-900"
+            className="flex items-start gap-2.5 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-4 py-3 text-xs font-medium text-[#0B6E4F] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
           >
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
             <span>{saveSuccessMessage}</span>
           </div>
         ) : null}
 
-        <form onSubmit={handleSavePolicy} noValidate className="space-y-4">
-          <div className="grid gap-3 md:grid-cols-2">
+        <form onSubmit={handleSavePolicy} noValidate className="space-y-5">
+          <div className="grid gap-4 md:grid-cols-2">
             {/* Core 1: Cửa sổ bài tập hằng ngày */}
-            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-blue-800">
+            <div className="space-y-3 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5]/60 p-4 dark:border-[#2B2936] dark:bg-[#22202B]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-[#3A22C4] dark:text-[#A998FF]">
                   1. Cửa sổ bài tập hằng ngày
                 </h3>
-                <span className="text-[11px] font-medium text-slate-600">
+                <span className="text-[11px] font-medium tabular-nums text-[#47454F] dark:text-[#C9C7D1]">
                   {dailyOpenTimeHm} – {windowPreview?.displayEndTime ?? "06:00 (+1d)"} ({dailyWindowHours} giờ)
                 </span>
               </div>
-              <div className="grid gap-2.5 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label
                     htmlFor="policy-open-time"
-                    className="block text-xs font-medium text-slate-800"
+                    className="block text-xs font-medium text-[#17161C] dark:text-[#E2E0E8]"
                   >
                     Giờ mở bài hằng ngày
                   </label>
@@ -334,13 +330,13 @@ export default function AdminSettingsPage() {
                       hasUserEditedRef.current = true;
                       setDailyOpenTimeHm(e.target.value);
                     }}
-                    className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-950 tabular-nums"
+                    className="lms-input mt-1.5 h-11 font-semibold tabular-nums"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="policy-window-hours"
-                    className="block text-xs font-medium text-slate-800"
+                    className="block text-xs font-medium text-[#17161C] dark:text-[#E2E0E8]"
                   >
                     Thời lượng làm bài (giờ)
                   </label>
@@ -357,29 +353,29 @@ export default function AdminSettingsPage() {
                         e.target.value === "" ? 0 : Math.trunc(Number(e.target.value)),
                       );
                     }}
-                    className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-950 tabular-nums"
+                    className="lms-input mt-1.5 h-11 font-semibold tabular-nums"
                   />
                 </div>
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[#66636F] dark:text-[#A39FB0]">
                 Áp dụng theo giờ Việt Nam ({activeTimezone}) cho các bài giao mới chưa chỉ định hạn riêng.
               </p>
             </div>
 
             {/* Core 2: Ngưỡng qua bài & mở đáp án */}
-            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-blue-800">
+            <div className="space-y-3 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5]/60 p-4 dark:border-[#2B2936] dark:bg-[#22202B]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-[#3A22C4] dark:text-[#A998FF]">
                   2. Ngưỡng qua bài &amp; mở đáp án
                 </h3>
-                <span className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-900 tabular-nums">
+                <span className="rounded-[2px] bg-[#ECE9FD] px-2 py-0.5 text-xs font-semibold tabular-nums text-[#3A22C4] dark:bg-[#231C4A] dark:text-[#A998FF]">
                   Từ {passScorePercent}% trở lên
                 </span>
               </div>
               <div>
                 <label
                   htmlFor="policy-pass-score"
-                  className="block text-xs font-medium text-slate-800"
+                  className="block text-xs font-medium text-[#17161C] dark:text-[#E2E0E8]"
                 >
                   Ngưỡng qua bài &amp; mở đáp án (%)
                 </label>
@@ -396,21 +392,21 @@ export default function AdminSettingsPage() {
                       e.target.value === "" ? 0 : Math.trunc(Number(e.target.value)),
                     );
                   }}
-                  className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-950 tabular-nums"
+                  className="lms-input mt-1.5 h-11 font-semibold tabular-nums"
                 />
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[#66636F] dark:text-[#A39FB0]">
                 Học viên đạt ngưỡng này sẽ tự động mở khóa đáp án giải thích và bài dịch mẫu tham khảo.
               </p>
             </div>
 
             {/* Core 3: Hạn mức xin gia hạn */}
-            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-blue-800">
+            <div className="space-y-3 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5]/60 p-4 dark:border-[#2B2936] dark:bg-[#22202B]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-[#3A22C4] dark:text-[#A998FF]">
                   3. Hạn mức xin gia hạn
                 </h3>
-                <span className="text-xs font-semibold text-slate-800 tabular-nums">
+                <span className="text-xs font-semibold tabular-nums text-[#17161C] dark:text-[#E2E0E8]">
                   {maxExtensionsPerMonth === 0
                     ? "Tạm khóa (0 lượt)"
                     : `${maxExtensionsPerMonth} lượt / tháng / học viên`}
@@ -419,7 +415,7 @@ export default function AdminSettingsPage() {
               <div>
                 <label
                   htmlFor="policy-max-extensions"
-                  className="block text-xs font-medium text-slate-800"
+                  className="block text-xs font-medium text-[#17161C] dark:text-[#E2E0E8]"
                 >
                   Hạn mức xin gia hạn (lượt/tháng)
                 </label>
@@ -436,21 +432,21 @@ export default function AdminSettingsPage() {
                       e.target.value === "" ? 0 : Math.trunc(Number(e.target.value)),
                     );
                   }}
-                  className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-950 tabular-nums"
+                  className="lms-input mt-1.5 h-11 font-semibold tabular-nums"
                 />
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[#66636F] dark:text-[#A39FB0]">
                 Tự động làm mới vào đầu mỗi tháng dương lịch. Đặt 0 để tạm khóa xin gia hạn tự động.
               </p>
             </div>
 
             {/* Core 4: Quy tắc phạt quá hạn */}
-            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-blue-800">
+            <div className="space-y-3 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5]/60 p-4 dark:border-[#2B2936] dark:bg-[#22202B]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-[#3A22C4] dark:text-[#A998FF]">
                   4. Quy tắc phạt quá hạn
                 </h3>
-                <span className="text-xs font-semibold text-slate-800 tabular-nums">
+                <span className="text-xs font-semibold tabular-nums text-[#17161C] dark:text-[#E2E0E8]">
                   {overduePenaltyPoints === 0
                     ? "Tắt cộng phạt (0 điểm)"
                     : `+${overduePenaltyPoints} điểm / bài quá hạn`}
@@ -459,7 +455,7 @@ export default function AdminSettingsPage() {
               <div>
                 <label
                   htmlFor="policy-overdue-penalty"
-                  className="block text-xs font-medium text-slate-800"
+                  className="block text-xs font-medium text-[#17161C] dark:text-[#E2E0E8]"
                 >
                   Điểm phạt quá hạn
                 </label>
@@ -476,53 +472,53 @@ export default function AdminSettingsPage() {
                       e.target.value === "" ? 0 : Math.trunc(Number(e.target.value)),
                     );
                   }}
-                  className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-950 tabular-nums"
+                  className="lms-input mt-1.5 h-11 font-semibold tabular-nums"
                 />
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[#66636F] dark:text-[#A39FB0]">
                 Số điểm phạt cộng vào hồ sơ khi học viên để quá hạn bài tập. Đặt 0 để tắt cộng điểm phạt mới.
               </p>
             </div>
           </div>
 
           {/* Read-only System Invariants */}
-          <dl className="grid gap-2.5 sm:grid-cols-2 text-sm">
-            <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-3.5 py-2.5">
-              <dt className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                <Lock className="h-3.5 w-3.5 text-slate-400" aria-hidden={true} />
+          <dl className="grid gap-3 sm:grid-cols-2 text-sm">
+            <div className="rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-4 py-3 dark:border-[#2B2936] dark:bg-[#22202B]">
+              <dt className="flex items-center gap-1.5 text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">
+                <Lock className="h-3.5 w-3.5 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
                 Múi giờ chuẩn hệ thống (Cố định)
               </dt>
-              <dd className="mt-0.5 font-semibold text-slate-950">
+              <dd className="mt-1 font-semibold text-[#17161C] dark:text-[#F5F5F5]">
                 {activeTimezone} (GMT+7)
               </dd>
             </div>
-            <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-3.5 py-2.5">
-              <dt className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                <Lock className="h-3.5 w-3.5 text-slate-400" aria-hidden={true} />
+            <div className="rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-4 py-3 dark:border-[#2B2936] dark:bg-[#22202B]">
+              <dt className="flex items-center gap-1.5 text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">
+                <Lock className="h-3.5 w-3.5 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
                 Giới hạn khóa học 1:1 (Cố định)
               </dt>
-              <dd className="mt-0.5 font-semibold text-slate-950">
+              <dd className="mt-1 font-semibold text-[#17161C] dark:text-[#F5F5F5]">
                 Tối đa {oneOnOneLimit} học viên hoạt động
               </dd>
             </div>
           </dl>
 
-          <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-200 pt-3">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
             <button
               type="button"
               onClick={handleResetDefaults}
               disabled={saveSettingsMutation.isPending}
-              className={buttonVariants({ variant: "secondary", size: "sm" })}
+              className={buttonVariants({ variant: "secondary", size: "md" })}
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
+              <RotateCcw className="h-4 w-4" aria-hidden={true} />
               Khôi phục mặc định
             </button>
             <button
               type="submit"
               disabled={saveSettingsMutation.isPending}
-              className={buttonVariants({ variant: "primary", size: "sm" })}
+              className={buttonVariants({ variant: "primary", size: "md" })}
             >
-              <Save className="h-3.5 w-3.5" aria-hidden={true} />
+              <Save className="h-4 w-4" aria-hidden={true} />
               {saveSettingsMutation.isPending ? "Đang lưu..." : "Lưu quy chế học vụ"}
             </button>
           </div>

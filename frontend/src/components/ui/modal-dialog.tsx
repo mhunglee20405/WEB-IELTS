@@ -4,25 +4,54 @@ import { useEffect, useId, useRef, type MouseEvent, type ReactNode } from "react
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 
+const openDialogStack: HTMLDialogElement[] = [];
+
+export function pushOpenDialog(dialog: HTMLDialogElement) {
+  const existingIdx = openDialogStack.indexOf(dialog);
+  if (existingIdx !== -1) {
+    openDialogStack.splice(existingIdx, 1);
+  }
+  openDialogStack.push(dialog);
+}
+
+export function removeOpenDialog(dialog: HTMLDialogElement) {
+  const idx = openDialogStack.indexOf(dialog);
+  if (idx !== -1) {
+    openDialogStack.splice(idx, 1);
+  }
+}
+
+export function isTopOpenDialog(dialog: HTMLDialogElement): boolean {
+  const topDialog = openDialogStack[openDialogStack.length - 1];
+  return !topDialog || topDialog === dialog;
+}
+
+export type ModalDialogSize = "md" | "lg" | "drawer-right" | "fullscreen" | "bare";
+
 export interface ModalDialogProps {
   open: boolean;
   title: string;
   description?: string;
-  size?: "md" | "lg";
+  size?: ModalDialogSize;
   /**
    * Keep `false` on modals containing forms or unsaved edits so an accidental
    * click outside does not discard the user's input.
    */
   lightDismiss?: boolean;
+  hideHeader?: boolean;
+  className?: string;
+  bodyClassName?: string;
+  "data-testid"?: string;
   onClose: () => void;
   children: ReactNode;
 }
 
 /**
- * Native `<dialog>` form/detail modal wrapper per modern-web-guidance:
- * - Uses `showModal()` for top-layer inerting and browser-managed focus return.
+ * Native `<dialog>` modal wrapper per modern-web-guidance:
+ * - Uses `showModal()` for top-layer inerting and focus management.
  * - Never adds redundant `role="dialog"` / `aria-modal` or unconditional `display`.
- * - Resets `returnValue` on open and on native `close`.
+ * - Resets `returnValue` on open and on native `close`, and closes cleanly on `Escape`
+ *   in chronological top-of-stack order.
  */
 export function ModalDialog({
   open,
@@ -30,12 +59,29 @@ export function ModalDialog({
   description,
   size = "md",
   lightDismiss = false,
+  hideHeader = false,
+  className,
+  bodyClassName,
+  "data-testid": dataTestId,
   onClose,
   children,
 }: ModalDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const descId = useId();
+
+  const restoreTriggerFocus = () => {
+    const prev = previouslyFocusedRef.current;
+    const dialog = dialogRef.current;
+    if (!prev || !prev.isConnected) {
+      return;
+    }
+    const active = document.activeElement;
+    if (!active || active === document.body || (dialog && dialog.contains(active))) {
+      prev.focus();
+    }
+  };
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -48,19 +94,57 @@ export function ModalDialog({
     if (open) {
       dialog.returnValue = "";
       if (!dialog.open) {
+        previouslyFocusedRef.current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
         dialog.showModal();
       }
-    } else if (dialog.open) {
-      dialog.close("programmatic");
+      pushOpenDialog(dialog);
+    } else {
+      removeOpenDialog(dialog);
+      if (dialog.open) {
+        dialog.close("programmatic");
+      }
     }
+
+    return () => {
+      removeOpenDialog(dialog);
+    };
   }, [open, lightDismiss]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      const dialog = dialogRef.current;
+      if (!dialog || !dialog.open) {
+        return;
+      }
+      const topDialog = openDialogStack[openDialogStack.length - 1];
+      if (topDialog && topDialog !== dialog) {
+        return;
+      }
+      event.preventDefault();
+      dialog.close("escape");
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open]);
 
   const handleClose = () => {
     const dialog = dialogRef.current;
+    const reason = dialog?.returnValue ?? "";
     if (dialog) {
+      removeOpenDialog(dialog);
       dialog.returnValue = "";
     }
-    onClose();
+    restoreTriggerFocus();
+    if (reason !== "programmatic") {
+      onClose();
+    }
   };
 
   const handleBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
@@ -71,10 +155,16 @@ export function ModalDialog({
     if (!dialog || ("closedBy" in HTMLDialogElement.prototype)) {
       return;
     }
+    const rect = dialog.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      if (event.target === dialog) {
+        dialog.close("dismiss");
+      }
+      return;
+    }
     if (event.detail === 0) {
       return;
     }
-    const rect = dialog.getBoundingClientRect();
     const clickedInside =
       event.clientX >= rect.left &&
       event.clientX <= rect.right &&
@@ -88,37 +178,56 @@ export function ModalDialog({
   return (
     <dialog
       ref={dialogRef}
-      aria-labelledby={titleId}
-      aria-describedby={description ? descId : undefined}
+      data-testid={open ? dataTestId : undefined}
+      aria-labelledby={!hideHeader ? titleId : undefined}
+      aria-label={hideHeader ? title : undefined}
+      aria-describedby={!hideHeader && description ? descId : undefined}
       onClose={handleClose}
       onClick={handleBackdropClick}
-      className={cn("lms-dialog", size === "lg" && "lms-dialog--lg")}
+      className={cn(
+        "lms-dialog",
+        size === "lg" && "lms-dialog--lg",
+        size === "drawer-right" && "lms-dialog--drawer-right",
+        size === "fullscreen" && "lms-dialog--fullscreen",
+        size === "bare" && "lms-dialog--bare",
+        className,
+      )}
     >
-      <div className="flex max-h-[85dvh] flex-col">
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-          <div className="min-w-0">
-            <h2 id={titleId} className="text-base font-bold text-slate-950 dark:text-slate-100">
-              {title}
-            </h2>
-            {description ? (
-              <p id={descId} className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                {description}
-              </p>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            onClick={() => dialogRef.current?.close("close-button")}
-            aria-label="Đóng hộp thoại"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            <X className="h-4 w-4" aria-hidden={true} />
-          </button>
-        </div>
+      {open ? (
+        hideHeader ? (
+          children
+        ) : (
+          <div className="flex max-h-[85dvh] flex-col">
+            <div className="flex items-start justify-between gap-4 border-b border-[#E2E0E8] px-6 py-4 dark:border-[#2B2936]">
+              <div className="min-w-0">
+                <h2
+                  id={titleId}
+                  className="text-lg font-semibold text-black dark:text-white"
+                >
+                  {title}
+                </h2>
+                {description ? (
+                  <p id={descId} className="mt-0.5 text-xs text-[#47454F] dark:text-[#C9C7D1]">
+                    {description}
+                  </p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => dialogRef.current?.close("close-button")}
+                aria-label="Đóng hộp thoại"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] text-[#47454F] hover:bg-[#ECE9FD] hover:text-black dark:text-[#C9C7D1] dark:hover:bg-[#22202B] dark:hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden={true} />
+              </button>
+            </div>
 
-        <div className="lms-scroll-pane flex-1 overflow-y-auto px-5 py-4">{children}</div>
-      </div>
+            <div className={cn("lms-scroll-pane flex-1 overflow-y-auto px-6 py-5", bodyClassName)}>
+              {children}
+            </div>
+          </div>
+        )
+      ) : null}
     </dialog>
   );
 }
-

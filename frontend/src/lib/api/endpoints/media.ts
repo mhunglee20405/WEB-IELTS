@@ -1,5 +1,5 @@
 import { isMockApiMode } from "../../env";
-import { apiRequest, resolveBackendMediaUrl } from "../client";
+import { apiRequest, resolveBackendMediaUrl, resolveDirectUploadUrl } from "../client";
 import type {
   AudioPlaybackResponse,
   AudioUploadCompleteRequest,
@@ -100,7 +100,7 @@ export const mediaApi = {
       return intent.streamUrl;
     }
 
-    const uploadTarget = resolveBackendMediaUrl(intent.uploadUrl);
+    const uploadTarget = resolveDirectUploadUrl(intent.uploadUrl);
     const result = await new Promise<ImageUploadBinaryResponse>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("PUT", uploadTarget, true);

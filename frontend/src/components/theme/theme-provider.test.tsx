@@ -34,30 +34,20 @@ describe("ThemeProvider & ThemeToggle", () => {
     window.matchMedia = originalMatchMedia;
   });
 
-  it("defaults to dark mode (#0A0A0A) and toggles light/dark while persisting to localStorage", async () => {
+  it("defaults to light mode (Paper #F5F5F5 per Brand 2.0 LMS ratio) and toggles light/dark while persisting to localStorage", async () => {
     render(
       <ThemeProvider>
         <ThemeInspector />
       </ThemeProvider>,
     );
 
-    expect(screen.getByTestId("theme-pref")).toHaveTextContent("dark");
-    expect(screen.getByTestId("theme-resolved")).toHaveTextContent("dark");
-    expect(document.documentElement.classList.contains("dark")).toBe(true);
-    expect(document.documentElement.style.colorScheme).toBe("dark");
+    expect(screen.getByTestId("theme-pref")).toHaveTextContent("light");
+    expect(screen.getByTestId("theme-resolved")).toHaveTextContent("light");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(document.documentElement.style.colorScheme).toBe("light");
 
     const toggleBtn = screen.getByRole("button", { name: /chế độ|giao diện/i });
     fireEvent.click(toggleBtn);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("theme-pref")).toHaveTextContent("light");
-      expect(screen.getByTestId("theme-resolved")).toHaveTextContent("light");
-      expect(document.documentElement.classList.contains("dark")).toBe(false);
-      expect(document.documentElement.style.colorScheme).toBe("light");
-      expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /chế độ|giao diện/i }));
 
     await waitFor(() => {
       expect(screen.getByTestId("theme-pref")).toHaveTextContent("dark");
@@ -65,6 +55,16 @@ describe("ThemeProvider & ThemeToggle", () => {
       expect(document.documentElement.classList.contains("dark")).toBe(true);
       expect(document.documentElement.style.colorScheme).toBe("dark");
       expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /chế độ|giao diện/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("theme-pref")).toHaveTextContent("light");
+      expect(screen.getByTestId("theme-resolved")).toHaveTextContent("light");
+      expect(document.documentElement.classList.contains("dark")).toBe(false);
+      expect(document.documentElement.style.colorScheme).toBe("light");
+      expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
     });
   });
 

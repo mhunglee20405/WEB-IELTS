@@ -1,81 +1,148 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ============================================================================
+   RISE IELTS — Brand Identity 2.0 (11/2026)
+   Palette: Ink (#000000), White (#FFFFFF), Paper (#F5F5F5),
+            Rise Iris (#5538EE), Iris Night (#A998FF), Iris Mist (#ECE9FD)
+   Purple-Tinted Neutrals: 900 (#17161C), 700 (#47454F), 500 (#66636F),
+                           300 (#C9C7D1), 200 (#E2E0E8)
+   Typography: Be Vietnam Pro (300/400/500/600/700), fallback Arial
+   LMS Ratio: Sáng 85 · Đen 10 · Iris 5
+   ============================================================================ */
+
 :root {
   color-scheme: light;
-  --font-sora: "Sora", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-inter: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-brand: "Be Vietnam Pro", Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-reading: "Be Vietnam Pro", Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  /* Core brand tokens */
+  --rise-ink: #000000;
+  --rise-white: #ffffff;
+  --rise-paper: #f5f5f5;
+  --rise-iris: #5538ee;
+  --rise-iris-hover: #4328d6;
+  --rise-iris-night: #a998ff;
+  --rise-iris-mist: #ece9fd;
+  --rise-iris-deep: #3a22c4;
+
+  /* Purple-tinted neutral scale */
+  --neutral-900: #17161c;
+  --neutral-700: #47454f;
+  --neutral-500: #66636f;
+  --neutral-300: #c9c7d1;
+  --neutral-200: #e2e0e8;
+
+  /* Semantic surfaces & text (Light default — WCAG AA/AAA verified) */
   --surface-page: #f5f5f5;
   --surface-card: #ffffff;
-  --surface-muted: #ebebeb;
-  --text-primary: #0a0a0a;
-  --text-secondary: #525252;
-  --text-muted: #525252;
-  --border-subtle: rgba(0, 0, 0, 0.1);
-  --border-strong: #0a0a0a;
-  --brand-primary: #0a0a0a;
-  --accent-primary: #0a0a0a;
-  --accent-volt: #ccff00;
-  --brand-primary-hover: #1f1f1f;
-  --focus-ring: #0a0a0a;
-  --semantic-pass: #16a34a;
-  --semantic-error: #dc2626;
-  --semantic-warn: #d97706;
+  --surface-muted: #ece9fd;
+  --surface-subtle: #e2e0e8;
+  --text-primary: #000000;
+  --text-secondary: #47454f;
+  --text-muted: #66636f;
+  --border-subtle: #e2e0e8;
+  --border-input: #c9c7d1;
+  --border-strong: #000000;
+
+  --brand-primary: #5538ee;
+  --brand-primary-hover: #4328d6;
+  --accent-primary: #5538ee;
+  --focus-ring: #5538ee;
+
+  /* WCAG-verified Status Palette (Light) */
+  --semantic-pass: #0b6e4f;
+  --semantic-pass-bg: #e3f3ec;
+  --semantic-warn: #855400;
+  --semantic-warn-bg: #fbf0d9;
+  --semantic-error: #b3261e;
+  --semantic-error-bg: #fce9e7;
+  --semantic-info: #3a22c4;
+  --semantic-info-bg: #ece9fd;
+
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* design-taste-frontend motion tokens (references/motion.md) */
+  --m-in: 150ms;
+  --m-out: 120ms;
+  --m-press: 90ms;
+  --m-panel: 200ms;
+  --m-close: 120ms;
+  --m-slide: 240ms;
+  --m-ease: var(--ease);
+  --m-ease-io: cubic-bezier(0.65, 0, 0.35, 1);
+  --m-ease-enter: var(--ease-enter);
+  --m-lift: -2px;
 }
 
 html.dark {
   color-scheme: dark;
-  --surface-page: #0a0a0a;
-  --surface-card: #141414;
-  --surface-muted: #1c1c1c;
+  --surface-page: #000000;
+  --surface-card: #17161c;
+  --surface-muted: #22202b;
+  --surface-subtle: #2b2936;
   --text-primary: #ffffff;
-  --text-secondary: #a3a3a3;
-  --text-muted: #a3a3a3;
-  --border-subtle: rgba(255, 255, 255, 0.12);
+  --text-secondary: #c9c7d1;
+  --text-muted: #a5a2b2;
+  --border-subtle: #2b2936;
+  --border-input: #3e3b4d;
   --border-strong: #ffffff;
-  --brand-primary: #ffffff;
-  --accent-primary: #ccff00;
-  --accent-volt: #ccff00;
-  --brand-primary-hover: #e5e5e5;
-  --focus-ring: #ccff00;
+
+  --brand-primary: #5538ee;
+  --brand-primary-hover: #674df2;
+  --accent-primary: #a998ff;
+  --focus-ring: #a998ff;
+
+  /* WCAG-verified Status Palette (Dark on #17161C) */
+  --semantic-pass: #5fd3a6;
+  --semantic-pass-bg: rgb(11 110 79 / 0.24);
+  --semantic-warn: #f2bd55;
+  --semantic-warn-bg: rgb(133 84 0 / 0.28);
+  --semantic-error: #ff9389;
+  --semantic-error-bg: rgb(179 38 30 / 0.26);
+  --semantic-info: #a998ff;
+  --semantic-info-bg: rgb(85 56 238 / 0.24);
 }
 
 /* Context-Aware Exam Room:
-   Defaults to Light Mode (#F5F5F5 + #FFFFFF + #0A0A0A) regardless of portal dark mode,
+   Defaults to Light Mode (Paper #F5F5F5 + White #FFFFFF + Ink #000000),
    while supporting an instant in-room Quick Dark-Mode Toggle (.exam-dark-room) */
 .exam-light-room {
   color-scheme: light;
   --surface-page: #f5f5f5;
   --surface-card: #ffffff;
-  --surface-muted: #ebebeb;
-  --text-primary: #0a0a0a;
-  --text-secondary: #525252;
-  --text-muted: #525252;
-  --border-subtle: rgba(0, 0, 0, 0.1);
-  --border-strong: #0a0a0a;
-  --brand-primary: #0a0a0a;
-  --accent-primary: #0a0a0a;
-  --focus-ring: #0a0a0a;
+  --surface-muted: #ece9fd;
+  --surface-subtle: #e2e0e8;
+  --text-primary: #000000;
+  --text-secondary: #47454f;
+  --text-muted: #66636f;
+  --border-subtle: #e2e0e8;
+  --border-input: #c9c7d1;
+  --border-strong: #000000;
+  --brand-primary: #5538ee;
+  --accent-primary: #5538ee;
+  --focus-ring: #5538ee;
   background-color: #f5f5f5 !important;
-  color: #0a0a0a !important;
+  color: #000000 !important;
 }
 
 .exam-dark-room {
   color-scheme: dark;
-  --surface-page: #0a0a0a;
-  --surface-card: #141414;
-  --surface-muted: #1c1c1c;
+  --surface-page: #000000;
+  --surface-card: #17161c;
+  --surface-muted: #22202b;
+  --surface-subtle: #2b2936;
   --text-primary: #ffffff;
-  --text-secondary: #a3a3a3;
-  --text-muted: #a3a3a3;
-  --border-subtle: rgba(255, 255, 255, 0.12);
+  --text-secondary: #c9c7d1;
+  --text-muted: #a5a2b2;
+  --border-subtle: #2b2936;
+  --border-input: #3e3b4d;
   --border-strong: #ffffff;
-  --brand-primary: #ffffff;
-  --accent-primary: #ccff00;
-  --focus-ring: #ccff00;
-  background-color: #0a0a0a !important;
+  --brand-primary: #5538ee;
+  --accent-primary: #a998ff;
+  --focus-ring: #a998ff;
+  background-color: #000000 !important;
   color: #ffffff !important;
 }
 
@@ -89,7 +156,9 @@ body {
   margin: 0;
   padding: 0;
   overflow: hidden;
-  font-family: var(--font-sora);
+  font-family: var(--font-brand);
+  font-size: 16px;
+  line-height: 1.625;
   background-color: var(--surface-page);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
@@ -98,17 +167,18 @@ body {
 
 button,
 input,
-select {
-  font-family: var(--font-sora);
+select,
+textarea {
+  font-family: var(--font-brand);
 }
 
-/* Long-form IELTS Reading & Essay/Translation Typography (Inter, 16-17px, leading 1.7, 68ch) */
+/* Long-form IELTS Reading & Essay/Translation Typography (Be Vietnam Pro, 16px/26px+, 68ch) */
 .font-reading,
 .reading-prose,
 .reading-preview-container,
 .reading-preview-prose {
-  font-family: var(--font-inter) !important;
-  font-size: 1.03125rem;
+  font-family: var(--font-reading) !important;
+  font-size: 1rem;
   line-height: 1.7;
   color: var(--text-primary);
 }
@@ -118,11 +188,12 @@ select {
 }
 
 .writing-editor {
-  font-family: var(--font-inter) !important;
-  font-size: 1.03125rem !important;
+  font-family: var(--font-reading) !important;
+  font-size: 1rem !important;
   line-height: 1.7 !important;
 }
 
+/* Brand Identity 2.0 Focus Ring: crisp 2px square outline, never clipped by chamfer */
 :focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -134,13 +205,11 @@ select {
   inset-inline-start: 1rem;
   z-index: 100;
   padding: 0.625rem 1.125rem;
-  background-color: #ccff00;
-  color: #0a0a0a;
-  border: 1px solid #0a0a0a;
-  font-weight: 700;
-  font-size: 0.75rem;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
+  background-color: #5538ee;
+  color: #ffffff;
+  border: 2px solid #000000;
+  font-weight: 600;
+  font-size: 0.875rem;
   text-decoration: none;
 }
 
@@ -148,28 +217,129 @@ select {
   inset-block-start: 0.75rem;
 }
 
-/* Signature RISE IELTS Motifs — "One Decisive Diagonal" */
+/* ============================================================================
+   RISE IELTS Brand 2.0 Signature Chamfer Geometry (Vát góc dưới-phải)
+   - Cards: 16px bottom-right chamfer via linear-gradient (no clip-path, no shadow)
+   - Buttons: 10px bottom-right chamfer via ::before/::after so 2px square
+              :focus-visible outline is NEVER clipped (Page 6 specification)
+   ============================================================================ */
+
+.rise-chamfer-btn {
+  position: relative;
+  isolation: isolate;
+  border: 0;
+  background-color: transparent;
+  --btn-bg: #5538ee;
+  --btn-bg-hover: #4328d6;
+  --btn-border: transparent;
+}
+
+.rise-chamfer-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background-color: var(--btn-bg);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+  transition: background-color 150ms var(--ease);
+}
+
+.rise-chamfer-btn:hover:not(:disabled)::before {
+  background-color: var(--btn-bg-hover);
+}
+
+.rise-chamfer-btn--primary {
+  --btn-bg: #5538ee;
+  --btn-bg-hover: #4328d6;
+  color: #ffffff;
+}
+
+.rise-chamfer-btn--dark {
+  --btn-bg: #000000;
+  --btn-bg-hover: #17161c;
+  color: #ffffff;
+}
+
+html.dark .rise-chamfer-btn--dark {
+  --btn-bg: #ffffff;
+  --btn-bg-hover: #e2e0e8;
+  color: #000000;
+}
+
+.rise-chamfer-btn--outline {
+  --btn-bg: #c9c7d1;
+  --btn-bg-hover: #000000;
+  --btn-inner: #ffffff;
+  --btn-inner-hover: #f5f5f5;
+  color: #000000;
+}
+
+html.dark .rise-chamfer-btn--outline {
+  --btn-bg: #3e3b4d;
+  --btn-bg-hover: #a998ff;
+  --btn-inner: #17161c;
+  --btn-inner-hover: #22202b;
+  color: #ffffff;
+}
+
+.rise-chamfer-btn--outline::after {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  z-index: -1;
+  background-color: var(--btn-inner);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9.4px), calc(100% - 9.4px) 100%, 0 100%);
+  transition: background-color 150ms var(--ease);
+}
+
+.rise-chamfer-btn--outline:hover:not(:disabled)::after {
+  background-color: var(--btn-inner-hover);
+}
+
+.rise-chamfer-btn--danger {
+  --btn-bg: #b3261e;
+  --btn-bg-hover: #911d17;
+  color: #ffffff;
+}
+
+.rise-chamfer-btn--white {
+  --btn-bg: #ffffff;
+  --btn-bg-hover: #ece9fd;
+  color: #000000;
+}
+
+.rise-chamfer-btn--disabled,
+.rise-chamfer-btn:disabled {
+  --btn-bg: #e2e0e8;
+  --btn-bg-hover: #e2e0e8;
+  color: #66636f;
+  opacity: 1;
+}
+
+html.dark .rise-chamfer-btn--disabled,
+html.dark .rise-chamfer-btn:disabled {
+  --btn-bg: #2b2936;
+  --btn-bg-hover: #2b2936;
+  color: #a5a2b2;
+}
+
+.rise-chamfer-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Alias for any legacy references so every primary CTA adopts Brand 2.0 chamfer */
 .rise-btn-diagonal {
-  clip-path: polygon(0 0, 100% 0, 95% 100%, 0% 100%);
-  padding-inline-end: 1.35rem;
+  position: relative;
+  isolation: isolate;
 }
 
 .rise-progress-diagonal {
-  clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
 }
 
-.rise-emblem {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transform: skewX(-12deg);
-}
-
-.rise-eyebrow {
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.15em;
+.rise-chamfer-sm {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
 }
 
 /* Native top-layer modal dialogs */
@@ -177,16 +347,48 @@ dialog.lms-dialog {
   margin: auto;
   padding: 0;
   border: 1px solid var(--border-subtle);
-  border-radius: 0.5rem;
+  border-radius: 2px;
   background-color: var(--surface-card);
   color: var(--text-primary);
   max-inline-size: min(32rem, calc(100vw - 2rem));
   inline-size: 100%;
-  box-shadow: 0 24px 48px rgb(0 0 0 / 0.35);
+  box-shadow: 0 24px 48px rgb(0 0 0 / 0.22);
 }
 
 dialog.lms-dialog.lms-dialog--lg {
   max-inline-size: min(44rem, calc(100vw - 2rem));
+}
+
+dialog.lms-dialog.lms-dialog--drawer-right {
+  margin: 0;
+  margin-inline-start: auto;
+  border-radius: 0;
+  border-block: 0;
+  border-inline-end: 0;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  max-inline-size: min(28rem, 100vw);
+  inline-size: 100%;
+}
+
+dialog.lms-dialog.lms-dialog--fullscreen {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  inline-size: 100vw;
+  max-inline-size: 100vw;
+  box-shadow: none;
+}
+
+dialog.lms-dialog.lms-dialog--bare {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  max-inline-size: 94vw;
+  inline-size: fit-content;
+  overflow: visible;
 }
 
 dialog.lms-dialog:modal {
@@ -194,7 +396,7 @@ dialog.lms-dialog:modal {
 }
 
 dialog.lms-dialog::backdrop {
-  background-color: rgb(0 0 0 / 0.72);
+  background-color: rgb(0 0 0 / 0.65);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -204,8 +406,8 @@ dialog.lms-drawer {
   margin-inline-end: auto;
   padding: 0;
   border: none;
-  border-inline-end: 1px solid rgba(255, 255, 255, 0.12);
-  background-color: #0a0a0a;
+  border-inline-end: 1px solid #22202b;
+  background-color: #000000;
   color: #ffffff;
   block-size: 100svh;
   max-block-size: 100svh;
@@ -236,7 +438,7 @@ dialog.lms-drawer::backdrop {
 }
 
 dialog.lms-drawer[open]::backdrop {
-  background-color: rgb(0 0 0 / 0.68);
+  background-color: rgb(0 0 0 / 0.65);
 }
 
 @starting-style {
@@ -262,15 +464,16 @@ dialog.lms-drawer[open]::backdrop {
   }
 }
 
-/* Responsive Data Table — Refined 1px Hairline Hierarchy */
+/* ============================================================================
+   Responsive Data Table — Brand 2.0 Clean Flat Surface + Iris Mist Hover
+   ============================================================================ */
 .lms-table-wrapper {
   overflow: auto;
   max-inline-size: 100%;
   max-block-size: min(560px, 78vh);
   container-type: inline-size;
-  border: 1px solid var(--border-subtle);
-  border-radius: 0.5rem;
-  background-color: var(--surface-card);
+  background: linear-gradient(-45deg, transparent 11.31px, var(--surface-card) 11.31px);
+  padding: 0.25rem;
 }
 
 .lms-table {
@@ -283,13 +486,11 @@ dialog.lms-drawer[open]::backdrop {
 }
 
 .lms-table caption {
-  padding: 0.75rem 1rem;
+  padding: 0.875rem 1.25rem;
   text-align: start;
   font-weight: 600;
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.15em;
-  color: var(--text-secondary);
+  font-size: 0.875rem;
+  color: var(--text-primary);
   border-block-end: 1px solid var(--border-subtle);
   background-color: var(--surface-card);
 }
@@ -298,23 +499,21 @@ dialog.lms-drawer[open]::backdrop {
   position: sticky;
   inset-block-start: 0;
   z-index: 2;
-  background-color: var(--surface-muted);
+  background-color: var(--surface-card);
 }
 
 .lms-table thead th {
-  padding: 0.625rem 1rem;
+  padding: 0.875rem 1.125rem;
   font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: var(--text-secondary);
+  font-weight: 500;
+  color: var(--text-muted);
   border-block-end: 1px solid var(--border-subtle);
   white-space: nowrap;
 }
 
 .lms-table tbody th,
 .lms-table tbody td {
-  padding: 0.6875rem 1rem;
+  padding: 0.875rem 1.125rem;
   border-block-end: 1px solid var(--border-subtle);
   color: var(--text-primary);
   vertical-align: middle;
@@ -325,7 +524,7 @@ dialog.lms-drawer[open]::backdrop {
   inset-inline-start: 0;
   z-index: 1;
   background-color: var(--surface-card);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text-primary);
   text-align: start;
 }
@@ -356,8 +555,6 @@ dialog.lms-drawer[open]::backdrop {
   .lms-table tbody tr {
     margin-block-end: 0.875rem;
     border: 1px solid var(--border-subtle);
-    border-radius: 0.375rem;
-    overflow: hidden;
     background-color: var(--surface-card);
   }
 
@@ -384,8 +581,8 @@ dialog.lms-drawer[open]::backdrop {
 
   .lms-table tbody td::before {
     content: var(--cell-label, "") ": ";
-    font-weight: 600;
-    color: var(--text-secondary);
+    font-weight: 500;
+    color: var(--text-muted);
     text-align: start;
     flex-shrink: 0;
   }
@@ -409,46 +606,61 @@ dialog.lms-drawer[open]::backdrop {
   white-space: nowrap !important;
 }
 
-/* Form controls */
-.lms-input {
-  width: 100%;
-  min-height: 40px;
-  font-family: var(--font-sora);
-  font-size: 0.875rem;
-  line-height: 1.5;
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.375rem;
-  border: 1px solid var(--border-subtle);
-  background-color: var(--surface-card);
-  color: var(--text-primary);
-  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
-}
-
-.lms-input::placeholder {
-  color: var(--text-secondary);
-}
-
-.lms-input:focus {
-  outline: none;
-  border-color: var(--border-strong);
-  box-shadow: 0 0 0 1px var(--border-strong);
-}
-
-@media (pointer: coarse) {
+/* ============================================================================
+   Form Controls — Brand 2.0 (44px target, #C9C7D1 border, #5538EE focus, #B3261E error)
+   Placed in @layer components so Tailwind utilities (w-auto, sm:w-44, pl-10, h-9...)
+   always override cleanly without stretching selects to 100% width.
+   ============================================================================ */
+@layer components {
   .lms-input {
-    min-height: 46px;
-    font-size: max(1rem, 1em);
+    width: 100%;
+    min-height: 44px;
+    font-family: var(--font-brand);
+    font-size: 0.875rem;
+    line-height: 1.5;
     padding: 0.5625rem 0.875rem;
+    border-radius: 2px;
+    border: 1px solid var(--border-input);
+    background-color: var(--surface-card);
+    color: var(--text-primary);
+    transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
   }
-}
 
-.lms-input:is(:user-invalid, [aria-invalid="true"]) {
-  border-color: var(--semantic-error);
-  box-shadow: inset 3px 0 0 0 var(--semantic-error);
-}
+  .lms-input::placeholder {
+    color: var(--text-muted);
+  }
 
-.lms-input:user-valid {
-  border-color: var(--semantic-pass);
+  .lms-input:hover:not(:disabled, :focus) {
+    border-color: var(--text-secondary);
+  }
+
+  .lms-input:focus {
+    outline: none;
+    border-color: var(--focus-ring);
+    box-shadow: 0 0 0 1px var(--focus-ring), 0 0 0 4px rgb(85 56 238 / 0.16);
+    transition-duration: 0s;
+  }
+
+  html.dark .lms-input:focus {
+    box-shadow: 0 0 0 1px var(--focus-ring), 0 0 0 4px rgb(169 152 255 / 0.22);
+  }
+
+  @media (pointer: coarse) {
+    .lms-input {
+      min-height: 46px;
+      font-size: max(1rem, 1em);
+      padding: 0.625rem 0.875rem;
+    }
+  }
+
+  .lms-input:is(:user-invalid, [aria-invalid="true"]) {
+    border-color: var(--semantic-error);
+    box-shadow: 0 0 0 1px var(--semantic-error);
+  }
+
+  .lms-input:user-valid {
+    border-color: var(--border-input);
+  }
 }
 
 .scrollbar-none {
@@ -459,8 +671,10 @@ dialog.lms-drawer[open]::backdrop {
   display: none;
 }
 
-/* Accessible horizontal tablist */
+/* Accessible horizontal tablist with FLIP sliding indicator (design-taste-frontend) */
 .lms-tablist {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-wrap: nowrap;
   align-items: stretch;
@@ -478,6 +692,7 @@ dialog.lms-drawer[open]::backdrop {
 
 .lms-tab {
   position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -485,25 +700,26 @@ dialog.lms-drawer[open]::backdrop {
   flex: 0 0 auto;
   min-height: 44px;
   min-width: 44px;
-  padding: 0.5rem 0.875rem;
+  padding: 0.5rem 0.9375rem;
   white-space: nowrap;
   scroll-snap-align: start;
-  font-size: 0.8125rem;
-  font-weight: 600;
+  font-size: 0.875rem;
+  font-weight: 500;
   color: var(--text-secondary);
   background: transparent;
   border: 0;
   cursor: pointer;
-  transition: background-color 150ms var(--ease), color 150ms var(--ease);
+  transition: background-color var(--m-out) var(--m-ease), color var(--m-slide) var(--m-ease);
 }
 
 .lms-tab:hover:not(:disabled) {
   color: var(--text-primary);
   background-color: var(--surface-muted);
+  transition-duration: var(--m-in);
 }
 
 .lms-tab:disabled {
-  opacity: 0.45;
+  color: var(--text-muted);
   cursor: not-allowed;
 }
 
@@ -513,11 +729,11 @@ dialog.lms-drawer[open]::backdrop {
   inset-inline: 0;
   inset-block-end: 0;
   border-block-end: 2px solid transparent;
-  transition: border-color 150ms var(--ease);
+  transition: border-color var(--m-out) var(--m-ease);
 }
 
 .lms-tab[aria-selected="true"] {
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-primary);
 }
 
@@ -525,87 +741,169 @@ dialog.lms-drawer[open]::backdrop {
   border-block-end-color: var(--accent-primary);
 }
 
-/* Refined Elevated Card: #FFFFFF (1px rgba(0,0,0,0.1)) in Light, #141414 (1px rgba(255,255,255,0.12)) in Dark */
-.lms-card {
-  container-type: inline-size;
-  display: flex;
-  flex-direction: column;
-  gap: 0.625rem;
-  border-radius: 0.5rem;
-  border: 1px solid var(--border-subtle);
-  background-color: var(--surface-card);
-  color: var(--text-primary);
-  padding: 1rem 1.125rem;
+/* Sliding FLIP indicator (motion.css .m-tab-ind): glides via transform alone (240ms) */
+.lms-tablist.m-has-ind .lms-tab[aria-selected="true"]::after {
+  border-block-end-color: transparent;
 }
 
-@container (min-width: 34rem) {
-  .lms-card-split {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
+.m-tab-ind {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 0;
+  height: 2px;
+  width: var(--w, 0px);
+  background-color: var(--accent-primary);
+  pointer-events: none;
+  transform: translate(var(--x, 0px), 0px) scaleX(var(--sx, 1));
+  transform-origin: 0 0;
+  transition: transform var(--m-slide) var(--m-ease-io);
+}
+
+.m-tab-ind.is-jump {
+  transition: none;
+}
+
+.lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"] {
+  background-color: transparent;
+  color: #ffffff;
+}
+
+.lms-toolbar .lms-tablist.m-has-ind .m-tab-ind {
+  top: 0;
+  bottom: auto;
+  height: var(--h, 0px);
+  border-radius: 2px;
+  background-color: #5538ee;
+  transform: translate(var(--x, 0px), var(--y, 0px)) scale(var(--sx, 1), var(--sy, 1));
+}
+
+/* ============================================================================
+   Brand 2.0 LMS Card:
+   Placed inside @layer components so Tailwind utility classes (p-5, gap-2,
+   sm:flex-row, border-l-4, bg-[#FCE9E7], etc.) never get overridden.
+   Uses background-color + clip-path so bg-* tints preserve the 16px chamfer.
+   ============================================================================ */
+@layer components {
+  .lms-card {
+    container-type: inline-size;
+    --card-bg: var(--surface-card);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    border-radius: 0;
+    border: 0;
+    background-color: var(--card-bg);
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%);
+    color: var(--text-primary);
+    padding: 1.5rem;
+  }
+
+  /* Chamfered card surface helpers — declared after .lms-card so tone overrides win */
+  .rise-chamfer-card {
+    --card-bg: var(--surface-card);
+    background-color: var(--card-bg);
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%);
+  }
+
+  .rise-chamfer-ink,
+  .lms-card.rise-chamfer-ink {
+    --card-bg: #000000;
+    background-color: var(--card-bg);
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%);
+    color: #ffffff;
+  }
+
+  html.dark .rise-chamfer-ink,
+  html.dark .lms-card.rise-chamfer-ink {
+    --card-bg: #17161c;
+    box-shadow: inset 0 0 0 1px #2b2936;
+  }
+
+  @container (min-width: 34rem) {
+    .lms-card-split {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+    }
+  }
+
+  .lms-card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+    gap: 1.25rem;
+    align-items: stretch;
   }
 }
 
-.lms-card-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
-  gap: 0.875rem;
-  align-items: stretch;
-}
-
-/* Soft Black (#0A0A0A) Sidebar */
+/* Pure Ink (#000000) Sidebar */
 .lms-sidebar {
-  width: 14rem;
-  min-width: 14rem;
-  max-width: 14rem;
+  width: 14.5rem;
+  min-width: 14.5rem;
+  max-width: 14.5rem;
   flex-shrink: 0;
   overflow-x: hidden;
-  background-color: #0a0a0a;
+  background-color: #000000;
   color: #ffffff;
 }
 
 .lms-queue-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
-  gap: 0.875rem;
+  gap: 1.25rem;
 }
 
-.lms-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: safe center;
-  justify-content: space-between;
-  gap: 0.75rem 1rem;
-}
+@layer components {
+  .lms-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: safe center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+  }
 
-.lms-toolbar-tabs {
-  min-inline-size: 0;
-  max-inline-size: 100%;
-}
+  .lms-toolbar-tabs {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
 
-.lms-toolbar-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: safe center;
-  gap: 0.5rem 0.75rem;
-}
+  .lms-toolbar-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: safe center;
+    gap: 0.5rem 0.75rem;
+  }
 
-.lms-toolbar .lms-tablist {
-  border-bottom: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: 0.5rem;
-  background-color: var(--surface-card);
-  padding: 0.1875rem;
-  gap: 0.1875rem;
-}
+  .lms-toolbar .lms-tablist {
+    border-bottom: 0;
+    border: 1px solid var(--border-subtle);
+    border-radius: 2px;
+    background-color: var(--surface-card);
+    padding: 0.1875rem;
+    gap: 0.1875rem;
+    min-height: 44px;
+    align-items: center;
+  }
 
-.lms-toolbar .lms-tab {
-  min-height: 36px;
-  border-radius: 0.375rem;
-  padding: 0.375rem 0.875rem;
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  .lms-toolbar .lms-tab {
+    min-height: 36px;
+    border-radius: 2px;
+    padding: 0.375rem 0.875rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  /* Uniform 44px height & compact select sizing across all FilterToolbars system-wide */
+  .lms-toolbar :is(select, input[type="text"], input[type="search"], input[type="date"], .lms-input) {
+    height: 44px;
+    min-height: 44px;
+    border-radius: 2px;
+  }
+
+  .lms-toolbar select {
+    width: auto;
+    max-width: 100%;
+  }
 }
 
 .lms-toolbar .lms-tab::after {
@@ -613,14 +911,21 @@ dialog.lms-drawer[open]::backdrop {
 }
 
 .lms-toolbar .lms-tab[aria-selected="true"] {
-  background-color: #0a0a0a;
+  background-color: #5538ee;
   color: #ffffff;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
-  background-color: #ffffff;
-  color: #0a0a0a;
+  background-color: #5538ee;
+  color: #ffffff;
+}
+
+/* When FLIP indicator is active, keep the selected tab transparent so the sliding pill shines through in BOTH Light & Dark mode */
+.lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"],
+html.dark .lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"] {
+  background-color: transparent;
+  color: #ffffff;
 }
 
 .lms-scroll-pane {
@@ -628,22 +933,22 @@ html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
 }
 
 /* ============================================================================
-   Disciplined Motion System + Volt (#CCFF00) Momentum Accent
+   Disciplined Motion System + Rise Iris (#5538EE) Accent
    ============================================================================ */
 
 .lms-click-ripple {
   position: absolute;
   border-radius: 9999px;
   pointer-events: none;
-  background: radial-gradient(circle, rgb(10 10 10 / 0.14) 0%, transparent 70%);
+  background: radial-gradient(circle, rgb(85 56 238 / 0.16) 0%, transparent 70%);
   transform: scale(0);
   opacity: 0.85;
   animation: lms-ripple-burst 400ms var(--ease-enter) forwards;
   z-index: 1;
 }
 
-:is(html.dark, .bg-\[\#0A0A0A\]) .lms-click-ripple {
-  background: radial-gradient(circle, rgb(255 255 255 / 0.2) 0%, transparent 70%);
+:is(html.dark, .bg-black) .lms-click-ripple {
+  background: radial-gradient(circle, rgb(169 152 255 / 0.22) 0%, transparent 70%);
 }
 
 @keyframes lms-ripple-burst {
@@ -653,13 +958,27 @@ html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
 
 .lms-page-enter,
 [data-enter] {
-  animation: rise-hero-enter 420ms var(--ease-enter) both;
+  animation: rise-hero-enter 380ms var(--m-ease-enter) both;
 }
 
-@keyframes rise-hero-enter {
+/* Visible staggered section cascade inside every portal route (plays once on route mount, pure GPU transform/opacity) */
+@media (prefers-reduced-motion: no-preference) {
+  .lms-page-enter > div > * {
+    animation: rise-section-stagger 440ms var(--m-ease-enter) both;
+  }
+
+  .lms-page-enter > div > *:nth-child(1) { animation-delay: 0ms; }
+  .lms-page-enter > div > *:nth-child(2) { animation-delay: 55ms; }
+  .lms-page-enter > div > *:nth-child(3) { animation-delay: 110ms; }
+  .lms-page-enter > div > *:nth-child(4) { animation-delay: 165ms; }
+  .lms-page-enter > div > *:nth-child(5) { animation-delay: 210ms; }
+  .lms-page-enter > div > *:nth-child(n+6) { animation-delay: 240ms; }
+}
+
+@keyframes rise-section-stagger {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(14px);
   }
   to {
     opacity: 1;
@@ -667,8 +986,139 @@ html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
   }
 }
 
+/* Sidebar FLIP sliding Rise Iris chamfered highlight */
+.rise-sidebar-ind {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  width: var(--nav-w, 0px);
+  height: var(--nav-h, 0px);
+  background-color: #5538ee;
+  pointer-events: none;
+  transform: translate3d(var(--nav-x, 0px), var(--nav-y, 0px), 0);
+  transition: transform 280ms var(--m-ease-enter), width 200ms var(--m-ease-enter), height 200ms var(--m-ease-enter);
+}
+
+.rise-sidebar-ind.is-jump {
+  transition: none;
+}
+
+.rise-sidebar-nav.rise-nav-has-ind .rise-sidebar-ind {
+  display: block;
+}
+
+.rise-sidebar-nav.rise-nav-has-ind .rise-sidebar-link--active {
+  background-color: transparent !important;
+}
+
+/* Top route sweep animation on every route switch */
+.lms-route-bar--sweep {
+  animation: lms-route-sweep 520ms var(--m-ease-enter) forwards;
+}
+
+@keyframes lms-route-sweep {
+  0% { transform: scaleX(0); opacity: 1; }
+  65% { transform: scaleX(0.92); opacity: 1; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+
+@keyframes rise-hero-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Once-on-load Band Staircase pillar rise (transform/opacity only, 650ms, never on scroll) */
+.rise-stair-step {
+  transform-origin: bottom center;
+  animation: rise-stair-grow 650ms var(--m-ease-enter) var(--stair-delay, 0ms) both;
+}
+
+@keyframes rise-stair-grow {
+  from {
+    opacity: 0;
+    transform: scaleY(0.24) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1) translateY(0);
+  }
+}
+
+/* Once-on-load horizontal bar draw (transform scaleX only, 720ms) */
+.rise-bar-fill {
+  transform-origin: left center;
+  animation: rise-bar-grow 720ms var(--m-ease-enter) var(--bar-delay, 120ms) both;
+}
+
+@keyframes rise-bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* Once-on-load visual frame settle (motion.md: .98 -> 1 over 900ms) */
+.rise-visual-settle {
+  animation: rise-visual-in 900ms var(--m-ease-enter) both;
+}
+
+@keyframes rise-visual-in {
+  from {
+    opacity: 0.85;
+    transform: scale(0.98) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* Brand diagonal slash entrance on Login Ink cover */
+.rise-brand-slash {
+  transform-origin: bottom right;
+  animation: rise-slash-in 900ms var(--m-ease-enter) both;
+}
+
+@keyframes rise-slash-in {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 16px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Left-to-right drawn underline on action links (motion.css .m-link) */
+.rise-link {
+  text-decoration: none;
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-size: 0% 1px;
+  background-position: right 0 bottom 0;
+  padding-bottom: 2px;
+  transition: background-size var(--m-out) var(--m-ease), color var(--m-out) var(--m-ease);
+}
+
+.rise-link:is(:hover, :focus-visible) {
+  background-size: 100% 1px;
+  background-position: left 0 bottom 0;
+  transition-duration: var(--m-in);
+}
+
 .lms-tabpanel-enter {
-  animation: rise-panel-enter 200ms var(--ease) forwards;
+  animation: rise-panel-enter var(--m-panel) var(--m-ease) forwards;
 }
 
 @keyframes rise-panel-enter {
@@ -683,54 +1133,112 @@ html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
 }
 
 .lms-shimmer {
-  background-color: var(--surface-muted);
+  background-color: var(--neutral-200);
+}
+
+html.dark .lms-shimmer {
+  background-color: #22202b;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   button:not(:disabled),
   a[href] {
     transition:
-      transform 150ms var(--ease),
-      background-color 150ms var(--ease),
-      border-color 150ms var(--ease),
-      color 150ms var(--ease),
-      box-shadow 150ms var(--ease);
+      transform var(--m-press) var(--m-ease),
+      background-color var(--m-out) var(--m-ease),
+      border-color var(--m-out) var(--m-ease),
+      color var(--m-out) var(--m-ease),
+      box-shadow var(--m-out) var(--m-ease);
+  }
+
+  /* ArrowRight & ChevronRight icon nudge (4px right on hover/focus) */
+  :is(a, button) :is(svg.lucide-arrow-right, svg.lucide-chevron-right) {
+    transition: transform var(--m-out) var(--m-ease);
+  }
+
+  :is(a, button):focus-visible :is(svg.lucide-arrow-right, svg.lucide-chevron-right) {
+    transform: translateX(4px);
+    transition-duration: var(--m-in);
+  }
+
+  /* Primary chamfer button diagonal light sheen layer */
+  .rise-chamfer-btn--primary::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+    background: linear-gradient(
+      115deg,
+      transparent 20%,
+      rgb(255 255 255 / 0.24) 48%,
+      transparent 74%
+    );
+    background-size: 240% 100%;
+    background-position: 135% 0;
+    transition: background-position 420ms var(--m-ease-enter);
+    pointer-events: none;
   }
 
   @media (hover: hover) and (pointer: fine) {
-    /* Primary diagonal CTA forward micro-interaction (translate-x-1) */
-    .rise-btn-diagonal:hover:not(:disabled) {
-      transform: translateX(4px);
+    /* Tactile button step + light sheen sweep across primary buttons */
+    .rise-chamfer-btn:hover:not(:disabled) {
+      transform: translateY(-2px);
+      transition-duration: 180ms;
     }
 
-    /* Linked cards lift 2px and sharpen border */
+    .rise-chamfer-btn--primary:hover:not(:disabled)::after {
+      background-position: -35% 0;
+    }
+
+    :is(a, button):hover:not(:disabled) :is(svg.lucide-arrow-right, svg.lucide-chevron-right) {
+      transform: translateX(4px);
+      transition-duration: var(--m-in);
+    }
+
+    /* Cards: crisp top Rise Iris sweep + tactile lift */
+    .lms-card {
+      position: relative;
+      transition: transform 200ms var(--m-ease-enter), box-shadow 200ms var(--m-ease-enter);
+    }
+
+    .lms-card::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      inset-block-start: 0;
+      height: 2px;
+      background-color: var(--accent-primary);
+      transform: scaleX(0);
+      transform-origin: left center;
+      transition: transform 260ms var(--m-ease-enter);
+      pointer-events: none;
+    }
+
+    .lms-card:hover::after {
+      transform: scaleX(1);
+    }
+
     .lms-card-interactive:hover,
     .lms-card[data-interactive="true"]:hover {
-      transform: translateY(-2px);
-      border-color: var(--border-strong);
-      box-shadow: 0 8px 24px rgb(0 0 0 / 0.08);
-    }
-
-    html.dark .lms-card-interactive:hover,
-    html.dark .lms-card[data-interactive="true"]:hover {
-      border-color: rgba(255, 255, 255, 0.35);
-      box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+      transform: translateY(-3px);
+      transition-duration: 200ms;
     }
   }
 
   button:not(:disabled):active,
-  a[href][class*="rounded"]:active,
-  .rise-btn-diagonal:active:not(:disabled) {
-    transform: translateY(1px) scale(0.985) !important;
-    transition-duration: 90ms;
+  .rise-chamfer-btn:active:not(:disabled) {
+    transform: translateY(1px) scale(0.97);
+    transition-duration: var(--m-press);
   }
 
   .lms-table tbody tr,
   ul.divide-y > li,
   div.divide-y > article {
-    transition: background-color 140ms var(--ease), box-shadow 140ms var(--ease);
+    transition: background-color 160ms var(--ease), box-shadow 180ms var(--m-ease-enter);
   }
 
+  /* Table & list row hover: Iris Mist fill + crisp 3px Rise Iris left indicator */
   .lms-table tbody tr:hover,
   ul.divide-y > li:hover,
   div.divide-y > article:hover {
@@ -738,10 +1246,17 @@ html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
     box-shadow: inset 3px 0 0 0 var(--accent-primary);
   }
 
-  /* Top route navigation bar — Volt (#CCFF00) Momentum Line */
+  .lms-table tbody tr:hover th[scope="row"] {
+    background-color: var(--surface-muted);
+  }
+
+  /* Top route navigation bar — Rise Iris (#5538EE) */
   .lms-route-bar {
-    background-color: #ccff00;
-    box-shadow: 0 0 10px rgb(204 255 0 / 0.55);
+    background-color: #5538ee;
+  }
+
+  html.dark .lms-route-bar {
+    background-color: #a998ff;
   }
 
   .lms-route-bar--loading {
@@ -753,13 +1268,13 @@ html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
   }
 
   .lms-shimmer {
-    background: linear-gradient(100deg, #e5e5e5 20%, #f5f5f5 48%, #e5e5e5 76%);
+    background: linear-gradient(100deg, #e2e0e8 20%, #f5f5f5 48%, #e2e0e8 76%);
     background-size: 220% 100%;
     animation: lms-shimmer-wave 1.5s linear infinite;
   }
 
   html.dark .lms-shimmer {
-    background: linear-gradient(100deg, #161616 20%, #242424 48%, #161616 76%);
+    background: linear-gradient(100deg, #17161c 20%, #2b2936 48%, #17161c 76%);
     background-size: 220% 100%;
   }
 
@@ -805,14 +1320,14 @@ html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
 }
 
 @keyframes lms-urgent-pulse {
-  0%, 100% { box-shadow: inset 3px 0 0 0 var(--semantic-error), 0 0 0 0 rgb(220 38 38 / 0.25); }
-  50% { box-shadow: inset 3px 0 0 0 var(--semantic-error), 0 0 0 4px rgb(220 38 38 / 0); }
+  0%, 100% { box-shadow: inset 3px 0 0 0 var(--semantic-error), 0 0 0 0 rgb(179 38 30 / 0.25); }
+  50% { box-shadow: inset 3px 0 0 0 var(--semantic-error), 0 0 0 4px rgb(179 38 30 / 0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *:not(.opt2-stage):not(.opt2-stage *),
+  *:not(.opt2-stage):not(.opt2-stage *)::before,
+  *:not(.opt2-stage):not(.opt2-stage *)::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -853,7 +1368,7 @@ html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
   }
 }
 
-/* High-contrast monochrome choice labels for IELTS Questions */
+/* High-contrast Iris Mist choice labels for IELTS Questions */
 .lms-choice-label {
   display: flex;
   align-items: center;
@@ -861,8 +1376,8 @@ html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
   min-block-size: 46px;
   min-inline-size: 44px;
   padding: 0.6875rem 0.9375rem;
-  border-radius: 0.375rem;
-  border: 1px solid var(--border-subtle);
+  border-radius: 2px;
+  border: 1px solid var(--border-input);
   background-color: var(--surface-card);
   color: var(--text-primary);
   cursor: pointer;
@@ -870,14 +1385,14 @@ html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
 }
 
 .lms-choice-label:hover {
-  border-color: var(--border-strong);
+  border-color: var(--accent-primary);
   background-color: var(--surface-muted);
 }
 
 .lms-choice-label:has(> input:checked) {
-  border-color: var(--border-strong);
-  background-color: var(--surface-card);
-  box-shadow: inset 3px 0 0 0 var(--border-strong), 0 0 0 1px var(--border-strong);
+  border-color: var(--accent-primary);
+  background-color: var(--surface-muted);
+  box-shadow: inset 3px 0 0 0 var(--accent-primary);
   font-weight: 600;
 }
 
@@ -892,15 +1407,15 @@ html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
   background-color: var(--surface-page);
 }
 
-/* Native <progress> — Volt (#CCFF00) in Dark, #0A0A0A in Light */
+/* Native <progress> — Track #E2E0E8, Fill Rise Iris #5538EE (Iris Night in Dark) */
 progress.lms-progress {
   appearance: none;
-  border: 1px solid var(--border-subtle);
+  border: 0;
   inline-size: 100%;
   block-size: 0.5rem;
   border-radius: 0;
   overflow: clip;
-  background: var(--surface-muted);
+  background: var(--surface-subtle);
   --progress-bar-fill: var(--accent-primary);
 }
 
@@ -922,8 +1437,8 @@ progress.lms-progress::-moz-progress-bar {
 .tox.tox-tinymce {
   width: 100% !important;
   max-width: 100% !important;
-  border-radius: 0.375rem;
-  border-color: var(--border-subtle) !important;
+  border-radius: 2px;
+  border-color: var(--border-input) !important;
 }
 
 .tox.tox-tinymce .tox-editor-container,
@@ -947,13 +1462,13 @@ progress.lms-progress::-moz-progress-bar {
   flex: 1 1 auto !important;
 }
 
-/* IELTS Reading Passage Styling (Inter 16.5px, line-height 1.7, max-width 68ch) */
+/* IELTS Reading Passage Styling (Be Vietnam Pro 16px, line-height 1.7, max-width 68ch) */
 .reading-preview-container,
 .reading-preview-prose {
   width: 100% !important;
   max-width: 68ch !important;
-  font-family: var(--font-inter) !important;
-  font-size: 1.03125rem;
+  font-family: var(--font-reading) !important;
+  font-size: 1rem;
   line-height: 1.7;
   color: var(--text-primary);
 }
@@ -975,33 +1490,37 @@ progress.lms-progress::-moz-progress-bar {
 .reading-preview-container th,
 .reading-preview-prose td,
 .reading-preview-prose th {
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-input);
   padding: 8px 12px;
 }
 
 /* ============================================================================
-   System-Wide Refined Monochrome Palette Adaptation across all 39 routes:
-   - Primary text: #0A0A0A (Light) / #FFFFFF (Dark)
-   - Secondary metadata text: #525252 (Light) / #A3A3A3 (Dark)
-   - Exam Room (.exam-light-room / .exam-dark-room) keeps 100% primary contrast on questions/timers
+   System-Wide RISE IELTS Brand Identity 2.0 Adaptation across all routes:
+   - Ink (#000000), 700 (#47454F), 500 (#66636F), 300 (#C9C7D1), 200 (#E2E0E8)
+   - Rise Iris (#5538EE), Iris Mist (#ECE9FD), Iris Night (#A998FF)
+   - WCAG Status Colors: Pass #0B6E4F/#E3F3EC, Warn #855400/#FBF0D9, Error #B3261E/#FCE9E7
    ============================================================================ */
 @layer utilities {
   /* Primary ink */
   .text-slate-950,
   .text-slate-900,
-  .text-slate-800,
-  .text-slate-700 {
+  .text-slate-800 {
     color: var(--text-primary);
   }
 
-  /* Secondary / Meta text (#525252 Light, #A3A3A3 Dark) */
-  .text-slate-600,
-  .text-slate-500,
-  .text-slate-400 {
+  /* Secondary text (700: #47454F Light, #C9C7D1 Dark) */
+  .text-slate-700,
+  .text-slate-600 {
     color: var(--text-secondary);
   }
 
-  /* Inside Exam Room, never let instructions or prompts fade to grey */
+  /* Tertiary / caption text (500: #66636F Light, #A5A2B2 Dark) */
+  .text-slate-500,
+  .text-slate-400 {
+    color: var(--text-muted);
+  }
+
+  /* Inside Exam Room, never let instructions or prompts fade */
   :is(.exam-light-room, .exam-dark-room) :is(.text-slate-700, .text-slate-800, .text-slate-900) {
     color: var(--text-primary);
   }
@@ -1024,33 +1543,26 @@ progress.lms-progress::-moz-progress-bar {
   :where(html.dark) :where(:not(.exam-light-room, .exam-light-room *)) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) {
     background-color: var(--surface-card);
     color: var(--text-primary);
-    border-color: var(--border-subtle);
+    border-color: var(--border-input);
   }
 
-  /* Remap legacy Blue / Indigo / Violet / Sky / Teal into Refined Monochrome */
+  /* Remap legacy Blue / Indigo primary fills into Rise Iris (#5538EE) */
   .bg-blue-700,
   .bg-blue-600,
   .bg-blue-800,
   .bg-indigo-600,
   .bg-indigo-700 {
-    background-color: #0a0a0a;
+    background-color: #5538ee;
     color: #ffffff;
   }
 
   .hover\:bg-blue-800:hover,
-  .hover\:bg-blue-700:hover {
-    background-color: #1f1f1f;
+  .hover\:bg-blue-700:hover,
+  .hover\:bg-indigo-700:hover {
+    background-color: #4328d6;
   }
 
-  :where(html.dark) :where(:not(.exam-light-room, .exam-light-room *)) :is(.bg-blue-700, .bg-blue-600, .bg-indigo-600) {
-    background-color: #ffffff;
-    color: #0a0a0a;
-  }
-
-  :where(html.dark) :where(:not(.exam-light-room, .exam-light-room *)) :is(.hover\:bg-blue-800:hover, .hover\:bg-blue-700:hover) {
-    background-color: #e5e5e5;
-  }
-
+  /* Soft informational tints -> Iris Mist (#ECE9FD) */
   .bg-blue-50,
   .bg-blue-50\/30,
   .bg-blue-50\/40,
@@ -1067,22 +1579,28 @@ progress.lms-progress::-moz-progress-bar {
   .bg-sky-50,
   .bg-teal-50,
   .bg-cyan-50 {
-    background-color: var(--surface-card);
-    color: var(--text-primary);
+    background-color: var(--semantic-info-bg);
+    color: var(--semantic-info);
   }
 
   .border-blue-100,
   .border-blue-200,
   .border-blue-300,
-  .border-blue-400,
-  .border-blue-500,
-  .border-blue-600,
   .border-indigo-200,
   .border-indigo-300,
   .border-slate-100,
-  .border-slate-200,
-  .border-slate-300 {
+  .border-slate-200 {
     border-color: var(--border-subtle);
+  }
+
+  .border-slate-300 {
+    border-color: var(--border-input);
+  }
+
+  .border-blue-400,
+  .border-blue-500,
+  .border-blue-600 {
+    border-color: var(--accent-primary);
   }
 
   .divide-slate-100 > :not(:last-child),
@@ -1102,15 +1620,15 @@ progress.lms-progress::-moz-progress-bar {
   .text-sky-700,
   .text-teal-700,
   .text-teal-900 {
-    color: var(--text-primary);
+    color: var(--semantic-info);
   }
 
-  /* Restrained Semantic Feedback ONLY (#16A34A, #DC2626, #D97706) */
+  /* WCAG Brand 2.0 Status Tints: Pass (#0B6E4F / #E3F3EC) */
   .bg-emerald-50,
   .bg-emerald-50\/40,
   .bg-emerald-100 {
-    background-color: var(--surface-card);
-    box-shadow: inset 3px 0 0 0 #16a34a;
+    background-color: var(--semantic-pass-bg);
+    color: var(--semantic-pass);
   }
 
   .border-emerald-200,
@@ -1124,23 +1642,24 @@ progress.lms-progress::-moz-progress-bar {
   .text-emerald-800,
   .text-emerald-900,
   .text-emerald-950 {
-    color: #16a34a;
+    color: var(--semantic-pass);
   }
 
   .bg-emerald-600,
   .bg-emerald-700 {
-    background-color: #0a0a0a;
+    background-color: #0b6e4f;
     color: #ffffff;
   }
 
+  /* WCAG Brand 2.0 Status Tints: Error / Overdue (#B3261E / #FCE9E7) */
   .bg-red-50,
   .bg-red-50\/40,
   .bg-red-100,
   .bg-rose-50,
   .bg-rose-50\/40,
   .bg-rose-100 {
-    background-color: var(--surface-card);
-    box-shadow: inset 3px 0 0 0 #dc2626;
+    background-color: var(--semantic-error-bg);
+    color: var(--semantic-error);
   }
 
   .border-red-200,
@@ -1159,20 +1678,21 @@ progress.lms-progress::-moz-progress-bar {
   .text-rose-600,
   .text-rose-700,
   .text-rose-800 {
-    color: #dc2626;
+    color: var(--semantic-error);
   }
 
   .bg-red-700,
   .bg-rose-600 {
-    background-color: #dc2626;
+    background-color: #b3261e;
     color: #ffffff;
   }
 
+  /* WCAG Brand 2.0 Status Tints: Due Soon / Warning (#855400 / #FBF0D9) */
   .bg-amber-50,
   .bg-amber-50\/40,
   .bg-amber-100 {
-    background-color: var(--surface-card);
-    box-shadow: inset 3px 0 0 0 #d97706;
+    background-color: var(--semantic-warn-bg);
+    color: var(--semantic-warn);
   }
 
   .border-amber-200,
@@ -1186,6 +1706,274 @@ progress.lms-progress::-moz-progress-bar {
   .text-amber-800,
   .text-amber-900,
   .text-amber-950 {
-    color: #d97706;
+    color: var(--semantic-warn);
   }
+}
+
+/* ============================================================================
+   RISE IELTS — Option 2 · Monogram Entry / Login Choreography
+   Faithful replication of Option2.dc.html timing, geometry, echoes & spotlight
+   ============================================================================ */
+.opt2-stage {
+  --opt2-col: clamp(380px, 38vw, 560px);
+}
+
+@media (min-width: 900px) {
+  .opt2-card {
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 56px), calc(100% - 56px) 100%, 0 100%);
+    animation: opt2-pull 700ms cubic-bezier(0.2, 0, 0, 1) 2050ms both;
+  }
+}
+
+@media (max-width: 899px) {
+  .opt2-card {
+    animation: opt2-enter 520ms cubic-bezier(0.2, 0, 0, 1) 650ms both;
+  }
+}
+
+@keyframes opt2-draw {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes opt2-up {
+  from { clip-path: inset(100% 0 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+@keyframes opt2-pull {
+  from { transform: translateX(calc(100% + 32px)); }
+  to { transform: none; }
+}
+
+@keyframes opt2-enter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes opt2-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes opt2-out {
+  to { opacity: 0; visibility: hidden; }
+}
+
+@keyframes opt2-load {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+@keyframes opt2-trace {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes opt2-flood {
+  from { clip-path: inset(100% 0 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+@keyframes opt2-lift {
+  from { opacity: 0; transform: translateY(90px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes opt2-move {
+  from { transform: translate(482px, 280px) scale(1.7); }
+  to { transform: translate(200px, 302px) scale(0.66); }
+}
+
+@keyframes opt2-reveal {
+  from { clip-path: inset(0 100% 0 0); opacity: 0; }
+  1% { opacity: 1; }
+  to { clip-path: inset(0 0 0 0); opacity: 1; }
+}
+
+@keyframes opt2-show {
+  to { visibility: visible; }
+}
+
+.opt2-lim {
+  transform-origin: 0 50%;
+  transform-box: fill-box;
+  animation: opt2-draw 700ms cubic-bezier(0.2, 0, 0, 1) 2300ms both;
+}
+
+.opt2-e1 {
+  animation: opt2-up 550ms cubic-bezier(0.2, 0, 0, 1) 2550ms both;
+}
+
+.opt2-e2 {
+  animation: opt2-up 550ms cubic-bezier(0.2, 0, 0, 1) 2650ms both;
+}
+
+.opt2-zip {
+  animation: opt2-up 550ms cubic-bezier(0.7, 0, 0.2, 1) 2750ms both;
+}
+
+.opt2-mv {
+  transform: translate(200px, 302px) scale(0.66);
+  animation: opt2-move 750ms cubic-bezier(0.7, 0, 0.2, 1) 1900ms both;
+}
+
+.opt2-echo {
+  animation: opt2-lift 700ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.opt2-drop {
+  animation: opt2-out 450ms linear 1850ms forwards;
+}
+
+.opt2-fill {
+  animation: opt2-flood 700ms cubic-bezier(0.7, 0, 0.2, 1) 850ms both;
+}
+
+.opt2-tr {
+  stroke-dasharray: 1;
+  animation:
+    opt2-trace 900ms cubic-bezier(0.5, 0, 0.2, 1) both,
+    opt2-out 400ms linear 1600ms forwards;
+}
+
+.opt2-ise {
+  animation: opt2-reveal 700ms cubic-bezier(0.2, 0, 0, 1) 2500ms both;
+}
+
+.opt2-slog {
+  animation: opt2-enter 500ms cubic-bezier(0.2, 0, 0, 1) 3000ms both;
+}
+
+.opt2-sg {
+  animation: opt2-enter 600ms cubic-bezier(0.2, 0, 0, 1) 3300ms both;
+}
+
+.opt2-late {
+  animation: opt2-fade 300ms linear 2900ms both;
+}
+
+.opt2-mob-slash {
+  animation: opt2-up 600ms cubic-bezier(0.7, 0, 0.2, 1) 900ms both;
+}
+
+.opt2-mob-ise {
+  animation: opt2-reveal 650ms cubic-bezier(0.2, 0, 0, 1) 1300ms both;
+}
+
+.opt2-mob-slog {
+  animation: opt2-enter 450ms cubic-bezier(0.2, 0, 0, 1) 1700ms both;
+}
+
+.opt2-mob-sg {
+  animation: opt2-enter 500ms cubic-bezier(0.2, 0, 0, 1) 1950ms both;
+}
+
+@media (min-width: 900px) {
+  .opt2-in {
+    animation: opt2-enter 340ms cubic-bezier(0, 0, 0.2, 1) 2600ms both;
+  }
+  .opt2-in-1 { animation-delay: 2600ms; }
+  .opt2-in-2 { animation-delay: 2660ms; }
+  .opt2-in-3 { animation-delay: 2720ms; }
+  .opt2-in-4 { animation-delay: 2820ms; }
+  .opt2-in-5 { animation-delay: 2900ms; }
+  .opt2-in-6 { animation-delay: 2940ms; }
+}
+
+@media (max-width: 899px) {
+  .opt2-in {
+    animation: opt2-enter 380ms cubic-bezier(0, 0, 0.2, 1) 950ms both;
+  }
+  .opt2-in-1 { animation-delay: 950ms; }
+  .opt2-in-2 { animation-delay: 1010ms; }
+  .opt2-in-3 { animation-delay: 1070ms; }
+  .opt2-in-4 { animation-delay: 1150ms; }
+  .opt2-in-5 { animation-delay: 1210ms; }
+  .opt2-in-6 { animation-delay: 1250ms; }
+}
+
+.opt2-spot {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 300ms ease;
+  -webkit-mask-image: radial-gradient(260px circle at var(--x, 0px) var(--y, 0px), #000 0, transparent 100%);
+  mask-image: radial-gradient(260px circle at var(--x, 0px) var(--y, 0px), #000 0, transparent 100%);
+  animation: opt2-show 1ms linear 3200ms forwards;
+}
+
+.opt2-stage:hover .opt2-spot {
+  opacity: 1;
+}
+
+.opt2-field {
+  width: 100%;
+  height: 56px;
+  padding: 0 16px;
+  border: 1px solid #8a8798;
+  border-radius: 0;
+  background-color: #ffffff;
+  color: #0b0b0f;
+  font-family: var(--font-brand);
+  font-size: 16px;
+  font-weight: 400;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.opt2-field::placeholder {
+  color: #6e6b7c;
+}
+
+.opt2-field:hover {
+  border-color: #0b0b0f;
+}
+
+.opt2-field:focus {
+  outline: none;
+  border-color: #4b32d6;
+  box-shadow: inset 0 0 0 1px #4b32d6;
+}
+
+.opt2-field[aria-invalid="true"] {
+  border-color: #b3202f;
+}
+
+.opt2-btn {
+  position: relative;
+  width: 100%;
+  height: 58px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  border: 0;
+  background-color: #0b0b0f;
+  color: #ffffff;
+  font-family: var(--font-brand);
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  overflow: hidden;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%);
+  transition: background-color 140ms ease, transform 90ms ease;
+}
+
+.opt2-btn:hover:not(:disabled) {
+  background-color: #4b32d6;
+}
+
+.opt2-btn:focus-visible {
+  outline: none;
+  background-color: #4b32d6;
+  box-shadow: inset 0 0 0 2px #ffffff;
+}
+
+.opt2-btn:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.opt2-loadline {
+  animation: opt2-load 900ms linear infinite;
 }

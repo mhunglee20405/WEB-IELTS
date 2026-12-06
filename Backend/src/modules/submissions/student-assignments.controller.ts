@@ -41,7 +41,12 @@ import {
 import { SubmissionsService } from './submissions.service';
 import { TranslationsService } from 'src/modules/translations/translations.service';
 import { ExtensionsService } from 'src/modules/extensions/extensions.service';
-import { CreateSubmissionDto } from './dto/create-submission.dto';
+import {
+  CreateSubmissionDto,
+  SubmitStudentAssignmentAnswersDto,
+  StudentAssignmentTranslationDto,
+  StudentAssignmentExtensionDto,
+} from './dto/create-submission.dto';
 import { CreateExtensionRequestDto } from 'src/modules/extensions/dto/create-extension-request.dto';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
@@ -467,7 +472,7 @@ export class StudentAssignmentsController {
   @ApiParam({ name: 'id', description: 'StudentAssignment ObjectId' })
   async submitAnswers(
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: SubmitStudentAssignmentAnswersDto,
     @CurrentUser() student: UserDocument,
   ) {
     if (!Types.ObjectId.isValid(id)) {
@@ -485,11 +490,14 @@ export class StudentAssignmentsController {
 
     let answersList: { questionId: string; value: string }[] = [];
     if (Array.isArray(body.answers)) {
-      answersList = body.answers;
+      answersList = body.answers.map((a) => ({
+        questionId: String(a.questionId),
+        value: a.value === null || a.value === undefined ? '' : String(a.value),
+      }));
     } else if (body.answers && typeof body.answers === 'object') {
       answersList = Object.entries(body.answers).map(([questionId, value]) => ({
         questionId,
-        value: String(value ?? ''),
+        value: value === null || value === undefined ? '' : String(value),
       }));
     }
 
@@ -737,6 +745,9 @@ export class StudentAssignmentsController {
     const trStatus = (existing?.status || 'not_started').toLowerCase();
     const isCompleted =
       trStatus === 'submitted' || trStatus === 'reviewed' || trStatus === 'approved';
+    const isPassedForSample =
+      user.role === UserRole.STUDENT ? this.isStudentAssignmentPassed(sa, assignment) : true;
+    const unlockSample = isCompleted && isPassedForSample;
 
     return {
       translationId: existing ? extractObjectId(existing._id) : extractObjectId(sa._id),
@@ -749,8 +760,8 @@ export class StudentAssignmentsController {
       passageVocabs,
       draftText: existing?.translatedText || '',
       minTranslationWords: readingCtx.minTranslationWords,
-      sampleTranslationUnlocked: isCompleted,
-      sampleTranslationHtml: isCompleted ? (readingCtx.sampleTranslationHtml || null) : null,
+      sampleTranslationUnlocked: unlockSample,
+      sampleTranslationHtml: unlockSample ? (readingCtx.sampleTranslationHtml || null) : null,
       status: trStatus,
       teacherFeedback: existing?.teacherComment || undefined,
       submittedAt: existing?.submittedAt ? new Date(existing.submittedAt).toISOString() : undefined,
@@ -764,7 +775,7 @@ export class StudentAssignmentsController {
   @ApiParam({ name: 'id', description: 'StudentAssignment ObjectId' })
   async saveTranslationDraft(
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: StudentAssignmentTranslationDto,
     @CurrentUser() student: UserDocument,
   ) {
     if (!Types.ObjectId.isValid(id)) {
@@ -787,6 +798,14 @@ export class StudentAssignmentsController {
 
     await this.assertAssignmentAccess(sa, assignment, student);
     this.assertAssignmentOpenForStudent(assignment, student);
+
+    if (!this.isStudentAssignmentPassed(sa, assignment)) {
+      const targetScore =
+        assignment.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
+      throw new ForbiddenException(
+        `Translation is locked until you achieve a PASS score (>= ${targetScore}%)`,
+      );
+    }
 
     const readingCtx = await this.resolveReadingExamContext(assignment, true);
     const translatedText = body.translatedText ?? body.textVi ?? '';
@@ -845,7 +864,7 @@ export class StudentAssignmentsController {
   @ApiParam({ name: 'id', description: 'StudentAssignment ObjectId' })
   async submitTranslation(
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: StudentAssignmentTranslationDto,
     @CurrentUser() student: UserDocument,
   ) {
     if (!Types.ObjectId.isValid(id)) {
@@ -869,8 +888,22 @@ export class StudentAssignmentsController {
     await this.assertAssignmentAccess(sa, assignment, student);
     this.assertAssignmentOpenForStudent(assignment, student);
 
+    if (!this.isStudentAssignmentPassed(sa, assignment)) {
+      const targetScore =
+        assignment.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
+      throw new ForbiddenException(
+        `Translation is locked until you achieve a PASS score (>= ${targetScore}%)`,
+      );
+    }
+
     const readingCtx = await this.resolveReadingExamContext(assignment, true);
     const translatedText = body.translatedText ?? body.textVi ?? '';
+    const wordCount = translatedText.trim().split(/\s+/).filter(Boolean).length;
+    if (wordCount < readingCtx.minTranslationWords) {
+      throw new BadRequestException(
+        `Bài dịch cần tối thiểu ${readingCtx.minTranslationWords} từ để hoàn thành và mở bài dịch mẫu (hiện có ${wordCount} từ).`,
+      );
+    }
     const result = await this.translationsService.submit(
       extractObjectId(sa.assignmentId),
       {
@@ -906,10 +939,10 @@ export class StudentAssignmentsController {
   @ApiParam({ name: 'id', description: 'StudentAssignment ObjectId' })
   async createExtension(
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: StudentAssignmentExtensionDto,
     @CurrentUser() student: UserDocument,
   ) {
-    const requestedDeadlineAt = body.requestedDeadlineAt || body.requestedDueAt;
+    const requestedDeadlineAt = body.requestedDeadlineAt || body.requestedDueAt || '';
     const dto: CreateExtensionRequestDto = {
       studentAssignmentId: id,
       requestedDeadlineAt,

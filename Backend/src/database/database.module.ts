@@ -46,11 +46,8 @@ export class DatabaseModule implements OnApplicationBootstrap {
   ) { }
 
   async onApplicationBootstrap(): Promise<void> {
-    const isProduction = this.configService.get<string>('nodeEnv') === 'production';
-    if (isProduction) {
-      this.logger.log(
-        'Production mode detected: skipping automatic index rebuild on bootstrap. Controlled index migration is managed via init:indexes.',
-      );
+    const nodeEnv = this.configService.get<string>('nodeEnv');
+    if (nodeEnv === 'test' || !this.connection?.models) {
       return;
     }
 
@@ -65,7 +62,7 @@ export class DatabaseModule implements OnApplicationBootstrap {
       } catch (err: any) {
         warningCount++;
         this.logger.warn(
-          `Index sync warning on model [${model.modelName}]: ${err.message}`,
+          `Index sync warning on model [${model.modelName}]: ${err?.message || err}`,
         );
       }
     }
@@ -73,7 +70,5 @@ export class DatabaseModule implements OnApplicationBootstrap {
     this.logger.log(
       `Verified indexes for ${models.length} Mongoose models (${successCount} synced, ${warningCount} warnings handled)`,
     );
-    await Promise.all(models.map((model) => model.syncIndexes()));
-    this.logger.log(`Synchronized indexes for ${models.length} Mongoose models`);
   }
 }

@@ -60,54 +60,104 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
   }
 }
 
-async function attemptTokenRefresh(): Promise<string | null> {
+async function attemptTokenRefresh(usedAccessToken?: string | null): Promise<string | null> {
+  const latestAccessToken = tokenStore.getAccessToken();
+  if (
+    usedAccessToken !== undefined &&
+    latestAccessToken &&
+    latestAccessToken !== usedAccessToken
+  ) {
+    return latestAccessToken;
+  }
+
   if (refreshInFlight) {
     return refreshInFlight;
   }
 
   const currentRefreshToken = tokenStore.getRefreshToken();
-  if (!currentRefreshToken) {
+  if (!currentRefreshToken && !tokenStore.hasSessionPresenceCookie()) {
     return null;
   }
 
   refreshInFlight = (async () => {
-    const activeRefreshToken = currentRefreshToken;
-    const existingSession = tokenStore.getSession();
-    try {
-      const response = await fetch(buildUrl("/auth/refresh"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken: activeRefreshToken }),
-        credentials: "include",
-      });
+    const executeRefresh = async (): Promise<string | null> => {
+      const postLockAccessToken = tokenStore.getAccessToken();
+      if (
+        usedAccessToken !== undefined &&
+        postLockAccessToken &&
+        postLockAccessToken !== usedAccessToken
+      ) {
+        return postLockAccessToken;
+      }
 
-      if (!response.ok) {
-        if (tokenStore.getRefreshToken() === activeRefreshToken) {
-          tokenStore.clear();
-          onUnauthorizedHandler?.();
-        }
+      const activeRefreshToken = tokenStore.getRefreshToken();
+      const hasPresenceCookie = tokenStore.hasSessionPresenceCookie();
+      if (!activeRefreshToken && !hasPresenceCookie) {
         return null;
       }
-
-      const raw = await response.json();
-      const tokens = (raw && typeof raw === "object" && "data" in raw ? raw.data : raw) as AuthTokens;
-      if (tokenStore.getRefreshToken() === activeRefreshToken) {
-        if (existingSession) {
-          tokenStore.setSession({
-            user: existingSession.user,
-            tokens,
-          });
-        } else {
-          tokenStore.setTokens(tokens);
+      const existingSession = tokenStore.getSession();
+      const didConcurrentPeerRotate = (): boolean => {
+        if (activeRefreshToken !== null) {
+          return tokenStore.getRefreshToken() !== activeRefreshToken;
         }
-      }
-      return tokens.accessToken;
-    } catch {
-      if (tokenStore.getRefreshToken() === activeRefreshToken) {
+        const latestAcc = tokenStore.getAccessToken();
+        return Boolean(latestAcc && latestAcc !== postLockAccessToken);
+      };
+
+      try {
+        const response = await fetch(buildUrl("/auth/refresh"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            activeRefreshToken ? { refreshToken: activeRefreshToken } : {},
+          ),
+          credentials: "include",
+        });
+
+        if (!response.ok) {
+          if (didConcurrentPeerRotate()) {
+            return tokenStore.getAccessToken();
+          }
+          tokenStore.clear();
+          onUnauthorizedHandler?.();
+          return null;
+        }
+
+        const raw = await response.json();
+        const tokens = (raw && typeof raw === "object" && "data" in raw ? raw.data : raw) as AuthTokens;
+        if (!didConcurrentPeerRotate()) {
+          if (existingSession) {
+            tokenStore.setSession({
+              user: existingSession.user,
+              tokens,
+            });
+          } else {
+            tokenStore.setTokens(tokens);
+          }
+        }
+        return tokens.accessToken;
+      } catch {
+        if (didConcurrentPeerRotate()) {
+          return tokenStore.getAccessToken();
+        }
         tokenStore.clear();
         onUnauthorizedHandler?.();
+        return null;
       }
-      return null;
+    };
+
+    try {
+      const locksApi =
+        typeof navigator !== "undefined" &&
+        "locks" in navigator &&
+        navigator.locks &&
+        typeof navigator.locks.request === "function"
+          ? navigator.locks
+          : null;
+      if (locksApi) {
+        return await locksApi.request("web_ielts_auth_refresh", executeRefresh);
+      }
+      return await executeRefresh();
     } finally {
       refreshInFlight = null;
     }
@@ -116,28 +166,84 @@ async function attemptTokenRefresh(): Promise<string | null> {
   return refreshInFlight;
 }
 
+function getConfiguredApiBaseUrl(): string {
+  return (process.env.NEXT_PUBLIC_API_BASE_URL || env.NEXT_PUBLIC_API_BASE_URL).trim();
+}
+
+function getConfiguredMediaUploadOrigin(): string {
+  const raw = (
+    process.env.NEXT_PUBLIC_MEDIA_UPLOAD_ORIGIN ??
+    env.NEXT_PUBLIC_MEDIA_UPLOAD_ORIGIN ??
+    ""
+  ).trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      return new URL(raw).origin;
+    } catch {
+      return raw.replace(/\/+$/, "");
+    }
+  }
+  return raw.replace(/\/+$/, "");
+}
+
 function buildUrl(path: string): string {
-  const base = env.NEXT_PUBLIC_API_BASE_URL.replace(/\/+$/, "");
+  const base = getConfiguredApiBaseUrl().replace(/\/+$/, "");
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   return `${base}${normalizedPath}`;
 }
 
 /**
- * Resolves relative `/api/...` media upload or stream URLs against the Backend API origin
- * while keeping static `/audio/...` frontend assets and full `http(s)://` URLs unchanged.
+ * Resolves relative `/api/...` media stream URLs against the Backend API origin
+ * when `NEXT_PUBLIC_API_BASE_URL` is an absolute `http(s)://` URL, while keeping
+ * relative proxy paths (`/api/v1/...`), static `/audio/...` assets, and full URLs safe.
  */
 export function resolveBackendMediaUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return "";
   if (trimmed.startsWith("/api/")) {
-    try {
-      const apiOrigin = new URL(env.NEXT_PUBLIC_API_BASE_URL).origin;
-      return `${apiOrigin}${trimmed}`;
-    } catch {
-      return trimmed;
+    const apiBase = getConfiguredApiBaseUrl();
+    if (/^https?:\/\//i.test(apiBase)) {
+      try {
+        const apiOrigin = new URL(apiBase).origin;
+        return `${apiOrigin}${trimmed}`;
+      } catch {
+        return trimmed;
+      }
     }
+    return trimmed;
   }
   return trimmed;
+}
+
+/**
+ * Resolves binary `PUT` upload URLs directly against `NEXT_PUBLIC_MEDIA_UPLOAD_ORIGIN`
+ * when configured so large audio/image uploads bypass reverse-proxy body size limits,
+ * preserving query string parameters (`?expires=...&sig=...`).
+ */
+export function resolveDirectUploadUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+
+  const uploadOrigin = getConfiguredMediaUploadOrigin();
+  if (uploadOrigin) {
+    if (trimmed.startsWith("/api/")) {
+      const parsed = new URL(trimmed, "http://localhost");
+      return `${uploadOrigin}${parsed.pathname}${parsed.search}`;
+    }
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.pathname.startsWith("/api/")) {
+          return `${uploadOrigin}${parsed.pathname}${parsed.search}`;
+        }
+      } catch {
+        return trimmed;
+      }
+    }
+  }
+
+  return resolveBackendMediaUrl(trimmed);
 }
 
 export async function apiRequest<TResponse, TBody = unknown>(
@@ -152,20 +258,19 @@ export async function apiRequest<TResponse, TBody = unknown>(
     requestHeaders["Idempotency-Key"] = options.idempotencyKey;
   }
 
-  const accessToken = options.skipAuth ? null : tokenStore.getAccessToken();
-  if (accessToken) {
-    requestHeaders.Authorization = `Bearer ${accessToken}`;
+  let usedAccessToken = options.skipAuth ? null : tokenStore.getAccessToken();
+  if (usedAccessToken) {
+    requestHeaders.Authorization = `Bearer ${usedAccessToken}`;
   }
 
-  const isMock = isMockApiMode();
-  if (isMock) {
+  if (process.env.NEXT_PUBLIC_API_MODE !== "live" && isMockApiMode()) {
     const { dispatchMockRequest } = await import("./mocks/router");
     return dispatchMockRequest<TResponse>({
       method,
       path: options.path,
       body: options.body,
       headers: requestHeaders,
-      accessToken,
+      accessToken: usedAccessToken,
     });
   }
 
@@ -195,8 +300,9 @@ export async function apiRequest<TResponse, TBody = unknown>(
 
       if (response.status === 401 && !options.skipAuth && !hasRetriedRefresh) {
         hasRetriedRefresh = true;
-        const newAccessToken = await attemptTokenRefresh();
+        const newAccessToken = await attemptTokenRefresh(usedAccessToken);
         if (newAccessToken) {
+          usedAccessToken = newAccessToken;
           requestHeaders.Authorization = `Bearer ${newAccessToken}`;
           attempt -= 1;
           continue;

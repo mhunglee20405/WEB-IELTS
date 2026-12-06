@@ -14,6 +14,8 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { UsersService } from './users.service';
 import { UsersController } from './users.controller';
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
 import { AdminResetPasswordDto } from './dto/admin-reset-password.dto';
 import { AuthService } from '../auth/auth.service';
 import { AuditService } from '../audit/audit.service';
@@ -162,7 +164,7 @@ describe('UsersService', () => {
       expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
         '507f1f77bcf86cd799439011',
         { $set: { fullName: 'Updated Name', phone: '0987654321' } },
-        { new: true },
+        { new: true, runValidators: true },
       );
     });
 
@@ -599,6 +601,207 @@ describe('UsersService', () => {
         actor,
       );
       expect(response.temporaryPassword).toBe('IELTS-ABCDEF');
+    });
+
+    it('enforces @MaxLength(128) on CreateUserDto.password, @IsEnum(UserRole, { each: true }) on roles, clamps findAll pagination, uses 19MB Argon2id, and sanitizes UsersController.update / updateStatus', async () => {
+      const badCreate = plainToInstance(CreateUserDto, {
+        fullName: 'Test Student',
+        email: 'student@example.com',
+        password: 'x'.repeat(129),
+        roles: ['SUPER_HACKER'],
+      });
+      const createErrs = (await validate(badCreate)).map((e) => e.property);
+      expect(createErrs).toEqual(expect.arrayContaining(['password', 'roles']));
+
+      const badUpdate = plainToInstance(UpdateUserDto, {
+        roles: ['INVALID_ROLE'],
+      });
+      expect((await validate(badUpdate)).map((e) => e.property)).toContain('roles');
+
+      // Clamp page >= 1 and 1 <= limit <= 100 in findAll
+      const limitSpy = jest.fn().mockReturnValue({
+        sort: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([mockUser]) }),
+      });
+      const skipSpy = jest.fn().mockReturnValue({ limit: limitSpy });
+      userModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({ skip: skipSpy }),
+      });
+
+      const clamped = await service.findAll(-5, 9999);
+      expect(skipSpy).toHaveBeenCalledWith(0);
+      expect(limitSpy).toHaveBeenCalledWith(100);
+      expect(clamped.page).toBe(1);
+      expect(clamped.limit).toBe(100);
+
+      // 19MB Argon2id in UsersService.create
+      let capturedDoc: any;
+      userModel.mockImplementationOnce((doc: any) => {
+        capturedDoc = doc;
+        return { ...doc, _id: new Types.ObjectId(), save: jest.fn().mockResolvedValue({ ...doc, _id: new Types.ObjectId() }) };
+      });
+      await service.create({
+        fullName: 'Bounded Student',
+        email: 'bounded@example.com',
+        password: 'ValidPassword123!',
+        role: UserRole.STUDENT,
+      });
+      expect(capturedDoc.passwordHash).toContain('$argon2id$v=19$m=19456,t=2,p=1$');
+
+      // runValidators: true on update & updateStatus + controller sanitization
+      const rawDocWithSecret: any = {
+        _id: new Types.ObjectId('507f1f77bcf86cd799439011'),
+        fullName: 'Updated Admin View',
+        email: 'u@example.com',
+        role: UserRole.STUDENT,
+        status: UserStatus.INACTIVE,
+        mustChangePassword: true,
+        passwordHash: 'should-never-leak',
+        toObject() {
+          return {
+            _id: this._id,
+            fullName: this.fullName,
+            email: this.email,
+            role: this.role,
+            status: this.status,
+            mustChangePassword: this.mustChangePassword,
+            passwordHash: this.passwordHash,
+          };
+        },
+      };
+      userModel.findByIdAndUpdate.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(rawDocWithSecret),
+        }),
+      });
+
+      const controller = new UsersController(service);
+      const updatedRes: any = await controller.update('507f1f77bcf86cd799439011', {
+        fullName: 'Updated Admin View',
+      });
+      expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        '507f1f77bcf86cd799439011',
+        { $set: { fullName: 'Updated Admin View' } },
+        { new: true, runValidators: true },
+      );
+      expect(updatedRes.passwordHash).toBeUndefined();
+      expect(updatedRes.id).toBe('507f1f77bcf86cd799439011');
+      expect(updatedRes.mustChangePassword).toBe(true);
+
+      const statusRes: any = await controller.updateStatus('507f1f77bcf86cd799439011', {
+        status: UserStatus.INACTIVE,
+      });
+      expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        '507f1f77bcf86cd799439011',
+        { $set: { status: UserStatus.INACTIVE } },
+        { new: true, runValidators: true },
+      );
+      expect(statusRes.passwordHash).toBeUndefined();
+      expect(statusRes.id).toBe('507f1f77bcf86cd799439011');
+      expect(statusRes.mustChangePassword).toBe(true);
+    });
+
+    it('includes totalPages = Math.ceil(total / limit) in findAll and listActiveTeachers', async () => {
+      userModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          skip: jest.fn().mockReturnValue({
+            limit: jest.fn().mockReturnValue({
+              sort: jest.fn().mockReturnValue({
+                exec: jest.fn().mockResolvedValue([mockUser]),
+              }),
+            }),
+          }),
+        }),
+      });
+      userModel.countDocuments.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(45),
+      });
+
+      const pageRes: any = await service.findAll(1, 20);
+      expect(pageRes.total).toBe(45);
+      expect(pageRes.limit).toBe(20);
+      expect(pageRes.totalPages).toBe(3);
+
+      userModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          limit: jest.fn().mockReturnValue({
+            sort: jest.fn().mockReturnValue({
+              exec: jest.fn().mockResolvedValue([
+                {
+                  ...mockUser,
+                  _id: new Types.ObjectId('507f1f77bcf86cd799439011'),
+                  role: UserRole.TEACHER,
+                  toObject() {
+                    return {
+                      _id: this._id,
+                      fullName: 'Teacher 1',
+                      email: 't1@example.com',
+                      role: UserRole.TEACHER,
+                    };
+                  },
+                },
+              ]),
+            }),
+          }),
+        }),
+      });
+
+      const teachersRes: any = await service.listActiveTeachers();
+      expect(teachersRes.totalPages).toBe(1);
+    });
+
+    it('persists multi-role arrays in update/sanitize and blocks Admin self-demotion or self-suspension', async () => {
+      const targetId = '507f1f77bcf86cd799439011';
+      const multiRoleDoc = {
+        ...mockUser,
+        _id: new Types.ObjectId(targetId),
+        role: UserRole.TEACHER,
+        roles: [UserRole.TEACHER, UserRole.ADMIN],
+        toObject() {
+          return {
+            _id: this._id,
+            fullName: 'Dual Role User',
+            email: 'dual@example.com',
+            role: UserRole.TEACHER,
+            roles: [UserRole.TEACHER, UserRole.ADMIN],
+            status: UserStatus.ACTIVE,
+          };
+        },
+      };
+      userModel.findByIdAndUpdate.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(multiRoleDoc),
+        }),
+      });
+
+      const updated = await service.update(targetId, {
+        roles: [UserRole.TEACHER, UserRole.ADMIN],
+      });
+      expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        targetId,
+        expect.objectContaining({
+          $set: expect.objectContaining({
+            role: UserRole.TEACHER,
+            roles: [UserRole.TEACHER, UserRole.ADMIN],
+          }),
+        }),
+        { new: true, runValidators: true },
+      );
+      const sanitized: any = service.sanitize(updated);
+      expect(sanitized.roles).toEqual([UserRole.TEACHER, UserRole.ADMIN]);
+
+      const selfAdmin: any = {
+        _id: new Types.ObjectId(targetId),
+        role: UserRole.ADMIN,
+        roles: [UserRole.ADMIN],
+      };
+
+      await expect(
+        service.updateStatus(targetId, { status: UserStatus.SUSPENDED }, selfAdmin),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.update(targetId, { roles: [UserRole.TEACHER] }, selfAdmin),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

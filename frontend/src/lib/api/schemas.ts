@@ -252,7 +252,7 @@ export const LessonSchema = z
     message: "endTime must be strictly after startTime",
   });
 
-export const ExerciseTypeSchema = z.enum(["reading", "listening"]);
+export const ExerciseTypeSchema = z.enum(["reading", "listening", "vocabulary", "grammar"]);
 export const ExerciseStatusSchema = z.enum(["draft", "published", "archived"]);
 export const QuestionTypeSchema = z.preprocess((val) => {
   if (typeof val !== "string") return val;
@@ -1260,6 +1260,8 @@ export const StudySummarySchema = z.object({
   totalStudySeconds: z.number().int().min(0),
   todayStudySeconds: z.number().int().min(0),
   last7DaysStudySeconds: z.number().int().min(0),
+  currentStreakDays: z.number().int().min(0).optional(),
+  longestStreakDays: z.number().int().min(0).optional(),
   lastActiveAt: nullableIsoDateStringTransform,
   dailyBreakdown: z.array(DailyStudyPointSchema),
 });

@@ -32,6 +32,7 @@ import {
   UpdateExamPartDto,
   CreateQuestionGroupDto,
   UpdateQuestionGroupDto,
+  ReplaceExamStructureDto,
   ExamTestQueryDto,
 } from './dto/exam-test.dto';
 import { ExamTestMapper, extractObjectId } from './mappers/exam-test.mapper';
@@ -249,8 +250,16 @@ export class ExamTestsService {
     if (!test) {
       throw new NotFoundException('Exam test not found');
     }
-    if (test.status !== ExamTestStatus.PUBLISHED && actor.role === UserRole.STUDENT) {
-      throw new ForbiddenException('This exam test is not available for practice');
+    if (test.status !== ExamTestStatus.PUBLISHED) {
+      if (actor.role === UserRole.STUDENT) {
+        throw new ForbiddenException('This exam test is not available for practice');
+      }
+      if (
+        actor.role === UserRole.TEACHER &&
+        extractObjectId(test.createdBy) !== extractObjectId(actor._id)
+      ) {
+        throw new ForbiddenException('You do not have permission to view this draft exam test');
+      }
     }
     return ExamTestMapper.toStudentSafeTest(test);
   }
@@ -263,8 +272,16 @@ export class ExamTestsService {
     if (!test) {
       throw new NotFoundException('Exam test not found');
     }
-    if (test.status !== ExamTestStatus.PUBLISHED && actor.role === UserRole.STUDENT) {
-      throw new ForbiddenException('This exam test is not available for practice');
+    if (test.status !== ExamTestStatus.PUBLISHED) {
+      if (actor.role === UserRole.STUDENT) {
+        throw new ForbiddenException('This exam test is not available for practice');
+      }
+      if (
+        actor.role === UserRole.TEACHER &&
+        extractObjectId(test.createdBy) !== extractObjectId(actor._id)
+      ) {
+        throw new ForbiddenException('You do not have permission to view this draft exam test');
+      }
     }
 
     const part = test.parts.find((p: any) => extractObjectId(p._id) === partId);
@@ -284,8 +301,9 @@ export class ExamTestsService {
       throw new NotFoundException('Exam test not found');
     }
     this.checkTeacherOwnership(test, actor);
-    this.checkDraftStatus(test);
-
+    if (test.status === ExamTestStatus.ARCHIVED) {
+      throw new BadRequestException('Archived tests cannot be modified.');
+    }
     if (dto.title !== undefined) test.title = dto.title;
     if (dto.subtitle !== undefined) (test as any).subtitle = dto.subtitle;
     if (dto.description !== undefined) test.description = dto.description;
@@ -449,6 +467,8 @@ export class ExamTestsService {
       order: dto.order,
       sharedOptions: dto.sharedOptions,
       maxWords: dto.maxWords,
+      maxSelections: dto.maxSelections,
+      diagramImageUrl: dto.diagramImageUrl,
       summaryTemplateHtml: dto.summaryTemplateHtml,
       questions: dto.questions.map((q) => ({
         number: q.number,
@@ -456,6 +476,7 @@ export class ExamTestsService {
         type: q.type || dto.type,
         points: q.points ?? 1,
         options: q.options,
+        maxSelections: q.maxSelections,
         grading: q.grading,
         explanation: q.explanation?.trim() || undefined,
       })),
@@ -501,6 +522,8 @@ export class ExamTestsService {
     if (dto.order !== undefined) targetGroup.order = dto.order;
     if (dto.sharedOptions !== undefined) targetGroup.sharedOptions = dto.sharedOptions;
     if (dto.maxWords !== undefined) targetGroup.maxWords = dto.maxWords;
+    if (dto.maxSelections !== undefined) targetGroup.maxSelections = dto.maxSelections;
+    if (dto.diagramImageUrl !== undefined) targetGroup.diagramImageUrl = dto.diagramImageUrl;
     if (dto.summaryTemplateHtml !== undefined) targetGroup.summaryTemplateHtml = dto.summaryTemplateHtml;
     if (dto.questions !== undefined) {
       targetGroup.questions = dto.questions.map((q) => ({
@@ -509,11 +532,195 @@ export class ExamTestsService {
         type: q.type || targetGroup.type,
         points: q.points ?? 1,
         options: q.options,
+        maxSelections: q.maxSelections,
         grading: q.grading,
         explanation: q.explanation?.trim() || undefined,
       }));
     }
 
+    const saved = await test.save();
+    return ExamTestMapper.toTeacherDetailedTest(saved);
+  }
+
+  async deleteQuestionGroup(testId: string, groupId: string, actor: UserDocument) {
+    if (!Types.ObjectId.isValid(testId)) {
+      throw new NotFoundException('Exam test not found');
+    }
+    const test = await this.examTestModel.findById(testId).exec();
+    if (!test) {
+      throw new NotFoundException('Exam test not found');
+    }
+    this.checkTeacherOwnership(test, actor);
+    this.checkDraftStatus(test);
+
+    let removed = false;
+    for (const part of test.parts || []) {
+      const idx = (part.questionGroups || []).findIndex(
+        (gr: any) => extractObjectId(gr._id) === groupId,
+      );
+      if (idx !== -1) {
+        part.questionGroups.splice(idx, 1);
+        removed = true;
+        break;
+      }
+    }
+
+    if (!removed) {
+      throw new NotFoundException('Question group not found');
+    }
+
+    const saved = await test.save();
+    return ExamTestMapper.toTeacherDetailedTest(saved);
+  }
+
+  async replaceStructure(
+    testId: string,
+    dto: ReplaceExamStructureDto,
+    actor: UserDocument,
+  ) {
+    if (!Types.ObjectId.isValid(testId)) {
+      throw new NotFoundException('Exam test not found');
+    }
+    const test = await this.examTestModel.findById(testId).exec();
+    if (!test) {
+      throw new NotFoundException('Exam test not found');
+    }
+    this.checkTeacherOwnership(test, actor);
+    if (test.status === ExamTestStatus.ARCHIVED) {
+      throw new BadRequestException('Archived tests cannot be modified.');
+    }
+    const existingPartIds = new Set<string>();
+    const existingGroupIds = new Set<string>();
+    for (const p of test.parts || []) {
+      existingPartIds.add(extractObjectId((p as any)._id));
+      for (const g of p.questionGroups || []) {
+        existingGroupIds.add(extractObjectId((g as any)._id));
+      }
+    }
+
+    const usedPartIds = new Set<string>();
+    const usedGroupIds = new Set<string>();
+
+    const nextParts = (dto.parts || []).map((pDto, pIdx) => {
+      if (test.skill === ExamSkill.READING && pDto.type !== PartType.PASSAGE) {
+        throw new BadRequestException('Reading tests only accept PASSAGE parts');
+      }
+      if (test.skill === ExamSkill.LISTENING && pDto.type !== PartType.SECTION) {
+        throw new BadRequestException('Listening tests only accept SECTION parts');
+      }
+
+      const canPreservePartId =
+        Boolean(pDto.id) &&
+        Types.ObjectId.isValid(pDto.id!) &&
+        existingPartIds.has(pDto.id!) &&
+        !usedPartIds.has(pDto.id!);
+      if (canPreservePartId) {
+        usedPartIds.add(pDto.id!);
+      }
+      const partObjectId = canPreservePartId
+        ? new Types.ObjectId(pDto.id!)
+        : new Types.ObjectId();
+
+      const resolvedAudioAssetId =
+        pDto.audioAssetId && Types.ObjectId.isValid(pDto.audioAssetId)
+          ? new Types.ObjectId(pDto.audioAssetId)
+          : undefined;
+      const resolvedPlaybackUrl =
+        pDto.audioPlaybackUrl ||
+        (pDto.audioAssetId && !Types.ObjectId.isValid(pDto.audioAssetId)
+          ? pDto.audioAssetId
+          : undefined);
+
+      const questionGroups = (pDto.questionGroups || []).map((gDto, gIdx) => {
+        const canPreserveGroupId =
+          Boolean(gDto.id) &&
+          Types.ObjectId.isValid(gDto.id!) &&
+          existingGroupIds.has(gDto.id!) &&
+          !usedGroupIds.has(gDto.id!);
+        if (canPreserveGroupId) {
+          usedGroupIds.add(gDto.id!);
+        }
+        const groupObjectId = canPreserveGroupId
+          ? new Types.ObjectId(gDto.id!)
+          : new Types.ObjectId();
+
+        return {
+          _id: groupObjectId,
+          type: gDto.type,
+          title: gDto.title,
+          instruction: gDto.instruction,
+          order: gDto.order ?? gIdx + 1,
+          sharedOptions: gDto.sharedOptions,
+          maxWords: gDto.maxWords,
+          maxSelections: gDto.maxSelections,
+          diagramImageUrl: gDto.diagramImageUrl,
+          summaryTemplateHtml: gDto.summaryTemplateHtml,
+          questions: (gDto.questions || []).map((q) => ({
+            number: q.number,
+            prompt: q.prompt,
+            type: q.type || gDto.type,
+            points: q.points ?? 1,
+            options: q.options,
+            maxSelections: q.maxSelections,
+            grading: q.grading,
+            explanation: q.explanation?.trim() || undefined,
+          })),
+        };
+      });
+
+      return {
+        _id: partObjectId,
+        type: pDto.type,
+        ordinal: pDto.ordinal ?? pIdx + 1,
+        title: pDto.title,
+        contentHtml: pDto.contentHtml,
+        sampleTranslationHtml: pDto.sampleTranslationHtml,
+        minTranslationWords: pDto.minTranslationWords ?? 30,
+        audioAssetId: resolvedAudioAssetId,
+        audioPlaybackUrl: resolvedPlaybackUrl,
+        transcript: pDto.transcript,
+        audioAllowPause: pDto.audioAllowPause ?? true,
+        audioAllowSeek: pDto.audioAllowSeek ?? true,
+        audioMaxPlayCount: pDto.audioMaxPlayCount ?? null,
+        durationSeconds: pDto.durationSeconds,
+        questionGroups,
+      };
+    });
+
+    if (test.status === ExamTestStatus.PUBLISHED) {
+      const totalReplacementQuestions = nextParts.reduce(
+        (sum, p) =>
+          sum +
+          (p.questionGroups || []).reduce(
+            (gSum, g) => gSum + (g.questions || []).length,
+            0,
+          ),
+        0,
+      );
+      if (nextParts.length === 0 || totalReplacementQuestions === 0) {
+        throw new BadRequestException(
+          'Published exam structure must retain at least one part and one question.',
+        );
+      }
+      test.version = (test.version || 1) + 1;
+    }
+
+    test.parts = nextParts as any;
+    const saved = await test.save();
+    return ExamTestMapper.toTeacherDetailedTest(saved);
+  }
+
+  async archiveTest(testId: string, actor: UserDocument) {
+    if (!Types.ObjectId.isValid(testId)) {
+      throw new NotFoundException('Exam test not found');
+    }
+    const test = await this.examTestModel.findById(testId).exec();
+    if (!test) {
+      throw new NotFoundException('Exam test not found');
+    }
+    this.checkTeacherOwnership(test, actor);
+
+    test.status = ExamTestStatus.ARCHIVED;
     const saved = await test.save();
     return ExamTestMapper.toTeacherDetailedTest(saved);
   }

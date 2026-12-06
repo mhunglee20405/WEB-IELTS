@@ -29,9 +29,10 @@ export default function TeacherNewCoursePage() {
   });
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-6">
       <PageHeader
-        title="Tạo khóa học mới"
+        lead="Tạo"
+        title="khóa học mới"
         subtitle="Thiết lập lớp 1:1 hoặc lớp nhóm, lịch dạy cố định hàng tuần và gửi Quản trị viên phê duyệt."
         actions={
           <Link
@@ -44,7 +45,7 @@ export default function TeacherNewCoursePage() {
         }
       />
 
-      <div className="lms-card">
+      <div className="lms-card mx-auto w-full max-w-4xl p-6">
         <CourseForm
           mode="create"
           actorRole="teacher"

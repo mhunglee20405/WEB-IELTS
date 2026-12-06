@@ -143,6 +143,13 @@ export class ExamTestMapper {
         if (qNum < qMin) qMin = qNum;
         if (qNum > qMax) qMax = qNum;
         totalPartQuestions++;
+        const isMulti =
+          String(q.type || g.type).toUpperCase().includes('MULTIPLE_CHOICE_MULTIPLE') ||
+          String(q.type || g.type).toUpperCase() === 'MCQ_MULTI';
+        const computedMaxSelections =
+          q.maxSelections ??
+          g.maxSelections ??
+          (isMulti ? Math.max(2, q.grading?.acceptedKeys?.length || 2) : 1);
         return {
           id: q.number.toString(),
           groupId: extractObjectId(g._id || `grp-${gIdx}`),
@@ -153,7 +160,7 @@ export class ExamTestMapper {
           type: q.type,
           points: q.points,
           options: q.options || [],
-          maxSelections: 1,
+          maxSelections: computedMaxSelections,
           maxWords: q.grading?.maxWords || g.maxWords || undefined,
           // Zero Leakage: NEVER leak grading, acceptedKeys, etc.
         };
@@ -173,6 +180,8 @@ export class ExamTestMapper {
         questionNumberEnd: gQuestions.length > 0 ? gQuestions[gQuestions.length - 1].questionNumber : 1,
         sharedOptions: g.sharedOptions || [],
         summaryTemplateHtml: g.summaryTemplateHtml || undefined,
+        diagramImageUrl: g.diagramImageUrl,
+        maxSelections: g.maxSelections,
         maxWords: g.maxWords,
         questionIds: gQuestions.map((q: any) => q.questionNumber.toString()),
         questions: gQuestions,
@@ -240,6 +249,8 @@ export class ExamTestMapper {
           groupNumber: g.order || gIdx + 1,
           sharedOptions: g.sharedOptions,
           summaryTemplateHtml: g.summaryTemplateHtml || undefined,
+          diagramImageUrl: g.diagramImageUrl,
+          maxSelections: g.maxSelections,
           maxWords: g.maxWords,
           questions: (g.questions || []).map((q: any) => {
             const num = Number(q.number);
@@ -255,6 +266,7 @@ export class ExamTestMapper {
               questionType: q.type,
               points: q.points,
               options: q.options,
+              maxSelections: q.maxSelections,
               grading: q.grading,
               correctAnswer: acceptedKeys[0] || '',
               acceptedAnswers: acceptedKeys,

@@ -12,11 +12,18 @@ import { Model, Types } from 'mongoose';
 import { Course, CourseDocument } from 'src/database/schemas/course.schema';
 import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
 import { User, UserDocument } from 'src/database/schemas/user.schema';
+import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.schema';
 import {
+  StudentAssignment,
+  StudentAssignmentDocument,
+} from 'src/database/schemas/student-assignment.schema';
+import {
+  AssignmentStatus,
   CourseStatus,
   CourseType,
   EnrollmentStatus,
   NotificationType,
+  StudentAssignmentStatus,
   UserRole,
   UserStatus,
 } from 'src/database/schemas/enums';
@@ -33,6 +40,12 @@ export class EnrollmentsService {
     @InjectModel(User.name) private userModel: Model<UserDocument>,
     @Optional() private notificationsService?: NotificationsService,
     @Optional() private auditService?: AuditService,
+    @Optional()
+    @InjectModel(Assignment.name)
+    private assignmentModel?: Model<AssignmentDocument>,
+    @Optional()
+    @InjectModel(StudentAssignment.name)
+    private studentAssignmentModel?: Model<StudentAssignmentDocument>,
   ) {}
 
   /**
@@ -143,6 +156,7 @@ export class EnrollmentsService {
           throw new ConflictException('Student is already enrolled in this course');
         }
 
+        await this.backfillStudentAssignmentsOnEnroll(courseObjectId, studentObjectId);
         this.dispatchEnrollmentEvents(course, studentId, reactivated._id, actor);
         return reactivated;
       }
@@ -157,6 +171,7 @@ export class EnrollmentsService {
       });
 
       const saved = await enrollment.save();
+      await this.backfillStudentAssignmentsOnEnroll(courseObjectId, studentObjectId);
       this.dispatchEnrollmentEvents(course, studentId, saved._id, actor);
       return saved;
     } catch (error: unknown) {
@@ -227,6 +242,44 @@ export class EnrollmentsService {
       throw new NotFoundException('Active enrollment not found for this student in this course');
     }
 
+    if (this.assignmentModel && this.studentAssignmentModel) {
+      const asgQuery = this.assignmentModel.find({
+        courseId: new Types.ObjectId(courseId),
+      });
+      const selectedAsgQuery =
+        typeof (asgQuery as any)?.select === 'function'
+          ? (asgQuery as any).select('_id')
+          : asgQuery;
+      const courseAssignments =
+        typeof (selectedAsgQuery as any)?.exec === 'function'
+          ? await (selectedAsgQuery as any).exec()
+          : await selectedAsgQuery;
+      const assignmentIds = (courseAssignments || []).map((a: any) => a._id);
+
+      if (assignmentIds.length > 0) {
+        const updateManyQuery = this.studentAssignmentModel.updateMany(
+          {
+            studentId: new Types.ObjectId(studentId),
+            assignmentId: { $in: assignmentIds },
+            status: {
+              $in: [
+                StudentAssignmentStatus.NOT_STARTED,
+                StudentAssignmentStatus.IN_PROGRESS,
+              ],
+            },
+          },
+          {
+            $set: { status: StudentAssignmentStatus.EXCUSED },
+          },
+        );
+        if (typeof (updateManyQuery as any)?.exec === 'function') {
+          await (updateManyQuery as any).exec();
+        } else {
+          await updateManyQuery;
+        }
+      }
+    }
+
     return { message: 'Student removed from course', enrollment: updated };
   }
 
@@ -249,6 +302,106 @@ export class EnrollmentsService {
     ]);
 
     return { items, total, page, limit };
+  }
+
+  private async backfillStudentAssignmentsOnEnroll(
+    courseObjectId: Types.ObjectId,
+    studentObjectId: Types.ObjectId,
+  ): Promise<void> {
+    if (!this.assignmentModel || !this.studentAssignmentModel) {
+      return;
+    }
+
+    try {
+      const asgQuery = this.assignmentModel.find({
+        courseId: courseObjectId,
+        status: {
+          $in: [
+            AssignmentStatus.PUBLISHED,
+            AssignmentStatus.SCHEDULED,
+            AssignmentStatus.AVAILABLE,
+          ],
+        },
+      });
+      const selAsgQuery =
+        typeof (asgQuery as any)?.select === 'function'
+          ? (asgQuery as any).select('_id deadlineAt')
+          : asgQuery;
+      const activeAssignments: any[] =
+        typeof (selAsgQuery as any)?.exec === 'function'
+          ? await (selAsgQuery as any).exec()
+          : await selAsgQuery;
+
+      if (!Array.isArray(activeAssignments) || activeAssignments.length === 0) {
+        return;
+      }
+
+      const assignmentIds = activeAssignments.map((a) => a._id);
+      const saQuery = this.studentAssignmentModel.find({
+        studentId: studentObjectId,
+        assignmentId: { $in: assignmentIds },
+      });
+      const selSaQuery =
+        typeof (saQuery as any)?.select === 'function'
+          ? (saQuery as any).select('assignmentId status')
+          : saQuery;
+      const existingSAs: any[] =
+        typeof (selSaQuery as any)?.exec === 'function'
+          ? await (selSaQuery as any).exec()
+          : await selSaQuery;
+
+      const existingSet = new Set<string>();
+      const excusedAssignmentIds: Types.ObjectId[] = [];
+      for (const sa of existingSAs || []) {
+        if (sa?.assignmentId) {
+          existingSet.add(String(sa.assignmentId));
+          if (sa.status === StudentAssignmentStatus.EXCUSED) {
+            excusedAssignmentIds.push(sa.assignmentId);
+          }
+        }
+      }
+
+      if (
+        excusedAssignmentIds.length > 0 &&
+        typeof this.studentAssignmentModel.updateMany === 'function'
+      ) {
+        const reactivateQuery = this.studentAssignmentModel.updateMany(
+          {
+            studentId: studentObjectId,
+            assignmentId: { $in: excusedAssignmentIds },
+            status: StudentAssignmentStatus.EXCUSED,
+          },
+          { $set: { status: StudentAssignmentStatus.NOT_STARTED } },
+        );
+        if (typeof (reactivateQuery as any)?.exec === 'function') {
+          await (reactivateQuery as any).exec();
+        } else {
+          await reactivateQuery;
+        }
+      }
+
+      const missing = activeAssignments.filter((a) => !existingSet.has(String(a._id)));
+      if (missing.length > 0 && typeof this.studentAssignmentModel.insertMany === 'function') {
+        const toInsert = missing.map((a) => ({
+          assignmentId: a._id,
+          studentId: studentObjectId,
+          originalDeadlineAt: a.deadlineAt,
+          effectiveDeadlineAt: a.deadlineAt,
+          status: StudentAssignmentStatus.NOT_STARTED,
+        }));
+        try {
+          await this.studentAssignmentModel.insertMany(toInsert, { ordered: false });
+        } catch (err: any) {
+          if (!this.isMongoDuplicateKeyError(err)) {
+            throw err;
+          }
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `Failed to backfill StudentAssignments on enroll for student ${studentObjectId.toHexString()} in course ${courseObjectId.toHexString()}: ${err?.message || err}`,
+      );
+    }
   }
 
   private isMongoDuplicateKeyError(error: unknown): boolean {

@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BookOpen, Clock, FileCheck2, Headphones, Layers, PlayCircle, Sparkles } from "lucide-react";
 import {
   Badge,
+  buttonVariants,
   FilterToolbar,
   PageHeader,
   QueryState,
@@ -83,9 +84,10 @@ export default function StudentPracticeLibraryPage() {
   const attempts = recentAttemptsQuery.data?.items ?? [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
-        title="Thư viện luyện thi IELTS"
+        lead="Thư viện"
+        title="luyện thi IELTS"
         subtitle="Chọn đề Reading, Listening, Vocabulary hoặc Grammar để luyện tập và thi thử."
       />
 
@@ -115,7 +117,7 @@ export default function StudentPracticeLibraryPage() {
           aria-label="Lọc theo chế độ"
           value={modeFilter}
           onChange={(e) => setModeFilter(e.target.value as "" | ExamMode)}
-          className="lms-input h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800"
+          className="lms-input w-full sm:w-44"
         >
           <option value="">Tất cả chế độ</option>
           <option value="PART">Hỗ trợ luyện từng Part</option>
@@ -125,7 +127,7 @@ export default function StudentPracticeLibraryPage() {
           aria-label="Lọc theo độ khó"
           value={difficulty}
           onChange={(e) => setDifficulty(e.target.value)}
-          className="lms-input h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800"
+          className="lms-input w-full sm:w-44"
         >
           <option value="">Mọi trình độ</option>
           <option value="FOUNDATION">Nền tảng (5.0–5.5)</option>
@@ -144,18 +146,18 @@ export default function StudentPracticeLibraryPage() {
         emptyDescription="Thử bỏ bộ lọc hoặc chuyển tab kỹ năng khác."
         onRetry={() => void catalogQuery.refetch()}
       >
-        <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="lms-card divide-y divide-[#E2E0E8] p-0 dark:divide-[#2B2936]">
           {tests.map((test) => {
             const isQuizSkill = test.skill === "VOCABULARY" || test.skill === "GRAMMAR";
             const minutes = Math.round(test.totalDurationSeconds / 60);
             const skillBadgeClass =
               test.skill === "READING"
-                ? "bg-blue-50 text-blue-700"
+                ? "bg-[#ECE9FD] text-[#3A22C4] dark:bg-[#5538EE]/25 dark:text-[#A998FF]"
                 : test.skill === "LISTENING"
-                  ? "bg-sky-50 text-sky-700"
+                  ? "bg-[#E2E0E8] text-black dark:bg-[#2B2936] dark:text-white"
                   : test.skill === "VOCABULARY"
-                    ? "bg-violet-50 text-violet-700"
-                    : "bg-teal-50 text-teal-700";
+                    ? "bg-[#E3F3EC] text-[#0B6E4F] dark:bg-[#0B6E4F]/25 dark:text-[#5FD3A6]"
+                    : "bg-[#FBF0D9] text-[#855400] dark:bg-[#855400]/28 dark:text-[#F2BD55]";
             const skillLabel =
               test.skill === "READING"
                 ? "Reading"
@@ -168,21 +170,21 @@ export default function StudentPracticeLibraryPage() {
             return (
               <article
                 key={test.id}
-                className="flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-slate-50/70 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-3 px-5 py-4 transition-colors sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="min-w-0 flex-1 space-y-1">
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold ${skillBadgeClass}`}
+                      className={`inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-xs font-medium ${skillBadgeClass}`}
                     >
                       {test.skill === "READING" ? (
-                        <BookOpen className="h-3.5 w-3.5" />
+                        <BookOpen className="h-3.5 w-3.5" aria-hidden={true} />
                       ) : test.skill === "LISTENING" ? (
-                        <Headphones className="h-3.5 w-3.5" />
+                        <Headphones className="h-3.5 w-3.5" aria-hidden={true} />
                       ) : test.skill === "VOCABULARY" ? (
-                        <Sparkles className="h-3.5 w-3.5" />
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden={true} />
                       ) : (
-                        <FileCheck2 className="h-3.5 w-3.5" />
+                        <FileCheck2 className="h-3.5 w-3.5" aria-hidden={true} />
                       )}
                       {skillLabel}
                     </span>
@@ -191,25 +193,25 @@ export default function StudentPracticeLibraryPage() {
                         {DIFFICULTY_LABELS[test.difficulty] ?? test.difficulty}
                       </Badge>
                     )}
-                    <h2 className="text-sm font-bold text-slate-900">
-                      <Link href={detailHref} className="hover:text-blue-700 hover:underline">
+                    <h2 className="text-[15px] font-semibold text-black dark:text-white">
+                      <Link href={detailHref} className="rise-link hover:text-[#5538EE] dark:hover:text-[#A998FF]">
                         {test.title}
                       </Link>
                     </h2>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
-                    <span className="inline-flex items-center gap-1 font-medium text-slate-700">
-                      <Layers className="h-3.5 w-3.5 text-slate-500" />
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#47454F] dark:text-[#C9C7D1]">
+                    <span className="inline-flex items-center gap-1 font-medium">
+                      <Layers className="h-3.5 w-3.5 text-[#66636F] dark:text-[#A5A2B2]" aria-hidden={true} />
                       {isQuizSkill
                         ? `${test.totalQuestions} câu trắc nghiệm`
                         : `${test.partCount} ${test.skill === "READING" ? "Passage" : "Section"} · ${test.totalQuestions} câu`}
                     </span>
-                    <span aria-hidden={true} className="text-slate-300">
+                    <span aria-hidden={true} className="text-[#C9C7D1] dark:text-[#3E3B4D]">
                       ·
                     </span>
-                    <span className="inline-flex items-center gap-1 font-medium text-slate-700">
-                      <Clock className="h-3.5 w-3.5 text-slate-500" />
+                    <span className="inline-flex items-center gap-1 font-medium">
+                      <Clock className="h-3.5 w-3.5 text-[#66636F] dark:text-[#A5A2B2]" aria-hidden={true} />
                       {minutes > 0 ? `${minutes} phút` : "Không giới hạn"}
                     </span>
                     {!isQuizSkill && test.allowedModes?.includes("PART") && (
@@ -219,13 +221,13 @@ export default function StudentPracticeLibraryPage() {
                       <Badge variant="success">Full Test</Badge>
                     )}
                     {test.subtitle && (
-                      <span className="truncate text-slate-500">· {test.subtitle}</span>
+                      <span className="truncate text-[#66636F] dark:text-[#A5A2B2]">· {test.subtitle}</span>
                     )}
                     {test.tags &&
                       test.tags.slice(0, 3).map((tag) => (
                         <span
                           key={tag}
-                          className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600"
+                          className="rounded-[2px] border border-[#E2E0E8] px-1.5 py-0.5 text-[11px] text-[#66636F] dark:border-[#2B2936] dark:text-[#A5A2B2]"
                         >
                           #{tag}
                         </span>
@@ -236,9 +238,9 @@ export default function StudentPracticeLibraryPage() {
                 <div className="flex shrink-0 items-center justify-end">
                   <Link
                     href={detailHref}
-                    className="rise-btn-diagonal inline-flex h-8 items-center justify-center gap-1.5 border border-black bg-black px-4 text-xs font-semibold text-white hover:bg-[#1A1A1A] dark:border-white dark:bg-white dark:text-black"
+                    className={buttonVariants({ variant: "soft", size: "sm" })}
                   >
-                    <PlayCircle className="h-3.5 w-3.5" />
+                    <PlayCircle className="h-3.5 w-3.5" aria-hidden={true} />
                     Chọn chế độ &amp; Làm bài
                   </Link>
                 </div>
@@ -249,20 +251,20 @@ export default function StudentPracticeLibraryPage() {
       </QueryState>
 
       {attempts.length > 0 && (
-        <section aria-label="Lịch sử làm bài gần đây" className="space-y-2">
-          <h2 className="text-sm font-bold text-slate-900">
+        <section aria-label="Lịch sử làm bài gần đây" className="space-y-3">
+          <h2 className="text-lg font-semibold tracking-[-0.01em] text-black dark:text-white">
             Lượt thi gần đây của bạn
           </h2>
-          <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="lms-card divide-y divide-[#E2E0E8] p-0 dark:divide-[#2B2936]">
             {attempts.map((item) => (
               <div
                 key={item.attemptId}
-                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs hover:bg-slate-50/70"
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm transition-colors hover:bg-[#ECE9FD] dark:hover:bg-[#22202B]"
               >
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                  <span className="truncate font-semibold text-slate-900">{item.testTitle}</span>
+                  <span className="truncate font-semibold text-black dark:text-white">{item.testTitle}</span>
                   {item.partTitle && (
-                    <span className="truncate text-slate-500">· {item.partTitle}</span>
+                    <span className="truncate text-xs text-[#66636F] dark:text-[#A5A2B2]">· {item.partTitle}</span>
                   )}
                   <Badge variant="neutral">
                     {item.mode === "FULL" ? "Full Test" : "Part"}
@@ -278,7 +280,7 @@ export default function StudentPracticeLibraryPage() {
                   />
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
-                  <span className="font-bold tabular-nums text-slate-900">
+                  <span className="font-semibold tabular-nums text-black dark:text-white">
                     {item.scorePercent !== null && item.scorePercent !== undefined
                       ? `${item.scorePercent}%`
                       : "—"}
@@ -289,7 +291,7 @@ export default function StudentPracticeLibraryPage() {
                         ? `/student/exam/${encodeURIComponent(item.attemptId)}`
                         : `/student/exam/${encodeURIComponent(item.attemptId)}/result`
                     }
-                    className="inline-flex h-7 items-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                    className={buttonVariants({ variant: "secondary", size: "sm" })}
                   >
                     {item.status === "IN_PROGRESS" ? "Tiếp tục" : "Xem kết quả"}
                   </Link>

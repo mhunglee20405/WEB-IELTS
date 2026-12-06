@@ -88,33 +88,34 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
     expect(headers["content-security-policy"]).toContain("object-src 'none'");
 
-    await expect(page).toHaveTitle(/Đăng nhập hệ thống \| IELTS Academic LMS/);
+    await expect(page).toHaveTitle(
+      /Đăng nhập \| RISE IELTS|Đăng nhập hệ thống \| IELTS Academic LMS/,
+    );
     await assertNoHorizontalOverflow(page);
     await assertZeroAxeViolations(page, "/login desktop");
-    const loginCardBounds = await page.evaluate(() => {
-      const canvas = document.querySelector(".lms-auth-canvas");
-      const card = document.querySelector(".lms-auth-card");
-      const devBar = document.querySelector(".lms-auth-devbar");
-      const canvasRect = canvas?.getBoundingClientRect();
-      const cardRect = card?.getBoundingClientRect();
-      const devRect = devBar?.getBoundingClientRect();
+    await expect(page.locator("main#main-content form")).toBeVisible();
+    await expect(page.locator('form input[type="email"]#email')).toBeVisible();
+    await expect(page.locator('form input[type="password"]#password')).toBeVisible();
+    await expect(page.locator('form button[type="submit"]')).toBeVisible();
+
+    const loginFormBounds = await page.evaluate(() => {
+      const main = document.querySelector("main#main-content");
+      const form = document.querySelector("main#main-content form");
+      const mainRect = main?.getBoundingClientRect();
+      const formRect = form?.getBoundingClientRect();
       return {
-        canvasCenterX: canvasRect ? canvasRect.left + canvasRect.width / 2 : 0,
+        mainCenterX: mainRect ? mainRect.left + mainRect.width / 2 : 0,
         viewportHeight: window.innerHeight,
-        cardCenterX: cardRect ? cardRect.left + cardRect.width / 2 : 0,
-        devCenterX: devRect ? devRect.left + devRect.width / 2 : null,
-        cardTop: cardRect ? cardRect.top : 0,
-        cardBottom: cardRect ? cardRect.bottom : 0,
-        devTop: devRect ? devRect.top : null,
+        formCenterX: formRect ? formRect.left + formRect.width / 2 : 0,
+        formTop: formRect ? formRect.top : 0,
+        formBottom: formRect ? formRect.bottom : 0,
       };
     });
-    expect(Math.abs(loginCardBounds.cardCenterX - loginCardBounds.canvasCenterX)).toBeLessThanOrEqual(2);
-    expect(loginCardBounds.cardTop).toBeGreaterThan(20);
-    expect(loginCardBounds.cardBottom).toBeLessThan(loginCardBounds.viewportHeight);
-    if (loginCardBounds.devTop !== null && loginCardBounds.devCenterX !== null) {
-      expect(Math.abs(loginCardBounds.devCenterX - loginCardBounds.canvasCenterX)).toBeLessThanOrEqual(2);
-      expect(loginCardBounds.devTop).toBeGreaterThanOrEqual(loginCardBounds.cardBottom + 20);
-    }
+    expect(Math.abs(loginFormBounds.formCenterX - loginFormBounds.mainCenterX)).toBeLessThanOrEqual(
+      4,
+    );
+    expect(loginFormBounds.formTop).toBeGreaterThan(20);
+    expect(loginFormBounds.formBottom).toBeLessThan(loginFormBounds.viewportHeight);
 
     // Unauthenticated student route redirects to /login?next=...
     await page.goto("/student/assignments");

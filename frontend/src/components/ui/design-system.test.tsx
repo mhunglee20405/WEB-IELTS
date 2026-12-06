@@ -48,7 +48,7 @@ describe("LMS Design System UI Primitives", () => {
     expect(onChange).toHaveBeenLastCalledWith("");
   });
 
-  it("separates pill StatusBadge with status dot from rounded-md MetaTag and button variants", () => {
+  it("renders Brand Identity 2.0 chamfered buttons, WCAG status badges, and rectangular MetaTags", () => {
     render(
       <div>
         <MetaTag variant="code">C01-IELTS</MetaTag>
@@ -60,12 +60,18 @@ describe("LMS Design System UI Primitives", () => {
       </div>,
     );
 
-    expect(screen.getByText("C01-IELTS").className).toContain("rounded-md");
-    expect(screen.getByText("Lớp nhóm").className).toContain("rounded-md");
-    expect(screen.getByText("Đang hoạt động").parentElement?.className).toContain("rounded-full");
-    expect(screen.getByRole("button", { name: "Tạo mới" }).className).toContain("bg-[#0A0A0A]");
-    expect(screen.getByRole("button", { name: "Tạo mới" }).className).toContain("rise-btn-diagonal");
-    expect(screen.getByRole("button", { name: "Quản lý học viên" }).className).toContain("rounded-md");
+    expect(screen.getByText("C01-IELTS").className).toContain("rounded-[2px]");
+    expect(screen.getByText("Lớp nhóm").className).toContain("rounded-[2px]");
+    const statusBadge = screen.getByText("Đang hoạt động").parentElement;
+    expect(statusBadge?.className).toContain("bg-[#E3F3EC]");
+    expect(statusBadge?.className).toContain("text-[#0B6E4F]");
+    const primaryBtn = screen.getByRole("button", { name: "Tạo mới" });
+    expect(primaryBtn.className).toContain("rise-chamfer-btn--primary");
+    expect(primaryBtn.className).toContain("min-h-[44px]");
+    expect(screen.getByRole("button", { name: "Quản lý học viên" }).className).toContain(
+      "rise-chamfer-btn--dark",
+    );
+    expect(screen.getByRole("button", { name: "Chỉnh sửa" }).className).toContain("text-[#5538EE]");
   });
 });
 

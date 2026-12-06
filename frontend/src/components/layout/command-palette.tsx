@@ -192,7 +192,7 @@ export function CommandPalette({
       aria-labelledby={titleId}
       onClose={onClose}
       onClick={handleBackdropClick}
-      className="lms-dialog max-w-lg overflow-hidden rounded-2xl border border-slate-200/90 p-0 shadow-2xl dark:border-slate-700"
+      className="lms-dialog max-w-lg overflow-hidden rounded-[2px] border border-[#E2E0E8] p-0 shadow-2xl dark:border-[#2B2936]"
     >
       {open ? (
         <div onKeyDown={handleKeyDown} className="flex max-h-[75dvh] flex-col">
@@ -200,8 +200,8 @@ export function CommandPalette({
             Bảng điều hướng nhanh
           </h2>
 
-          <div className="flex items-center gap-2.5 border-b border-[#D4D4D4] px-4 py-3 dark:border-[#262626]">
-            <Search className="h-4 w-4 shrink-0 text-black dark:text-white" aria-hidden="true" />
+          <div className="flex items-center gap-2.5 border-b border-[#E2E0E8] px-4 py-3 dark:border-[#2B2936]">
+            <Search className="h-4 w-4 shrink-0 text-[#5538EE] dark:text-[#A998FF]" aria-hidden="true" />
             <input
               ref={inputRef}
               type="search"
@@ -212,13 +212,13 @@ export function CommandPalette({
               }}
               placeholder="Tìm trang hoặc thao tác nhanh (hỗ trợ tiếng Việt không dấu)..."
               aria-label="Nhập tên trang hoặc lệnh cần mở nhanh"
-              className="w-full border-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
+              className="w-full border-0 bg-transparent text-sm text-black placeholder:text-[#66636F] focus:outline-none dark:text-white dark:placeholder:text-[#A5A2B2]"
             />
             <button
               type="button"
               onClick={onClose}
               aria-label="Đóng bảng tìm nhanh"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] text-[#66636F] hover:bg-[#ECE9FD] hover:text-black dark:text-[#A5A2B2] dark:hover:bg-[#22202B] dark:hover:text-white"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -239,7 +239,7 @@ export function CommandPalette({
                   return (
                     <li key={entry.id}>
                       {showGroup ? (
-                        <div className="px-2.5 pt-2 pb-1 text-[11px] font-semibold tracking-[0.15em] text-black uppercase select-none dark:text-white">
+                        <div className="px-2.5 pt-2 pb-1 text-xs font-medium text-[#66636F] select-none dark:text-[#A5A2B2]">
                           {entry.group}
                         </div>
                       ) : null}
@@ -253,10 +253,10 @@ export function CommandPalette({
                           onMouseEnter={() => setActiveIndex(idx)}
                           onClick={onClose}
                           className={cn(
-                            "flex items-center justify-between gap-3 rounded-sm px-3 py-2 text-xs font-semibold no-underline transition-colors",
+                            "flex items-center justify-between gap-3 rounded-[2px] px-3 py-2 text-sm font-medium no-underline transition-colors",
                             isHighlighted
-                              ? "bg-black text-white dark:bg-white dark:text-black"
-                              : "text-black hover:bg-[#EBEBEB] dark:text-white dark:hover:bg-[#171717]",
+                              ? "bg-[#5538EE] text-white"
+                              : "text-black hover:bg-[#ECE9FD] dark:text-white dark:hover:bg-[#22202B]",
                           )}
                         >
                           <span className="flex items-center gap-2.5 truncate">
@@ -266,7 +266,7 @@ export function CommandPalette({
                             />
                             <span className="truncate">{entry.label}</span>
                             {entry.isActive ? (
-                              <span className="border border-current px-1.5 py-0.5 text-[10px] font-bold tracking-[0.12em] uppercase">
+                              <span className="rounded-[2px] border border-current px-1.5 py-0.5 text-[11px] font-medium">
                                 Hiện tại
                               </span>
                             ) : null}
@@ -288,10 +288,10 @@ export function CommandPalette({
                           onMouseEnter={() => setActiveIndex(idx)}
                           onClick={() => entry.onSelect?.()}
                           className={cn(
-                            "flex w-full items-center justify-between gap-3 rounded-sm px-3 py-2 text-left text-xs font-semibold transition-colors",
+                            "flex w-full items-center justify-between gap-3 rounded-[2px] px-3 py-2 text-left text-sm font-medium transition-colors",
                             isHighlighted
-                              ? "bg-black text-white dark:bg-white dark:text-black"
-                              : "text-black hover:bg-[#EBEBEB] dark:text-white dark:hover:bg-[#171717]",
+                              ? "bg-[#5538EE] text-white"
+                              : "text-black hover:bg-[#ECE9FD] dark:text-white dark:hover:bg-[#22202B]",
                           )}
                         >
                           <span className="flex items-center gap-2.5 truncate">
@@ -322,7 +322,7 @@ export function CommandPalette({
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50/80 px-4 py-2 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
+          <div className="flex items-center justify-between border-t border-[#E2E0E8] bg-[#F5F5F5] px-4 py-2 text-xs text-[#66636F] dark:border-[#2B2936] dark:bg-[#17161C] dark:text-[#A5A2B2]">
             <span>↑↓ Di chuyển • Enter Mở nhanh • Esc Đóng</span>
             <span className="font-mono font-semibold">Ctrl+K</span>
           </div>

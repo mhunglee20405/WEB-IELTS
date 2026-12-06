@@ -31,6 +31,62 @@ import {
 const MIN_HEARTBEAT_GAP_SECONDS = 15;
 const MAX_HEARTBEAT_CREDIT_SECONDS = 90;
 const DEFAULT_DETAIL_DAYS = 14;
+const MAX_DETAIL_DAYS = 365;
+
+function userHasAnyRole(
+  user: UserDocument | null | undefined,
+  ...allowed: UserRole[]
+): boolean {
+  if (!user) return false;
+  const rolesList = Array.isArray((user as { roles?: unknown }).roles)
+    ? ((user as { roles?: UserRole[] }).roles ?? [])
+    : [];
+  if (rolesList.length > 0) {
+    return rolesList.some((r) => allowed.includes(r));
+  }
+  return Boolean(user.role && allowed.includes(user.role));
+}
+
+function computeStudyStreaks(
+  dailyPoints: DailyStudyPoint[],
+  todayVn: string,
+): { currentStreakDays: number; longestStreakDays: number } {
+  const activeDates = Array.from(
+    new Set(
+      dailyPoints
+        .filter((p) => p.studySeconds > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.dateVn))
+        .map((p) => p.dateVn),
+    ),
+  ).sort();
+
+  if (activeDates.length === 0) {
+    return { currentStreakDays: 0, longestStreakDays: 0 };
+  }
+
+  const activeSet = new Set(activeDates);
+
+  let currentStreakDays = 0;
+  let cursor = activeSet.has(todayVn) ? todayVn : shiftVnDate(todayVn, -1);
+  while (activeSet.has(cursor) && currentStreakDays < 1000) {
+    currentStreakDays += 1;
+    cursor = shiftVnDate(cursor, -1);
+  }
+
+  let longestStreakDays = 1;
+  let run = 1;
+  for (let i = 1; i < activeDates.length; i += 1) {
+    if (shiftVnDate(activeDates[i - 1], 1) === activeDates[i]) {
+      run += 1;
+      if (run > longestStreakDays) {
+        longestStreakDays = run;
+      }
+    } else {
+      run = 1;
+    }
+  }
+
+  return { currentStreakDays, longestStreakDays };
+}
 
 function extractObjectId(ref: unknown): string {
   if (!ref) return '';
@@ -81,6 +137,8 @@ export interface StudentStudyDetailResult {
   totalStudySeconds: number;
   todayStudySeconds: number;
   last7DaysStudySeconds: number;
+  currentStreakDays: number;
+  longestStreakDays: number;
   lastActiveAt: string | null;
   dailyBreakdown: DailyStudyPoint[];
 }
@@ -114,7 +172,10 @@ export class StudySessionsService {
     dto: StudyHeartbeatDto,
     student: UserDocument,
   ): Promise<HeartbeatResult> {
-    if (student?.role && student.role !== UserRole.STUDENT) {
+    if (
+      (student?.role || Array.isArray((student as { roles?: unknown })?.roles)) &&
+      !userHasAnyRole(student, UserRole.STUDENT)
+    ) {
       throw new ForbiddenException('Only students can record study heartbeats');
     }
 
@@ -232,10 +293,16 @@ export class StudySessionsService {
   }
 
   /**
-   * Return study-time totals and 14-day VN calendar breakdown for the authenticated student.
+   * Return study-time totals, streaks, and configurable VN calendar breakdown (default 14d, up to 365d).
    */
-  async getMySummary(student: UserDocument): Promise<StudentStudyDetailResult> {
-    if (student?.role && student.role !== UserRole.STUDENT) {
+  async getMySummary(
+    student: UserDocument,
+    query?: StudentStudyDetailQueryDto,
+  ): Promise<StudentStudyDetailResult> {
+    if (
+      (student?.role || Array.isArray((student as { roles?: unknown })?.roles)) &&
+      !userHasAnyRole(student, UserRole.STUDENT, UserRole.ADMIN)
+    ) {
       throw new ForbiddenException(
         'Only students can view personal study summary',
       );
@@ -248,10 +315,12 @@ export class StudySessionsService {
       throw new BadRequestException('Invalid student identity');
     }
 
-    return this.buildStudentDetail(
-      new Types.ObjectId(studentIdStr),
-      DEFAULT_DETAIL_DAYS,
+    const days = Math.min(
+      MAX_DETAIL_DAYS,
+      Math.max(7, Number(query?.days) || DEFAULT_DETAIL_DAYS),
     );
+
+    return this.buildStudentDetail(new Types.ObjectId(studentIdStr), days);
   }
 
   /**
@@ -261,13 +330,11 @@ export class StudySessionsService {
     query: TeacherStudySummaryQueryDto,
     actor: UserDocument,
   ): Promise<{ items: TeacherStudySummaryItem[] }> {
-    if (
-      !actor ||
-      (actor.role !== UserRole.TEACHER && actor.role !== UserRole.ADMIN)
-    ) {
+    if (!userHasAnyRole(actor, UserRole.TEACHER, UserRole.ADMIN)) {
       throw new ForbiddenException('Insufficient permissions');
     }
 
+    const isAdmin = userHasAnyRole(actor, UserRole.ADMIN);
     const actorIdStr = extractObjectId(
       actor._id ?? (actor as { id?: unknown }).id,
     );
@@ -275,7 +342,7 @@ export class StudySessionsService {
     let studentObjectIds: Types.ObjectId[] = [];
     let profiles: StudentProfileDocument[] | null = null;
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdmin) {
       if (!Types.ObjectId.isValid(actorIdStr)) {
         throw new BadRequestException('Invalid teacher identity');
       }
@@ -372,16 +439,13 @@ export class StudySessionsService {
       throw new BadRequestException('Invalid student ID');
     }
 
-    if (
-      !actor ||
-      (actor.role !== UserRole.TEACHER && actor.role !== UserRole.ADMIN)
-    ) {
+    if (!userHasAnyRole(actor, UserRole.TEACHER, UserRole.ADMIN)) {
       throw new ForbiddenException('Insufficient permissions');
     }
 
     const studentObjectId = new Types.ObjectId(studentId);
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!userHasAnyRole(actor, UserRole.ADMIN)) {
       const actorIdStr = extractObjectId(
         actor._id ?? (actor as { id?: unknown }).id,
       );
@@ -417,7 +481,7 @@ export class StudySessionsService {
     }
 
     const days = Math.min(
-      90,
+      MAX_DETAIL_DAYS,
       Math.max(7, Number(query?.days) || DEFAULT_DETAIL_DAYS),
     );
     return this.buildStudentDetail(studentObjectId, days);
@@ -517,10 +581,17 @@ export class StudySessionsService {
       };
     });
 
+    const { currentStreakDays, longestStreakDays } = computeStudyStreaks(
+      dailyBreakdown,
+      todayVn,
+    );
+
     return {
       totalStudySeconds: profile?.totalStudySeconds ?? 0,
       todayStudySeconds,
       last7DaysStudySeconds,
+      currentStreakDays,
+      longestStreakDays,
       lastActiveAt: toIsoStringOrNull(profile?.lastStudyHeartbeatAt),
       dailyBreakdown,
     };

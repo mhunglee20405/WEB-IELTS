@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,8 +22,17 @@ export default function StudentReadingTranslationWorkspacePage() {
   const queryClient = useQueryClient();
   const testId = decodeURIComponent(params.testId);
   const passageId = decodeURIComponent(params.passageId);
+  const localDraftKey = `ielts-reading-translation-draft:${testId}:${passageId}`;
 
-  const [draftOverride, setDraftOverride] = useState<string | null>(null);
+  const [draftByKey, setDraftByKey] = useState<Record<string, string>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const cached = window.localStorage.getItem(localDraftKey);
+      return cached !== null ? { [localDraftKey]: cached } : {};
+    } catch {
+      return {};
+    }
+  });
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [vocabDrawerOpen, setVocabDrawerOpen] = useState(false);
@@ -34,14 +43,19 @@ export default function StudentReadingTranslationWorkspacePage() {
     clearCandidate,
   } = usePassageSelectionCapture(passageRef, true);
 
+  const studentAssignmentId =
+    typeof window !== "undefined"
+      ? (new URLSearchParams(window.location.search).get("studentAssignmentId") ?? undefined)
+      : undefined;
+
   const eligibilityQuery = useQuery({
-    queryKey: examKeys.translationEligibility(testId),
-    queryFn: () => readingTranslationsApi.getEligibility(testId),
+    queryKey: examKeys.translationEligibility(testId, studentAssignmentId),
+    queryFn: () => readingTranslationsApi.getEligibility(testId, studentAssignmentId),
   });
 
   const detailQuery = useQuery({
-    queryKey: examKeys.translationPassage(passageId),
-    queryFn: () => readingTranslationsApi.getPassage(passageId),
+    queryKey: examKeys.translationPassage(passageId, testId, studentAssignmentId),
+    queryFn: () => readingTranslationsApi.getPassage(passageId, testId, studentAssignmentId),
     retry: (count, error) => {
       if (error instanceof ApiError && error.statusCode === 403) return false;
       return count < 1;
@@ -49,19 +63,76 @@ export default function StudentReadingTranslationWorkspacePage() {
   });
 
   const detail = detailQuery.data;
-  const textVi = draftOverride ?? detail?.textVi ?? "";
-  const setTextVi = (next: string) => setDraftOverride(next);
+  const isLockedSubmitted =
+    detail?.status === "SUBMITTED" || detail?.status === "REVIEWED";
+
+  const persistedLocalDraft = (() => {
+    if (Object.prototype.hasOwnProperty.call(draftByKey, localDraftKey)) {
+      return draftByKey[localDraftKey];
+    }
+    if (typeof window === "undefined") return undefined;
+    try {
+      const raw = window.localStorage.getItem(localDraftKey);
+      return raw !== null ? raw : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+
+  const textVi = isLockedSubmitted
+    ? (detail?.textVi ?? "")
+    : (persistedLocalDraft ?? detail?.textVi ?? "");
+
+  const clearLocalDraft = () => {
+    setDraftByKey((prev) => {
+      const next = { ...prev };
+      delete next[localDraftKey];
+      return next;
+    });
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(localDraftKey);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
+
+  const setTextVi = (next: string) => {
+    setDraftByKey((prev) => ({ ...prev, [localDraftKey]: next }));
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(localDraftKey, next);
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  };
+
+  const hasUnsavedChanges =
+    !isLockedSubmitted &&
+    persistedLocalDraft !== undefined &&
+    persistedLocalDraft !== (detail?.textVi ?? "");
+
+  useEffect(() => {
+    if (!hasUnsavedChanges || typeof window === "undefined") return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [hasUnsavedChanges]);
+
   const minWords = detail?.minTranslationWords ?? 30;
   const currentWordCount = countWords(textVi);
   const meetsMinWords = currentWordCount >= minWords;
-
-  const isLockedSubmitted =
-    detail?.status === "SUBMITTED" || detail?.status === "REVIEWED";
 
   const saveDraftMutation = useMutation({
     mutationFn: () =>
       readingTranslationsApi.saveDraft(passageId, {
         testId,
+        ...(studentAssignmentId ? { studentAssignmentId } : {}),
         textVi,
         revision: detail?.revision ?? 1,
       }),
@@ -70,9 +141,13 @@ export default function StudentReadingTranslationWorkspacePage() {
       setErrorMessage(null);
     },
     onSuccess: (updated) => {
-      queryClient.setQueryData(examKeys.translationPassage(passageId), updated);
+      clearLocalDraft();
+      queryClient.setQueryData(
+        examKeys.translationPassage(passageId, testId, studentAssignmentId),
+        updated,
+      );
       void queryClient.invalidateQueries({
-        queryKey: examKeys.translationEligibility(testId),
+        queryKey: examKeys.translationEligibility(testId, studentAssignmentId),
       });
       setErrorMessage(null);
       setNotice("Đã lưu bản nháp tiếng Việt trên máy chủ.");
@@ -87,6 +162,7 @@ export default function StudentReadingTranslationWorkspacePage() {
     mutationFn: () =>
       readingTranslationsApi.submit(passageId, {
         testId,
+        ...(studentAssignmentId ? { studentAssignmentId } : {}),
         textVi,
         revision: detail?.revision,
       }),
@@ -95,9 +171,13 @@ export default function StudentReadingTranslationWorkspacePage() {
       setErrorMessage(null);
     },
     onSuccess: (updated) => {
-      queryClient.setQueryData(examKeys.translationPassage(passageId), updated);
+      clearLocalDraft();
+      queryClient.setQueryData(
+        examKeys.translationPassage(passageId, testId, studentAssignmentId),
+        updated,
+      );
       void queryClient.invalidateQueries({
-        queryKey: examKeys.translationEligibility(testId),
+        queryKey: examKeys.translationEligibility(testId, studentAssignmentId),
       });
       setErrorMessage(null);
       setNotice("Đã hoàn thành bài dịch! Bài dịch mẫu tham khảo đã được mở khóa bên dưới.");
@@ -142,7 +222,7 @@ export default function StudentReadingTranslationWorkspacePage() {
             return p.eligible ? (
               <Link
                 key={p.passageId}
-                href={`/student/reading/${encodeURIComponent(testId)}/translate/${encodeURIComponent(p.passageId)}`}
+                href={`/student/reading/${encodeURIComponent(testId)}/translate/${encodeURIComponent(p.passageId)}${studentAssignmentId ? `?studentAssignmentId=${encodeURIComponent(studentAssignmentId)}` : ""}`}
                 className={cn(
                   "inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
                   active
@@ -224,6 +304,7 @@ export default function StudentReadingTranslationWorkspacePage() {
                 <div
                   ref={passageRef}
                   onMouseUp={captureSelection}
+                  onTouchEnd={captureSelection}
                   className="select-text"
                 >
                   {detail.paragraphs && detail.paragraphs.length > 0 ? (

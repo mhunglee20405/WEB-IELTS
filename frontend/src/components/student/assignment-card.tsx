@@ -1,7 +1,21 @@
-import { BookOpen, CalendarClock, CheckCircle2, Headphones, Lock, RotateCcw, ShieldAlert } from "lucide-react";
+import {
+  BookOpen,
+  CalendarClock,
+  CheckCircle2,
+  FileText,
+  Headphones,
+  Languages,
+  Lock,
+  RotateCcw,
+  ShieldAlert,
+} from "lucide-react";
 import Link from "next/link";
 import { buttonVariants, MetaTag, StatusBadge } from "@/components/ui";
-import { PASS_SCORE_THRESHOLD, type StudentAssignmentSummary } from "@/lib/api/types";
+import {
+  PASS_SCORE_THRESHOLD,
+  getExerciseTypeLabel,
+  type StudentAssignmentSummary,
+} from "@/lib/api/types";
 import {
   formatBalancedDuration,
   formatDateKeyVi,
@@ -60,15 +74,31 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
         ? "Làm lại bài"
         : "Bắt đầu làm bài";
 
-  const SkillIcon = item.exerciseType === "reading" ? BookOpen : Headphones;
+  const SkillIcon =
+    item.exerciseType === "reading"
+      ? BookOpen
+      : item.exerciseType === "listening"
+        ? Headphones
+        : item.exerciseType === "vocabulary"
+          ? Languages
+          : FileText;
+
+  const skillTagVariant =
+    item.exerciseType === "reading"
+      ? "accent"
+      : item.exerciseType === "listening"
+        ? "info"
+        : item.exerciseType === "vocabulary"
+          ? "success"
+          : "warning";
 
   return (
     <article className="lms-card lms-card-split gap-3 px-4 py-3">
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          <MetaTag variant={item.exerciseType === "reading" ? "accent" : "info"}>
+          <MetaTag variant={skillTagVariant}>
             <SkillIcon className="h-3.5 w-3.5" aria-hidden={true} />
-            {item.exerciseType === "reading" ? "Reading" : "Listening"}
+            {getExerciseTypeLabel(item.exerciseType)}
           </MetaTag>
           <StatusBadge
             status={badgeStatus}
@@ -132,11 +162,11 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
         </dl>
 
         {isPreOpen ? (
-          <div className="flex items-center gap-1.5 rounded-sm border border-black bg-[#F5F5F5] px-2.5 py-1.5 text-xs text-black dark:border-white dark:bg-[#141414] dark:text-white">
+          <div className="flex items-center gap-1.5 rounded-[2px] bg-[#E2E0E8] px-3 py-2 text-xs text-[#47454F] dark:bg-[#22202B] dark:text-[#C9C7D1]">
             <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
             <p>
               Bài tập sẽ tự động mở vào{" "}
-              <strong className="font-semibold">{formatVnDateTime(item.openAt)}</strong> (giờ
+              <strong className="font-semibold text-black dark:text-white">{formatVnDateTime(item.openAt)}</strong> (giờ
               Việt Nam). Câu hỏi và tệp nghe chỉ hiển thị sau thời điểm mở bài.
             </p>
           </div>
@@ -148,23 +178,23 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
           <button
             type="button"
             disabled
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 cursor-not-allowed"
+            className="rise-chamfer-btn rise-chamfer-btn--disabled inline-flex min-h-9 items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium cursor-not-allowed"
           >
             <CalendarClock className="h-3.5 w-3.5" aria-hidden={true} />
             Chưa đến giờ mở bài
           </button>
         ) : isPassed ? (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <Link
               href={`/student/assignments/${item.studentAssignmentId}/review`}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-sm border border-black bg-white px-3 py-1.5 text-xs font-semibold text-black shadow-[inset_3px_0_0_0_#16A34A] hover:bg-[#F5F5F5] dark:border-white dark:bg-[#0A0A0A] dark:text-white"
+              className={buttonVariants({ variant: "secondary", size: "sm" })}
             >
-              <CheckCircle2 className="h-3.5 w-3.5 text-[#16A34A]" aria-hidden={true} />
+              <CheckCircle2 className="h-3.5 w-3.5 text-[#0B6E4F] dark:text-[#5FD3A6]" aria-hidden={true} />
               Xem lại đáp án
             </Link>
             <Link
               href={`/student/assignments/${item.studentAssignmentId}`}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-sm border border-black bg-white px-3 py-1.5 text-xs font-semibold text-black hover:bg-[#F5F5F5] dark:border-white dark:bg-[#0A0A0A] dark:text-white"
+              className={buttonVariants({ variant: "soft", size: "sm" })}
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
               Làm lại bài tập
@@ -173,7 +203,7 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
         ) : (
           <Link
             href={`/student/assignments/${item.studentAssignmentId}`}
-            className={buttonVariants({ variant: "primary", size: "sm", className: "min-h-9" })}
+            className={buttonVariants({ variant: "soft", size: "sm", className: "min-h-10" })}
           >
             {ctaLabel}
             <span className="sr-only">: {item.title}</span>

@@ -4,6 +4,7 @@ import {
   IsOptional,
   IsNumber,
   IsArray,
+  IsUrl,
   ValidateNested,
   Min,
   Max,
@@ -104,8 +105,9 @@ export class UpdateCourseDto {
   status?: CourseStatus;
 
   @ApiPropertyOptional({ example: 'https://meet.google.com/abc-defg-hij' })
+  @Transform(emptyToUndefined)
   @IsOptional()
-  @IsString()
+  @IsUrl({ protocols: ['https'], require_protocol: true })
   @MaxLength(500)
   defaultMeetUrl?: string;
 

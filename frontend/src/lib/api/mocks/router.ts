@@ -24,9 +24,12 @@ import {
   type ReversePenaltyRequest,
   type ReviewTranslationRequest,
   type StudyHeartbeatRequest,
+  type StudentAssignmentSummary,
   type SubmissionResult,
   type SubmitAnswersRequest,
   type SubmitTranslationRequest,
+  type TranslationQueueItem,
+  type TranslationWorkspace,
   type UpdateAcademicPolicyRequest,
   type UpdateAssignmentRequest,
   type UpdateCourseRequest,
@@ -87,6 +90,62 @@ function getCurrentUser() {
   );
 }
 
+function getOrCreateMockTranslationWorkspace(
+  sa: StudentAssignmentSummary,
+): {
+  workspace: TranslationWorkspace;
+  sampleTranslationHtml: string | null;
+} {
+  const saId = sa.studentAssignmentId;
+  const assignment = mockState.assignments.find((a) => a.id === sa.assignmentId);
+  const exercise = mockState.exercises.find((e) => e.id === assignment?.exerciseId);
+  const v2Test = assignment?.examTestId
+    ? mockState.examV2.tests.find((t) => t.id === assignment.examTestId)
+    : undefined;
+  const scopedParts = v2Test
+    ? assignment?.requiredScope === "PART" && assignment?.requiredPartId
+      ? v2Test.parts.filter((p) => p.id === assignment.requiredPartId)
+      : v2Test.parts
+    : [];
+  const passages = v2Test
+    ? scopedParts.map((p) => ({
+        passageId: p.id,
+        partNumber: p.partNumber,
+        title: p.title,
+        passageTitle: p.passageTitle ?? p.title,
+        passageHtml: p.passageHtml ?? "",
+        passageVocabs: mockState.examV2.passageVocabs[p.id] ?? [],
+      }))
+    : exercise
+      ? [
+          {
+            passageId: exercise.id,
+            partNumber: 1,
+            title: exercise.title,
+            passageTitle: exercise.title,
+            passageHtml: exercise.passageHtml ?? "",
+            passageVocabs: mockState.examV2.passageVocabs[exercise.id] ?? [],
+          },
+        ]
+      : [];
+  const workspace = (mockState.translations[saId] ??= {
+    translationId: `tr-${saId}`,
+    studentAssignmentId: saId,
+    ...(v2Test ? { examTestId: v2Test.id, testId: v2Test.id } : {}),
+    passageId: passages[0]?.passageId ?? exercise?.id,
+    passageTitle: passages[0]?.passageTitle ?? exercise?.title ?? sa.title,
+    passageHtml: passages[0]?.passageHtml ?? exercise?.passageHtml ?? "<p>Nội dung bài đọc.</p>",
+    passages,
+    passageVocabs: passages[0]?.passageVocabs ?? [],
+    draftText: "",
+    status: "not_started",
+  });
+  return {
+    workspace,
+    sampleTranslationHtml: scopedParts[0]?.sampleTranslationHtml ?? null,
+  };
+}
+
 export async function dispatchMockRequest<T>(options: MockDispatchOptions): Promise<T> {
   const method = options.method.toUpperCase();
   const url = new URL(options.path, "http://mock.local");
@@ -130,6 +189,51 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
 
   if (method === "POST" && pathname === "/auth/logout") {
     return { ok: true } as T;
+  }
+
+  if (method === "PATCH" && pathname === "/auth/change-email") {
+    const user = getCurrentUser();
+    const body = (options.body ?? {}) as { newEmail?: string; currentPassword?: string };
+    const nextEmail = String(body.newEmail ?? "").trim().toLowerCase();
+    if (!nextEmail || !nextEmail.includes("@")) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "VALIDATION_ERROR",
+        message: "Email mới không hợp lệ.",
+      });
+    }
+    const conflict = mockState.users.some(
+      (u) => u.id !== user.id && u.email.toLowerCase() === nextEmail,
+    );
+    if (conflict) {
+      throw new ApiError({
+        statusCode: 409,
+        code: "EMAIL_ALREADY_EXISTS",
+        message: "Email này đã được sử dụng bởi tài khoản khác.",
+      });
+    }
+    user.email = nextEmail;
+    user.updatedAt = new Date().toISOString();
+    return {
+      success: true,
+      message: "Đã đổi địa chỉ email đăng nhập thành công!",
+      user,
+    } as T;
+  }
+
+  if (method === "PATCH" && pathname === "/auth/change-password") {
+    const user = getCurrentUser();
+    user.mustChangePassword = false;
+    user.updatedAt = new Date().toISOString();
+    return {
+      success: true,
+      message: "Đổi mật khẩu thành công!",
+      tokens: {
+        accessToken: `mock-access-${user.id}-${Date.now()}`,
+        refreshToken: `mock-refresh-${user.id}-${Date.now()}`,
+        expiresIn: "15m",
+      },
+    } as T;
   }
 
   if (method === "POST" && (pathname === "/auth/forgot-password" || pathname === "/auth/reset-password")) {
@@ -331,11 +435,48 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         passed: sa.passed,
       }));
 
+    const activeCourse = mockState.courses.find((c) => c.status === "active") ?? mockState.courses[0];
+    const gradedMine = mineAssignments.filter((sa) => sa.bestScore !== null);
+    const estimateBand = (pct: number) =>
+      pct >= 90 ? 8.5 : pct >= 82 ? 8.0 : pct >= 75 ? 7.5 : pct >= 68 ? 7.0 : pct >= 60 ? 6.5 : pct >= 52 ? 6.0 : pct >= 42 ? 5.5 : 5.0;
+    const skillBuckets = new Map<string, number[]>();
+    for (const sa of gradedMine) {
+      const arr = skillBuckets.get(sa.exerciseType) ?? [];
+      arr.push(sa.bestScore ?? 0);
+      skillBuckets.set(sa.exerciseType, arr);
+    }
+    const skillAverages = (["listening", "reading", "vocabulary", "grammar"] as const)
+      .filter((skill) => (skillBuckets.get(skill)?.length ?? 0) > 0)
+      .map((skill) => {
+        const scores = skillBuckets.get(skill)!;
+        const averageScore = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+        return {
+          skill,
+          averageScore,
+          estimatedBand: estimateBand(averageScore),
+          gradedCount: scores.length,
+        };
+      });
+    const avgAll =
+      gradedMine.length > 0
+        ? gradedMine.reduce((sum, sa) => sum + (sa.bestScore ?? 0), 0) / gradedMine.length
+        : null;
+    const entryBand = activeCourse?.startBand ?? 5.0;
+    const currentBand = avgAll !== null ? estimateBand(avgAll) : entryBand;
+    const targetBand = activeCourse?.targetBand ?? 6.5;
+
     return {
       todayExercises,
       upcomingDeadlines,
       upcomingLessons,
       recentScores,
+      bandJourney: {
+        entryBand,
+        currentBand,
+        targetBand,
+        ...(activeCourse?.title ? { courseTitle: activeCourse.title } : {}),
+      },
+      skillAverages,
       activePenaltiesCount: mockState.penalties.filter((p) => !p.reversed).length,
       extensionsUsedThisMonth,
       maxExtensionsPerMonth: mockState.academicSettings.maxExtensionsPerMonth,
@@ -943,7 +1084,11 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     const derivedSkillType = examTest
       ? examTest.skill === "LISTENING"
         ? ("listening" as const)
-        : ("reading" as const)
+        : examTest.skill === "VOCABULARY"
+          ? ("vocabulary" as const)
+          : examTest.skill === "GRAMMAR"
+            ? ("grammar" as const)
+            : ("reading" as const)
       : exercise!.type;
     const derivedSourceTitle = examTest?.title ?? exercise!.title;
     const created = {
@@ -1157,7 +1302,14 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
           passed: sa.passed,
           score: sa.bestScore ?? 0,
           title: assignment?.title ?? v2Test.title,
-          exerciseType: v2Test.skill === "LISTENING" ? "listening" : "reading",
+          exerciseType:
+            v2Test.skill === "LISTENING"
+              ? "listening"
+              : v2Test.skill === "VOCABULARY"
+                ? "vocabulary"
+                : v2Test.skill === "GRAMMAR"
+                  ? "grammar"
+                  : "reading",
           examTestId: v2Test.id,
           testId: v2Test.id,
           passageId: passages[0]?.passageId,
@@ -1224,49 +1376,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     }
 
     if (subRoute?.startsWith("translation")) {
-      const assignment = mockState.assignments.find((a) => a.id === sa.assignmentId);
-      const exercise = mockState.exercises.find((e) => e.id === assignment?.exerciseId);
-      const v2Test = assignment?.examTestId
-        ? mockState.examV2.tests.find((t) => t.id === assignment.examTestId)
-        : undefined;
-      const scopedParts = v2Test
-        ? assignment?.requiredScope === "PART" && assignment?.requiredPartId
-          ? v2Test.parts.filter((p) => p.id === assignment.requiredPartId)
-          : v2Test.parts
-        : [];
-      const passages = v2Test
-        ? scopedParts.map((p) => ({
-            passageId: p.id,
-            partNumber: p.partNumber,
-            title: p.title,
-            passageTitle: p.passageTitle ?? p.title,
-            passageHtml: p.passageHtml ?? "",
-            passageVocabs: mockState.examV2.passageVocabs[p.id] ?? [],
-          }))
-        : exercise
-          ? [
-              {
-                passageId: exercise.id,
-                partNumber: 1,
-                title: exercise.title,
-                passageTitle: exercise.title,
-                passageHtml: exercise.passageHtml ?? "",
-                passageVocabs: mockState.examV2.passageVocabs[exercise.id] ?? [],
-              },
-            ]
-          : [];
-      const workspace = (mockState.translations[saId] ??= {
-        translationId: `tr-${saId}`,
-        studentAssignmentId: saId,
-        ...(v2Test ? { examTestId: v2Test.id, testId: v2Test.id } : {}),
-        passageId: passages[0]?.passageId ?? exercise?.id,
-        passageTitle: passages[0]?.passageTitle ?? exercise?.title ?? sa.title,
-        passageHtml: passages[0]?.passageHtml ?? exercise?.passageHtml ?? "<p>Nội dung bài đọc.</p>",
-        passages,
-        passageVocabs: passages[0]?.passageVocabs ?? [],
-        draftText: "",
-        status: "not_started",
-      });
+      const { workspace, sampleTranslationHtml } = getOrCreateMockTranslationWorkspace(sa);
       if (subRoute === "translation" && method === "GET") {
         return workspace as T;
       }
@@ -1283,8 +1393,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         workspace.status = "submitted";
         workspace.submittedAt = new Date().toISOString();
         workspace.sampleTranslationUnlocked = true;
-        workspace.sampleTranslationHtml =
-          scopedParts[0]?.sampleTranslationHtml ?? null;
+        workspace.sampleTranslationHtml = sampleTranslationHtml;
         sa.translationStatus = "submitted";
         return workspace as T;
       }
@@ -1313,6 +1422,15 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
           code: "INVALID_REQUESTED_DUE_AT",
           message: "Hạn nộp mới đề xuất phải sau hạn nộp hiện tại và ở tương lai.",
           requestId: `mock-ext-date-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      if (!Number.isNaN(currentDueMs) && requestedMs > currentDueMs + 7 * 24 * 60 * 60 * 1000) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "EXTENSION_HORIZON_EXCEEDED",
+          message: "Hạn nộp mới đề xuất không được vượt quá 7 ngày kể từ hạn hiện tại.",
+          requestId: `mock-ext-horizon-${Date.now()}`,
           timestamp: new Date().toISOString(),
         });
       }
@@ -1386,7 +1504,39 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     }
   }
 
-  // Translation teacher review
+  // Translation teacher queue & review
+  if (method === "GET" && pathname === "/translations/teacher-queue") {
+    const statusFilter = sp.get("status")?.trim();
+    const courseFilter = sp.get("courseId")?.trim();
+    const assignmentFilter = sp.get("assignmentId")?.trim();
+
+    const priorityOrder: Record<TranslationWorkspace["status"], number> = {
+      submitted: 0,
+      needs_revision: 1,
+      draft: 2,
+      reviewed: 3,
+      approved: 3,
+      not_started: 4,
+    };
+
+    const queueItems: TranslationQueueItem[] = mockState.studentAssignments
+      .filter(
+        (sa) =>
+          sa.exerciseType === "reading" &&
+          (sa.translationAvailable || sa.translationStatus !== "not_started") &&
+          (!courseFilter || sa.courseId === courseFilter) &&
+          (!assignmentFilter || sa.assignmentId === assignmentFilter),
+      )
+      .map((summary) => ({
+        summary,
+        workspace: getOrCreateMockTranslationWorkspace(summary).workspace,
+      }))
+      .filter((entry) => (!statusFilter ? true : entry.workspace.status === statusFilter))
+      .sort((a, b) => priorityOrder[a.workspace.status] - priorityOrder[b.workspace.status]);
+
+    return paginate(queueItems, sp) as T;
+  }
+
   const trReviewMatch = /^\/translations\/([^/]+)\/review$/.exec(pathname);
   if (trReviewMatch && (method === "POST" || method === "PATCH")) {
     const trId = trReviewMatch[1]!;
@@ -1515,7 +1665,52 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     penalty.reversalReason = body.reason;
     penalty.reversedAt = new Date().toISOString();
     penalty.reversedBy = getCurrentUser().fullName;
+    mockState.auditLogs.unshift({
+      id: `aud-${Date.now()}`,
+      action: "PENALTY_REVERSED",
+      actor: getCurrentUser().fullName,
+      actorEmail: getCurrentUser().email,
+      entityType: "penalty",
+      entityId: penalty.id,
+      metadata: { reason: body.reason },
+      createdAt: penalty.reversedAt,
+    });
     return penalty as T;
+  }
+
+  // System Audit Logs
+  if (method === "GET" && pathname === "/audit-logs") {
+    const actionFilter = sp.get("action")?.trim();
+    const entityFilter = sp.get("entityType")?.trim();
+    const actorFilter = sp.get("actorId")?.trim().toLowerCase();
+    const search = sp.get("search")?.trim().toLowerCase();
+
+    let list = [...mockState.auditLogs].sort(
+      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+    );
+    if (actionFilter) {
+      list = list.filter((item) => item.action === actionFilter);
+    }
+    if (entityFilter) {
+      list = list.filter((item) => item.entityType === entityFilter);
+    }
+    if (actorFilter) {
+      list = list.filter(
+        (item) =>
+          item.actor.toLowerCase().includes(actorFilter) ||
+          (item.actorEmail?.toLowerCase().includes(actorFilter) ?? false),
+      );
+    }
+    if (search) {
+      list = list.filter(
+        (item) =>
+          item.action.toLowerCase().includes(search) ||
+          item.actor.toLowerCase().includes(search) ||
+          item.entityType.toLowerCase().includes(search) ||
+          (item.entityId?.toLowerCase().includes(search) ?? false),
+      );
+    }
+    return paginate(list, sp) as T;
   }
 
   // Notifications
@@ -1764,6 +1959,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
 
   if (method === "GET" && pathname === "/study-sessions/me/summary") {
     const user = getCurrentUser();
+    const days = Math.max(7, Math.min(365, Number(sp.get("days") ?? 14)));
     const summary = mockState.studyProfiles[user.id] ?? {
       totalStudySeconds: 0,
       todayStudySeconds: 0,
@@ -1771,7 +1967,39 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       lastActiveAt: null,
       dailyBreakdown: [],
     };
-    return summary as T;
+    const breakdown = summary.dailyBreakdown.slice(-days);
+    const activeDates = Array.from(
+      new Set(breakdown.filter((p) => p.studySeconds > 0).map((p) => p.dateVn)),
+    ).sort();
+    const activeSet = new Set(activeDates);
+    const todayKey = getZonedDateParts(new Date()).dateKey;
+    const shiftKey = (key: string, delta: number) => {
+      const [y, m, d] = key.split("-").map(Number);
+      const dt = new Date(Date.UTC(y ?? 2026, (m ?? 1) - 1, (d ?? 1) + delta, 12, 0, 0));
+      return getZonedDateParts(dt).dateKey;
+    };
+    let currentStreakDays = 0;
+    let cursor = activeSet.has(todayKey) ? todayKey : shiftKey(todayKey, -1);
+    while (activeSet.has(cursor) && currentStreakDays < 365) {
+      currentStreakDays += 1;
+      cursor = shiftKey(cursor, -1);
+    }
+    let longestStreakDays = activeDates.length > 0 ? 1 : 0;
+    let run = 1;
+    for (let i = 1; i < activeDates.length; i += 1) {
+      if (shiftKey(activeDates[i - 1]!, 1) === activeDates[i]) {
+        run += 1;
+        if (run > longestStreakDays) longestStreakDays = run;
+      } else {
+        run = 1;
+      }
+    }
+    return {
+      ...summary,
+      currentStreakDays,
+      longestStreakDays,
+      dailyBreakdown: breakdown,
+    } as T;
   }
 
   if (method === "GET" && pathname === "/study-sessions/teacher/summary") {
@@ -1803,7 +2031,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
   const studentStudyMatch = /^\/study-sessions\/students\/([^/]+)$/.exec(pathname);
   if (studentStudyMatch && method === "GET") {
     const studentId = studentStudyMatch[1]!;
-    const days = Math.max(7, Math.min(90, Number(sp.get("days") ?? 14)));
+    const days = Math.max(7, Math.min(365, Number(sp.get("days") ?? 14)));
     const profile = mockState.studyProfiles[studentId];
     if (!profile) {
       const user = mockState.users.find((u) => u.id === studentId);

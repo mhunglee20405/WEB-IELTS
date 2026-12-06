@@ -87,9 +87,10 @@ export default function StudentAssignmentsPage() {
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
-        title="Bài tập IELTS của tôi"
+        lead="Bài tập IELTS"
+        title="của tôi"
         subtitle="Theo dõi lịch mở bài, hạn nộp và xem đáp án kèm bài dịch khi đạt từ 70%."
       />
 
@@ -116,7 +117,7 @@ export default function StudentAssignmentsPage() {
           emptyTitle="Không có bài tập trong mục này"
           emptyDescription="Bạn có thể chuyển sang tab khác để kiểm tra bài tập đã mở hoặc lịch sắp tới."
         >
-          <div className="space-y-2.5">
+          <div className="space-y-4">
             {filteredItems.map((item, index) => {
               const legacyItem = item as StudentAssignmentSummary & {
                 id?: string;

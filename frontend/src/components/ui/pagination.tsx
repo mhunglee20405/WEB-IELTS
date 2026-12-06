@@ -23,8 +23,9 @@ export function Pagination({
       return null;
     }
     return (
-      <p className={cn("pt-1 text-xs font-medium text-slate-700", className)}>
-        Hiển thị toàn bộ <span className="font-semibold text-slate-900">{totalItems}</span> mục
+      <p className={cn("pt-1 text-xs font-medium text-[#66636F] dark:text-[#A5A2B2]", className)}>
+        Hiển thị toàn bộ{" "}
+        <span className="font-semibold text-black dark:text-white">{totalItems}</span> mục
       </p>
     );
   }
@@ -41,12 +42,13 @@ export function Pagination({
     <nav
       aria-label="Phân trang"
       className={cn(
-        "flex flex-wrap items-center justify-between gap-3 pt-2 text-sm text-slate-700",
+        "flex flex-wrap items-center justify-between gap-3 pt-2 text-sm text-[#47454F] dark:text-[#C9C7D1]",
         className,
       )}
     >
-      <p className="text-slate-700">
-        Trang <span className="font-semibold text-slate-900">{page}</span> / {safeTotalPages}
+      <p>
+        Trang <span className="font-semibold text-black dark:text-white">{page}</span> /{" "}
+        {safeTotalPages}
         {totalItems !== undefined ? ` (${totalItems} mục)` : ""}
       </p>
 
@@ -56,7 +58,7 @@ export function Pagination({
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
           aria-label="Trang trước"
-          className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-[2px] border border-[#C9C7D1] bg-white px-3 text-sm font-medium text-black transition-colors hover:border-black hover:bg-[#ECE9FD] disabled:cursor-not-allowed disabled:bg-[#E2E0E8] disabled:text-[#66636F] dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-white dark:hover:border-[#A998FF] dark:hover:bg-[#22202B] dark:disabled:bg-[#22202B] dark:disabled:text-[#66636F]"
         >
           <ChevronLeft className="h-4 w-4" aria-hidden={true} />
           <span className="hidden sm:inline">Trước</span>
@@ -69,10 +71,10 @@ export function Pagination({
             aria-current={p === page ? "page" : undefined}
             onClick={() => onPageChange(p)}
             className={cn(
-              "inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border px-3 text-sm font-semibold transition-colors",
+              "inline-flex min-h-10 min-w-10 items-center justify-center rounded-[2px] border px-3 text-sm font-medium tabular-nums transition-colors",
               p === page
-                ? "border-blue-700 bg-blue-700 text-white"
-                : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50",
+                ? "border-[#5538EE] bg-[#5538EE] font-semibold text-white"
+                : "border-[#C9C7D1] bg-white text-black hover:border-black hover:bg-[#ECE9FD] dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-white dark:hover:border-[#A998FF] dark:hover:bg-[#22202B]",
             )}
           >
             {p}
@@ -84,7 +86,7 @@ export function Pagination({
           disabled={page >= safeTotalPages}
           onClick={() => onPageChange(page + 1)}
           aria-label="Trang sau"
-          className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-[2px] border border-[#C9C7D1] bg-white px-3 text-sm font-medium text-black transition-colors hover:border-black hover:bg-[#ECE9FD] disabled:cursor-not-allowed disabled:bg-[#E2E0E8] disabled:text-[#66636F] dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-white dark:hover:border-[#A998FF] dark:hover:bg-[#22202B] dark:disabled:bg-[#22202B] dark:disabled:text-[#66636F]"
         >
           <span className="hidden sm:inline">Sau</span>
           <ChevronRight className="h-4 w-4" aria-hidden={true} />
@@ -93,4 +95,3 @@ export function Pagination({
     </nav>
   );
 }
-

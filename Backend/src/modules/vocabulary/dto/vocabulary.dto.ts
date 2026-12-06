@@ -16,6 +16,11 @@ import { VocabPartOfSpeech } from 'src/database/schemas/passage-vocab.schema';
 import { VocabReviewStatus } from 'src/database/schemas/user-vocab-notebook.schema';
 
 export class CreatePassageVocabItemDto {
+  @ApiPropertyOptional({ description: 'Optional client/item ID' })
+  @IsOptional()
+  @IsString()
+  id?: string;
+
   @ApiPropertyOptional({ description: 'Parent ExamTest ObjectId' })
   @IsOptional()
   @IsString()

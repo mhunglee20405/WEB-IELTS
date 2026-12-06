@@ -47,6 +47,7 @@ export function PassageVocabAuthoring({
         testId,
         partNumber,
         items: vocabs.map((v) => ({
+          ...(v.id ? { id: v.id } : {}),
           word: v.word.trim(),
           partOfSpeech: v.partOfSpeech,
           ipa: v.ipa.trim() || undefined,

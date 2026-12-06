@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ContextualPassageReader,
@@ -46,7 +46,6 @@ function TranslationEditor({
   fallbackTestId,
 }: TranslationEditorProps) {
   const queryClient = useQueryClient();
-  const [text, setText] = useState<string>(() => workspace.draftText ?? "");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [vocabDrawerOpen, setVocabDrawerOpen] = useState(false);
   const [selectedPassageId, setSelectedPassageId] = useState<string>(
@@ -62,12 +61,100 @@ function TranslationEditor({
     workspace.status === "approved" ||
     workspace.status === "reviewed";
 
+  const resolvedTestId = workspace.testId ?? workspace.examTestId ?? fallbackTestId;
+  const resolvedPassageId =
+    workspace.passageId ?? fallbackPassageId ?? studentAssignmentId;
+  const passages =
+    workspace.passages && workspace.passages.length > 0
+      ? workspace.passages
+      : [
+          {
+            passageId: resolvedPassageId,
+            partNumber: 1,
+            title: workspace.passageTitle,
+            passageTitle: workspace.passageTitle,
+            passageHtml: workspace.passageHtml,
+            passageVocabs: workspace.passageVocabs ?? [],
+          },
+        ];
+  const activePassage =
+    passages.find((p) => p.passageId === selectedPassageId) ?? passages[0];
+
+  const localDraftKey = `ielts-assignment-translation-draft:${studentAssignmentId}:${activePassage?.passageId ?? resolvedPassageId}`;
+
+  const [draftsByKey, setDraftsByKey] = useState<Record<string, string>>(() => {
+    if (typeof window === "undefined" || isFrozen) return {};
+    try {
+      const cached = window.localStorage.getItem(localDraftKey);
+      return cached !== null ? { [localDraftKey]: cached } : {};
+    } catch {
+      return {};
+    }
+  });
+  const [savedBaselineByKey, setSavedBaselineByKey] = useState<Record<string, string>>({});
+
+  const baselineText = savedBaselineByKey[localDraftKey] ?? workspace.draftText ?? "";
+  const storedLocalText = (() => {
+    if (Object.prototype.hasOwnProperty.call(draftsByKey, localDraftKey)) {
+      return draftsByKey[localDraftKey];
+    }
+    if (typeof window === "undefined" || isFrozen) return undefined;
+    try {
+      const cached = window.localStorage.getItem(localDraftKey);
+      return cached !== null ? cached : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+
+  const text = isFrozen ? (workspace.draftText ?? "") : (storedLocalText ?? baselineText);
+
+  const handleTextChange = (next: string) => {
+    setDraftsByKey((prev) => ({ ...prev, [localDraftKey]: next }));
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(localDraftKey, next);
+      } catch {
+        // Ignore localStorage quota issues
+      }
+    }
+  };
+
+  const clearLocalDraft = (savedValue: string) => {
+    setSavedBaselineByKey((prev) => ({ ...prev, [localDraftKey]: savedValue }));
+    setDraftsByKey((prev) => {
+      const next = { ...prev };
+      delete next[localDraftKey];
+      return next;
+    });
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(localDraftKey);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
+
+  const hasUnsavedChanges = !isFrozen && text !== baselineText;
+
+  useEffect(() => {
+    if (!hasUnsavedChanges || typeof window === "undefined") return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [hasUnsavedChanges]);
+
   const saveDraftMutation = useMutation({
     mutationFn: () =>
       studentAssignmentsApi.saveTranslationDraft(studentAssignmentId, {
         translatedText: text,
       }),
     onSuccess: async () => {
+      clearLocalDraft(text);
       setFeedbackBanner({
         kind: "success",
         message: "Đã lưu bản nháp dịch thuật thành công.",
@@ -90,6 +177,7 @@ function TranslationEditor({
         translatedText: text.trim(),
       }),
     onSuccess: async () => {
+      clearLocalDraft(text.trim());
       setConfirmOpen(false);
       setFeedbackBanner({
         kind: "success",
@@ -100,7 +188,7 @@ function TranslationEditor({
           queryKey: studentKeys.assignmentTranslation(studentAssignmentId),
         }),
         queryClient.invalidateQueries({
-          queryKey: studentKeys.assignments("all", "all", 1),
+          queryKey: ["student", "assignments"],
         }),
       ]);
     },
@@ -199,7 +287,7 @@ function TranslationEditor({
           readOnly={isFrozen}
           aria-describedby="translation-draft-hint"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => handleTextChange(e.target.value)}
           placeholder="Nhập bản dịch tiếng Việt tương ứng với từng đoạn văn..."
           className="lms-input min-h-[260px] resize-y"
         />
@@ -262,25 +350,6 @@ function TranslationEditor({
       />
     </div>
   );
-
-  const resolvedTestId = workspace.testId ?? workspace.examTestId ?? fallbackTestId;
-  const resolvedPassageId =
-    workspace.passageId ?? fallbackPassageId ?? studentAssignmentId;
-  const passages =
-    workspace.passages && workspace.passages.length > 0
-      ? workspace.passages
-      : [
-          {
-            passageId: resolvedPassageId,
-            partNumber: 1,
-            title: workspace.passageTitle,
-            passageTitle: workspace.passageTitle,
-            passageHtml: workspace.passageHtml,
-            passageVocabs: workspace.passageVocabs ?? [],
-          },
-        ];
-  const activePassage =
-    passages.find((p) => p.passageId === selectedPassageId) ?? passages[0];
 
   return (
     <ReadingSplitWorkspace

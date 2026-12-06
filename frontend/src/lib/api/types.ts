@@ -264,7 +264,23 @@ export interface UpdateLessonRequest {
   meetUrl?: string;
 }
 
-export type ExerciseType = "reading" | "listening";
+export type ExerciseType = "reading" | "listening" | "vocabulary" | "grammar";
+
+export function getExerciseTypeLabel(
+  exerciseType?: ExerciseType | string | null,
+): "Reading" | "Listening" | "Vocabulary" | "Grammar" {
+  switch ((exerciseType ?? "reading").toLowerCase()) {
+    case "listening":
+      return "Listening";
+    case "vocabulary":
+      return "Vocabulary";
+    case "grammar":
+      return "Grammar";
+    case "reading":
+    default:
+      return "Reading";
+  }
+}
 export type ExerciseStatus = "draft" | "published" | "archived";
 export type QuestionType = "mcq" | "tfng" | "ynng" | "fill_blank" | "matching" | "short_answer";
 
@@ -565,6 +581,19 @@ export interface ReviewTranslationRequest {
   feedback?: string;
 }
 
+export interface TranslationQueueItem {
+  summary: StudentAssignmentSummary;
+  workspace: TranslationWorkspace;
+}
+
+export interface ListTeacherTranslationQueueQuery {
+  status?: string;
+  courseId?: string;
+  assignmentId?: string;
+  page?: number;
+  limit?: number;
+}
+
 export type ExtensionStatus = "pending" | "approved" | "rejected" | "cancelled";
 
 export interface ExtensionRequestItem {
@@ -625,6 +654,26 @@ export interface PenaltyQuery {
   search?: string;
 }
 
+export interface AuditLogItem {
+  id: string;
+  action: string;
+  actor: string;
+  actorEmail?: string;
+  entityType: string;
+  entityId?: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ListAuditLogsQuery {
+  page?: number;
+  limit?: number;
+  action?: string;
+  entityType?: string;
+  actorId?: string;
+  search?: string;
+}
+
 export interface ReversePenaltyRequest {
   reason: string;
 }
@@ -660,11 +709,27 @@ export interface StudentRecentScore {
   submittedAt?: string;
 }
 
+export interface StudentBandJourney {
+  entryBand: number;
+  currentBand: number;
+  targetBand: number;
+  courseTitle?: string;
+}
+
+export interface StudentSkillAverage {
+  skill: ExerciseType;
+  averageScore: number;
+  estimatedBand: number;
+  gradedCount: number;
+}
+
 export interface StudentDashboardResponse {
   todayExercises: StudentAssignmentSummary[];
   upcomingDeadlines: StudentAssignmentSummary[];
   upcomingLessons: Lesson[];
   recentScores?: StudentRecentScore[];
+  bandJourney?: StudentBandJourney;
+  skillAverages?: StudentSkillAverage[];
   activePenaltiesCount: number;
   extensionsUsedThisMonth: number;
   maxExtensionsPerMonth: number;
@@ -1447,6 +1512,8 @@ export interface StudySummary {
   totalStudySeconds: number;
   todayStudySeconds: number;
   last7DaysStudySeconds: number;
+  currentStreakDays?: number;
+  longestStreakDays?: number;
   lastActiveAt?: string | null;
   dailyBreakdown: DailyStudyPoint[];
 }

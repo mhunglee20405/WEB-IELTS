@@ -6,7 +6,10 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Types } from 'mongoose';
+import { ValidationPipe } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
 import { computeEffectiveLessonStatus, LessonsService } from './lessons.service';
+import { LessonQueryDto } from './dto/lesson-query.dto';
 import { Lesson } from 'src/database/schemas/lesson.schema';
 import { Course } from 'src/database/schemas/course.schema';
 import { Enrollment } from 'src/database/schemas/enrollment.schema';
@@ -347,6 +350,59 @@ describe('LessonsService', () => {
           new Date('2026-12-04T12:30:00.000Z'),
         ),
       ).toBe(LessonStatus.CANCELLED);
+    });
+  });
+
+  describe('LessonQueryDto hidePast boolean transform (HIGH-05)', () => {
+    it('evaluates ?hidePast=false to false even with enableImplicitConversion: true', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+
+      const parsedFalse: LessonQueryDto = await pipe.transform(
+        { hidePast: 'false' },
+        { type: 'query', metatype: LessonQueryDto },
+      );
+      expect(parsedFalse.hidePast).toBe(false);
+
+      const parsedTrue: LessonQueryDto = await pipe.transform(
+        { hidePast: 'true' },
+        { type: 'query', metatype: LessonQueryDto },
+      );
+      expect(parsedTrue.hidePast).toBe(true);
+
+      const directFalse = plainToInstance(
+        LessonQueryDto,
+        { hidePast: 'false' },
+        { enableImplicitConversion: true },
+      );
+      expect(directFalse.hidePast).toBe(false);
+    });
+  });
+
+  describe('Zero write-on-GET guarantee', () => {
+    it('never triggers syncCourseWeeklyLessons or ensureRollingLessonsForCourses during findByCourse or findMine', async () => {
+      const syncSpy = jest.fn().mockResolvedValue(0);
+      const ensureRollingSpy = jest.fn().mockResolvedValue(undefined);
+      (coursesService as any).syncCourseWeeklyLessons = syncSpy;
+      (coursesService as any).ensureRollingLessonsForCourses = ensureRollingSpy;
+
+      await service.findByCourse(courseId.toHexString(), studentActor, {
+        page: 1,
+        limit: 20,
+        to: '2026-12-31T00:00:00.000Z',
+      });
+      await service.findMine(studentActor, {
+        page: 1,
+        limit: 20,
+        to: '2026-12-31T00:00:00.000Z',
+      });
+
+      expect(syncSpy).not.toHaveBeenCalled();
+      expect(ensureRollingSpy).not.toHaveBeenCalled();
     });
   });
 });

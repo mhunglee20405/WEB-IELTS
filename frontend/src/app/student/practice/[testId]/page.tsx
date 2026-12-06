@@ -18,7 +18,7 @@ import {
   AttemptResumeDialog,
 } from "@/components/exam/exam-shell";
 import { ReadingExamView } from "@/components/exam/reading-exam-view";
-import { Badge, Button, Card, PageHeader, QueryState } from "@/components/ui";
+import { Badge, Button, buttonVariants, Card, PageHeader, QueryState } from "@/components/ui";
 import { examAttemptsApi, examTestsApi } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
@@ -106,11 +106,11 @@ export default function StudentPracticeDetailPage() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-6">
       <div className="flex items-center gap-2">
         <Link
           href="/student/practice"
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className={buttonVariants({ variant: "secondary", size: "sm" })}
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Thư viện đề
@@ -212,33 +212,33 @@ export default function StudentPracticeDetailPage() {
             ) : (
             <>
             {/* Dynamic Mode Selection */}
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid items-stretch gap-4 md:grid-cols-2">
               {test.allowedModes.includes("PART") && (
                 <Card
                   className={cn(
-                    "cursor-pointer border-2 p-3.5 transition-colors",
+                    "h-full cursor-pointer border p-5 transition-colors",
                     selectedMode === "PART"
-                      ? "border-blue-600 bg-blue-50/30"
-                      : "border-slate-200 hover:border-slate-300",
+                      ? "border-[#5538EE] bg-[#ECE9FD]/45 ring-1 ring-[#5538EE] dark:border-[#A998FF] dark:bg-[#231C4A]/45"
+                      : "border-[#E2E0E8] hover:border-[#C9C7D1] dark:border-[#2B2936]",
                   )}
                 >
-                  <label className="flex cursor-pointer items-start gap-2.5">
+                  <label className="flex cursor-pointer items-start gap-3">
                     <input
                       type="radio"
                       name="exam-mode"
                       value="PART"
                       checked={selectedMode === "PART"}
                       onChange={() => setSelectedMode("PART")}
-                      className="mt-0.5 h-4 w-4 accent-blue-600"
+                      className="mt-0.5 h-4 w-4 accent-[#5538EE]"
                     />
                     <div className="flex-1 space-y-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-bold text-slate-900">
+                        <span className="text-sm font-bold text-[#17161C] dark:text-[#F5F5F5]">
                           Luyện từng phần (Part Practice)
                         </span>
                         <Badge variant="info">Linh hoạt</Badge>
                       </div>
-                      <p className="text-xs leading-snug text-slate-600">
+                      <p className="text-xs leading-relaxed text-[#66636F] dark:text-[#A39FB0]">
                         Chọn 1 {test.skill === "READING" ? "Passage" : "Section"} để luyện tập trung
                         và mở phần dịch nếu đạt ≥ 70%.
                       </p>
@@ -250,24 +250,24 @@ export default function StudentPracticeDetailPage() {
               {test.allowedModes.includes("FULL") && (
                 <Card
                   className={cn(
-                    "cursor-pointer border-2 p-3.5 transition-colors",
+                    "h-full cursor-pointer border p-5 transition-colors",
                     selectedMode === "FULL"
-                      ? "border-blue-600 bg-blue-50/30"
-                      : "border-slate-200 hover:border-slate-300",
+                      ? "border-[#5538EE] bg-[#ECE9FD]/45 ring-1 ring-[#5538EE] dark:border-[#A998FF] dark:bg-[#231C4A]/45"
+                      : "border-[#E2E0E8] hover:border-[#C9C7D1] dark:border-[#2B2936]",
                   )}
                 >
-                  <label className="flex cursor-pointer items-start gap-2.5">
+                  <label className="flex cursor-pointer items-start gap-3">
                     <input
                       type="radio"
                       name="exam-mode"
                       value="FULL"
                       checked={selectedMode === "FULL"}
                       onChange={() => setSelectedMode("FULL")}
-                      className="mt-0.5 h-4 w-4 accent-blue-600"
+                      className="mt-0.5 h-4 w-4 accent-[#5538EE]"
                     />
                     <div className="flex-1 space-y-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-bold text-slate-900">
+                        <span className="text-sm font-bold text-[#17161C] dark:text-[#F5F5F5]">
                           Thi trọn bộ (Full Test)
                         </span>
                         <Badge variant="success">
@@ -275,7 +275,7 @@ export default function StudentPracticeDetailPage() {
                           {test.skill === "READING" ? "Passages" : "Sections"}
                         </Badge>
                       </div>
-                      <p className="text-xs leading-snug text-slate-600">
+                      <p className="text-xs leading-relaxed text-[#66636F] dark:text-[#A39FB0]">
                         Làm liền mạch {test.totalQuestions} câu trong{" "}
                         {Math.round(test.totalDurationSeconds / 60)} phút chuẩn phòng thi IELTS.
                       </p>
@@ -286,12 +286,12 @@ export default function StudentPracticeDetailPage() {
             </div>
 
             {/* Dynamic Parts List */}
-            <section aria-label="Cấu trúc các phần thi" className="space-y-2">
-              <h2 className="text-sm font-bold text-slate-900">
+            <section aria-label="Cấu trúc các phần thi" className="space-y-3">
+              <h2 className="text-[15px] font-bold text-[#17161C] dark:text-[#F5F5F5]">
                 Cấu trúc phần thi ({test.parts.length}{" "}
                 {test.skill === "READING" ? "Passage" : "Section"})
               </h2>
-              <div className="grid gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+              <div className="grid items-stretch gap-3 md:grid-cols-2 lg:grid-cols-3">
                 {test.parts.map((part) => {
                   const isChosen = selectedMode === "PART" && selectedPartId === part.id;
                   const partMinutes = Math.max(
@@ -305,16 +305,16 @@ export default function StudentPracticeDetailPage() {
                       disabled={selectedMode === "FULL"}
                       onClick={() => setSelectedPartId(part.id)}
                       className={cn(
-                        "rounded-xl border p-3 text-left transition-colors",
+                        "flex h-full flex-col justify-between rounded-[2px] border p-4 text-left transition-colors",
                         selectedMode === "FULL"
-                          ? "border-slate-200 bg-slate-50 opacity-85"
+                          ? "border-[#E2E0E8] bg-[#F5F5F5] text-[#47454F] dark:border-[#2B2936] dark:bg-[#22202B]"
                           : isChosen
-                            ? "border-blue-600 bg-blue-50/50 ring-1 ring-blue-400"
-                            : "border-slate-200 bg-white hover:border-slate-300",
+                            ? "border-[#5538EE] bg-[#ECE9FD]/60 ring-1 ring-[#5538EE] dark:border-[#A998FF] dark:bg-[#231C4A]/60"
+                            : "border-[#E2E0E8] bg-white hover:border-[#5538EE]/50 dark:border-[#2B2936] dark:bg-[#17161C]",
                       )}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 uppercase">
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3A22C4] dark:text-[#A998FF]">
                           {test.skill === "READING" ? (
                             <BookOpen className="h-3.5 w-3.5" />
                           ) : (
@@ -322,15 +322,15 @@ export default function StudentPracticeDetailPage() {
                           )}
                           {part.partType === "PASSAGE" ? "Passage" : "Section"} {part.partNumber}
                         </span>
-                        <span className="inline-flex items-center gap-1 text-xs text-slate-600">
+                        <span className="inline-flex items-center gap-1 text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]">
                           <Clock className="h-3.5 w-3.5" />
                           {partMinutes}p
                         </span>
                       </div>
-                      <p className="mt-1 text-sm font-semibold text-slate-900">
+                      <p className="mt-2 text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">
                         {part.passageTitle ?? part.title}
                       </p>
-                      <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-slate-600">
+                      <p className="mt-1 inline-flex items-center gap-1 text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]">
                         <Layers className="h-3.5 w-3.5" />
                         Câu {part.questionNumberRange.start}–{part.questionNumberRange.end} (
                         {part.questionCount} câu)

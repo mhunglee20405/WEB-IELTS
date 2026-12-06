@@ -188,20 +188,80 @@ export class ExamAttemptsService {
 
   async createAttempt(dto: CreateExamAttemptDto, student: UserDocument) {
     let resolvedTestId = dto.testId;
+    let linkedAssignment: AssignmentDocument | null = null;
+    let linkedStudentAssignment: StudentAssignmentDocument | null = null;
 
-    if (!resolvedTestId && dto.studentAssignmentId && Types.ObjectId.isValid(dto.studentAssignmentId)) {
-      const sa = await this.studentAssignmentModel.findById(dto.studentAssignmentId).exec();
-      if (sa) {
-        const asg = await this.assignmentModel.findById(sa.assignmentId).exec();
-        if (asg) {
-          resolvedTestId = extractObjectId(asg.examTestId || asg.exerciseId);
+    if (dto.studentAssignmentId || dto.assignmentId) {
+      if (dto.studentAssignmentId) {
+        if (!Types.ObjectId.isValid(dto.studentAssignmentId)) {
+          throw new BadRequestException('Invalid studentAssignmentId');
+        }
+        linkedStudentAssignment = await this.studentAssignmentModel
+          .findById(dto.studentAssignmentId)
+          .exec();
+
+        if (!linkedStudentAssignment) {
+          throw new NotFoundException('Student assignment not found');
+        }
+        if (extractObjectId(linkedStudentAssignment.studentId) !== extractObjectId(student._id)) {
+          throw new ForbiddenException('You do not own this student assignment');
+        }
+        if (
+          dto.assignmentId &&
+          extractObjectId(linkedStudentAssignment.assignmentId) !== dto.assignmentId
+        ) {
+          throw new BadRequestException('assignmentId does not match studentAssignmentId');
+        }
+
+        linkedAssignment = await this.assignmentModel
+          .findById(linkedStudentAssignment.assignmentId)
+          .exec();
+        if (!linkedAssignment) {
+          throw new NotFoundException('Assignment not found');
+        }
+      } else if (dto.assignmentId) {
+        if (!Types.ObjectId.isValid(dto.assignmentId)) {
+          throw new BadRequestException('Invalid assignmentId');
+        }
+        linkedAssignment = await this.assignmentModel.findById(dto.assignmentId).exec();
+        if (!linkedAssignment) {
+          throw new NotFoundException('Assignment not found');
+        }
+        linkedStudentAssignment = await this.studentAssignmentModel
+          .findOne({
+            assignmentId: linkedAssignment._id,
+            studentId: student._id,
+          })
+          .exec();
+        if (!linkedStudentAssignment) {
+          throw new ForbiddenException('You are not assigned to this homework');
         }
       }
-    } else if (!resolvedTestId && dto.assignmentId && Types.ObjectId.isValid(dto.assignmentId)) {
-      const asg = await this.assignmentModel.findById(dto.assignmentId).exec();
-      if (asg) {
-        resolvedTestId = extractObjectId(asg.examTestId || asg.exerciseId);
+
+      if (this.enrollmentModel && linkedAssignment?.courseId) {
+        const enrollment = await this.enrollmentModel
+          .findOne({
+            courseId: linkedAssignment.courseId,
+            studentId: student._id,
+          })
+          .exec();
+        if (enrollment && enrollment.status === EnrollmentStatus.DROPPED) {
+          throw new ForbiddenException('Your enrollment in this course has been dropped');
+        }
       }
+
+      const rawAssignedTestId = linkedAssignment?.examTestId || linkedAssignment?.exerciseId;
+      const expectedTestId = rawAssignedTestId ? extractObjectId(rawAssignedTestId) : '';
+      if (!expectedTestId || !Types.ObjectId.isValid(expectedTestId)) {
+        throw new NotFoundException('Exam test not found');
+      }
+      if (dto.testId && dto.testId !== expectedTestId) {
+        throw new BadRequestException({
+          code: 'MISMATCHED_ASSIGNMENT_TEST',
+          message: 'Provided testId does not match the assigned exam test',
+        });
+      }
+      resolvedTestId = expectedTestId;
     }
 
     if (!resolvedTestId || !Types.ObjectId.isValid(resolvedTestId)) {
@@ -262,44 +322,6 @@ export class ExamAttemptsService {
           message: 'partId must be null or omitted when mode is FULL',
         });
       }
-    }
-
-    // Verify assignment constraints if homework
-    let linkedAssignment: AssignmentDocument | null = null;
-    let linkedStudentAssignment: StudentAssignmentDocument | null = null;
-
-    if (dto.studentAssignmentId) {
-      if (!Types.ObjectId.isValid(dto.studentAssignmentId)) {
-        throw new BadRequestException('Invalid studentAssignmentId');
-      }
-      linkedStudentAssignment = await this.studentAssignmentModel
-        .findById(dto.studentAssignmentId)
-        .exec();
-
-      if (!linkedStudentAssignment) {
-        throw new NotFoundException('Student assignment not found');
-      }
-      if (extractObjectId(linkedStudentAssignment.studentId) !== extractObjectId(student._id)) {
-        throw new ForbiddenException('You do not own this student assignment');
-      }
-
-      linkedAssignment = await this.assignmentModel
-        .findById(linkedStudentAssignment.assignmentId)
-        .exec();
-    } else if (dto.assignmentId) {
-      if (!Types.ObjectId.isValid(dto.assignmentId)) {
-        throw new BadRequestException('Invalid assignmentId');
-      }
-      linkedAssignment = await this.assignmentModel.findById(dto.assignmentId).exec();
-      if (!linkedAssignment) {
-        throw new NotFoundException('Assignment not found');
-      }
-      linkedStudentAssignment = await this.studentAssignmentModel
-        .findOne({
-          assignmentId: linkedAssignment._id,
-          studentId: student._id,
-        })
-        .exec();
     }
 
     if (linkedAssignment) {
@@ -1016,7 +1038,7 @@ export class ExamAttemptsService {
       }
     }
 
-    return this.buildResultPayload(attempt, test, existingSubmissionId);
+    return this.buildResultPayload(attempt, test, existingSubmissionId, undefined, actor.role);
   }
 
   async getReview(attemptId: string, actor: UserDocument) {
@@ -1051,11 +1073,22 @@ export class ExamAttemptsService {
     }
 
     // Grade and check PASS status
-    const result = await this.buildResultPayload(attempt, test);
+    const result = await this.buildResultPayload(attempt, test, undefined, undefined, actor.role);
+    if (actor.role === UserRole.STUDENT && !result.passed) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'Forbidden',
+        code: 'ANSWER_LOCKED',
+        message: 'Bạn cần đạt điểm chuẩn của bài thi để mở khóa đáp án chi tiết và transcript.',
+      });
+    }
 
     // Assemble review questions
     const questionMap = new Map<string, any>();
+    const partOrdinalMap = new Map<string, number>();
     for (const part of test.parts || []) {
+      const pid = extractObjectId((part as any)._id);
+      partOrdinalMap.set(pid, part.ordinal ?? 1);
       for (const group of part.questionGroups || []) {
         for (const q of group.questions || []) {
           questionMap.set(q.number.toString(), {
@@ -1066,7 +1099,7 @@ export class ExamAttemptsService {
             options: q.options,
             grading: q.grading,
             explanation: q.explanation,
-            partId: extractObjectId((part as any)._id),
+            partId: pid,
           });
         }
       }
@@ -1080,16 +1113,22 @@ export class ExamAttemptsService {
       const q = questionMap.get(qNum);
       const studentVal = studentAnswers.get(qNum);
       const gradeRes = gradeQuestion(q?.type, studentVal, q?.grading, q?.points ?? 1);
+      const resolvedNum = q?.number ?? parseInt(qNum, 10);
+      const acceptedAnswers = q?.grading?.acceptedKeys || [];
 
       return {
         questionId: qNum,
-        number: q?.number ?? parseInt(qNum, 10),
+        number: resolvedNum,
+        questionNumber: resolvedNum,
         prompt: q?.prompt,
         type: q?.type,
+        questionType: q?.type,
         options: q?.options,
         partId: q?.partId,
+        partNumber: partOrdinalMap.get(q?.partId) ?? 1,
         studentAnswer: studentVal ?? null,
-        correctAnswer: q?.grading?.acceptedKeys || [],
+        correctAnswer: acceptedAnswers,
+        acceptedAnswers,
         explanation:
           q?.explanation ||
           (attempt.skill === ExamSkill.VOCABULARY || attempt.skill === ExamSkill.GRAMMAR
@@ -1135,6 +1174,7 @@ export class ExamAttemptsService {
     test: ExamTestDocument,
     submissionId?: string,
     preCalculated?: any,
+    actorRole: UserRole = UserRole.STUDENT,
   ) {
     let earnedPoints = preCalculated?.earnedPoints;
     let totalPoints = preCalculated?.totalPoints;
@@ -1311,8 +1351,11 @@ export class ExamAttemptsService {
       questionCount: attempt.scopeQuestionIds.length,
       totalQuestions: attempt.scopeQuestionIds.length,
       ieltsBandEstimate,
-      answerReviewAvailable: true,
-      answerReviewLockedReason: null,
+      answerReviewAvailable: actorRole === UserRole.STUDENT ? Boolean(isPassed) : true,
+      answerReviewLockedReason:
+        actorRole === UserRole.STUDENT && !isPassed
+          ? 'Bạn cần đạt điểm chuẩn của bài thi để mở khóa đáp án chi tiết và transcript.'
+          : null,
       translationEligible: isReading && Boolean(isPassed),
       translationEligibilityHint: isReading && isPassed ? 'Đã mở khóa dịch bài đọc tiếng Việt' : null,
       translation: {
@@ -1371,6 +1414,7 @@ export class ExamAttemptsService {
         passed: att.passed ?? null,
         startedAt: att.startedAt ? att.startedAt.toISOString() : null,
         submittedAt: att.submittedAt ? att.submittedAt.toISOString() : null,
+        expiresAt: att.expiresAt ? att.expiresAt.toISOString() : null,
       };
     });
 
@@ -1395,6 +1439,13 @@ export class ExamAttemptsService {
         if (qNum < qMin) qMin = qNum;
         if (qNum > qMax) qMax = qNum;
         totalPartQuestions++;
+        const isMulti =
+          String(q.type || g.type).toUpperCase().includes('MULTIPLE_CHOICE_MULTIPLE') ||
+          String(q.type || g.type).toUpperCase() === 'MCQ_MULTI';
+        const computedMaxSelections =
+          q.maxSelections ??
+          g.maxSelections ??
+          (isMulti ? Math.max(2, q.grading?.acceptedKeys?.length || 2) : 1);
         return {
           id: q.number.toString(),
           groupId: extractObjectId(g._id || `grp-${gIdx}`),
@@ -1402,7 +1453,7 @@ export class ExamAttemptsService {
           prompt: q.prompt,
           questionType: q.type || g.type,
           options: q.options || [],
-          maxSelections: 1,
+          maxSelections: computedMaxSelections,
           maxWords: q.grading?.maxWords || g.maxWords || undefined,
         };
       });
@@ -1419,6 +1470,8 @@ export class ExamAttemptsService {
         questionNumberEnd: gQuestions.length > 0 ? gQuestions[gQuestions.length - 1].questionNumber : 1,
         sharedOptions: g.sharedOptions || [],
         summaryTemplateHtml: g.summaryTemplateHtml || undefined,
+        diagramImageUrl: g.diagramImageUrl,
+        maxSelections: g.maxSelections,
         maxWords: g.maxWords,
         questions: gQuestions,
       };

@@ -60,6 +60,7 @@ describe('PenaltiesService', () => {
 
     studentProfileModel = {
       findOne: jest.fn(),
+      findOneAndUpdate: jest.fn(),
     };
 
     studentAssignmentModel = {
@@ -310,10 +311,13 @@ describe('PenaltiesService', () => {
 
       const profileDoc: any = {
         userId: studentId,
-        penaltyPointsCache: 1,
+        penaltyPointsCache: 0,
         save: jest.fn().mockResolvedValue(true),
       };
 
+      studentProfileModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(profileDoc),
+      });
       studentProfileModel.findOne.mockReturnValue({
         session: jest.fn().mockReturnValue({
           exec: jest.fn().mockResolvedValue(profileDoc),
@@ -329,8 +333,73 @@ describe('PenaltiesService', () => {
       expect(res).toBeDefined();
       expect(res.deltaPoints).toBe(-1);
       expect(res.reversedTransactionId).toBe(transactionId.toHexString());
-      // Profile cache decremented from 1 to 0
-      expect(profileDoc.penaltyPointsCache).toBe(0);
+      expect(studentProfileModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { userId: studentId },
+        { $inc: { penaltyPointsCache: -1 } },
+        expect.objectContaining({ new: true }),
+      );
+    });
+
+    it('fails closed (403) if teacher reverses penalty whose studentAssignment/course cannot be resolved, and reverses full deltaPoints (-3)', async () => {
+      const multiPointPenalty: any = {
+        _id: transactionId,
+        studentId,
+        studentAssignmentId,
+        deltaPoints: 3,
+        reason: 'Custom multi-point penalty',
+      };
+      penaltyModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(multiPointPenalty),
+      });
+
+      // Missing studentAssignment -> Teacher MUST get ForbiddenException (fail-closed!)
+      studentAssignmentModel.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(null),
+        }),
+      });
+
+      await expect(
+        service.reverse(transactionId.toHexString(), { reason: 'Orphan SA' }, teacherActor),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Owned course -> reverses -3 points and clamps cache >= 0
+      studentAssignmentModel.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            assignmentId: { courseId: new Types.ObjectId() },
+          }),
+        }),
+      });
+      courseModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({ teacherId }),
+      });
+      penaltyModel.findOne.mockReturnValue({
+        session: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }),
+      });
+      penaltyModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ ...multiPointPenalty, isReversed: true }),
+      });
+      studentProfileModel.findOneAndUpdate
+        .mockReturnValueOnce({ exec: jest.fn().mockResolvedValue({ penaltyPointsCache: -1 }) })
+        .mockReturnValueOnce({ exec: jest.fn().mockResolvedValue({ penaltyPointsCache: 0 }) });
+
+      const reversed = await service.reverse(
+        transactionId.toHexString(),
+        { reason: 'Valid full reversal' },
+        teacherActor,
+      );
+      expect(reversed.deltaPoints).toBe(-3);
+      expect(studentProfileModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { userId: studentId },
+        { $inc: { penaltyPointsCache: -3 } },
+        expect.objectContaining({ new: true }),
+      );
+      expect(studentProfileModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { userId: studentId, penaltyPointsCache: { $lt: 0 } },
+        { $set: { penaltyPointsCache: 0 } },
+        expect.objectContaining({ new: true }),
+      );
     });
 
     it('rejects reversal if the penalty transaction was already reversed inside transaction', async () => {
@@ -445,6 +514,46 @@ describe('PenaltiesService', () => {
           teacherActor,
         ),
       ).rejects.toThrow(new ConflictException('Penalty transaction has already been reversed'));
+    });
+
+    it('includes totalPages = Math.ceil(total / limit) on PenaltiesService.getMine and findAll', async () => {
+      const makeChain = () => {
+        const q: any = {
+          populate: jest.fn().mockImplementation(() => q),
+          skip: jest.fn().mockImplementation(() => q),
+          limit: jest.fn().mockImplementation(() => q),
+          sort: jest.fn().mockImplementation(() => q),
+          exec: jest.fn().mockResolvedValue([]),
+        };
+        return q;
+      };
+
+      penaltyModel.find.mockReturnValue(makeChain());
+      penaltyModel.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(21),
+      });
+      penaltyModel.aggregate.mockResolvedValue([{ totalPoints: 2 }]);
+
+      const mineRes: any = await service.getMine(studentActor, { page: 1, limit: 10 });
+      expect(mineRes.totalPages).toBe(3);
+
+      courseModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([]),
+        }),
+      });
+      enrollmentModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([]),
+        }),
+      });
+      penaltyModel.find.mockReturnValue(makeChain());
+      penaltyModel.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(21),
+      });
+
+      const allRes: any = await service.findAll(teacherActor, { page: 1, limit: 10 });
+      expect(allRes.totalPages).toBe(3);
     });
   });
 });

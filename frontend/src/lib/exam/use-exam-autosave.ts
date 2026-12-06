@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { examAttemptsApi } from "@/lib/api/endpoints/exam-attempts";
 import { normalizeApiError } from "@/lib/api/error";
 import type { ExamAnswerValue } from "@/lib/api/types";
-import { serializeAttemptAnswers } from "./question-meta";
+import { isAnsweredValue, serializeAttemptAnswers } from "./question-meta";
 
 export type ExamAutosaveStatus = "idle" | "saving" | "saved" | "unsynced" | "conflict";
 
@@ -18,20 +18,23 @@ export interface UseExamAutosaveOptions {
   onAttemptLocked?: (reason: "EXPIRED" | "SUBMITTED") => void;
 }
 
-const STORAGE_PREFIX = "ielts-exam-draft-v2:";
-
-function readCachedDraft(attemptId: string): {
+interface CachedExamDraft {
   answers?: Record<string, ExamAnswerValue>;
   flaggedQuestionIds?: string[];
-} | null {
+  dirtyQuestionIds?: string[];
+  dirtyFlagged?: boolean;
+  revision?: number;
+  updatedAt?: number;
+}
+
+const STORAGE_PREFIX = "ielts-exam-draft-v2:";
+
+function readCachedDraft(attemptId: string): CachedExamDraft | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.sessionStorage.getItem(`${STORAGE_PREFIX}${attemptId}`);
     if (!raw) return null;
-    return JSON.parse(raw) as {
-      answers?: Record<string, ExamAnswerValue>;
-      flaggedQuestionIds?: string[];
-    };
+    return JSON.parse(raw) as CachedExamDraft;
   } catch {
     return null;
   }
@@ -41,12 +44,22 @@ function writeCachedDraft(
   attemptId: string,
   answers: Record<string, ExamAnswerValue>,
   flaggedQuestionIds: string[],
+  dirtyQuestionIds: string[],
+  dirtyFlagged: boolean,
+  revision: number,
 ): void {
   if (typeof window === "undefined") return;
   try {
     window.sessionStorage.setItem(
       `${STORAGE_PREFIX}${attemptId}`,
-      JSON.stringify({ answers, flaggedQuestionIds, updatedAt: Date.now() }),
+      JSON.stringify({
+        answers,
+        flaggedQuestionIds,
+        dirtyQuestionIds,
+        dirtyFlagged,
+        revision,
+        updatedAt: Date.now(),
+      }),
     );
   } catch {
     // Ignore storage quota issues
@@ -71,14 +84,29 @@ export function useExamAutosave({
   onServerSync,
   onAttemptLocked,
 }: UseExamAutosaveOptions) {
+  const initialCached = readCachedDraft(attemptId);
+
   const [answers, setAnswers] = useState<Record<string, ExamAnswerValue>>(() => {
-    const cached = readCachedDraft(attemptId);
-    if (cached?.answers && Object.keys(initialAnswers).length === 0) {
-      return { ...cached.answers };
+    const merged: Record<string, ExamAnswerValue> = { ...initialAnswers };
+    if (initialCached?.answers) {
+      if (Array.isArray(initialCached.dirtyQuestionIds) && initialCached.dirtyQuestionIds.length > 0) {
+        for (const qid of initialCached.dirtyQuestionIds) {
+          if (Object.prototype.hasOwnProperty.call(initialCached.answers, qid)) {
+            merged[qid] = initialCached.answers[qid]!;
+          }
+        }
+      } else if (Object.keys(initialAnswers).length === 0) {
+        Object.assign(merged, initialCached.answers);
+      }
     }
-    return { ...initialAnswers };
+    return merged;
   });
-  const [flaggedIds, setFlaggedIds] = useState<string[]>(() => initialFlaggedIds);
+
+  const [flaggedIds, setFlaggedIds] = useState<string[]>(() =>
+    initialCached?.dirtyFlagged && Array.isArray(initialCached.flaggedQuestionIds)
+      ? [...initialCached.flaggedQuestionIds]
+      : [...initialFlaggedIds],
+  );
   const [revision, setRevision] = useState<number>(initialRevision);
   const [syncStatus, setSyncStatus] = useState<ExamAutosaveStatus>("idle");
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
@@ -87,8 +115,17 @@ export function useExamAutosave({
   const answersRef = useRef(answers);
   const flaggedRef = useRef(flaggedIds);
   const revisionRef = useRef(revision);
-  const dirtyQuestionIdsRef = useRef<Set<string>>(new Set());
-  const dirtyFlaggedRef = useRef(false);
+  const dirtyQuestionIdsRef = useRef<Set<string>>(
+    new Set(initialCached?.dirtyQuestionIds ?? []),
+  );
+  const clearedQuestionIdsRef = useRef<Set<string>>(
+    new Set(
+      (initialCached?.dirtyQuestionIds ?? []).filter(
+        (qid) => !isAnsweredValue(initialCached?.answers?.[qid]),
+      ),
+    ),
+  );
+  const dirtyFlaggedRef = useRef<boolean>(Boolean(initialCached?.dirtyFlagged));
   const inFlightPromiseRef = useRef<Promise<number> | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const saveSeqRef = useRef(0);
@@ -134,11 +171,16 @@ export function useExamAutosave({
     setErrorMessage(null);
 
     const runSave = async (attemptRetry = true): Promise<number> => {
-      const serialized = serializeAttemptAnswers(answersRef.current);
+      const explicitKeys = new Set([
+        ...dirtyQuestionIdsRef.current,
+        ...clearedQuestionIdsRef.current,
+      ]);
+      const serialized = serializeAttemptAnswers(answersRef.current, explicitKeys);
       const snapshotFlags = [...flaggedRef.current];
       const baseRevision = revisionRef.current;
       // Clear dirty markers prior to network call; any edits during the request re-add themselves
       const savingDirtyKeys = new Set(dirtyQuestionIdsRef.current);
+      const savingDirtyFlagged = dirtyFlaggedRef.current;
       dirtyQuestionIdsRef.current.clear();
       dirtyFlaggedRef.current = false;
 
@@ -151,6 +193,14 @@ export function useExamAutosave({
 
         revisionRef.current = res.revision;
         setRevision(res.revision);
+        writeCachedDraft(
+          attemptId,
+          answersRef.current,
+          flaggedRef.current,
+          Array.from(dirtyQuestionIdsRef.current),
+          dirtyFlaggedRef.current,
+          res.revision,
+        );
         onServerSyncRef.current?.({
           serverTime: res.serverTime,
           remainingSeconds: res.remainingSeconds,
@@ -181,7 +231,17 @@ export function useExamAutosave({
         for (const key of savingDirtyKeys) {
           dirtyQuestionIdsRef.current.add(key);
         }
-        dirtyFlaggedRef.current = true;
+        if (savingDirtyFlagged) {
+          dirtyFlaggedRef.current = true;
+        }
+        writeCachedDraft(
+          attemptId,
+          answersRef.current,
+          flaggedRef.current,
+          Array.from(dirtyQuestionIdsRef.current),
+          dirtyFlaggedRef.current,
+          revisionRef.current,
+        );
 
         if (normalized.code === "ANSWERS_REVISION_CONFLICT" && attemptRetry) {
           setSyncStatus("conflict");
@@ -200,7 +260,14 @@ export function useExamAutosave({
           }
           answersRef.current = mergedAnswers;
           setAnswers(mergedAnswers);
-          writeCachedDraft(attemptId, mergedAnswers, flaggedRef.current);
+          writeCachedDraft(
+            attemptId,
+            mergedAnswers,
+            flaggedRef.current,
+            Array.from(dirtyQuestionIdsRef.current),
+            dirtyFlaggedRef.current,
+            latest.revision,
+          );
           return runSave(false);
         }
 
@@ -236,14 +303,32 @@ export function useExamAutosave({
     }, 1100);
   }, [disabled, persistDraftToServer]);
 
+  useEffect(() => {
+    if (!disabled && (dirtyQuestionIdsRef.current.size > 0 || dirtyFlaggedRef.current)) {
+      scheduleAutosave();
+    }
+  }, [disabled, scheduleAutosave]);
+
   const setAnswer = useCallback(
     (questionId: string, value: ExamAnswerValue) => {
       if (disabled) return;
       dirtyQuestionIdsRef.current.add(questionId);
+      if (isAnsweredValue(value)) {
+        clearedQuestionIdsRef.current.delete(questionId);
+      } else {
+        clearedQuestionIdsRef.current.add(questionId);
+      }
       setAnswers((prev) => {
         const next = { ...prev, [questionId]: value };
         answersRef.current = next;
-        writeCachedDraft(attemptId, next, flaggedRef.current);
+        writeCachedDraft(
+          attemptId,
+          next,
+          flaggedRef.current,
+          Array.from(dirtyQuestionIdsRef.current),
+          dirtyFlaggedRef.current,
+          revisionRef.current,
+        );
         return next;
       });
       scheduleAutosave();
@@ -261,7 +346,14 @@ export function useExamAutosave({
           ? prev.filter((id) => id !== questionId)
           : [...prev, questionId];
         flaggedRef.current = next;
-        writeCachedDraft(attemptId, answersRef.current, next);
+        writeCachedDraft(
+          attemptId,
+          answersRef.current,
+          next,
+          Array.from(dirtyQuestionIdsRef.current),
+          dirtyFlaggedRef.current,
+          revisionRef.current,
+        );
         return next;
       });
       scheduleAutosave();
@@ -279,9 +371,13 @@ export function useExamAutosave({
       debounceTimerRef.current = null;
     }
     const finalRev = await persistDraftToServer().catch(() => revisionRef.current);
+    const explicitKeys = new Set([
+      ...dirtyQuestionIdsRef.current,
+      ...clearedQuestionIdsRef.current,
+    ]);
     return {
       revision: finalRev,
-      answers: serializeAttemptAnswers(answersRef.current),
+      answers: serializeAttemptAnswers(answersRef.current, explicitKeys),
       flaggedQuestionIds: [...flaggedRef.current],
     };
   }, [persistDraftToServer]);

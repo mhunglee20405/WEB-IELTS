@@ -83,17 +83,19 @@ Dựa trên việc kiểm tra toàn bộ mã nguồn hiện tại của dự án
 | `PORT` | `3000` | Cổng HTTP server bên trong Docker container (khớp với `EXPOSE 3000`) |
 | `API_PREFIX` | `api/v1` | Tiền tố cho toàn bộ REST API endpoint |
 | `NODE_OPTIONS` | `--max-old-space-size=384` | **Tối ưu RAM 512MB:** Giới hạn V8 Heap tối đa 384MB để không bị OOM Kill |
-| `HEALTH_HEAP_THRESHOLD_MB` | `384` | Ngưỡng kiểm tra cảnh báo bộ nhớ trong endpoint `/health/memory` |
-| `MONGODB_URI` | `mongodb+srv://mhunguit2005_db_user:eVuAvcJQdPQnnyIw@cluster0.2paqxox.mongodb.net/ielts_lms_customer?retryWrites=true&w=majority` | Chuỗi kết nối MongoDB Atlas (Replica Set cho Transaction) |
+| `HEALTH_HEAP_THRESHOLD_MB` | `320` | Ngưỡng kiểm tra cảnh báo bộ nhớ trong endpoint `/health/memory` (thấp hơn trần V8 384MB) |
+| `MONGODB_URI` | `mongodb+srv://<DB_USER>:<DB_PASSWORD>@<CLUSTER_HOST>/ielts_lms_customer?retryWrites=true&w=majority` | Chuỗi kết nối MongoDB Atlas (Replica Set cho Transaction — **không commit mật khẩu thật vào Git**) |
 | `MONGODB_DNS_SERVERS` | `8.8.8.8,1.1.1.1` | Override DNS resolver tránh lỗi phân giải SRV trên cloud |
-| `REDIS_HOST` | `red-xxxxxxxxxxxx` (hoặc Upstash endpoint) | Host máy chủ Redis để chạy BullMQ Worker |
+| `REDIS_HOST` | `red-xxxxxxxxxxxx` (hoặc dùng `REDIS_URL` cho Upstash `rediss://...`) | Host máy chủ Redis để chạy BullMQ Worker |
 | `REDIS_PORT` | `6379` | Cổng kết nối Redis |
 | `REDIS_PASSWORD` | *(Mật khẩu Redis hoặc để trống)* | Mật khẩu xác thực Redis |
-| `JWT_ACCESS_SECRET` | `LLr3j6TqeHB--GeUSYSUSGIr3i7li1TLzYWzgtgmC3ZZN8DMybnT5G8_HMVAqLm9` | Khóa bí mật ký JWT Access Token (tối thiểu 32 ký tự) |
+| `JWT_ACCESS_SECRET` | `<GENERATE_64_CHAR_RANDOM_SECRET>` | Khóa bí mật ký JWT Access Token (tối thiểu 32 ký tự, sinh ngẫu nhiên riêng cho Production) |
 | `JWT_ACCESS_EXPIRES_IN` | `15m` | Thời gian hết hạn của Access Token |
-| `JWT_REFRESH_SECRET` | `XYUHTfihJLDPdN5_M2gmyFTnVKmtzJ5XCu_8hu61lIFJA0BH-2fWsUGRd5YKZOlI` | Khóa bí mật ký JWT Refresh Token |
+| `JWT_REFRESH_SECRET` | `<GENERATE_DIFFERENT_64_CHAR_RANDOM_SECRET>` | Khóa bí mật ký JWT Refresh Token (khác với Access Secret) |
 | `JWT_REFRESH_EXPIRES_IN` | `7d` | Thời gian hết hạn của Refresh Token |
-| `CORS_ALLOWED_ORIGINS` | `https://web-ielts.vercel.app,http://localhost:3000` | Danh sách domain được phép gọi API trực tiếp |
+| `PUBLIC_API_URL` | `https://ielts-lms-backend.onrender.com` | URL công khai của Backend dùng để tạo link upload/stream media chuẩn xác |
+| `FRONTEND_URL` | `https://web-ielts.vercel.app` | URL của Frontend dùng trong đường dẫn khôi phục mật khẩu qua email |
+| `CORS_ALLOWED_ORIGINS` | `https://web-ielts.vercel.app,http://localhost:3000` | Danh sách domain được phép gọi API trực tiếp (phân tách bằng dấu phẩy, không dùng ký tự `*`) |
 | `STORAGE_TYPE` | `disk` | Kiểu lưu trữ (cục bộ) |
 | `STORAGE_LOCAL_PATH` | `/app/uploads` | Thư mục lưu file trong container |
 
@@ -106,6 +108,7 @@ Dựa trên việc kiểm tra toàn bộ mã nguồn hiện tại của dự án
 | `NEXT_PUBLIC_API_MODE` | `live` | **Bắt buộc:** Kích hoạt chế độ gọi API thật (thay vì dùng in-memory mock) |
 | `BACKEND_INTERNAL_URL` | `https://ielts-lms-backend.onrender.com` | URL của Backend trên Render dùng cho Next.js server rewrite proxy |
 | `NEXT_PUBLIC_API_BASE_URL` | `/api/v1` | Đường dẫn API tương đối (trình duyệt gọi cùng domain, loại bỏ hoàn toàn lỗi CORS) |
+| `NEXT_PUBLIC_MEDIA_UPLOAD_ORIGIN` | `https://ielts-lms-backend.onrender.com` | **Khuyến nghị trên Vercel:** Đẩy file Audio 50MB / Ảnh 10MB trực tiếp sang Backend, tránh giới hạn 4.5MB của Vercel Proxy |
 | `NEXT_PUBLIC_DEFAULT_TIMEZONE` | `Asia/Ho_Chi_Minh` | Thiết lập múi giờ Việt Nam (GMT+7) cho hệ thống bài tập và lịch thi |
 
 ---
@@ -176,8 +179,8 @@ cd Backend
 # 1. Khởi tạo toàn bộ Indexes trên MongoDB Atlas
 npm run init:indexes
 
-# 2. Tạo tài khoản Admin hệ thống
-npm run bootstrap:admin -- --email admin@ielts-lms.edu.vn --password "Admin@123456" --fullname "System Admin"
+# 2. Tạo tài khoản Admin hệ thống (thay mật khẩu mạnh của riêng bạn)
+npm run bootstrap:admin -- --email admin@ielts-lms.edu.vn --password "<STRONG_ADMIN_PASSWORD>" --fullname "System Admin"
 ```
 
 ---
@@ -188,10 +191,11 @@ npm run bootstrap:admin -- --email admin@ielts-lms.edu.vn --password "Admin@1234
 3. **Cấu hình Project Settings:**
    - **Framework Preset:** `Next.js`
    - **Root Directory:** Bấm **Edit** -> Chọn thư mục `frontend` -> Bấm **Continue**.
-4. **Nhập Biến môi trường:** Thêm đầy đủ 4 biến ở **Mục III.2**:
+4. **Nhập Biến môi trường:** Thêm đầy đủ 5 biến ở **Mục III.2**:
    - `NEXT_PUBLIC_API_MODE`: `live`
    - `BACKEND_INTERNAL_URL`: `https://ielts-lms-backend.onrender.com`
    - `NEXT_PUBLIC_API_BASE_URL`: `/api/v1`
+   - `NEXT_PUBLIC_MEDIA_UPLOAD_ORIGIN`: `https://ielts-lms-backend.onrender.com`
    - `NEXT_PUBLIC_DEFAULT_TIMEZONE`: `Asia/Ho_Chi_Minh`
 5. Bấm **Deploy**. Vercel sẽ tự động build và xuất bản trang web.
 

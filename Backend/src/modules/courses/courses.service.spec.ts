@@ -6,9 +6,12 @@ import {
   ForbiddenException,
   NotFoundException,
   UnprocessableEntityException,
+  ValidationPipe,
 } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { CoursesService } from './courses.service';
+import { CreateCourseDto } from './dto/create-course.dto';
+import { UpdateCourseDto } from './dto/update-course.dto';
 import { Course } from 'src/database/schemas/course.schema';
 import { Enrollment } from 'src/database/schemas/enrollment.schema';
 import { User, UserDocument } from 'src/database/schemas/user.schema';
@@ -255,6 +258,69 @@ describe('CoursesService', () => {
         adminId.toHexString(),
       );
       expect(result.status).toBe(CourseStatus.ACTIVE);
+    });
+
+    it('rejects non-HTTPS defaultMeetUrl and weeklySchedule[].meetUrl in CreateCourseDto and UpdateCourseDto (HIGH-05)', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+
+      await expect(
+        pipe.transform(
+          {
+            code: 'IELTS-XSS',
+            title: 'Course XSS',
+            startBand: 5.0,
+            targetBand: 6.5,
+            defaultMeetUrl: 'javascript:alert(1)',
+          },
+          { type: 'body', metatype: CreateCourseDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            defaultMeetUrl: 'http://insecure.meet.example.com/room',
+          },
+          { type: 'body', metatype: UpdateCourseDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            weeklySchedule: [
+              {
+                dayOfWeek: 1,
+                startTimeHm: '19:00',
+                endTimeHm: '21:00',
+                meetUrl: 'javascript:evil()',
+              },
+            ],
+          },
+          { type: 'body', metatype: UpdateCourseDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      const valid = await pipe.transform(
+        {
+          defaultMeetUrl: 'https://meet.google.com/abc-defg-hij',
+          weeklySchedule: [
+            {
+              dayOfWeek: 1,
+              startTimeHm: '19:00',
+              endTimeHm: '21:00',
+              meetUrl: 'https://meet.google.com/xyz-uvwx-rst',
+            },
+          ],
+        },
+        { type: 'body', metatype: UpdateCourseDto },
+      );
+      expect(valid.defaultMeetUrl).toBe('https://meet.google.com/abc-defg-hij');
     });
   });
 
@@ -524,6 +590,118 @@ describe('CoursesService', () => {
       expect(insertedLessons[0].endAt.toISOString()).toBe('2026-12-09T14:30:00.000Z');
     });
 
+    it('runs syncCourseWeeklyLessons AFTER runInTransaction completes on type-switching update and tolerates 11000 duplicate-key errors idempotently', async () => {
+      const events: string[] = [];
+      jest.spyOn(service as any, 'runInTransaction').mockImplementation(async (fn: any) => {
+        events.push('tx:start');
+        const res = await fn({ id: 'mock-tx-session' });
+        events.push('tx:commit');
+        return res;
+      });
+
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleCourse,
+          _id: courseId,
+          type: 'group',
+          teacherId: teacherAId,
+          status: CourseStatus.ACTIVE,
+        }),
+      });
+      enrollmentModel.countDocuments.mockReturnValue({
+        session: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue(1),
+      });
+      (enrollmentModel as any).updateMany = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+      });
+
+      const updatedDoc = {
+        ...sampleCourse,
+        _id: courseId,
+        code: 'IELTS-TX-01',
+        title: 'Switched Course',
+        type: 'one_to_one',
+        status: CourseStatus.ACTIVE,
+        startAt: new Date('2026-12-07T00:00:00+07:00'),
+        weeklySchedule: [{ dayOfWeek: 1, startTimeHm: '19:30', endTimeHm: '21:00' }],
+      };
+      courseModel.findByIdAndUpdate.mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockImplementation(async () => {
+            events.push('tx:updated');
+            return updatedDoc;
+          }),
+        }),
+      });
+
+      lessonModel.deleteMany = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ deletedCount: 0 }),
+      });
+      lessonModel.find = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([]),
+          }),
+        }),
+      });
+      lessonModel.insertMany = jest.fn().mockImplementation(async (_docs: any[], opts?: any) => {
+        events.push(`sync:insertMany:${Boolean(opts?.ordered === false)}`);
+        const dupErr: any = new Error('E11000 duplicate key error');
+        dupErr.code = 11000;
+        dupErr.insertedDocs = [];
+        throw dupErr;
+      });
+
+      await expect(
+        service.update(
+          courseId.toHexString(),
+          {
+            type: 'one_to_one' as any,
+            weeklySchedule: [{ dayOfWeek: 1, startTimeHm: '19:30', endTimeHm: '21:00' }],
+          },
+          adminActor,
+        ),
+      ).resolves.toBeDefined();
+
+      expect(events).toEqual([
+        'tx:start',
+        'tx:updated',
+        'tx:commit',
+        'sync:insertMany:true',
+      ]);
+    });
+
+    it('syncAllActiveCourseWeeklyLessons populates 8-week (56-day) rolling future lessons across active courses', async () => {
+      const refNow = new Date('2026-12-07T00:00:00+07:00'); // Monday
+      const activeCourseDoc = {
+        _id: courseId,
+        code: 'IELTS-8WK',
+        title: 'Rolling 8 Weeks',
+        status: CourseStatus.ACTIVE,
+        weeklySchedule: [{ dayOfWeek: 1, startTimeHm: '19:00', endTimeHm: '20:30' }],
+      };
+      courseModel.find.mockReturnValue({
+        exec: jest.fn().mockResolvedValue([activeCourseDoc]),
+      });
+      lessonModel.find = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([]),
+          }),
+        }),
+      });
+      let insertedDocs: any[] = [];
+      lessonModel.insertMany = jest.fn().mockImplementation(async (docs: any[]) => {
+        insertedDocs = docs;
+        return docs;
+      });
+
+      await (service as any).syncAllActiveCourseWeeklyLessons(refNow);
+      // 8 weeks inclusive from Monday -> 9 Mondays (day 0, 7, 14, 21, 28, 35, 42, 49, 56) >= 8 slots (> 7 slots of 6-week window)
+      expect(insertedDocs.length).toBeGreaterThanOrEqual(8);
+    });
+
     it('populates accurate active studentCount in findAll and findById from active enrollments', async () => {
       const course2Id = new Types.ObjectId();
       courseModel.find.mockReturnValue({
@@ -558,6 +736,55 @@ describe('CoursesService', () => {
       });
       const single = await service.findById(courseId.toHexString(), adminActor);
       expect((single as any).studentCount).toBe(2);
+    });
+
+    it('includes totalPages = Math.ceil(total / limit) on paginated responses in findAll, findMine, and getStudents', async () => {
+      courseModel.find.mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          skip: jest.fn().mockReturnValue({
+            limit: jest.fn().mockReturnValue({
+              sort: jest.fn().mockReturnValue({
+                exec: jest.fn().mockResolvedValue([{ ...sampleCourse, _id: courseId }]),
+              }),
+            }),
+          }),
+        }),
+      });
+      courseModel.countDocuments.mockReturnValue({ exec: jest.fn().mockResolvedValue(35) });
+      (enrollmentModel as any).aggregate = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue([]),
+      });
+
+      const adminPage: any = await service.findAll(adminActor, { page: 1, limit: 15 });
+      expect(adminPage.totalPages).toBe(3);
+
+      enrollmentModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([{ courseId }]),
+        }),
+      });
+      const studentPage: any = await service.findMine(studentActor, { page: 1, limit: 15 });
+      expect(studentPage.totalPages).toBe(3);
+
+      courseModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(sampleCourse),
+      });
+      enrollmentModel.find.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          skip: jest.fn().mockReturnValue({
+            limit: jest.fn().mockReturnValue({
+              sort: jest.fn().mockReturnValue({
+                exec: jest.fn().mockResolvedValue([]),
+              }),
+            }),
+          }),
+        }),
+      });
+      enrollmentModel.countDocuments.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(21),
+      });
+      const rosterPage: any = await service.getStudents(courseId.toHexString(), adminActor, 1, 10);
+      expect(rosterPage.totalPages).toBe(3);
     });
   });
 });

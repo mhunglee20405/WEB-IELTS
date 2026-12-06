@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Patch,
   Delete,
   Param,
@@ -27,6 +28,7 @@ import {
   UpdateExamPartDto,
   CreateQuestionGroupDto,
   UpdateQuestionGroupDto,
+  ReplaceExamStructureDto,
   ExamTestQueryDto,
 } from './dto/exam-test.dto';
 import { Roles } from 'src/common/decorators/roles.decorator';
@@ -166,6 +168,37 @@ export class TeacherExamTestsController {
     @CurrentUser() actor: UserDocument,
   ) {
     return this.examTestsService.updateQuestionGroup(testId, groupId, dto, actor);
+  }
+
+  @Delete(':testId/question-groups/:groupId')
+  @ApiOperation({ summary: 'Delete question group from DRAFT test' })
+  @ApiParam({ name: 'testId', description: 'ExamTest ObjectId' })
+  @ApiParam({ name: 'groupId', description: 'QuestionGroup ObjectId' })
+  deleteQuestionGroup(
+    @Param('testId') testId: string,
+    @Param('groupId') groupId: string,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.examTestsService.deleteQuestionGroup(testId, groupId, actor);
+  }
+
+  @Put(':testId/structure')
+  @ApiOperation({ summary: 'Atomically replace full test parts and question groups structure' })
+  @ApiParam({ name: 'testId', description: 'ExamTest ObjectId' })
+  replaceStructure(
+    @Param('testId') testId: string,
+    @Body() dto: ReplaceExamStructureDto,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.examTestsService.replaceStructure(testId, dto, actor);
+  }
+
+  @Post(':testId/archive')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Archive an exam test' })
+  @ApiParam({ name: 'testId', description: 'ExamTest ObjectId' })
+  archive(@Param('testId') testId: string, @CurrentUser() actor: UserDocument) {
+    return this.examTestsService.archiveTest(testId, actor);
   }
 
   @Post(':testId/validate')

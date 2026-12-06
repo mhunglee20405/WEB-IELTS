@@ -1,5 +1,5 @@
 import { isMockApiMode } from "../../env";
-import { apiRequest, buildQueryString, resolveBackendMediaUrl } from "../client";
+import { apiRequest, buildQueryString, resolveDirectUploadUrl } from "../client";
 import { ApiError } from "../error";
 import { ExamTestDetailStudentSchema } from "../schemas";
 import type {
@@ -38,6 +38,27 @@ export interface ListTeacherExamTestsQuery {
   search?: string;
   page?: number;
   limit?: number;
+}
+
+export type ReplacePartPayload = UpsertExamPartInput;
+
+export function buildAcceptedKeys(
+  correctAnswer: string | string[] | undefined,
+  acceptedAnswers?: string[],
+): string[] {
+  const raw = Array.isArray(correctAnswer)
+    ? [...correctAnswer, ...(acceptedAnswers ?? [])]
+    : [String(correctAnswer ?? "").trim(), ...(acceptedAnswers ?? [])];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    const trimmed = String(item ?? "").trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+  return result;
 }
 
 const ALLOWED_AUDIO_MIME_TYPES = new Set([
@@ -83,7 +104,7 @@ function uploadFileToSignedUrl(
   mimeType: string,
   onProgress?: (percent: number) => void,
 ): Promise<void> {
-  const resolvedUrl = resolveBackendMediaUrl(uploadUrl);
+  const resolvedUrl = resolveDirectUploadUrl(uploadUrl);
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", resolvedUrl, true);
@@ -165,6 +186,7 @@ interface RawExamQuestionGroupPayload {
   type?: ExamQuestionType;
   sharedOptions?: ExamQuestionOption[];
   summaryTemplateHtml?: string;
+  diagramImageUrl?: string;
   maxWords?: number;
   maxSelections?: number;
   questions?: RawExamQuestionPayload[];
@@ -182,9 +204,15 @@ interface RawExamPartPayload {
   passageTitle?: string;
   passageHtml?: string;
   contentHtml?: string;
+  sampleTranslationHtml?: string | null;
+  minTranslationWords?: number | null;
   paragraphs?: ExamPassageParagraph[];
   audioAsset?: ExamAudioAssetPublic;
   audioAssetId?: string;
+  audioPlaybackUrl?: string;
+  audioAllowPause?: boolean;
+  audioAllowSeek?: boolean;
+  audioMaxPlayCount?: number | null;
   durationSeconds?: number;
   transcript?: string;
   questionCount?: number;
@@ -260,7 +288,7 @@ export function normalizeStudentTestDetail(rawInput: unknown): ExamTestDetailStu
             text: o.text || "",
           })),
           blankLabel: q.blankLabel,
-          maxSelections: q.maxSelections ?? 1,
+          maxSelections: q.maxSelections ?? g.maxSelections ?? 1,
           maxWords: q.maxWords ?? g.maxWords,
         };
       });
@@ -277,6 +305,7 @@ export function normalizeStudentTestDetail(rawInput: unknown): ExamTestDetailStu
           gQuestions.length > 0 ? gQuestions[gQuestions.length - 1]!.questionNumber : 1,
         sharedOptions: g.sharedOptions,
         summaryTemplateHtml: g.summaryTemplateHtml,
+        diagramImageUrl: g.diagramImageUrl ?? undefined,
         maxWords: g.maxWords,
         questions: gQuestions,
       };
@@ -287,6 +316,21 @@ export function normalizeStudentTestDetail(rawInput: unknown): ExamTestDetailStu
       qMax = Math.max(1, totalQuestions);
     }
 
+    const resolvedAssetId = p.audioAsset?.assetId ?? p.audioAssetId;
+    const resolvedPlaybackUrl = p.audioAsset?.playbackUrl ?? p.audioPlaybackUrl;
+    const audioAsset: ExamAudioAssetPublic | undefined =
+      p.audioAsset || resolvedAssetId || resolvedPlaybackUrl
+        ? {
+            ...p.audioAsset,
+            assetId: resolvedAssetId ?? "external-audio",
+            playbackUrl: resolvedPlaybackUrl,
+            durationSeconds: p.audioAsset?.durationSeconds ?? p.durationSeconds,
+            allowPause: p.audioAsset?.allowPause ?? p.audioAllowPause,
+            allowSeek: p.audioAsset?.allowSeek ?? p.audioAllowSeek,
+            maxPlayCount: p.audioAsset?.maxPlayCount ?? p.audioMaxPlayCount,
+          }
+        : undefined;
+
     return {
       id: String(p.id || `part-${pIdx + 1}`),
       partNumber: p.partNumber ?? p.ordinal ?? pIdx + 1,
@@ -296,7 +340,7 @@ export function normalizeStudentTestDetail(rawInput: unknown): ExamTestDetailStu
       passageTitle: p.passageTitle ?? p.title,
       passageHtml: p.passageHtml ?? p.contentHtml ?? "",
       paragraphs: p.paragraphs,
-      audioAsset: p.audioAsset ?? (p.audioAssetId ? { assetId: p.audioAssetId } : undefined),
+      audioAsset,
       durationSeconds: p.durationSeconds,
       questionCount: p.questionCount ?? totalQuestions,
       questionNumberRange: p.questionNumberRange ?? { start: qMin, end: qMax },
@@ -375,8 +419,10 @@ export function normalizeTeacherTestDetail(rawInput: unknown): ExamTestDetailAut
           })),
           correctAnswer: correct ?? "",
           acceptedAnswers: accepted,
-          maxSelections: q.maxSelections ?? 1,
+          blankLabel: q.blankLabel,
+          maxSelections: q.maxSelections,
           maxWords: q.maxWords ?? g.maxWords,
+          caseSensitive: q.grading?.caseSensitive,
           referenceParagraph: q.referenceParagraph,
           explanation: q.explanation,
         };
@@ -394,6 +440,7 @@ export function normalizeTeacherTestDetail(rawInput: unknown): ExamTestDetailAut
           gQuestions.length > 0 ? gQuestions[gQuestions.length - 1]!.questionNumber : 1,
         sharedOptions: g.sharedOptions,
         summaryTemplateHtml: g.summaryTemplateHtml,
+        diagramImageUrl: g.diagramImageUrl ?? undefined,
         maxWords: g.maxWords,
         maxSelections: g.maxSelections,
         questions: gQuestions,
@@ -405,6 +452,21 @@ export function normalizeTeacherTestDetail(rawInput: unknown): ExamTestDetailAut
       qMax = Math.max(1, totalQuestions);
     }
 
+    const resolvedAssetId = p.audioAsset?.assetId ?? p.audioAssetId;
+    const resolvedPlaybackUrl = p.audioAsset?.playbackUrl ?? p.audioPlaybackUrl;
+    const audioAsset: ExamAudioAssetPublic | undefined =
+      p.audioAsset || resolvedAssetId || resolvedPlaybackUrl
+        ? {
+            ...p.audioAsset,
+            assetId: resolvedAssetId ?? "",
+            playbackUrl: resolvedPlaybackUrl,
+            durationSeconds: p.audioAsset?.durationSeconds ?? p.durationSeconds,
+            allowPause: p.audioAsset?.allowPause ?? p.audioAllowPause,
+            allowSeek: p.audioAsset?.allowSeek ?? p.audioAllowSeek,
+            maxPlayCount: p.audioAsset?.maxPlayCount ?? p.audioMaxPlayCount,
+          }
+        : undefined;
+
     return {
       id: resolvedPartId,
       partNumber: p.partNumber ?? p.ordinal ?? pIdx + 1,
@@ -413,8 +475,10 @@ export function normalizeTeacherTestDetail(rawInput: unknown): ExamTestDetailAut
       instructions: p.instructions,
       passageTitle: p.passageTitle ?? p.title,
       passageHtml: p.passageHtml ?? p.contentHtml ?? "",
+      sampleTranslationHtml: p.sampleTranslationHtml ?? undefined,
+      minTranslationWords: p.minTranslationWords ?? undefined,
       paragraphs: p.paragraphs,
-      audioAsset: p.audioAsset ?? (p.audioAssetId ? { assetId: p.audioAssetId } : undefined),
+      audioAsset,
       durationSeconds: p.durationSeconds,
       transcript: p.transcript,
       questionCount: p.questionCount ?? totalQuestions,
@@ -445,6 +509,48 @@ export function normalizeTeacherTestDetail(rawInput: unknown): ExamTestDetailAut
     parts,
     updatedAt: raw.updatedAt ? new Date(raw.updatedAt).toISOString() : new Date().toISOString(),
     publishedAt: raw.publishedAt ? new Date(raw.publishedAt).toISOString() : undefined,
+  };
+}
+
+function buildBackendGroupDto(
+  g: UpsertExamQuestionGroupInput,
+  gIdx: number,
+  options?: { includeGroupId?: boolean },
+) {
+  const groupWithOptionalId = g as UpsertExamQuestionGroupInput & { id?: string };
+  return {
+    ...(options?.includeGroupId && groupWithOptionalId.id
+      ? { id: groupWithOptionalId.id }
+      : {}),
+    title: g.title?.trim() || undefined,
+    instruction: g.instructionHtml || undefined,
+    type: g.questionType,
+    order: g.groupNumber || gIdx + 1,
+    sharedOptions: g.sharedOptions?.map((o) => ({
+      key: o.key || (o as OptionWithOptionalId).id || "",
+      text: o.text,
+    })),
+    summaryTemplateHtml: g.summaryTemplateHtml || undefined,
+    diagramImageUrl: g.diagramImageUrl || undefined,
+    maxWords: g.maxWords,
+    maxSelections: g.maxSelections,
+    questions: g.questions.map((q) => ({
+      number: q.questionNumber,
+      prompt: q.prompt,
+      type: q.questionType || g.questionType,
+      points: 1,
+      options: q.options?.map((o) => ({
+        key: o.key || (o as OptionWithOptionalId).id || "",
+        text: o.text,
+      })),
+      maxSelections: q.maxSelections,
+      grading: {
+        acceptedKeys: buildAcceptedKeys(q.correctAnswer, q.acceptedAnswers),
+        caseSensitive: q.caseSensitive ?? false,
+        maxWords: q.maxWords,
+      },
+      explanation: q.explanation?.trim() || undefined,
+    })),
   };
 }
 
@@ -586,42 +692,7 @@ export const teacherExamTestsApi = {
     if (partId && payload.questionGroups && payload.questionGroups.length > 0) {
       for (let gIdx = 0; gIdx < payload.questionGroups.length; gIdx++) {
         const g = payload.questionGroups[gIdx]!;
-        const groupDto = {
-          title: g.title || undefined,
-          instruction: g.instructionHtml || undefined,
-          type: g.questionType,
-          order: g.groupNumber || gIdx + 1,
-          sharedOptions: g.sharedOptions?.map((o) => ({
-            key: o.key || (o as OptionWithOptionalId).id || "",
-            text: o.text,
-          })),
-          summaryTemplateHtml: g.summaryTemplateHtml || undefined,
-          maxWords: g.maxWords,
-          questions: g.questions.map((q) => {
-            const acceptedKeys = Array.isArray(q.correctAnswer)
-              ? q.correctAnswer
-              : q.acceptedAnswers && q.acceptedAnswers.length > 0
-                ? q.acceptedAnswers
-                : [String(q.correctAnswer || "")];
-
-            return {
-              number: q.questionNumber,
-              prompt: q.prompt,
-              type: q.questionType || g.questionType,
-              points: 1,
-              options: q.options?.map((o) => ({
-                key: o.key || (o as OptionWithOptionalId).id || "",
-                text: o.text,
-              })),
-              grading: {
-                acceptedKeys,
-                caseSensitive: q.caseSensitive ?? false,
-                maxWords: q.maxWords,
-              },
-              explanation: q.explanation?.trim() || undefined,
-            };
-          }),
-        };
+        const groupDto = buildBackendGroupDto(g, gIdx);
 
         await apiRequest({
           method: "POST",
@@ -632,6 +703,43 @@ export const teacherExamTestsApi = {
     }
 
     return createdPart;
+  },
+
+  async replaceStructure(
+    testId: string,
+    parts: ReplacePartPayload[],
+  ): Promise<ExamTestDetailAuthoring> {
+    const body = {
+      parts: parts.map((payload, pIdx) => {
+        const extPayload = payload as ExtendedUpsertPartInput;
+        return {
+          ...(payload.id ? { id: payload.id } : {}),
+          type: extPayload.partType || extPayload.type || "PASSAGE",
+          ordinal: extPayload.partNumber || extPayload.ordinal || pIdx + 1,
+          title: payload.title.trim(),
+          contentHtml: extPayload.passageHtml || extPayload.contentHtml || undefined,
+          sampleTranslationHtml: payload.sampleTranslationHtml ?? undefined,
+          minTranslationWords: payload.minTranslationWords ?? undefined,
+          audioAssetId: extPayload.audioAsset?.assetId || extPayload.audioAssetId || undefined,
+          audioPlaybackUrl: payload.audioAsset?.playbackUrl || undefined,
+          transcript: payload.transcript ?? undefined,
+          audioAllowPause: payload.audioAsset?.allowPause ?? true,
+          audioAllowSeek: payload.audioAsset?.allowSeek ?? true,
+          audioMaxPlayCount: payload.audioAsset?.maxPlayCount ?? undefined,
+          durationSeconds: payload.durationSeconds,
+          questionGroups: (payload.questionGroups ?? []).map((g, gIdx) =>
+            buildBackendGroupDto(g, gIdx, { includeGroupId: true }),
+          ),
+        };
+      }),
+    };
+
+    const raw = await apiRequest<unknown, typeof body>({
+      method: "PUT",
+      path: `/teacher/exam-tests/${encodeURIComponent(testId)}/structure`,
+      body,
+    });
+    return normalizeTeacherTestDetail(raw);
   },
 
   updatePart(
@@ -700,41 +808,7 @@ export const teacherExamTestsApi = {
       });
     }
 
-    const body = {
-      title: payload.title?.trim() || undefined,
-      instruction: payload.instructionHtml || undefined,
-      type: payload.questionType,
-      order: payload.groupNumber || 1,
-      sharedOptions: payload.sharedOptions?.map((o) => ({
-        key: o.key || (o as OptionWithOptionalId).id || "",
-        text: o.text,
-      })),
-      summaryTemplateHtml: payload.summaryTemplateHtml || undefined,
-      maxWords: payload.maxWords,
-      questions: payload.questions.map((q) => {
-        const acceptedKeys = Array.isArray(q.correctAnswer)
-          ? q.correctAnswer
-          : q.acceptedAnswers && q.acceptedAnswers.length > 0
-            ? q.acceptedAnswers
-            : [String(q.correctAnswer || "")];
-
-        return {
-          number: q.questionNumber,
-          prompt: q.prompt,
-          type: q.questionType || payload.questionType,
-          points: 1,
-          options: q.options?.map((o) => ({
-            key: o.key || (o as OptionWithOptionalId).id || "",
-            text: o.text,
-          })),
-          grading: {
-            acceptedKeys,
-            caseSensitive: q.caseSensitive ?? false,
-            maxWords: q.maxWords,
-          },
-        };
-      }),
-    };
+    const body = buildBackendGroupDto(payload, (payload.groupNumber || 1) - 1);
 
     return apiRequest<ExamQuestionGroupAuthoring, typeof body>({
       method: "POST",
@@ -768,33 +842,31 @@ export const teacherExamTestsApi = {
       }));
     }
     if (payload.maxWords !== undefined) body.maxWords = payload.maxWords;
+    if (payload.maxSelections !== undefined) body.maxSelections = payload.maxSelections;
     if (payload.summaryTemplateHtml !== undefined) {
       body.summaryTemplateHtml = payload.summaryTemplateHtml;
     }
+    if (payload.diagramImageUrl !== undefined) {
+      body.diagramImageUrl = payload.diagramImageUrl || undefined;
+    }
     if (payload.questions) {
-      body.questions = payload.questions.map((q) => {
-        const acceptedKeys = Array.isArray(q.correctAnswer)
-          ? q.correctAnswer
-          : q.acceptedAnswers && q.acceptedAnswers.length > 0
-            ? q.acceptedAnswers
-            : [String(q.correctAnswer || "")];
-
-        return {
-          number: q.questionNumber,
-          prompt: q.prompt,
-          type: q.questionType || payload.questionType,
-          points: 1,
-          options: q.options?.map((o) => ({
-            key: o.key || (o as OptionWithOptionalId).id || "",
-            text: o.text,
-          })),
-          grading: {
-            acceptedKeys,
-            caseSensitive: q.caseSensitive ?? false,
-            maxWords: q.maxWords,
-          },
-        };
-      });
+      body.questions = payload.questions.map((q) => ({
+        number: q.questionNumber,
+        prompt: q.prompt,
+        type: q.questionType || payload.questionType,
+        points: 1,
+        options: q.options?.map((o) => ({
+          key: o.key || (o as OptionWithOptionalId).id || "",
+          text: o.text,
+        })),
+        maxSelections: q.maxSelections,
+        grading: {
+          acceptedKeys: buildAcceptedKeys(q.correctAnswer, q.acceptedAnswers),
+          caseSensitive: q.caseSensitive ?? false,
+          maxWords: q.maxWords,
+        },
+        explanation: q.explanation?.trim() || undefined,
+      }));
     }
 
     return apiRequest<ExamQuestionGroupAuthoring, typeof body>({

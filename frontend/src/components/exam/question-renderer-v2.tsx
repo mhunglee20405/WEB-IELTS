@@ -3,7 +3,8 @@
 import { useId } from "react";
 import { Flag } from "lucide-react";
 import { SafeHtml } from "@/components/ui/safe-html";
-import { isSafeExternalUrl } from "@/lib/sanitize/html";
+import { resolveBackendMediaUrl } from "@/lib/api/client";
+import { isSafeMediaOrDiagramUrl } from "@/lib/sanitize/html";
 import {
   COMPLETION_QUESTION_TYPES,
   EXAM_QUESTION_TYPE_LABELS,
@@ -79,6 +80,9 @@ export function ExamQuestionGroupRenderer({
   activeQuestionId,
 }: ExamQuestionGroupRendererProps) {
   const locked = disabled || readOnly;
+  const resolvedDiagramUrl = group.diagramImageUrl
+    ? resolveBackendMediaUrl(group.diagramImageUrl)
+    : "";
   const rangeLabel =
     group.questionNumberStart === group.questionNumberEnd
       ? `Câu ${group.questionNumberStart}`
@@ -139,11 +143,11 @@ export function ExamQuestionGroupRenderer({
           </div>
         )}
 
-        {group.diagramImageUrl && isSafeExternalUrl(group.diagramImageUrl) && (
+        {resolvedDiagramUrl && isSafeMediaOrDiagramUrl(resolvedDiagramUrl) && (
           <figure className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={group.diagramImageUrl}
+              src={resolvedDiagramUrl}
               alt={group.title ? `Sơ đồ ${group.title}` : `Sơ đồ ${rangeLabel}`}
               className="max-h-72 w-full rounded object-contain"
             />

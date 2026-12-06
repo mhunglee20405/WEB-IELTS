@@ -40,9 +40,10 @@ export default function TeacherEditCoursePage() {
   });
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-6">
       <PageHeader
-        title="Chỉnh sửa khóa học"
+        lead="Chỉnh sửa"
+        title="khóa học"
         subtitle="Cập nhật thông tin lớp, mục tiêu band hoặc điều chỉnh lịch dạy cố định hàng tuần."
         actions={
           <div className="flex flex-wrap gap-2">
@@ -67,7 +68,7 @@ export default function TeacherEditCoursePage() {
       {savedNotice ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+          className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-4 py-3 text-sm font-medium text-[#0B6E4F] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>Đã cập nhật thông tin khóa học thành công (đã đồng bộ lịch dạy hàng tuần).</span>
@@ -82,16 +83,16 @@ export default function TeacherEditCoursePage() {
         loadingLabel="Đang tải thông tin khóa học..."
       >
         {courseQuery.data ? (
-          <div className="space-y-4">
+          <div className="space-y-5">
             {courseQuery.data.status === "pending_approval" ? (
               <div
                 role="status"
-                className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 sm:text-sm dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                className="flex items-start gap-2.5 rounded-[2px] border border-[#855400]/30 bg-[#FBF0D9] px-4 py-3 text-xs text-[#855400] sm:text-sm dark:border-[#F2BD55]/30 dark:bg-[#33240C] dark:text-[#F2BD55]"
               >
-                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden={true} />
+                <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
                 <div>
                   <p className="font-semibold">Khóa học đang chờ Quản trị viên phê duyệt</p>
-                  <p className="mt-0.5 text-xs opacity-90">
+                  <p className="mt-0.5 text-xs">
                     Bạn vẫn có thể điều chỉnh nội dung hoặc lịch dạy hàng tuần bên dưới. Khi Quản trị viên phê duyệt, khóa học sẽ tự động kích hoạt và gửi thông báo cho bạn.
                   </p>
                 </div>
@@ -105,8 +106,8 @@ export default function TeacherEditCoursePage() {
               portal="teacher"
             />
 
-            <div className="lms-card">
-              <h2 className="mb-3.5 text-base font-semibold text-slate-950 dark:text-slate-100">
+            <div className="lms-card p-6">
+              <h2 className="mb-4 text-[18px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
                 Thông tin &amp; lịch dạy khóa học
               </h2>
               <CourseForm

@@ -16,7 +16,7 @@ Do đó, trên Render chỉ cần tạo **1 Web Service duy nhất** là có th�
 ```
                                       ┌────────────────────────────────────────────────────────┐
                                       │   MongoDB Atlas (Replica Set Cluster)                  │
-                                      │   cluster0.2paqxox.mongodb.net/ielts_lms_customer      │
+                                      │   <cluster>.mongodb.net/ielts_lms_customer             │
                                       └───────────────────────────┬────────────────────────────┘
                                                                   │
 [Vercel Frontend] ──────(Proxy HTTPS /api/v1/*)──────► ┌──────────┴────────────────────────────┐
@@ -37,7 +37,7 @@ Do đó, trên Render chỉ cần tạo **1 Web Service duy nhất** là có th�
 Backend sử dụng Mongoose Transaction (`session.withTransaction`) khi thực hiện các tác vụ trọng yếu (nộp bài thi, chấm điểm, phê duyệt gia hạn). MongoDB Atlas Cluster M0 (Free) đã được cấu hình Replica Set 3 node sẵn sàng.
 
 ### Thông tin kết nối thực tế của dự án:
-* **URI:** `mongodb+srv://mhunguit2005_db_user:eVuAvcJQdPQnnyIw@cluster0.2paqxox.mongodb.net/ielts_lms_customer?retryWrites=true&w=majority`
+* **URI:** `mongodb+srv://<DB_USER>:<DB_PASSWORD>@<CLUSTER_HOST>/ielts_lms_customer?retryWrites=true&w=majority`
 * **Database Name:** `ielts_lms_customer`
 
 ### Kiểm tra cấu hình trên MongoDB Atlas:
@@ -127,7 +127,7 @@ API_PREFIX=api/v1
 # ==============================================================================
 # MONGODB ATLAS (Dữ liệu khách hàng thực tế)
 # ==============================================================================
-MONGODB_URI=mongodb+srv://mhunguit2005_db_user:eVuAvcJQdPQnnyIw@cluster0.2paqxox.mongodb.net/ielts_lms_customer?retryWrites=true&w=majority
+MONGODB_URI=mongodb+srv://<DB_USER>:<DB_PASSWORD>@<CLUSTER_HOST>/ielts_lms_customer?retryWrites=true&w=majority
 MONGODB_DNS_SERVERS=8.8.8.8,1.1.1.1
 
 # ==============================================================================
@@ -141,10 +141,12 @@ REDIS_PASSWORD=
 # ==============================================================================
 # BẢO MẬT JWT AUTHENTICATION
 # ==============================================================================
-JWT_ACCESS_SECRET=LLr3j6TqeHB--GeUSYSUSGIr3i7li1TLzYWzgtgmC3ZZN8DMybnT5G8_HMVAqLm9
+JWT_ACCESS_SECRET=<GENERATE_64_CHAR_RANDOM_SECRET>
 JWT_ACCESS_EXPIRES_IN=15m
-JWT_REFRESH_SECRET=XYUHTfihJLDPdN5_M2gmyFTnVKmtzJ5XCu_8hu61lIFJA0BH-2fWsUGRd5YKZOlI
+JWT_REFRESH_SECRET=<GENERATE_DIFFERENT_64_CHAR_RANDOM_SECRET>
 JWT_REFRESH_EXPIRES_IN=7d
+PUBLIC_API_URL=https://ielts-lms-backend.onrender.com
+FRONTEND_URL=https://web-ielts.vercel.app
 
 # ==============================================================================
 # CORS CHO PHÉP FRONTEND VERCEL GỌI API
@@ -186,13 +188,13 @@ cd d:\WORK\WEB-IELTS\Backend
 # 1. Khởi tạo toàn bộ Indexes cho các Collection (Tránh trùng lặp dữ liệu và tăng tốc query)
 npm run init:indexes
 
-# 2. Khởi tạo tài khoản Administrator hệ thống
-npm run bootstrap:admin -- --email admin@ielts-lms.edu.vn --password "Admin@123456" --fullname "System Admin"
+# 2. Khởi tạo tài khoản Administrator hệ thống (đặt mật khẩu mạnh riêng)
+npm run bootstrap:admin -- --email admin@ielts-lms.edu.vn --password "<STRONG_ADMIN_PASSWORD>" --fullname "System Admin"
 ```
 
 Khi chạy xong, tài khoản đăng nhập quản trị của bạn là:
 * **Email:** `admin@ielts-lms.edu.vn`
-* **Mật khẩu:** `Admin@123456`
+* **Mật khẩu:** `<STRONG_ADMIN_PASSWORD>` *(mật khẩu bạn vừa đặt)*
 
 *(Nếu muốn tạo sẵn các đề thi mẫu, bài tập mẫu và dữ liệu demo học viên, bạn có thể chạy thêm lệnh: `npm run seed`)*.
 
@@ -234,13 +236,11 @@ Thực hiện các bước kiểm tra theo thứ tự sau:
 
 ### 1. Kiểm tra Health Check Endpoint:
 Mở trình duyệt truy cập:
-`https://ielts-lms-backend.onrender.com/api/v1/health`
-* **Kết quả đạt:** Trả về JSON trạng thái `status: "ok"`, `mongoose` và `redis` đều ở trạng thái `up`.
+`https://ielts-lms-backend.onrender.com/api/v1/health/ready`
+* **Kết quả đạt:** Trả về JSON trạng thái `status: "ok"`, `mongodb` và `redis` đều ở trạng thái `up`.
 
-### 2. Kiểm tra Swagger Documentation:
-Mở trình duyệt truy cập:
-`https://ielts-lms-backend.onrender.com/api/v1/docs`
-* **Kết quả đạt:** Hiển thị giao diện Swagger UI với đầy đủ tài liệu API của tất cả module.
+### 2. Kiểm tra Bảo mật Swagger trên Production:
+Trên môi trường `NODE_ENV=production`, `/api/v1/docs` được tắt mặc định để không lộ sơ đồ API nội bộ (chỉ bật ở môi trường phát triển).
 
 ### 3. Kiểm tra Log BullMQ Worker trên Render:
 Vào Dashboard Render -> Bấm vào Web Service `ielts-lms-backend` -> Mở tab **Logs**:
@@ -251,7 +251,7 @@ Vào Dashboard Render -> Bấm vào Web Service `ielts-lms-backend` -> Mở tab 
 
 ### 4. Kiểm tra trải nghiệm thực tế từ Frontend (Vercel):
 - Mở link trang web trên Vercel (ví dụ: `https://web-ielts.vercel.app/login`).
-- Đăng nhập bằng tài khoản Admin: `admin@ielts-lms.edu.vn` / `Admin@123456`.
+- Đăng nhập bằng tài khoản Admin vừa tạo qua `bootstrap:admin`.
 - Kiểm tra tính năng **Kho đề thi**: Bấm nút **Sửa** đề thi, lưu bản nháp hoặc cập nhật đề xuất bản.
 - Kiểm tra tính năng **Làm bài thi IELTS** và **Dịch passage ngay**: Nộp bài dịch thành công, không gặp lỗi `400 Bad Request`.
 - Kiểm tra tính năng **Xin gia hạn**: Chọn ngày mới trên lịch và gửi yêu cầu gia hạn, hạn nộp mới được đồng bộ theo giờ Việt Nam (GMT+7).
@@ -269,6 +269,6 @@ Nếu bạn sử dụng gói **Free** của Render:
 2. Tạo 1 Monitor:
    * **Monitor Type:** `HTTP(s)`
    * **Friendly Name:** `IELTS Backend Keep-Alive`
-   * **URL:** `https://ielts-lms-backend.onrender.com/api/v1/health`
+   * **URL:** `https://ielts-lms-backend.onrender.com/api/v1/health/live`
    * **Monitoring Interval:** `5 minutes` (mỗi 5 phút gửi 1 ping)
 3. Nhờ các ping đều đặn này, Render sẽ xem server luôn có traffic và **không bao giờ bị sleep**, giữ cho toàn bộ API và BullMQ Scheduler hoạt động liên tục 24/7 như một gói trả phí.

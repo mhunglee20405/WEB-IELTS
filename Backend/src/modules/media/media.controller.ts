@@ -8,7 +8,9 @@ import {
   UseGuards,
   Req,
   Res,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { AuthGuard } from '@nestjs/passport';
 import {
   ApiTags,
@@ -28,7 +30,14 @@ import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { UserRole } from 'src/database/schemas/enums';
 
-function extractRequestOrigin(req: any): string | undefined {
+export function extractRequestOrigin(
+  req: any,
+  configService?: ConfigService,
+): string | undefined {
+  const configuredPublicUrl = configService?.get<string>('publicApiUrl')?.trim();
+  if (configuredPublicUrl) {
+    return configuredPublicUrl.replace(/\/+$/, '');
+  }
   const rawHost =
     req?.headers?.['x-forwarded-host'] ||
     req?.headers?.host ||
@@ -43,7 +52,10 @@ function extractRequestOrigin(req: any): string | undefined {
 @ApiTags('Media & Audio Storage')
 @Controller('media/audio')
 export class MediaController {
-  constructor(private readonly mediaService: MediaService) {}
+  constructor(
+    private readonly mediaService: MediaService,
+    @Optional() private readonly configService?: ConfigService,
+  ) {}
 
   @Get(':assetId/playback')
   @UseGuards(AuthGuard('jwt'), RolesGuard)
@@ -55,7 +67,11 @@ export class MediaController {
     @CurrentUser() actor: UserDocument,
     @Req() req: any,
   ) {
-    return this.mediaService.getPlaybackUrl(assetId, actor, extractRequestOrigin(req));
+    return this.mediaService.getPlaybackUrl(
+      assetId,
+      actor,
+      extractRequestOrigin(req, this.configService),
+    );
   }
 
   @Post('upload-intent')
@@ -68,7 +84,11 @@ export class MediaController {
     @CurrentUser() actor: UserDocument,
     @Req() req: any,
   ) {
-    return this.mediaService.createUploadIntent(dto, actor, extractRequestOrigin(req));
+    return this.mediaService.createUploadIntent(
+      dto,
+      actor,
+      extractRequestOrigin(req, this.configService),
+    );
   }
 
   @Post('upload-init')
@@ -81,7 +101,11 @@ export class MediaController {
     @CurrentUser() actor: UserDocument,
     @Req() req: any,
   ) {
-    return this.mediaService.createUploadIntent(dto, actor, extractRequestOrigin(req));
+    return this.mediaService.createUploadIntent(
+      dto,
+      actor,
+      extractRequestOrigin(req, this.configService),
+    );
   }
 
   @Post('upload-complete')
@@ -102,7 +126,11 @@ export class MediaController {
     @Param('filename') filename: string,
     @Req() req: any,
   ) {
-    return this.mediaService.handleBinaryUpload(filename, req, extractRequestOrigin(req));
+    return this.mediaService.handleBinaryUpload(
+      filename,
+      req,
+      extractRequestOrigin(req, this.configService),
+    );
   }
 
   @Get('stream/:filename')
@@ -119,7 +147,10 @@ export class MediaController {
 @ApiTags('Media & Image Storage')
 @Controller('media/images')
 export class MediaImagesController {
-  constructor(private readonly mediaService: MediaService) {}
+  constructor(
+    private readonly mediaService: MediaService,
+    @Optional() private readonly configService?: ConfigService,
+  ) {}
 
   @Post('upload-intent')
   @UseGuards(AuthGuard('jwt'), RolesGuard)
@@ -131,7 +162,11 @@ export class MediaImagesController {
     @CurrentUser() actor: UserDocument,
     @Req() req: any,
   ) {
-    return this.mediaService.createImageUploadIntent(dto, actor, extractRequestOrigin(req));
+    return this.mediaService.createImageUploadIntent(
+      dto,
+      actor,
+      extractRequestOrigin(req, this.configService),
+    );
   }
 
   @Put('upload/:filename')
@@ -140,7 +175,11 @@ export class MediaImagesController {
     @Param('filename') filename: string,
     @Req() req: any,
   ) {
-    return this.mediaService.handleImageBinaryUpload(filename, req, extractRequestOrigin(req));
+    return this.mediaService.handleImageBinaryUpload(
+      filename,
+      req,
+      extractRequestOrigin(req, this.configService),
+    );
   }
 
   @Get('stream/:filename')

@@ -39,6 +39,7 @@ export interface PaginatedCourses {
   total: number;
   page: number;
   limit: number;
+  totalPages: number;
 }
 
 /** Validate IELTS band: 0–9 in 0.5 steps */
@@ -443,7 +444,13 @@ export class CoursesService {
 
     const formattedItems = await this.formatCourseListWithCounts(items);
 
-    return { items: formattedItems as any, total, page, limit };
+    return {
+      items: formattedItems as any,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / Math.max(1, limit)),
+    };
   }
 
   async findMine(student: UserDocument, query: CourseQueryDto): Promise<PaginatedCourses> {
@@ -478,7 +485,13 @@ export class CoursesService {
 
     const formattedItems = await this.formatCourseListWithCounts(items);
 
-    return { items: formattedItems as any, total, page, limit };
+    return {
+      items: formattedItems as any,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / Math.max(1, limit)),
+    };
   }
 
   async findById(id: string, actor: UserDocument): Promise<CourseDocument> {
@@ -623,8 +636,9 @@ export class CoursesService {
 
     const courseObjectId = new Types.ObjectId(id);
 
+    let updated: CourseDocument;
     try {
-      return await this.runInTransaction(async (session) => {
+      updated = await this.runInTransaction(async (session) => {
         if (isSwitchingToOneToOne) {
           const activeCount = await this.execWithOptionalSession<number>(
             this.enrollmentModel.countDocuments({
@@ -672,7 +686,7 @@ export class CoursesService {
           }
         }
 
-        const updated = await this.courseModel
+        const txUpdated = await this.courseModel
           .findByIdAndUpdate(
             id,
             { $set: updatePayload },
@@ -681,11 +695,7 @@ export class CoursesService {
           .populate('teacherId', 'fullName email')
           .exec();
 
-        if (updated && shouldSyncSchedule) {
-          await this.syncCourseWeeklyLessons(updated, { replaceUntouchedFuture: true });
-        }
-
-        return updated!;
+        return txUpdated!;
       });
     } catch (err: any) {
       if (err?.code === 11000) {
@@ -695,6 +705,12 @@ export class CoursesService {
       }
       throw err;
     }
+
+    if (updated && shouldSyncSchedule) {
+      await this.syncCourseWeeklyLessons(updated, { replaceUntouchedFuture: true });
+    }
+
+    return updated;
   }
 
   /**
@@ -762,7 +778,7 @@ export class CoursesService {
     page: number,
     limit: number,
     status?: EnrollmentStatus,
-  ): Promise<{ items: unknown[]; total: number; page: number; limit: number }> {
+  ): Promise<{ items: unknown[]; total: number; page: number; limit: number; totalPages: number }> {
     if (!Types.ObjectId.isValid(courseId)) throw new NotFoundException('Course not found');
 
     const course = await leanIfAvailable(this.courseModel.findById(courseId)).exec();
@@ -854,7 +870,13 @@ export class CoursesService {
       };
     });
 
-    return { items, total, page, limit };
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / Math.max(1, limit)),
+    };
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────
@@ -943,7 +965,7 @@ export class CoursesService {
       : todayVnKey;
     const fromKey = startVnKey > todayVnKey ? startVnKey : todayVnKey;
     const maxCapKey = addDaysKey(fromKey, 120);
-    const rollingDefaultKey = addDaysKey(fromKey, 42); // 6 weeks rolling window
+    const rollingDefaultKey = addDaysKey(fromKey, 56); // 8 weeks rolling window
 
     let toKey = rollingDefaultKey;
     if (options?.horizonDate && !Number.isNaN(options.horizonDate.getTime())) {
@@ -1040,7 +1062,22 @@ export class CoursesService {
 
     if (docsToInsert.length > 0) {
       if (typeof (this.lessonModel as any).insertMany === 'function') {
-        await (this.lessonModel as any).insertMany(docsToInsert);
+        try {
+          const inserted = await (this.lessonModel as any).insertMany(docsToInsert, {
+            ordered: false,
+          });
+          return Array.isArray(inserted) ? inserted.length : docsToInsert.length;
+        } catch (err: any) {
+          const isAllDuplicateKey =
+            err?.code === 11000 ||
+            (Array.isArray(err?.writeErrors) &&
+              err.writeErrors.length > 0 &&
+              err.writeErrors.every((we: any) => we?.code === 11000));
+          if (isAllDuplicateKey) {
+            return Array.isArray(err?.insertedDocs) ? err.insertedDocs.length : 0;
+          }
+          throw err;
+        }
       } else {
         for (const doc of docsToInsert) {
           const instance = new (this.lessonModel as any)(doc);
@@ -1057,12 +1094,13 @@ export class CoursesService {
   async ensureRollingLessonsForCourses(
     courseIds: Types.ObjectId[] | null,
     horizonDate?: Date,
-  ): Promise<void> {
+    referenceNow?: Date,
+  ): Promise<number> {
     if (courseIds !== null && courseIds.length === 0) {
-      return;
+      return 0;
     }
     if (typeof (this.courseModel as any).find !== 'function') {
-      return;
+      return 0;
     }
     const filter: Record<string, unknown> = {
       status: { $ne: CourseStatus.ARCHIVED },
@@ -1073,15 +1111,23 @@ export class CoursesService {
     }
     const q = (this.courseModel as any).find(filter);
     const courses = typeof q?.exec === 'function' ? await q.exec() : await q;
-    if (!Array.isArray(courses)) return;
+    if (!Array.isArray(courses)) return 0;
 
+    let totalInserted = 0;
     for (const c of courses) {
       if (Array.isArray(c?.weeklySchedule) && c.weeklySchedule.length > 0) {
-        await this.syncCourseWeeklyLessons(c, {
+        totalInserted += await this.syncCourseWeeklyLessons(c, {
           replaceUntouchedFuture: false,
+          referenceNow,
           horizonDate,
         });
       }
     }
+    return totalInserted;
+  }
+
+  async syncAllActiveCourseWeeklyLessons(referenceNow: Date = new Date()): Promise<number> {
+    const horizonDate = new Date(referenceNow.getTime() + 56 * 86_400_000);
+    return this.ensureRollingLessonsForCourses(null, horizonDate, referenceNow);
   }
 }

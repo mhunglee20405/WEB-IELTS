@@ -1,15 +1,20 @@
 import { Schema } from 'mongoose';
+import { ConfigService } from '@nestjs/config';
+import { DatabaseModule } from '../database.module';
 import { AssignmentSchema } from './assignment.schema';
 import { AuditLogSchema } from './audit-log.schema';
 import { EmailDeliverySchema } from './email-delivery.schema';
 import { FeedbackCategory, FeedbackStatus, NotificationType } from './enums';
 import { ExamAttemptSchema } from './exam-attempt.schema';
+import { ExamTestSchema } from './exam-test.schema';
 import { ExtensionRequestSchema } from './extension-request.schema';
 import { FeedbackSchema } from './feedback.schema';
+import { LessonSchema } from './lesson.schema';
 import { NotificationSchema } from './notification.schema';
 import { PenaltyTransactionSchema } from './penalty-transaction.schema';
 import { StudentProfileSchema } from './student-profile.schema';
 import { StudentStudyDailySchema } from './student-study-daily.schema';
+import { SubmissionSchema } from './submission.schema';
 import { TranslationSubmissionSchema } from './translation-submission.schema';
 import { PassageVocabSchema } from './passage-vocab.schema';
 import { UserVocabNotebookSchema } from './user-vocab-notebook.schema';
@@ -366,6 +371,78 @@ describe('MongoDB Schema & Index Integrity', () => {
       expect(mustChangePasswordPath).toBeDefined();
       expect(mustChangePasswordPath.instance).toBe('Boolean');
       expect(mustChangePasswordPath.options.default).toBe(false);
+    });
+  });
+
+  describe('High-Impact Compound & Partial Indexes (Sprint 0 Remediation)', () => {
+    it('defines ExamTestSchema index on parts._id', () => {
+      expect(findIndex(ExamTestSchema, { 'parts._id': 1 })).toBeDefined();
+    });
+
+    it('defines SubmissionSchema indexes on examAttemptId and (assignmentId, submittedAt: -1)', () => {
+      expect(findIndex(SubmissionSchema, { examAttemptId: 1 })).toBeDefined();
+      expect(findIndex(SubmissionSchema, { assignmentId: 1, submittedAt: -1 })).toBeDefined();
+    });
+
+    it('defines TranslationSubmissionSchema indexes on (assignmentId, submittedAt: -1) and (testId, status, submittedAt: -1)', () => {
+      expect(
+        findIndex(TranslationSubmissionSchema, { assignmentId: 1, submittedAt: -1 }),
+      ).toBeDefined();
+      expect(
+        findIndex(TranslationSubmissionSchema, { testId: 1, status: 1, submittedAt: -1 }),
+      ).toBeDefined();
+    });
+
+    it('defines LessonSchema partial unique index on (courseId, scheduleSlotKey)', () => {
+      const slotIdx = findIndex(LessonSchema, { courseId: 1, scheduleSlotKey: 1 });
+      expect(slotIdx).toBeDefined();
+      expect(slotIdx![1]).toMatchObject({
+        unique: true,
+        partialFilterExpression: { scheduleSlotKey: { $type: 'string' } },
+        name: 'unique_course_schedule_slot_key',
+      });
+    });
+  });
+
+  describe('DatabaseModule.onApplicationBootstrap', () => {
+    it('runs non-destructive createIndexes() in production without crashing on per-model index conflict or calling syncIndexes', async () => {
+      const syncIndexesA = jest.fn();
+      const syncIndexesB = jest.fn();
+      const modelA = {
+        modelName: 'User',
+        createIndexes: jest.fn().mockResolvedValue(undefined),
+        syncIndexes: syncIndexesA,
+      };
+      const modelB = {
+        modelName: 'Lesson',
+        createIndexes: jest.fn().mockRejectedValue(new Error('IndexOptionsConflict')),
+        syncIndexes: syncIndexesB,
+      };
+
+      const mockConnection = { models: { User: modelA, Lesson: modelB } } as any;
+      const mockConfig = {
+        get: jest.fn((key: string) => (key === 'nodeEnv' ? 'production' : undefined)),
+      } as unknown as ConfigService;
+
+      const dbModule = new DatabaseModule(mockConnection, mockConfig);
+      await expect(dbModule.onApplicationBootstrap()).resolves.toBeUndefined();
+
+      expect(modelA.createIndexes).toHaveBeenCalledTimes(1);
+      expect(modelB.createIndexes).toHaveBeenCalledTimes(1);
+      expect(syncIndexesA).not.toHaveBeenCalled();
+      expect(syncIndexesB).not.toHaveBeenCalled();
+    });
+
+    it('skips index creation safely when nodeEnv is test or connection lacks models', async () => {
+      const createIndexes = jest.fn();
+      const mockConnection = { models: { User: { modelName: 'User', createIndexes } } } as any;
+      const testConfig = {
+        get: jest.fn((key: string) => (key === 'nodeEnv' ? 'test' : undefined)),
+      } as unknown as ConfigService;
+
+      const dbModule = new DatabaseModule(mockConnection, testConfig);
+      await expect(dbModule.onApplicationBootstrap()).resolves.toBeUndefined();
+      expect(createIndexes).not.toHaveBeenCalled();
     });
   });
 });

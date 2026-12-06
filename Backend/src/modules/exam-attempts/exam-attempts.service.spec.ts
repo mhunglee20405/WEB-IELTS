@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { ExamAttemptsService } from './exam-attempts.service';
+import { gradeQuestion } from 'src/common/utils/exam-grading.util';
 import { ExamAttempt } from 'src/database/schemas/exam-attempt.schema';
 import { ExamTest } from 'src/database/schemas/exam-test.schema';
 import { Assignment } from 'src/database/schemas/assignment.schema';
@@ -649,7 +650,7 @@ describe('ExamAttemptsService', () => {
       expect(res.correctCount).toBe(6);
       expect(res.scorePercent).toBe(60);
       expect(res.passed).toBe(false);
-      expect(res.answerReviewAvailable).toBe(true);
+      expect(res.answerReviewAvailable).toBe(false);
       expect(res.translation.available).toBe(false);
       expect(res.translation.unlockedPassageIds).toHaveLength(0);
     });
@@ -1234,6 +1235,7 @@ describe('ExamAttemptsService', () => {
           passed: true,
           startedAt: new Date(Date.now() - 120000),
           submittedAt: new Date(),
+          expiresAt: new Date('2026-12-06T00:00:00.000Z'),
         },
       ];
       const chain = {
@@ -1251,11 +1253,12 @@ describe('ExamAttemptsService', () => {
       const res = await service.findAllForStudent(student, {});
       expect(res.items[0].scorePercent).toBe(80);
       expect(res.items[0].passed).toBe(true);
+      expect((res.items[0] as any).expiresAt).toBe('2026-12-06T00:00:00.000Z');
     });
   });
 
   describe('getReview', () => {
-    it('allows student to review answers even if attempt score < 70%', async () => {
+    it('blocks student with 403 ANSWER_LOCKED when attempt score < passScore, while allowing owning teacher', async () => {
       const attemptDoc = {
         _id: new Types.ObjectId(),
         studentId,
@@ -1274,8 +1277,17 @@ describe('ExamAttemptsService', () => {
         exec: jest.fn().mockResolvedValue(attemptDoc),
       });
 
-      const review = await service.getReview(attemptDoc._id.toHexString(), student);
-      expect(review.items).toBeDefined();
+      await expect(
+        service.getReview(attemptDoc._id.toHexString(), student),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: 'ANSWER_LOCKED',
+        }),
+      });
+
+      const teacherReview = await service.getReview(attemptDoc._id.toHexString(), teacherOwner);
+      expect(teacherReview.items).toBeDefined();
+      expect(teacherReview.answerReviewAvailable).toBe(true);
     });
 
     it('throws 403 if attempt is still IN_PROGRESS', async () => {
@@ -1361,6 +1373,168 @@ describe('ExamAttemptsService', () => {
       expect(review.items[0].isCorrect).toBe(true);
       expect(review.items[0].explanation).toBe('Despite + V-ing.');
       expect(review.items[0].options).toHaveLength(2);
+      expect((review.questions[0] as any).questionNumber).toBe(1);
+      expect((review.questions[0] as any).questionType).toBe(
+        ExamQuestionType.MULTIPLE_CHOICE_SINGLE,
+      );
+      expect((review.questions[0] as any).acceptedAnswers).toEqual(['A']);
+      expect((review.questions[0] as any).partNumber).toBe(1);
+    });
+  });
+
+  describe('CRIT-02 homework spoofing, MED-01 falsy 0/false grading & maxSelections/diagramImageUrl', () => {
+    it('blocks createAttempt when assignmentId is passed without StudentAssignment, enrollment is DROPPED, or testId mismatches assignment', async () => {
+      const assignmentId = new Types.ObjectId();
+      const saId = new Types.ObjectId();
+      const courseId = new Types.ObjectId();
+      const easyTestId = new Types.ObjectId();
+
+      // 1. assignmentId passed without StudentAssignment -> 403
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: assignmentId,
+          courseId,
+          examTestId: testId,
+        }),
+      });
+      studentAssignmentModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+
+      await expect(
+        service.createAttempt(
+          {
+            assignmentId: assignmentId.toHexString(),
+            mode: ExamMode.PART,
+            partId: part1Id.toHexString(),
+          },
+          student,
+        ),
+      ).rejects.toThrow(new ForbiddenException('You are not assigned to this homework'));
+
+      // 2. DROPPED enrollment -> 403
+      studentAssignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: saId,
+          assignmentId,
+          studentId,
+          status: StudentAssignmentStatus.NOT_STARTED,
+        }),
+      });
+      enrollmentModel.findOne.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          courseId,
+          studentId,
+          status: EnrollmentStatus.DROPPED,
+        }),
+      });
+
+      await expect(
+        service.createAttempt(
+          {
+            studentAssignmentId: saId.toHexString(),
+            mode: ExamMode.PART,
+            partId: part1Id.toHexString(),
+          },
+          student,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 3. Mismatched testId -> 400 MISMATCHED_ASSIGNMENT_TEST
+      enrollmentModel.findOne.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          courseId,
+          studentId,
+          status: EnrollmentStatus.ACTIVE,
+        }),
+      });
+
+      await expect(
+        service.createAttempt(
+          {
+            testId: easyTestId.toHexString(),
+            studentAssignmentId: saId.toHexString(),
+            mode: ExamMode.PART,
+            partId: part1Id.toHexString(),
+          },
+          student,
+        ),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: 'MISMATCHED_ASSIGNMENT_TEST',
+        }),
+      });
+    });
+
+    it('grades numeric 0 and boolean false answers accurately in gradeQuestion', () => {
+      expect(
+        gradeQuestion(ExamQuestionType.SHORT_ANSWER, 0, { acceptedKeys: ['0'] }, 1),
+      ).toEqual({ isCorrect: true, awardedPoints: 1 });
+      expect(
+        gradeQuestion(ExamQuestionType.TRUE_FALSE_NOT_GIVEN, false, { acceptedKeys: ['FALSE'] }, 1),
+      ).toEqual({ isCorrect: true, awardedPoints: 1 });
+    });
+
+    it('exposes computed maxSelections and diagramImageUrl in attempt student parts', async () => {
+      const multiTestId = new Types.ObjectId();
+      const multiPartId = new Types.ObjectId();
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: multiTestId,
+          title: 'Listening Map & Multi MCQ',
+          skill: ExamSkill.LISTENING,
+          status: ExamTestStatus.PUBLISHED,
+          allowedModes: [ExamMode.PART, ExamMode.FULL],
+          version: 1,
+          parts: [
+            {
+              _id: multiPartId,
+              ordinal: 1,
+              type: PartType.SECTION,
+              title: 'Section 1',
+              audioPlaybackUrl: '/audio/s1.wav',
+              questionGroups: [
+                {
+                  _id: new Types.ObjectId(),
+                  type: ExamQuestionType.MULTIPLE_CHOICE_MULTIPLE,
+                  diagramImageUrl: '/api/v1/media/images/stream/map.png',
+                  questions: [
+                    {
+                      number: 1,
+                      prompt: 'Choose THREE letters',
+                      type: ExamQuestionType.MULTIPLE_CHOICE_MULTIPLE,
+                      points: 1,
+                      options: [
+                        { key: 'A', text: 'A' },
+                        { key: 'B', text: 'B' },
+                        { key: 'C', text: 'C' },
+                        { key: 'D', text: 'D' },
+                      ],
+                      grading: { acceptedKeys: ['A', 'B', 'C'] },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      examAttemptModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+
+      const created = await service.createAttempt(
+        {
+          testId: multiTestId.toHexString(),
+          mode: ExamMode.PART,
+          partId: multiPartId.toHexString(),
+        },
+        student,
+      );
+
+      const grp = created.parts[0].questionGroups[0];
+      expect(grp.diagramImageUrl).toBe('/api/v1/media/images/stream/map.png');
+      expect(grp.questions[0].maxSelections).toBe(3);
     });
   });
 });

@@ -1,12 +1,15 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readingTranslationsApi } from "./endpoints/reading-translations";
 import { ApiError, getFriendlyErrorMessage } from "./error";
 import { dispatchMockRequest, resetMockStore } from "./mocks/router";
 import {
   CourseFormSchema,
+  ExerciseTypeSchema,
   ExtensionDecisionFormSchema,
   LessonFormSchema,
   ReversePenaltyFormSchema,
   StudentAssignmentDetailSchema,
+  StudentAssignmentSummarySchema,
 } from "./schemas";
 import type {
   AnswerReviewResponse,
@@ -232,6 +235,61 @@ describe("API contracts, error normalization & security invariants", () => {
       decisionNote: "Đồng ý gia hạn thêm 24 giờ.",
     });
     expect(validDecision.success).toBe(true);
+  });
+
+  it("accepts vocabulary and grammar in ExerciseTypeSchema and StudentAssignmentSummarySchema", () => {
+    expect(ExerciseTypeSchema.parse("vocabulary")).toBe("vocabulary");
+    expect(ExerciseTypeSchema.parse("grammar")).toBe("grammar");
+
+    const parsedVocab = StudentAssignmentSummarySchema.parse({
+      studentAssignmentId: "sa-vocab-1",
+      assignmentId: "asg-vocab-1",
+      courseId: "crs-01",
+      courseTitle: "IELTS 6.5",
+      title: "Academic Collocations Quiz",
+      exerciseType: "vocabulary",
+      assignedDate: "2026-11-20",
+      openAt: "2026-11-19T23:00:00.000Z",
+      dueAt: "2026-11-20T23:00:00.000Z",
+      effectiveDueAt: "2026-11-20T23:00:00.000Z",
+      status: "not_started",
+      attemptsCount: 0,
+      bestScore: null,
+      passed: false,
+      answerReviewUnlocked: false,
+      translationAvailable: false,
+      translationStatus: "not_started",
+      penaltyApplied: false,
+    });
+    expect(parsedVocab.exerciseType).toBe("vocabulary");
+  });
+
+  it("forwards optional studentAssignmentId in readingTranslationsApi.getEligibility and getPassage", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_MODE", "live");
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "http://localhost:4000/api/v1");
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      await readingTranslationsApi.getEligibility("test-01", "sa-99");
+      await readingTranslationsApi.getPassage("part-01", "test-01", "sa-99");
+
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+        "http://localhost:4000/api/v1/reading-translations/eligibility?testId=test-01&studentAssignmentId=sa-99",
+      );
+      expect(String(fetchMock.mock.calls[1]?.[0])).toBe(
+        "http://localhost:4000/api/v1/reading-translations/part-01?testId=test-01&studentAssignmentId=sa-99",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    }
   });
 });
 

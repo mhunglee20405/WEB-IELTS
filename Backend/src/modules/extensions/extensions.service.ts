@@ -76,6 +76,49 @@ export class ExtensionsService {
     @Optional() private auditService?: AuditService,
   ) {}
 
+  private async decrementAndClampPenaltyCache(
+    studentId: Types.ObjectId,
+    deltaPointsToSubtract: number,
+    session: any,
+  ): Promise<void> {
+    const reversalDelta = -Math.abs(deltaPointsToSubtract);
+    if (typeof this.studentProfileModel.findOneAndUpdate === 'function') {
+      const decQuery = this.studentProfileModel.findOneAndUpdate(
+        { userId: studentId },
+        { $inc: { penaltyPointsCache: reversalDelta } },
+        { new: true, session },
+      );
+      const updatedProfile =
+        typeof (decQuery as any)?.exec === 'function'
+          ? await (decQuery as any).exec()
+          : await decQuery;
+      if (updatedProfile && updatedProfile.penaltyPointsCache < 0) {
+        const clampQuery = this.studentProfileModel.findOneAndUpdate(
+          { userId: studentId, penaltyPointsCache: { $lt: 0 } },
+          { $set: { penaltyPointsCache: 0 } },
+          { new: true, session },
+        );
+        if (typeof (clampQuery as any)?.exec === 'function') {
+          await (clampQuery as any).exec();
+        } else {
+          await clampQuery;
+        }
+      }
+      return;
+    }
+
+    await this.studentProfileModel.updateOne(
+      { userId: studentId },
+      { $inc: { penaltyPointsCache: reversalDelta } },
+      { session },
+    );
+    await this.studentProfileModel.updateOne(
+      { userId: studentId, penaltyPointsCache: { $lt: 0 } },
+      { $set: { penaltyPointsCache: 0 } },
+      { session },
+    );
+  }
+
   async create(dto: CreateExtensionRequestDto, student: UserDocument) {
     if (student.role !== UserRole.STUDENT) {
       throw new ForbiddenException('Only students can submit extension requests');
@@ -111,6 +154,13 @@ export class ExtensionsService {
       throw new BadRequestException('Requested deadline must be later than current effective deadline');
     }
 
+    const maxExtensionHorizonMs = currentEffective.getTime() + 7 * 24 * 60 * 60 * 1000;
+    if (requestedDate.getTime() > maxExtensionHorizonMs) {
+      throw new BadRequestException(
+        'Requested deadline cannot exceed 7 days past the current effective deadline',
+      );
+    }
+
     if (requestedDate.getTime() <= Date.now()) {
       throw new BadRequestException('Requested deadline must be in the future');
     }
@@ -133,11 +183,44 @@ export class ExtensionsService {
     const maxPerMonth = getRuntimeAcademicSettings().maxExtensionsPerMonth;
 
     let createdRequest: ExtensionRequestDocument;
+    let finalStudentAssignment: StudentAssignmentDocument = studentAssignment;
     let usedInMonth = 1;
     const session = await this.connection.startSession();
 
     try {
       await session.withTransaction(async () => {
+        const saQuery = this.studentAssignmentModel.findById(dto.studentAssignmentId);
+        const boundSaQuery =
+          session && typeof (saQuery as any)?.session === 'function'
+            ? (saQuery as any).session(session)
+            : saQuery;
+        const txSa =
+          typeof (boundSaQuery as any)?.exec === 'function'
+            ? await (boundSaQuery as any).exec()
+            : await boundSaQuery;
+
+        if (!txSa) {
+          throw new NotFoundException('Student assignment not found');
+        }
+        if (extractObjectId(txSa.studentId) !== extractObjectId(student._id)) {
+          throw new ForbiddenException('You can only request extensions for your own assignments');
+        }
+        if (txSa.status === StudentAssignmentStatus.PASSED) {
+          throw new BadRequestException('Cannot request extension for an already passed assignment');
+        }
+        const txEffective = new Date(txSa.effectiveDeadlineAt);
+        if (requestedDate.getTime() <= txEffective.getTime()) {
+          throw new BadRequestException(
+            'Requested deadline must be later than current effective deadline',
+          );
+        }
+        if (requestedDate.getTime() > txEffective.getTime() + 7 * 24 * 60 * 60 * 1000) {
+          throw new BadRequestException(
+            'Requested deadline cannot exceed 7 days past the current effective deadline',
+          );
+        }
+        finalStudentAssignment = txSa;
+
         // Document-level write lock on student profile to serialize concurrent quota checks for same student
         await this.studentProfileModel.updateOne(
           { userId: student._id },
@@ -166,7 +249,7 @@ export class ExtensionsService {
         const autoReviewNote = `Hệ thống tự động duyệt (${usedInMonth}/${maxPerMonth} lượt trong tháng)`;
 
         const requestDoc = new this.extensionModel({
-          studentAssignmentId: studentAssignment._id,
+          studentAssignmentId: txSa._id,
           studentId: student._id,
           courseId: assignment.courseId,
           reason: dto.reason,
@@ -180,14 +263,14 @@ export class ExtensionsService {
         createdRequest = await requestDoc.save({ session });
 
         // Immediately advance effective deadline on StudentAssignment
-        if (!studentAssignment.originalDeadlineAt) {
-          studentAssignment.originalDeadlineAt = studentAssignment.effectiveDeadlineAt;
+        if (!txSa.originalDeadlineAt) {
+          txSa.originalDeadlineAt = txSa.effectiveDeadlineAt;
         }
-        studentAssignment.effectiveDeadlineAt = requestedDate;
+        txSa.effectiveDeadlineAt = requestedDate;
 
         // If assignment was previously marked OVERDUE, revert to appropriate active status
-        if (studentAssignment.status === StudentAssignmentStatus.OVERDUE) {
-          studentAssignment.status = studentAssignment.lastSubmittedAt
+        if (txSa.status === StudentAssignmentStatus.OVERDUE) {
+          txSa.status = txSa.lastSubmittedAt
             ? StudentAssignmentStatus.SUBMITTED
             : StudentAssignmentStatus.NOT_STARTED;
         }
@@ -195,7 +278,7 @@ export class ExtensionsService {
         // Reverse any active overdue penalties for this studentAssignment
         const activePenalties = await this.penaltyModel
           .find({
-            studentAssignmentId: studentAssignment._id,
+            studentAssignmentId: txSa._id,
             deltaPoints: { $gt: 0 },
             isReversed: { $ne: true },
           })
@@ -205,8 +288,8 @@ export class ExtensionsService {
         for (const activePenalty of activePenalties) {
           const reversalReason = `Automatic penalty reversal upon auto-approved extension request #${extractObjectId(createdRequest._id)}`;
           const reversal = new this.penaltyModel({
-            studentId: studentAssignment.studentId,
-            studentAssignmentId: studentAssignment._id,
+            studentId: txSa.studentId,
+            studentAssignmentId: txSa._id,
             deltaPoints: -activePenalty.deltaPoints,
             reason: reversalReason,
             reversedTransactionId: activePenalty._id,
@@ -221,15 +304,15 @@ export class ExtensionsService {
           activePenalty.reversalReason = reversalReason;
           await activePenalty.save({ session });
 
-          await this.studentProfileModel.updateOne(
-            { userId: studentAssignment.studentId },
-            { $inc: { penaltyPointsCache: -activePenalty.deltaPoints } },
-            { session },
+          await this.decrementAndClampPenaltyCache(
+            txSa.studentId,
+            activePenalty.deltaPoints,
+            session,
           );
         }
 
-        if (typeof (studentAssignment as any).save === 'function') {
-          await studentAssignment.save({ session });
+        if (typeof (txSa as any).save === 'function') {
+          await txSa.save({ session });
         }
       });
     } finally {
@@ -294,7 +377,7 @@ export class ExtensionsService {
         );
     }
 
-    return this.formatRequest(finalCreated, studentAssignment);
+    return this.formatRequest(finalCreated, finalStudentAssignment);
   }
 
   async getQuota(student: UserDocument) {
@@ -357,6 +440,7 @@ export class ExtensionsService {
       total,
       page,
       limit,
+      totalPages: Math.ceil(total / limit),
     };
   }
 
@@ -449,6 +533,7 @@ export class ExtensionsService {
       total,
       page,
       limit,
+      totalPages: Math.ceil(total / limit),
     };
   }
 
@@ -519,6 +604,15 @@ export class ExtensionsService {
           ? new Date(dto.approvedDeadlineAt)
           : requestDoc.requestedDeadlineAt
         : undefined;
+
+    if (
+      effectiveStatus === ExtensionRequestStatus.APPROVED &&
+      approvedDeadline &&
+      (isNaN(new Date(approvedDeadline).getTime()) ||
+        new Date(approvedDeadline).getTime() <= now.getTime())
+    ) {
+      throw new BadRequestException('approvedDeadlineAt must be a future timestamp');
+    }
 
     let updatedRequestDoc: ExtensionRequestDocument | null = null;
     let studentAssignment: StudentAssignmentDocument | null = null;
@@ -609,10 +703,10 @@ export class ExtensionsService {
             activePenalty.reversalReason = reversal.reason;
             await activePenalty.save({ session });
 
-            await this.studentProfileModel.updateOne(
-              { userId: studentAssignment.studentId },
-              { $inc: { penaltyPointsCache: -activePenalty.deltaPoints } },
-              { session },
+            await this.decrementAndClampPenaltyCache(
+              studentAssignment.studentId,
+              activePenalty.deltaPoints,
+              session,
             );
           }
 

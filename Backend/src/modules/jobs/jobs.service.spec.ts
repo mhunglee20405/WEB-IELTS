@@ -17,6 +17,7 @@ import {
 import { MailService } from 'src/modules/mail/mail.service';
 import { DeadlinesService } from 'src/modules/deadlines/deadlines.service';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
+import { CoursesService } from 'src/modules/courses/courses.service';
 import { EmailProcessor } from './processors/email.processor';
 import { DeadlineProcessor } from './processors/deadline.processor';
 import { AssignmentReminderProcessor } from './processors/assignment-reminder.processor';
@@ -421,6 +422,20 @@ describe('JobsModule Processors & Scheduler', () => {
         isoWeek: '2026-W48',
       });
       expect(notificationsServiceMock.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('invokes coursesService.syncAllActiveCourseWeeklyLessons during checkAndRemindTeachers so rolling lessons stay populated without GET writes', async () => {
+      const syncAllSpy = jest.fn().mockResolvedValue(5);
+      const reminderWithCourses = new AssignmentReminderService(
+        courseModelMock,
+        assignmentModelMock,
+        notificationModelMock,
+        notificationsServiceMock,
+        { syncAllActiveCourseWeeklyLessons: syncAllSpy } as unknown as CoursesService,
+      );
+      const now = new Date('2026-12-06T01:00:00.000Z');
+      await reminderWithCourses.checkAndRemindTeachers(now);
+      expect(syncAllSpy).toHaveBeenCalledWith(now);
     });
   });
 

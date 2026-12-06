@@ -23,7 +23,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 
-const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^_\-])[A-Za-z\d@$!%*?&#^_\-]{8,}$/;
+const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s]).{8,128}$/;
 
 function resolveProfileErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
@@ -209,7 +209,7 @@ export default function AdminProfilePage() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-6">
       <PageHeader
         title="Hồ sơ Quản trị viên"
         subtitle="Thông tin tài khoản, email đăng nhập và bảo mật mật khẩu."
@@ -218,109 +218,108 @@ export default function AdminProfilePage() {
       {/* Account Overview Card */}
       <section
         aria-labelledby="account-overview-heading"
-        className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+        className="lms-card p-6"
       >
-        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+        <div className="flex items-center gap-3 border-b border-[#E2E0E8] pb-4 dark:border-[#2B2936]">
+          <div className="rise-chamfer-sm flex h-9 w-9 shrink-0 items-center justify-center bg-[#ECE9FD] text-[#5538EE] dark:bg-[#231C4A] dark:text-[#A998FF]">
             <Shield className="h-4 w-4" aria-hidden={true} />
           </div>
           <div>
-            <h2 id="account-overview-heading" className="text-sm font-bold text-slate-900">
+            <h2 id="account-overview-heading" className="text-[15px] font-bold text-[#17161C] dark:text-[#F5F5F5]">
               Tổng quan Tài khoản
             </h2>
-            <p className="text-xs text-slate-500">Thông tin định danh và vai trò trong hệ thống WEB-IELTS</p>
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-0.5">
-            <span className="text-xs font-medium text-slate-500">Họ và tên</span>
-            <p className="text-sm font-semibold text-slate-900">{user?.fullName || "—"}</p>
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">Họ và tên</span>
+            <p className="text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">{user?.fullName || "—"}</p>
           </div>
 
-          <div className="space-y-0.5">
-            <span className="text-xs font-medium text-slate-500">Email đăng nhập</span>
-            <p className="text-sm font-semibold text-slate-900">{user?.email || "—"}</p>
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">Email đăng nhập</span>
+            <p className="text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">{user?.email || "—"}</p>
           </div>
 
-          <div className="space-y-0.5">
-            <span className="text-xs font-medium text-slate-500">Số điện thoại</span>
-            <p className="text-sm font-semibold text-slate-900">{user?.phone || "Chưa cập nhật"}</p>
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">Số điện thoại</span>
+            <p className="text-sm font-semibold tabular-nums text-[#17161C] dark:text-[#F5F5F5]">{user?.phone || "Chưa cập nhật"}</p>
           </div>
 
-          <div className="space-y-0.5">
-            <span className="text-xs font-medium text-slate-500">Vai trò & Trạng thái</span>
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">Vai trò & Trạng thái</span>
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-800">
+              <span className="inline-flex items-center rounded-[2px] border border-[#5538EE]/25 bg-[#ECE9FD] px-2 py-0.5 text-xs font-semibold text-[#3A22C4] dark:border-[#A998FF]/30 dark:bg-[#231C4A] dark:text-[#A998FF]">
                 Quản trị viên
               </span>
               <StatusBadge status={user?.status || "active"} />
             </div>
           </div>
 
-          <div className="space-y-0.5">
-            <span className="text-xs font-medium text-slate-500">Ngày tạo tài khoản</span>
-            <p className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
-              <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden={true} />
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">Ngày tạo tài khoản</span>
+            <p className="flex items-center gap-1.5 text-xs font-medium tabular-nums text-[#47454F] dark:text-[#C9C7D1]">
+              <Calendar className="h-3.5 w-3.5 text-[#66636F]" aria-hidden={true} />
               {user?.createdAt ? formatVnDateTime(user.createdAt) : "—"}
             </p>
           </div>
 
-          <div className="space-y-0.5">
-            <span className="text-xs font-medium text-slate-500">Cập nhật lần cuối</span>
-            <p className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
-              <Clock className="h-3.5 w-3.5 text-slate-400" aria-hidden={true} />
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">Cập nhật lần cuối</span>
+            <p className="flex items-center gap-1.5 text-xs font-medium tabular-nums text-[#47454F] dark:text-[#C9C7D1]">
+              <Clock className="h-3.5 w-3.5 text-[#66636F]" aria-hidden={true} />
               {user?.updatedAt ? formatVnDateTime(user.updatedAt) : "—"}
             </p>
           </div>
 
-          <div className="space-y-0.5 sm:col-span-2">
-            <span className="text-xs font-medium text-slate-500">Múi giờ vận hành</span>
-            <p className="text-xs font-medium text-slate-700">GMT+7 (Asia/Ho_Chi_Minh)</p>
+          <div className="space-y-1 sm:col-span-2">
+            <span className="text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">Múi giờ vận hành</span>
+            <p className="text-xs font-medium text-[#47454F] dark:text-[#C9C7D1]">GMT+7 (Asia/Ho_Chi_Minh)</p>
           </div>
         </div>
       </section>
 
       {/* Forms Grid */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-2">
         {/* Basic Profile Editing */}
         <section
           aria-labelledby="basic-profile-heading"
-          className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+          className="lms-card h-full p-6"
         >
-          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+          <div className="flex items-center gap-3 border-b border-[#E2E0E8] pb-4 dark:border-[#2B2936]">
+            <div className="rise-chamfer-sm flex h-9 w-9 shrink-0 items-center justify-center bg-[#E3F3EC] text-[#0B6E4F] dark:bg-[#0E2E24] dark:text-[#5FD3A6]">
               <User className="h-4 w-4" aria-hidden={true} />
             </div>
             <div>
-              <h2 id="basic-profile-heading" className="text-sm font-bold text-slate-900">
+              <h2 id="basic-profile-heading" className="text-[15px] font-bold text-[#17161C] dark:text-[#F5F5F5]">
                 Thông tin Cá nhân
               </h2>
-              <p className="text-xs text-slate-500">Cập nhật họ tên hiển thị và số điện thoại liên hệ</p>
+              <p className="text-xs text-[#66636F] dark:text-[#A39FB0]">Cập nhật họ tên hiển thị và số điện thoại liên hệ</p>
             </div>
           </div>
 
-          <form onSubmit={handleProfileSubmit} className="mt-3 space-y-3">
+          <form onSubmit={handleProfileSubmit} className="mt-4 flex flex-1 flex-col gap-4">
             {profileSuccess ? (
-              <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 sm:text-sm">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              <div className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-3.5 py-2.5 text-xs font-medium text-[#0B6E4F] sm:text-sm dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{profileSuccess}</span>
               </div>
             ) : null}
 
             {profileError ? (
-              <div className="flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-800 sm:text-sm">
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+              <div className="flex items-center gap-2 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs font-medium text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]">
+                <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{profileError}</span>
               </div>
             ) : null}
 
             <div>
-              <label htmlFor={fullNameId} className="block text-xs font-semibold text-slate-700">
-                Họ và tên <span className="text-red-500">*</span>
+              <label htmlFor={fullNameId} className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
+                Họ và tên <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
               </label>
-              <div className="relative mt-1">
-                <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <div className="relative mt-1.5">
+                <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" />
                 <input
                   id={fullNameId}
                   type="text"
@@ -328,35 +327,35 @@ export default function AdminProfilePage() {
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Nhập họ và tên đầy đủ"
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                  className="lms-input h-11 w-full pl-10 text-sm"
                 />
               </div>
             </div>
 
             <div>
-              <label htmlFor={phoneId} className="block text-xs font-semibold text-slate-700">
+              <label htmlFor={phoneId} className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
                 Số điện thoại liên hệ
               </label>
-              <div className="relative mt-1">
-                <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <div className="relative mt-1.5">
+                <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" />
                 <input
                   id={phoneId}
                   type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="Ví dụ: 0901234567"
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                  className="lms-input h-11 w-full pl-10 text-sm"
                 />
               </div>
             </div>
 
-            <div className="pt-1">
+            <div className="mt-auto pt-2">
               <button
                 type="submit"
                 disabled={profileSaving}
-                className={buttonVariants({ variant: "primary", size: "sm", className: "h-9 w-full justify-center" })}
+                className={buttonVariants({ variant: "primary", size: "md", className: "w-full justify-center" })}
               >
-                <Save className="h-3.5 w-3.5" />
+                <Save className="h-4 w-4" />
                 {profileSaving ? "Đang lưu..." : "Lưu thay đổi"}
               </button>
             </div>
@@ -366,48 +365,48 @@ export default function AdminProfilePage() {
         {/* Change Login Email */}
         <section
           aria-labelledby="change-email-heading"
-          className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+          className="lms-card h-full p-6"
         >
-          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+          <div className="flex items-center gap-3 border-b border-[#E2E0E8] pb-4 dark:border-[#2B2936]">
+            <div className="rise-chamfer-sm flex h-9 w-9 shrink-0 items-center justify-center bg-[#ECE9FD] text-[#5538EE] dark:bg-[#231C4A] dark:text-[#A998FF]">
               <Mail className="h-4 w-4" aria-hidden={true} />
             </div>
             <div>
-              <h2 id="change-email-heading" className="text-sm font-bold text-slate-900">
+              <h2 id="change-email-heading" className="text-[15px] font-bold text-[#17161C] dark:text-[#F5F5F5]">
                 Đổi Email Đăng nhập
               </h2>
-              <p className="text-xs text-slate-500">Cập nhật danh tính đăng nhập kèm xác nhận mật khẩu</p>
+              <p className="text-xs text-[#66636F] dark:text-[#A39FB0]">Cập nhật danh tính đăng nhập kèm xác nhận mật khẩu</p>
             </div>
           </div>
 
-          <form onSubmit={handleEmailSubmit} className="mt-3 space-y-3">
+          <form onSubmit={handleEmailSubmit} className="mt-4 flex flex-1 flex-col gap-4">
             {emailSuccess ? (
-              <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 sm:text-sm">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              <div className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-3.5 py-2.5 text-xs font-medium text-[#0B6E4F] sm:text-sm dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{emailSuccess}</span>
               </div>
             ) : null}
 
             {emailError ? (
-              <div className="flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-800 sm:text-sm">
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+              <div className="flex items-center gap-2 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs font-medium text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]">
+                <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{emailError}</span>
               </div>
             ) : null}
 
             <div>
-              <span className="block text-xs font-semibold text-slate-500">Email hiện tại (đang sử dụng)</span>
-              <p className="mt-1 flex h-9 items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm font-medium text-slate-600">
+              <span className="block text-xs font-semibold text-[#66636F] dark:text-[#A39FB0]">Email hiện tại (đang sử dụng)</span>
+              <p className="mt-1.5 flex h-11 items-center rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-3.5 text-sm font-medium text-[#66636F] dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#A39FB0]">
                 {user?.email || "—"}
               </p>
             </div>
 
             <div>
-              <label htmlFor={newEmailId} className="block text-xs font-semibold text-slate-700">
-                Email đăng nhập mới <span className="text-red-500">*</span>
+              <label htmlFor={newEmailId} className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
+                Email đăng nhập mới <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
               </label>
-              <div className="relative mt-1">
-                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <div className="relative mt-1.5">
+                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" />
                 <input
                   id={newEmailId}
                   type="email"
@@ -415,17 +414,17 @@ export default function AdminProfilePage() {
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                   placeholder="admin.moi@example.com"
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                  className="lms-input h-11 w-full pl-10 text-sm"
                 />
               </div>
             </div>
 
             <div>
-              <label htmlFor={emailPasswordId} className="block text-xs font-semibold text-slate-700">
-                Mật khẩu xác nhận thay đổi email <span className="text-red-500">*</span>
+              <label htmlFor={emailPasswordId} className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
+                Mật khẩu xác nhận thay đổi email <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
               </label>
-              <div className="relative mt-1">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <div className="relative mt-1.5">
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" />
                 <input
                   id={emailPasswordId}
                   type={showEmailCurrentPassword ? "text" : "password"}
@@ -433,28 +432,25 @@ export default function AdminProfilePage() {
                   value={emailCurrentPassword}
                   onChange={(e) => setEmailCurrentPassword(e.target.value)}
                   placeholder="Nhập mật khẩu hiện tại của bạn"
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                  className="lms-input h-11 w-full pl-10 pr-10 text-sm"
                 />
                 <button
                   type="button"
                   onClick={() => setShowEmailCurrentPassword((prev) => !prev)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#66636F] hover:text-[#17161C] dark:hover:text-[#F5F5F5]"
                 >
                   {showEmailCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">
-                Yêu cầu nhập mật khẩu để đảm bảo an toàn tuyệt đối khi đổi email đăng nhập.
-              </p>
             </div>
 
-            <div className="pt-1">
+            <div className="mt-auto pt-2">
               <button
                 type="submit"
                 disabled={emailSaving}
-                className={buttonVariants({ variant: "secondary", size: "sm", className: "h-9 w-full justify-center" })}
+                className={buttonVariants({ variant: "secondary", size: "md", className: "w-full justify-center" })}
               >
-                <KeyRound className="h-3.5 w-3.5" />
+                <KeyRound className="h-4 w-4" />
                 {emailSaving ? "Đang xử lý..." : "Cập nhật Email"}
               </button>
             </div>
@@ -464,45 +460,42 @@ export default function AdminProfilePage() {
         {/* Change Password Card (Full width on large screens) */}
         <section
           aria-labelledby="change-password-heading"
-          className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-2"
+          className="lms-card p-6 lg:col-span-2"
         >
-          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
+          <div className="flex items-center gap-3 border-b border-[#E2E0E8] pb-4 dark:border-[#2B2936]">
+            <div className="rise-chamfer-sm flex h-9 w-9 shrink-0 items-center justify-center bg-[#FBF0D9] text-[#855400] dark:bg-[#33240C] dark:text-[#F2BD55]">
               <Lock className="h-4 w-4" aria-hidden={true} />
             </div>
             <div>
-              <h2 id="change-password-heading" className="text-sm font-bold text-slate-900">
+              <h2 id="change-password-heading" className="text-[15px] font-bold text-[#17161C] dark:text-[#F5F5F5]">
                 Đổi Mật khẩu Tài khoản
               </h2>
-              <p className="text-xs text-slate-500">
-                Mật khẩu mới bảo vệ bằng Argon2id. Khi đổi thành công, mọi phiên làm việc khác sẽ tự động bị đóng.
-              </p>
             </div>
           </div>
 
-          <form onSubmit={handlePasswordSubmit} className="mt-3 space-y-3">
+          <form onSubmit={handlePasswordSubmit} className="mt-4 space-y-4">
             {passwordSuccess ? (
-              <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 sm:text-sm">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              <div className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-3.5 py-2.5 text-xs font-medium text-[#0B6E4F] sm:text-sm dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{passwordSuccess}</span>
               </div>
             ) : null}
 
             {passwordError ? (
-              <div className="flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-800 sm:text-sm">
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+              <div className="flex items-center gap-2 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs font-medium text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]">
+                <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{passwordError}</span>
               </div>
             ) : null}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               {/* Current Password */}
               <div>
-                <label htmlFor={currentPasswordId} className="block text-xs font-semibold text-slate-700">
-                  Mật khẩu đăng nhập hiện tại <span className="text-red-500">*</span>
+                <label htmlFor={currentPasswordId} className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
+                  Mật khẩu đăng nhập hiện tại <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
                 </label>
-                <div className="relative mt-1">
-                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <div className="relative mt-1.5">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" />
                   <input
                     id={currentPasswordId}
                     type={showCurrentPassword ? "text" : "password"}
@@ -510,12 +503,12 @@ export default function AdminProfilePage() {
                     value={currentPassword}
                     onChange={(e) => setCurrentPassword(e.target.value)}
                     placeholder="Mật khẩu hiện tại"
-                    className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                    className="lms-input h-11 w-full pl-10 pr-10 text-sm"
                   />
                   <button
                     type="button"
                     onClick={() => setShowCurrentPassword((prev) => !prev)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#66636F] hover:text-[#17161C] dark:hover:text-[#F5F5F5]"
                   >
                     {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -524,11 +517,11 @@ export default function AdminProfilePage() {
 
               {/* New Password */}
               <div>
-                <label htmlFor={newPasswordId} className="block text-xs font-semibold text-slate-700">
-                  Mật khẩu mới <span className="text-red-500">*</span>
+                <label htmlFor={newPasswordId} className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
+                  Mật khẩu mới <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
                 </label>
-                <div className="relative mt-1">
-                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <div className="relative mt-1.5">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" />
                   <input
                     id={newPasswordId}
                     type={showNewPassword ? "text" : "password"}
@@ -536,12 +529,12 @@ export default function AdminProfilePage() {
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Tối thiểu 8 ký tự"
-                    className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                    className="lms-input h-11 w-full pl-10 pr-10 text-sm"
                   />
                   <button
                     type="button"
                     onClick={() => setShowNewPassword((prev) => !prev)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#66636F] hover:text-[#17161C] dark:hover:text-[#F5F5F5]"
                   >
                     {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -550,11 +543,11 @@ export default function AdminProfilePage() {
 
               {/* Confirm Password */}
               <div>
-                <label htmlFor={confirmPasswordId} className="block text-xs font-semibold text-slate-700">
-                  Xác nhận mật khẩu mới <span className="text-red-500">*</span>
+                <label htmlFor={confirmPasswordId} className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]">
+                  Xác nhận mật khẩu mới <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
                 </label>
-                <div className="relative mt-1">
-                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <div className="relative mt-1.5">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]" />
                   <input
                     id={confirmPasswordId}
                     type={showConfirmPassword ? "text" : "password"}
@@ -562,12 +555,12 @@ export default function AdminProfilePage() {
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Nhập lại mật khẩu mới"
-                    className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
+                    className="lms-input h-11 w-full pl-10 pr-10 text-sm"
                   />
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword((prev) => !prev)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#66636F] hover:text-[#17161C] dark:hover:text-[#F5F5F5]"
                   >
                     {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -576,12 +569,12 @@ export default function AdminProfilePage() {
             </div>
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 sm:flex-1">
-                <div className="flex items-center gap-1.5 font-semibold text-slate-800">
-                  <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />
+              <div className="rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-4 py-3 text-xs text-[#47454F] sm:flex-1 dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]">
+                <div className="flex items-center gap-1.5 font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+                  <ShieldAlert className="h-3.5 w-3.5 text-[#855400] dark:text-[#F2BD55]" />
                   <span>Tiêu chuẩn bảo mật mật khẩu:</span>
                 </div>
-                <ul className="mt-0.5 list-inside list-disc space-y-0.5 text-[11px] text-slate-500">
+                <ul className="mt-1 list-inside list-disc space-y-0.5 text-[11px] text-[#66636F] dark:text-[#A39FB0]">
                   <li>Tối thiểu 8 ký tự, tối đa 64 ký tự.</li>
                   <li>Bao gồm ít nhất: 1 chữ hoa, 1 chữ thường, 1 chữ số, 1 ký tự đặc biệt (@$!%*?&#^_-).</li>
                   <li>Không được sử dụng lại mật khẩu hiện tại.</li>
@@ -591,9 +584,9 @@ export default function AdminProfilePage() {
               <button
                 type="submit"
                 disabled={passwordSaving}
-                className={buttonVariants({ variant: "danger", size: "sm", className: "h-9 w-full shrink-0 sm:w-auto px-5" })}
+                className={buttonVariants({ variant: "danger", size: "md", className: "w-full shrink-0 sm:w-auto px-5" })}
               >
-                <Lock className="h-3.5 w-3.5" />
+                <Lock className="h-4 w-4" />
                 {passwordSaving ? "Đang cập nhật mật khẩu..." : "Xác nhận đổi mật khẩu"}
               </button>
             </div>
