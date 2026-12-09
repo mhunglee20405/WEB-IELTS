@@ -26,13 +26,69 @@ import type { ExamAudioAssetPublic } from "@/lib/api/types";
 import { cn } from "@/lib/utils/cn";
 
 export interface ExamListeningPlayerProps {
+  attemptId?: string;
   sectionTitle: string;
   audioAsset?: ExamAudioAssetPublic;
   disabled?: boolean;
   compact?: boolean;
+  isActive?: boolean;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5] as const;
+const LISTENING_PROGRESS_PREFIX = "ielts-listening-progress-v1:";
+
+interface PersistedListeningProgress {
+  playCount: number;
+  currentTime: number;
+}
+
+function getListeningStorageKey(attemptId: string | undefined, assetId: string): string {
+  return `${LISTENING_PROGRESS_PREFIX}${attemptId || "preview"}:${assetId}`;
+}
+
+function readListeningProgress(
+  attemptId: string | undefined,
+  assetId: string,
+): PersistedListeningProgress | null {
+  if (!assetId || typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(getListeningStorageKey(attemptId, assetId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedListeningProgress>;
+    return {
+      playCount:
+        typeof parsed.playCount === "number" && Number.isFinite(parsed.playCount)
+          ? Math.max(0, Math.floor(parsed.playCount))
+          : 0,
+      currentTime:
+        typeof parsed.currentTime === "number" && Number.isFinite(parsed.currentTime)
+          ? Math.max(0, parsed.currentTime)
+          : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeListeningProgress(
+  attemptId: string | undefined,
+  assetId: string,
+  state: PersistedListeningProgress,
+): void {
+  if (!assetId || typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(
+      getListeningStorageKey(attemptId, assetId),
+      JSON.stringify(state),
+    );
+  } catch {
+    // Ignore sessionStorage quota errors
+  }
+}
 
 function formatAudioTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
@@ -42,27 +98,44 @@ function formatAudioTime(seconds: number): string {
 }
 
 export function ExamListeningPlayer({
+  attemptId,
   sectionTitle,
   audioAsset,
   disabled = false,
   compact = false,
+  isActive = true,
 }: ExamListeningPlayerProps) {
+  const assetId = audioAsset?.assetId ?? "";
+  const scopeKey = `${attemptId || "preview"}:${assetId}`;
+
   const audioRef = useRef<HTMLAudioElement>(null);
   const soundCheckRef = useRef<HTMLAudioElement | null>(null);
-  const lastAllowedTimeRef = useRef(0);
+  const initialSaved = readListeningProgress(attemptId, assetId);
+  const lastAllowedTimeRef = useRef(initialSaved?.currentTime ?? 0);
+  const autoRetriedScopeRef = useRef<string | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
-  const [playCount, setPlayCount] = useState(0);
+  const [playCount, setPlayCount] = useState(() => initialSaved?.playCount ?? 0);
   const [noticeEntry, setNoticeEntry] = useState<{ assetId: string; text: string } | null>(null);
+  const [streamErrorScope, setStreamErrorScope] = useState<string | null>(null);
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isPlayingSoundCheck, setIsPlayingSoundCheck] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
+  const [currentTime, setCurrentTime] = useState(() => initialSaved?.currentTime ?? 0);
   const [duration, setDuration] = useState(0);
 
-  const assetId = audioAsset?.assetId ?? "";
+  const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
+  if (prevScopeKey !== scopeKey) {
+    const hydrated = readListeningProgress(attemptId, assetId);
+    setPrevScopeKey(scopeKey);
+    setPlayCount(hydrated?.playCount ?? 0);
+    setCurrentTime(hydrated?.currentTime ?? 0);
+    setDuration(0);
+    setIsPlaying(false);
+  }
+
   const playbackNotice = noticeEntry?.assetId === assetId ? noticeEntry.text : null;
   const setPlaybackNotice = (text: string) => setNoticeEntry({ assetId, text });
   const needsSignedFetch = Boolean(assetId) && !audioAsset?.playbackUrl;
@@ -80,22 +153,30 @@ export function ExamListeningPlayer({
   const resolvedUrl =
     rawStreamUrl && isSafeAudioStreamUrl(rawStreamUrl, isMockApiMode()) ? rawStreamUrl : "";
   const hasUnsafeUrl = Boolean(rawStreamUrl && !resolvedUrl);
+  const hasStreamElementError = streamErrorScope === scopeKey;
   const allowPause = audioAsset?.allowPause ?? true;
   const allowSeek = audioAsset?.allowSeek ?? true;
   const maxPlayCount = audioAsset?.maxPlayCount ?? null;
   const isPlayLimitReached =
     maxPlayCount !== null && maxPlayCount > 0 && playCount >= maxPlayCount;
 
-  const totalDuration = duration || audioAsset?.durationSeconds || playbackQuery.data?.durationSeconds || 0;
+  const totalDuration =
+    duration || audioAsset?.durationSeconds || playbackQuery.data?.durationSeconds || 0;
   const progressPercent =
     totalDuration > 0 ? Math.min(100, Math.max(0, (currentTime / totalDuration) * 100)) : 0;
 
   useEffect(() => {
-    lastAllowedTimeRef.current = 0;
-    setCurrentTime(0);
-    setDuration(0);
-    setIsPlaying(false);
-  }, [assetId]);
+    const hydrated = readListeningProgress(attemptId, assetId);
+    lastAllowedTimeRef.current = hydrated?.currentTime ?? 0;
+    autoRetriedScopeRef.current = null;
+  }, [attemptId, assetId]);
+
+  useEffect(() => {
+    if (!isActive && audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+      setIsPlaying(false);
+    }
+  }, [isActive]);
 
   useEffect(() => {
     return () => {
@@ -122,7 +203,9 @@ export function ExamListeningPlayer({
         setIsPlayingSoundCheck(false);
       }
       void el.play().catch(() => {
-        setPlaybackNotice("Không thể tự động phát âm thanh trên trình duyệt này. Vui lòng thử lại.");
+        setPlaybackNotice(
+          "Không thể tự động phát âm thanh trên trình duyệt này. Vui lòng thử lại.",
+        );
       });
     }
   };
@@ -137,6 +220,7 @@ export function ExamListeningPlayer({
     el.currentTime = nextTime;
     lastAllowedTimeRef.current = nextTime;
     setCurrentTime(nextTime);
+    writeListeningProgress(attemptId, assetId, { playCount, currentTime: nextTime });
   };
 
   const handleVolumeChange = (newVal: number) => {
@@ -202,6 +286,16 @@ export function ExamListeningPlayer({
     }
   };
 
+  const handleManualAudioRetry = () => {
+    setStreamErrorScope(null);
+    autoRetriedScopeRef.current = null;
+    if (needsSignedFetch) {
+      void playbackQuery.refetch();
+    } else {
+      audioRef.current?.load();
+    }
+  };
+
   if (!assetId) {
     return (
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
@@ -221,7 +315,7 @@ export function ExamListeningPlayer({
       )}
     >
       {/* Hidden native audio element driving playback cleanly */}
-      {resolvedUrl && !playbackQuery.isError && (
+      {resolvedUrl && !playbackQuery.isError && !isPlayLimitReached && (
         <audio
           ref={audioRef}
           preload="metadata"
@@ -233,21 +327,26 @@ export function ExamListeningPlayer({
             if (audioRef.current) {
               audioRef.current.volume = isMuted ? 0 : volume;
               audioRef.current.playbackRate = playbackRate;
+              if (
+                lastAllowedTimeRef.current > 0 &&
+                Number.isFinite(e.currentTarget.duration) &&
+                lastAllowedTimeRef.current < e.currentTarget.duration
+              ) {
+                audioRef.current.currentTime = lastAllowedTimeRef.current;
+              }
             }
           }}
           onPlay={() => {
-            if (disabled || isPlayLimitReached) {
+            if (disabled || isPlayLimitReached || !isActive) {
               audioRef.current?.pause();
               return;
             }
+            setStreamErrorScope(null);
             setIsPlaying(true);
-            if (lastAllowedTimeRef.current === 0) {
-              setPlayCount((c) => c + 1);
-            }
           }}
           onPause={(e) => {
             const el = e.currentTarget;
-            if (!allowPause && !el.ended && !disabled) {
+            if (!allowPause && !el.ended && !disabled && isActive) {
               setPlaybackNotice("Bài thi quy định không tạm dừng giữa chừng.");
               void el.play().catch(() => {
                 setIsPlaying(false);
@@ -257,8 +356,13 @@ export function ExamListeningPlayer({
             setIsPlaying(false);
           }}
           onTimeUpdate={(e) => {
-            lastAllowedTimeRef.current = e.currentTarget.currentTime;
-            setCurrentTime(e.currentTarget.currentTime);
+            const nextTime = e.currentTarget.currentTime;
+            lastAllowedTimeRef.current = nextTime;
+            setCurrentTime(nextTime);
+            writeListeningProgress(attemptId, assetId, {
+              playCount,
+              currentTime: nextTime,
+            });
           }}
           onSeeking={(e) => {
             const el = e.currentTarget;
@@ -271,6 +375,23 @@ export function ExamListeningPlayer({
             lastAllowedTimeRef.current = 0;
             setCurrentTime(0);
             setIsPlaying(false);
+            setPlayCount((prev) => {
+              const next = prev + 1;
+              writeListeningProgress(attemptId, assetId, {
+                playCount: next,
+                currentTime: 0,
+              });
+              return next;
+            });
+          }}
+          onError={() => {
+            setIsPlaying(false);
+            if (needsSignedFetch && autoRetriedScopeRef.current !== scopeKey) {
+              autoRetriedScopeRef.current = scopeKey;
+              void playbackQuery.refetch();
+              return;
+            }
+            setStreamErrorScope(scopeKey);
           }}
         >
           Trình duyệt của bạn không hỗ trợ phát audio HTML5.
@@ -284,13 +405,17 @@ export function ExamListeningPlayer({
         </div>
       )}
 
-      {playbackQuery.isError && (
+      {(playbackQuery.isError || hasStreamElementError) && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{getFriendlyErrorMessage(playbackQuery.error)}</span>
+            <span>
+              {playbackQuery.isError
+                ? getFriendlyErrorMessage(playbackQuery.error)
+                : "Đường truyền âm thanh bị gián đoạn hoặc đã hết hạn phiên nghe."}
+            </span>
           </div>
-          <Button size="sm" variant="secondary" onClick={() => void playbackQuery.refetch()}>
+          <Button size="sm" variant="secondary" onClick={handleManualAudioRetry}>
             <RefreshCw className="h-3.5 w-3.5" />
             Thử tải lại audio
           </Button>
@@ -358,7 +483,7 @@ export function ExamListeningPlayer({
                 max={totalDuration > 0 ? totalDuration : 100}
                 step={0.5}
                 value={totalDuration > 0 ? currentTime : 0}
-                disabled={disabled || !resolvedUrl || totalDuration <= 0}
+                disabled={disabled || !resolvedUrl || !allowSeek}
                 onChange={(e) => handleScrub(parseFloat(e.target.value))}
                 aria-label={`Tiến độ phát ${sectionTitle}`}
                 style={{

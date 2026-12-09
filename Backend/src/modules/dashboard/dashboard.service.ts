@@ -50,11 +50,32 @@ import {
   TranslationSubmissionStatus,
   UserRole,
 } from 'src/database/schemas/enums';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 import {
   formatVnDateTime,
   createVnMonthBounds,
 } from 'src/common/utils/timezone.util';
+import { leanIfAvailable } from 'src/common/utils/mongoose.util';
 import { extractObjectId } from 'src/modules/submissions/submissions.service';
+
+function estimateBandFromPercent(percent: number): number {
+  if (percent >= 90) return 8.5;
+  if (percent >= 82) return 8.0;
+  if (percent >= 75) return 7.5;
+  if (percent >= 68) return 7.0;
+  if (percent >= 60) return 6.5;
+  if (percent >= 52) return 6.0;
+  if (percent >= 42) return 5.5;
+  return 5.0;
+}
+
+function resolveUserRoles(user: UserDocument): UserRole[] {
+  const roles = (user as { roles?: unknown })?.roles;
+  if (Array.isArray(roles) && roles.length > 0) {
+    return roles as UserRole[];
+  }
+  return user?.role ? [user.role] : [];
+}
 
 @Injectable()
 export class DashboardService {
@@ -92,6 +113,42 @@ export class DashboardService {
   private async execQuery<T>(query: any): Promise<T> {
     if (!query) return query;
     return typeof query.exec === 'function' ? await query.exec() : await query;
+  }
+
+  private mapLessonSummary(
+    l: any,
+    courseMeta?: { title?: string; teacherName?: string },
+  ) {
+    const startIso = l.startAt ? new Date(l.startAt).toISOString() : undefined;
+    const endIso = l.endAt ? new Date(l.endAt).toISOString() : undefined;
+    const courseTitle =
+      courseMeta?.title ||
+      (l.courseId && typeof l.courseId === 'object' ? l.courseId.title : undefined);
+    const teacherName =
+      courseMeta?.teacherName ||
+      (l.courseId &&
+      typeof l.courseId === 'object' &&
+      l.courseId.teacherId &&
+      typeof l.courseId.teacherId === 'object'
+        ? l.courseId.teacherId.fullName
+        : undefined);
+    return {
+      id: extractObjectId(l._id),
+      courseId: extractObjectId(l.courseId),
+      ...(courseTitle ? { courseTitle } : {}),
+      ...(teacherName ? { teacherName } : {}),
+      title: l.title,
+      description: l.content || l.description || '',
+      content: l.content || '',
+      meetUrl: l.meetUrl,
+      meetingUrl: l.meetUrl,
+      startAt: startIso,
+      endAt: endIso,
+      startTime: startIso || '',
+      endTime: endIso || '',
+      type: l.meetUrl ? 'live_meet' : 'workshop',
+      status: l.status,
+    };
   }
 
   private async hydrateStudentAssignmentRefs(assignments: any[]): Promise<{
@@ -144,9 +201,8 @@ export class DashboardService {
       );
       if (typeof this.exerciseModel.find === 'function') {
         const q = this.exerciseModel.find({ _id: { $in: objectIds } });
-        const docs = await (typeof q?.select === 'function'
-          ? this.execQuery<any[]>(q.select('title type passScore'))
-          : this.execQuery<any[]>(q));
+        const selected = typeof q?.select === 'function' ? q.select('title type passScore') : q;
+        const docs = await this.execQuery<any[]>(leanIfAvailable(selected));
         for (const ex of docs || []) {
           if (ex?._id != null) {
             const exId = extractObjectId(ex._id);
@@ -172,9 +228,8 @@ export class DashboardService {
       );
       if (typeof this.examTestModel.find === 'function') {
         const q = this.examTestModel.find({ _id: { $in: objectIds } });
-        const docs = await (typeof q?.select === 'function'
-          ? this.execQuery<any[]>(q.select('title skill passScore'))
-          : this.execQuery<any[]>(q));
+        const selected = typeof q?.select === 'function' ? q.select('title skill passScore') : q;
+        const docs = await this.execQuery<any[]>(leanIfAvailable(selected));
         for (const t of docs || []) {
           if (t?._id != null) {
             const tId = extractObjectId(t._id);
@@ -206,7 +261,7 @@ export class DashboardService {
     pendingExtensionsCount: number;
     pendingTranslationsCount: number;
     overdueStudentsCount: number;
-    courseAssignments: AssignmentDocument[];
+    courseAssignments: any[];
   }> {
     if (courseIds.length === 0) {
       return {
@@ -217,20 +272,30 @@ export class DashboardService {
       };
     }
 
+    const authoredQuery = this.examTestModel
+      ? this.examTestModel.find(
+          teacher.role === UserRole.ADMIN ? {} : { createdBy: teacher._id },
+        )
+      : null;
+    const selectedAuthoredQuery =
+      authoredQuery && typeof (authoredQuery as any).select === 'function'
+        ? (authoredQuery as any).select('_id title skill passScore createdBy')
+        : authoredQuery;
+
     const [courseAssignments, authoredTests] = await Promise.all([
-      this.assignmentModel.find({ courseId: { $in: courseIds } }).exec(),
-      this.examTestModel
-        ? this.examTestModel
-            .find(teacher.role === UserRole.ADMIN ? {} : { createdBy: teacher._id })
-            .exec()
+      leanIfAvailable(this.assignmentModel.find({ courseId: { $in: courseIds } })).exec(),
+      selectedAuthoredQuery
+        ? leanIfAvailable(selectedAuthoredQuery).exec()
         : Promise.resolve([]),
     ]);
 
-    const assignmentIds = courseAssignments.map((a) => a._id as Types.ObjectId);
+    const assignmentIds = courseAssignments.map((a: any) => a._id as Types.ObjectId);
     const usedTestIds = courseAssignments
-      .flatMap((a) => [a.examTestId, a.exerciseId])
+      .flatMap((a: any) => [a.examTestId, a.exerciseId])
       .filter((id): id is Types.ObjectId => Boolean(id));
-    const authoredTestIds = authoredTests.map((t) => t._id as Types.ObjectId);
+    const authoredTestIds: Types.ObjectId[] = (authoredTests as any[]).map(
+      (t: any) => t._id as Types.ObjectId,
+    );
     const authoredIdSet = new Set(authoredTestIds.map((id) => extractObjectId(id)));
     const sharedUsedTestIds = usedTestIds.filter(
       (id) => !authoredIdSet.has(extractObjectId(id)),
@@ -238,10 +303,13 @@ export class DashboardService {
 
     let enrolledStudentIds: Types.ObjectId[] = [];
     if (sharedUsedTestIds.length > 0 && teacher.role !== UserRole.ADMIN) {
-      const enrollments = await this.enrollmentModel
-        .find({ courseId: { $in: courseIds }, status: EnrollmentStatus.ACTIVE })
-        .exec();
-      enrolledStudentIds = enrollments.map((e) => e.studentId);
+      const enrollments = await leanIfAvailable(
+        this.enrollmentModel.find({
+          courseId: { $in: courseIds },
+          status: EnrollmentStatus.ACTIVE,
+        }),
+      ).exec();
+      enrolledStudentIds = enrollments.map((e: any) => e.studentId);
     }
 
     const translationOrConditions: Record<string, any>[] = [];
@@ -295,148 +363,74 @@ export class DashboardService {
     const todayKey = formatVnDateTime(now).slice(0, 10);
     const nowMs = now.getTime();
 
-    // 1. Student assignments
-    const saDocs = await this.studentAssignmentModel
-      .find({ studentId: student._id })
-      .populate({
-        path: 'assignmentId',
-        populate: [
-          { path: 'courseId', select: 'code title' },
-          { path: 'examTestId', select: 'title skill passScore' },
-        ],
-      })
-      .sort({ createdAt: -1 })
-      .exec();
+    const fetchAssignmentsBranch = async () => {
+      const saDocs = await leanIfAvailable(
+        this.studentAssignmentModel
+          .find({ studentId: student._id })
+          .populate({
+            path: 'assignmentId',
+            populate: [
+              { path: 'courseId', select: 'code title' },
+              { path: 'examTestId', select: 'title skill passScore' },
+            ],
+          })
+          .sort({ createdAt: -1 }),
+      ).exec();
 
-    const validSaDocs = saDocs.filter((sa: any) => sa.assignmentId);
-    const refs = await this.hydrateStudentAssignmentRefs(
-      validSaDocs.map((sa: any) => sa.assignmentId),
-    );
+      const validSaDocs = saDocs.filter((sa: any) => sa.assignmentId);
+      const refs = await this.hydrateStudentAssignmentRefs(
+        validSaDocs.map((sa: any) => sa.assignmentId),
+      );
+      return { validSaDocs, refs };
+    };
 
-    const submittedAtBySaId = new Map<string, string>();
-    const formattedAssignments = validSaDocs.map((sa: any) => {
-        const asg = sa.assignmentId;
-        const crs = asg.courseId;
-        const rawExerciseId = asg.exerciseId != null ? extractObjectId(asg.exerciseId) : '';
-        const rawExamTestId = asg.examTestId != null ? extractObjectId(asg.examTestId) : '';
-        const exe =
-          asg.exerciseId &&
-          typeof asg.exerciseId === 'object' &&
-          (asg.exerciseId.title || asg.exerciseId.type)
-            ? asg.exerciseId
-            : rawExerciseId
-              ? refs.exerciseMap.get(rawExerciseId)
-              : undefined;
-        const examTest =
-          asg.examTestId &&
-          typeof asg.examTestId === 'object' &&
-          (asg.examTestId.title || asg.examTestId.skill)
-            ? asg.examTestId
-            : (rawExamTestId ? refs.examTestMap.get(rawExamTestId) : undefined) ||
-              (rawExerciseId ? refs.examTestMap.get(rawExerciseId) : undefined);
-        const resolvedExerciseType = String(
-          exe?.type ?? examTest?.skill?.toLowerCase() ?? 'reading',
-        ).toLowerCase();
-        const targetScore =
-          asg.targetScorePercent ?? exe?.passScore ?? examTest?.passScore ?? 70;
-        const passed = Boolean(
-          sa.isTargetAchieved ||
-          sa.status === StudentAssignmentStatus.PASSED ||
-          (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= targetScore),
-        );
-        const openAt = asg.openAt ? new Date(asg.openAt).toISOString() : new Date().toISOString();
-        const dueAt = asg.deadlineAt ? new Date(asg.deadlineAt).toISOString() : new Date().toISOString();
-        const effectiveDueAt = sa.effectiveDeadlineAt
-          ? new Date(sa.effectiveDeadlineAt).toISOString()
-          : dueAt;
+    const fetchLessonsAndCoursesBranch = async () => {
+      const enrollments = await leanIfAvailable(
+        this.enrollmentModel.find({
+          studentId: student._id,
+          status: EnrollmentStatus.ACTIVE,
+        }),
+      ).exec();
+      const enrolledCourseIds = enrollments.map((e: any) => e.courseId);
 
-        const saIdStr = extractObjectId(sa._id);
-        const rawSubmittedAt = sa.lastSubmittedAt || sa.updatedAt || now;
-        submittedAtBySaId.set(saIdStr, new Date(rawSubmittedAt).toISOString());
+      if (enrolledCourseIds.length === 0) {
+        return { lessonDocs: [] as any[], enrolledCourses: [] as any[] };
+      }
 
-        return {
-          id: saIdStr,
-          studentAssignmentId: saIdStr,
-          assignmentId: extractObjectId(asg._id),
-          courseId: crs ? extractObjectId(crs._id || crs) : '',
-          courseTitle: crs?.title || '',
-          studentId: extractObjectId(student._id),
-          studentName: student.fullName,
-          title: asg.title,
-          exerciseType: resolvedExerciseType,
-          assignedDate: asg.assignedDate || todayKey,
-          openAt,
-          dueAt,
-          effectiveDueAt,
-          timezone: 'Asia/Ho_Chi_Minh',
-          status: sa.status,
-          attemptsCount: sa.attemptsCount || 0,
-          bestScore: sa.bestScore ?? null,
-          passed,
-          answerReviewUnlocked: passed,
-          translationAvailable: passed && resolvedExerciseType === 'reading',
-          translationStatus: sa.translationStatus || 'not_started',
-          penaltyApplied: Boolean(sa.penaltyAppliedAt),
-        };
+      const courseFindQuery = this.courseModel.find({
+        _id: { $in: enrolledCourseIds },
       });
+      const coursePopulated =
+        typeof (courseFindQuery as any)?.populate === 'function'
+          ? (courseFindQuery as any).populate('teacherId', 'fullName')
+          : courseFindQuery;
+      const courseSelected =
+        typeof (coursePopulated as any)?.select === 'function'
+          ? (coursePopulated as any).select('title startBand targetBand teacherId status')
+          : coursePopulated;
 
-    const todayExercises = formattedAssignments.filter(
-      (a) => a.assignedDate === todayKey,
-    );
-    const upcomingDeadlines = formattedAssignments.filter(
-      (a) => !a.passed && Date.parse(a.openAt) <= nowMs,
-    );
-
-    // 2. Upcoming lessons for student enrolled courses
-    const enrollments = await this.enrollmentModel
-      .find({ studentId: student._id, status: EnrollmentStatus.ACTIVE })
-      .exec();
-    const enrolledCourseIds = enrollments.map((e) => e.courseId);
-
-    const lessonDocs =
-      enrolledCourseIds.length === 0
-        ? []
-        : await this.lessonModel
+      const [lessonDocs, enrolledCourses] = await Promise.all([
+        leanIfAvailable(
+          this.lessonModel
             .find({
               courseId: { $in: enrolledCourseIds },
               status: { $ne: LessonStatus.CANCELLED },
               endAt: { $gte: now },
             })
             .sort({ startAt: 1 })
-            .limit(10)
-            .exec();
+            .limit(10),
+        ).exec(),
+        this.execQuery<any[]>(leanIfAvailable(courseSelected)),
+      ]);
 
-    const upcomingLessons = lessonDocs.map((l: any) => ({
-      id: extractObjectId(l._id),
-      courseId: extractObjectId(l.courseId),
-      title: l.title,
-      description: l.content || l.description || '',
-      content: l.content || '',
-      meetUrl: l.meetUrl,
-      meetingUrl: l.meetUrl,
-      startAt: l.startAt ? l.startAt.toISOString() : undefined,
-      endAt: l.endAt ? l.endAt.toISOString() : undefined,
-      startTime: l.startAt ? l.startAt.toISOString() : '',
-      endTime: l.endAt ? l.endAt.toISOString() : '',
-      type: l.meetUrl ? 'live_meet' : 'workshop',
-      status: l.status,
-    }));
+      return {
+        lessonDocs: lessonDocs || [],
+        enrolledCourses: enrolledCourses || [],
+      };
+    };
 
-    // 3. Recent scores
-    const recentScores = formattedAssignments
-      .filter((a) => a.bestScore !== null)
-      .slice(0, 5)
-      .map((a) => ({
-        studentAssignmentId: a.studentAssignmentId,
-        title: a.title,
-        score: a.bestScore!,
-        passed: a.passed,
-        submittedAt: submittedAtBySaId.get(a.studentAssignmentId) || now.toISOString(),
-      }));
-
-    // 4. Counts
-    const [activePenaltiesCount, extensionsUsedThisMonth, unreadNotificationsCount] =
-      await Promise.all([
+    const fetchCountsAndProfileBranch = () =>
+      Promise.all([
         this.penaltyModel.countDocuments({
           studentId: student._id,
           deltaPoints: { $gt: 0 },
@@ -447,16 +441,212 @@ export class DashboardService {
           userId: student._id,
           isRead: false,
         }),
+        typeof this.studentProfileModel?.findOne === 'function'
+          ? this.execQuery<any>(
+              leanIfAvailable(this.studentProfileModel.findOne({ userId: student._id })),
+            )
+          : Promise.resolve(null),
       ]);
+
+    const [
+      { validSaDocs, refs },
+      { lessonDocs, enrolledCourses },
+      [activePenaltiesCount, extensionsUsedThisMonth, unreadNotificationsCount, studentProfile],
+    ] = await Promise.all([
+      fetchAssignmentsBranch(),
+      fetchLessonsAndCoursesBranch(),
+      fetchCountsAndProfileBranch(),
+    ]);
+
+    const submittedAtBySaId = new Map<string, string>();
+    const formattedAssignments = validSaDocs.map((sa: any) => {
+      const asg = sa.assignmentId;
+      const crs = asg.courseId;
+      const rawExerciseId = asg.exerciseId != null ? extractObjectId(asg.exerciseId) : '';
+      const rawExamTestId = asg.examTestId != null ? extractObjectId(asg.examTestId) : '';
+      const exe =
+        asg.exerciseId &&
+        typeof asg.exerciseId === 'object' &&
+        (asg.exerciseId.title || asg.exerciseId.type)
+          ? asg.exerciseId
+          : rawExerciseId
+            ? refs.exerciseMap.get(rawExerciseId)
+            : undefined;
+      const examTest =
+        asg.examTestId &&
+        typeof asg.examTestId === 'object' &&
+        (asg.examTestId.title || asg.examTestId.skill)
+          ? asg.examTestId
+          : (rawExamTestId ? refs.examTestMap.get(rawExamTestId) : undefined) ||
+            (rawExerciseId ? refs.examTestMap.get(rawExerciseId) : undefined);
+      const resolvedExerciseType = String(
+        exe?.type ?? examTest?.skill?.toLowerCase() ?? 'reading',
+      ).toLowerCase();
+      const defaultPassScore = getRuntimeAcademicSettings().passScorePercent;
+      const targetScore =
+        asg.targetScorePercent ?? exe?.passScore ?? examTest?.passScore ?? defaultPassScore;
+      const passed = Boolean(
+        sa.isTargetAchieved ||
+          sa.status === StudentAssignmentStatus.PASSED ||
+          (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= targetScore),
+      );
+      const openAt = asg.openAt ? new Date(asg.openAt).toISOString() : new Date().toISOString();
+      const dueAt = asg.deadlineAt
+        ? new Date(asg.deadlineAt).toISOString()
+        : new Date().toISOString();
+      const effectiveDueAt = sa.effectiveDeadlineAt
+        ? new Date(sa.effectiveDeadlineAt).toISOString()
+        : dueAt;
+
+      const saIdStr = extractObjectId(sa._id);
+      const rawSubmittedAt = sa.lastSubmittedAt || sa.updatedAt || now;
+      submittedAtBySaId.set(saIdStr, new Date(rawSubmittedAt).toISOString());
+
+      return {
+        id: saIdStr,
+        studentAssignmentId: saIdStr,
+        assignmentId: extractObjectId(asg._id),
+        courseId: crs ? extractObjectId(crs._id || crs) : '',
+        courseTitle: crs?.title || '',
+        studentId: extractObjectId(student._id),
+        studentName: student.fullName,
+        title: asg.title,
+        exerciseType: resolvedExerciseType,
+        assignedDate: asg.assignedDate || todayKey,
+        openAt,
+        dueAt,
+        effectiveDueAt,
+        timezone: 'Asia/Ho_Chi_Minh',
+        status: sa.status,
+        attemptsCount: sa.attemptsCount || 0,
+        bestScore: sa.bestScore ?? null,
+        passThreshold: targetScore,
+        passed,
+        answerReviewUnlocked: passed,
+        translationAvailable: passed && resolvedExerciseType === 'reading',
+        translationStatus: sa.translationStatus || 'not_started',
+        penaltyApplied: Boolean(sa.penaltyAppliedAt),
+      };
+    });
+
+    const courseMetaMap = new Map<string, { title?: string; teacherName?: string }>();
+    for (const c of enrolledCourses) {
+      if (c?._id != null) {
+        courseMetaMap.set(extractObjectId(c._id), {
+          title: c.title || undefined,
+          teacherName:
+            c.teacherId && typeof c.teacherId === 'object'
+              ? c.teacherId.fullName || undefined
+              : undefined,
+        });
+      }
+    }
+
+    const todayExercises = formattedAssignments.filter(
+      (a) => a.assignedDate === todayKey,
+    );
+    const upcomingDeadlines = formattedAssignments.filter(
+      (a) => !a.passed && Date.parse(a.openAt) <= nowMs,
+    );
+    const upcomingLessons = lessonDocs.map((l: any) =>
+      this.mapLessonSummary(l, courseMetaMap.get(extractObjectId(l.courseId))),
+    );
+
+    const gradedAssignments = formattedAssignments.filter((a) => a.bestScore !== null);
+
+    const recentScores = gradedAssignments
+      .slice(0, 5)
+      .map((a) => ({
+        studentAssignmentId: a.studentAssignmentId,
+        title: a.title,
+        exerciseType: a.exerciseType,
+        score: a.bestScore!,
+        passThreshold: a.passThreshold,
+        passed: a.passed,
+        submittedAt: submittedAtBySaId.get(a.studentAssignmentId) || now.toISOString(),
+      }));
+
+    // Compute per-skill average scores & estimated IELTS bands across ALL graded assignments
+    const skillScoresMap = new Map<string, number[]>();
+    for (const item of gradedAssignments) {
+      const skill = item.exerciseType;
+      if (
+        skill === 'reading' ||
+        skill === 'listening' ||
+        skill === 'vocabulary' ||
+        skill === 'grammar'
+      ) {
+        const list = skillScoresMap.get(skill) ?? [];
+        list.push(item.bestScore!);
+        skillScoresMap.set(skill, list);
+      }
+    }
+    const skillOrder: Array<'listening' | 'reading' | 'vocabulary' | 'grammar'> = [
+      'listening',
+      'reading',
+      'vocabulary',
+      'grammar',
+    ];
+    const skillAverages = skillOrder
+      .filter((skill) => (skillScoresMap.get(skill)?.length ?? 0) > 0)
+      .map((skill) => {
+        const scores = skillScoresMap.get(skill)!;
+        const averageScore = Math.round(
+          scores.reduce((sum, s) => sum + s, 0) / scores.length,
+        );
+        return {
+          skill,
+          averageScore,
+          estimatedBand: estimateBandFromPercent(averageScore),
+          gradedCount: scores.length,
+        };
+      });
+
+    // Resolve authoritative Band Journey from active enrolled course + StudentProfile + graded scores
+    const primaryCourse =
+      enrolledCourses.find((c: any) => c.status === CourseStatus.ACTIVE) ??
+      enrolledCourses[0];
+    const overallGradedBand =
+      gradedAssignments.length > 0
+        ? estimateBandFromPercent(
+            gradedAssignments.reduce((sum, a) => sum + a.bestScore!, 0) /
+              gradedAssignments.length,
+          )
+        : null;
+    const entryBand =
+      typeof primaryCourse?.startBand === 'number'
+        ? primaryCourse.startBand
+        : typeof studentProfile?.currentBand === 'number'
+          ? studentProfile.currentBand
+          : 5.0;
+    const currentBand =
+      typeof studentProfile?.currentBand === 'number'
+        ? studentProfile.currentBand
+        : overallGradedBand ?? entryBand;
+    const targetBand =
+      typeof studentProfile?.targetBand === 'number'
+        ? studentProfile.targetBand
+        : typeof primaryCourse?.targetBand === 'number'
+          ? primaryCourse.targetBand
+          : Number(Math.min(9.0, currentBand + 1.0).toFixed(1));
+
+    const bandJourney = {
+      entryBand,
+      currentBand,
+      targetBand,
+      ...(primaryCourse?.title ? { courseTitle: primaryCourse.title } : {}),
+    };
 
     return {
       todayExercises,
       upcomingDeadlines,
       upcomingLessons,
       recentScores,
+      bandJourney,
+      skillAverages,
       activePenaltiesCount,
       extensionsUsedThisMonth,
-      maxExtensionsPerMonth: 3,
+      maxExtensionsPerMonth: getRuntimeAcademicSettings().maxExtensionsPerMonth,
       unreadNotificationsCount,
     };
   }
@@ -464,13 +654,19 @@ export class DashboardService {
   async getTeacherDashboard(teacher: UserDocument) {
     const now = new Date();
 
-    const courses = await this.courseModel
-      .find({
-        ...(teacher.role === UserRole.ADMIN ? {} : { teacherId: teacher._id }),
-        status: CourseStatus.ACTIVE,
-      })
-      .exec();
-    const courseIds = courses.map((c) => c._id as Types.ObjectId);
+    const [courses, unreadNotificationsCount] = await Promise.all([
+      leanIfAvailable(
+        this.courseModel.find({
+          ...(teacher.role === UserRole.ADMIN ? {} : { teacherId: teacher._id }),
+          status: CourseStatus.ACTIVE,
+        }),
+      ).exec(),
+      this.notificationModel.countDocuments({
+        userId: teacher._id,
+        isRead: false,
+      }),
+    ]);
+    const courseIds = courses.map((c: any) => c._id as Types.ObjectId);
 
     if (courseIds.length === 0) {
       return {
@@ -478,6 +674,7 @@ export class DashboardService {
         pendingExtensionsCount: 0,
         pendingTranslationsCount: 0,
         overdueStudentsCount: 0,
+        unreadNotificationsCount,
         recentAssignments: [],
         upcomingLessons: [],
       };
@@ -485,16 +682,24 @@ export class DashboardService {
 
     const [scopedCounts, lessonDocs] = await Promise.all([
       this.getTeacherScopedData(teacher, courseIds, true),
-      this.lessonModel
-        .find({
-          courseId: { $in: courseIds },
-          status: { $ne: LessonStatus.CANCELLED },
-          endAt: { $gte: now },
-        })
-        .sort({ startAt: 1 })
-        .limit(10)
-        .exec(),
+      leanIfAvailable(
+        this.lessonModel
+          .find({
+            courseId: { $in: courseIds },
+            status: { $ne: LessonStatus.CANCELLED },
+            endAt: { $gte: now },
+          })
+          .sort({ startAt: 1 })
+          .limit(10),
+      ).exec(),
     ]);
+
+    const courseTitleMap = new Map<string, string>();
+    for (const c of courses as any[]) {
+      if (c?._id != null) {
+        courseTitleMap.set(extractObjectId(c._id), c.title || '');
+      }
+    }
 
     const recentAssignmentsDocs = [...scopedCounts.courseAssignments]
       .sort((a: any, b: any) => {
@@ -503,6 +708,9 @@ export class DashboardService {
         return bTime - aTime;
       })
       .slice(0, 10);
+
+    const refs = await this.hydrateStudentAssignmentRefs(recentAssignmentsDocs);
+    const allowedSkills = new Set(['reading', 'listening', 'vocabulary', 'grammar']);
 
     const nowMs = now.getTime();
     const recentAssignments = recentAssignmentsDocs.map((a: any) => {
@@ -518,40 +726,61 @@ export class DashboardService {
           effectiveStatus = 'expired';
         }
       }
+
+      const rawExerciseId = a.exerciseId != null ? extractObjectId(a.exerciseId) : '';
+      const rawExamTestId = a.examTestId != null ? extractObjectId(a.examTestId) : '';
+      const exe =
+        a.exerciseId &&
+        typeof a.exerciseId === 'object' &&
+        (a.exerciseId.title || a.exerciseId.type)
+          ? a.exerciseId
+          : rawExerciseId
+            ? refs.exerciseMap.get(rawExerciseId)
+            : undefined;
+      const examTest =
+        a.examTestId &&
+        typeof a.examTestId === 'object' &&
+        (a.examTestId.title || a.examTestId.skill)
+          ? a.examTestId
+          : (rawExamTestId ? refs.examTestMap.get(rawExamTestId) : undefined) ||
+            (rawExerciseId ? refs.examTestMap.get(rawExerciseId) : undefined);
+      const candidateSkill = String(
+        exe?.type ?? examTest?.skill?.toLowerCase() ?? a.exerciseSnapshot?.type ?? 'reading',
+      ).toLowerCase();
+      const resolvedExerciseType = allowedSkills.has(candidateSkill) ? candidateSkill : 'reading';
+      const courseIdStr = a.courseId != null ? extractObjectId(a.courseId) : '';
+      const courseTitle =
+        (a.courseId && typeof a.courseId === 'object' ? a.courseId.title : undefined) ||
+        courseTitleMap.get(courseIdStr) ||
+        '';
+
       return {
         id: extractObjectId(a._id),
-        courseId: extractObjectId(a.courseId),
+        courseId: courseIdStr,
+        courseTitle,
         title: a.title,
-        exerciseId: extractObjectId(a.exerciseId),
-        exerciseType: a.requiredScope || 'reading',
+        exerciseId: rawExerciseId || rawExamTestId,
+        exerciseType: resolvedExerciseType,
         assignedDate: a.assignedDate || formatVnDateTime(a.openAt).slice(0, 10),
-        openAt: a.openAt ? a.openAt.toISOString() : '',
-        dueAt: a.deadlineAt ? a.deadlineAt.toISOString() : '',
+        openAt: a.openAt ? new Date(a.openAt).toISOString() : '',
+        dueAt: a.deadlineAt ? new Date(a.deadlineAt).toISOString() : '',
         status: effectiveStatus,
       };
     });
 
-    const upcomingLessons = lessonDocs.map((l: any) => ({
-      id: extractObjectId(l._id),
-      courseId: extractObjectId(l.courseId),
-      title: l.title,
-      description: l.content || l.description || '',
-      content: l.content || '',
-      meetUrl: l.meetUrl,
-      meetingUrl: l.meetUrl,
-      startAt: l.startAt ? l.startAt.toISOString() : undefined,
-      endAt: l.endAt ? l.endAt.toISOString() : undefined,
-      startTime: l.startAt ? l.startAt.toISOString() : '',
-      endTime: l.endAt ? l.endAt.toISOString() : '',
-      type: l.meetUrl ? 'live_meet' : 'workshop',
-      status: l.status,
-    }));
+    const upcomingLessons = lessonDocs.map((l: any) =>
+      this.mapLessonSummary(l, {
+        title: courseTitleMap.get(extractObjectId(l.courseId)),
+        teacherName: teacher.fullName,
+      }),
+    );
 
     return {
       activeCoursesCount: courses.length,
       pendingExtensionsCount: scopedCounts.pendingExtensionsCount,
       pendingTranslationsCount: scopedCounts.pendingTranslationsCount,
       overdueStudentsCount: scopedCounts.overdueStudentsCount,
+      unreadNotificationsCount,
       recentAssignments,
       upcomingLessons,
     };
@@ -562,7 +791,7 @@ export class DashboardService {
 
     const [profile, enrolledCoursesCount, activePenaltiesCount, extensionsUsedThisMonth] =
       await Promise.all([
-        this.studentProfileModel.findOne({ userId: student._id }).exec(),
+        leanIfAvailable(this.studentProfileModel.findOne({ userId: student._id })).exec(),
         this.enrollmentModel.countDocuments({
           studentId: student._id,
           status: EnrollmentStatus.ACTIVE,
@@ -580,7 +809,7 @@ export class DashboardService {
         id: extractObjectId(student._id),
         email: student.email,
         fullName: student.fullName,
-        roles: [student.role],
+        roles: resolveUserRoles(student),
         role: student.role,
         status: student.status,
         timezone: 'Asia/Ho_Chi_Minh',
@@ -589,18 +818,18 @@ export class DashboardService {
       enrolledCoursesCount,
       activePenaltiesCount,
       extensionsUsedThisMonth,
-      maxExtensionsPerMonth: 3,
+      maxExtensionsPerMonth: getRuntimeAcademicSettings().maxExtensionsPerMonth,
     };
   }
 
   async getTeacherProfile(teacher: UserDocument) {
-    const courses = await this.courseModel
-      .find({
+    const courses = await leanIfAvailable(
+      this.courseModel.find({
         ...(teacher.role === UserRole.ADMIN ? {} : { teacherId: teacher._id }),
         status: CourseStatus.ACTIVE,
-      })
-      .exec();
-    const courseIds = courses.map((c) => c._id as Types.ObjectId);
+      }),
+    ).exec();
+    const courseIds = courses.map((c: any) => c._id as Types.ObjectId);
     const scopedCounts = await this.getTeacherScopedData(teacher, courseIds, false);
 
     return {
@@ -608,7 +837,7 @@ export class DashboardService {
         id: extractObjectId(teacher._id),
         email: teacher.email,
         fullName: teacher.fullName,
-        roles: [teacher.role],
+        roles: resolveUserRoles(teacher),
         role: teacher.role,
         status: teacher.status,
         timezone: 'Asia/Ho_Chi_Minh',
@@ -630,35 +859,45 @@ export class DashboardService {
         throw new ForbiddenException("You do not have access to this student's penalties");
       }
     } else if (actor?.role === UserRole.TEACHER) {
-      const teacherCourses = await this.courseModel
-        .find({ teacherId: actor._id })
-        .exec();
-      const teacherCourseIds = teacherCourses.map((c) => c._id);
+      const teacherCourses = await leanIfAvailable(
+        this.courseModel.find({ teacherId: actor._id }),
+      ).exec();
+      const teacherCourseIds = teacherCourses.map((c: any) => c._id);
       if (teacherCourseIds.length === 0) {
         throw new ForbiddenException("You do not have access to this student's penalties");
       }
-      const enrollment = await this.enrollmentModel
-        .findOne({
+      const enrollment = await leanIfAvailable(
+        this.enrollmentModel.findOne({
           courseId: { $in: teacherCourseIds },
           studentId: new Types.ObjectId(studentId),
           status: EnrollmentStatus.ACTIVE,
-        })
-        .exec();
+        }),
+      ).exec();
       if (!enrollment) {
         throw new ForbiddenException("You do not have access to this student's penalties");
       }
     }
 
-    const penalties = await this.penaltyModel
-      .find({ studentId: new Types.ObjectId(studentId) })
-      .sort({ createdAt: -1 })
-      .exec();
+    const penalties = await leanIfAvailable(
+      this.penaltyModel
+        .find({ studentId: new Types.ObjectId(studentId) })
+        .sort({ createdAt: -1 }),
+    ).exec();
 
-    const active = penalties.filter((p) => !p.isReversed && p.deltaPoints > 0);
-    const totalPoints = Math.max(0, penalties.reduce((sum, p) => sum + p.deltaPoints, 0));
+    const active = penalties.filter((p: any) => !p.isReversed && p.deltaPoints > 0);
+    const totalPoints = Math.max(
+      0,
+      penalties.reduce((sum: number, p: any) => sum + p.deltaPoints, 0),
+    );
 
-    const records = penalties.map((p) => {
+    const records = penalties.map((p: any) => {
       const isReversed = Boolean(p.isReversed || p.deltaPoints < 0 || p.reversedTransactionId);
+      const createdIso = p.createdAt ? new Date(p.createdAt).toISOString() : undefined;
+      const reversedIso = p.reversedAt
+        ? new Date(p.reversedAt).toISOString()
+        : isReversed && p.updatedAt
+          ? new Date(p.updatedAt).toISOString()
+          : undefined;
       return {
         id: extractObjectId(p._id),
         studentId: extractObjectId(p.studentId),
@@ -668,9 +907,9 @@ export class DashboardService {
         reason: p.reason,
         reversed: isReversed,
         isReversed,
-        createdAt: p.createdAt ? p.createdAt.toISOString() : undefined,
-        occurredAt: p.createdAt ? p.createdAt.toISOString() : undefined,
-        reversedAt: p.reversedAt ? p.reversedAt.toISOString() : (isReversed && p.updatedAt ? p.updatedAt.toISOString() : undefined),
+        createdAt: createdIso,
+        occurredAt: createdIso,
+        reversedAt: reversedIso,
         reversalReason: p.reversalReason,
       };
     });

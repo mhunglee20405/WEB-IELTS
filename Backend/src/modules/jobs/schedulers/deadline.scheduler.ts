@@ -15,23 +15,36 @@ export class DeadlineScheduler implements OnModuleInit {
 
   async onModuleInit() {
     const isTest = this.configService.get<string>('nodeEnv') === 'test';
+    const appRole = (this.configService.get<string>('appRole', 'all') || 'all').toLowerCase();
 
-    // In non-test environments, register a repeatable check every 1 minute
-    if (!isTest) {
+    // In non-test worker/all environments, register a repeatable check every 1 minute
+    if (!isTest && appRole !== 'api') {
+      let timer: NodeJS.Timeout | undefined;
       try {
-        await this.deadlineQueue.add(
-          JOB_PROCESS_OVERDUE,
-          {},
-          {
-            repeat: { every: 60000 },
-            jobId: 'repeatable-deadline-check',
-            removeOnComplete: 20,
-            removeOnFail: 50,
-          },
-        );
+        await Promise.race([
+          this.deadlineQueue.add(
+            JOB_PROCESS_OVERDUE,
+            {},
+            {
+              repeat: { every: 60000 },
+              jobId: 'repeatable-deadline-check',
+              removeOnComplete: 20,
+              removeOnFail: 50,
+            },
+          ),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error('Redis connection timeout (3000ms)')),
+              3000,
+            );
+            timer.unref?.();
+          }),
+        ]);
         this.logger.log('Registered repeatable overdue checking job (every 60s)');
       } catch (err: any) {
         this.logger.warn(`Could not register repeatable overdue job: ${err.message}`);
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
   }

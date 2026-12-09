@@ -11,6 +11,13 @@ coverage
 .env
 .env*
 *.env
+.bootstrap-token
+
+# Local backups & runtime uploads
+backups
+uploads
+*.ejson
+*.backup.json
 
 # Local development files
 docker-compose.yml

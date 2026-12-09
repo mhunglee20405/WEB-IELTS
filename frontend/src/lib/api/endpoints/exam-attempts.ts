@@ -7,8 +7,11 @@ import type {
   ExamAttemptDetail,
   ExamAttemptStatus,
   ExamAttemptSummaryItem,
+  ExamQuestionReviewItem,
   ExamResultResponse,
+  ExamReviewPart,
   ExamReviewResponse,
+  ExamSkill,
   PaginatedResponse,
   SaveExamAnswersRequest,
   SaveExamAnswersResponse,
@@ -80,7 +83,8 @@ export const examAttemptsApi = {
     payload: SubmitExamAttemptRequest,
     idempotencyKey?: string,
   ): Promise<ExamResultResponse> {
-    const finalIdemKey = idempotencyKey ?? (payload as any)?.idempotencyKey ?? createIdempotencyKey();
+    const payloadWithIdem = payload as SubmitExamAttemptRequest & { idempotencyKey?: string };
+    const finalIdemKey = idempotencyKey ?? payloadWithIdem?.idempotencyKey ?? createIdempotencyKey();
     const raw = await apiRequest<unknown, Record<string, unknown>>({
       method: "POST",
       path: `/exam-attempts/${encodeURIComponent(attemptId)}/submit`,
@@ -115,10 +119,10 @@ export const examAttemptsApi = {
       attemptId: (target.attemptId as string) ?? attemptId,
       testId: (target.testId as string) ?? "",
       testTitle: (target.testTitle as string) ?? "",
-      skill: target.skill as any,
+      skill: target.skill as ExamSkill,
       answerReviewAvailable: true,
-      items: (target.items ?? target.questions ?? []) as any,
-      parts: (target.parts ?? []) as any,
+      items: (target.items ?? target.questions ?? []) as ExamQuestionReviewItem[],
+      parts: (target.parts ?? []) as ExamReviewPart[],
     };
   },
 };

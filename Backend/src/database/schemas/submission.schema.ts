@@ -76,4 +76,6 @@ export class Submission {
 export const SubmissionSchema = SchemaFactory.createForClass(Submission);
 SubmissionSchema.index({ studentAssignmentId: 1, attemptNo: 1 }, { unique: true });
 SubmissionSchema.index({ studentId: 1, assignmentId: 1 });
+SubmissionSchema.index({ examAttemptId: 1 });
+SubmissionSchema.index({ assignmentId: 1, submittedAt: -1 });
 

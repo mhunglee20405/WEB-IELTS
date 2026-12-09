@@ -1,5 +1,6 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
+import { Logger, OnApplicationBootstrap, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Job } from 'bullmq';
 import { Model } from 'mongoose';
@@ -14,15 +15,24 @@ import { JOB_SEND_EMAIL, QUEUE_EMAIL } from '../jobs.constants';
 @Processor(QUEUE_EMAIL, {
   concurrency: 5,
 })
-export class EmailProcessor extends WorkerHost {
+export class EmailProcessor extends WorkerHost implements OnApplicationBootstrap {
   private readonly logger = new Logger(EmailProcessor.name);
 
   constructor(
     @InjectModel(EmailDelivery.name)
     private emailDeliveryModel: Model<EmailDeliveryDocument>,
     private mailService: MailService,
+    @Optional()
+    private readonly configService?: ConfigService,
   ) {
     super();
+  }
+
+  async onApplicationBootstrap(): Promise<void> {
+    const role = (this.configService?.get<string>('appRole', 'all') || 'all').toLowerCase();
+    if (role === 'api') {
+      await (this as any).worker?.close?.();
+    }
   }
 
   async process(job: Job<{ deliveryId: string }, any, string>): Promise<any> {

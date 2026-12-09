@@ -11,6 +11,7 @@ export enum AudioAssetStatus {
 export enum AudioStorageDriver {
   GRIDFS = 'gridfs',
   DISK = 'disk',
+  S3 = 's3',
 }
 
 @Schema({ timestamps: true, collection: 'audio_assets' })

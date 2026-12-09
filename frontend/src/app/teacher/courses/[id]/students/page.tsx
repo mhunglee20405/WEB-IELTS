@@ -13,9 +13,10 @@ import {
   StatusBadge,
   type DataTableColumn,
 } from "@/components/ui";
+import { formatStudyDuration } from "@/hooks/use-study-time-heartbeat";
 import { coursesApi, usersApi } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
-import { teacherKeys } from "@/lib/api/query-keys";
+import { adminKeys, teacherKeys } from "@/lib/api/query-keys";
 import type { CourseStudent } from "@/lib/api/types";
 import { formatVnDate } from "@/lib/time/vn-time";
 
@@ -58,6 +59,7 @@ export default function TeacherCourseStudentsPage() {
       await queryClient.invalidateQueries({ queryKey: teacherKeys.courseStudents(courseId, 1) });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.courseDetail(courseId) });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.coursesRoot });
+      await queryClient.invalidateQueries({ queryKey: adminKeys.coursesRoot });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.studentsDirectory });
     },
   });
@@ -70,6 +72,7 @@ export default function TeacherCourseStudentsPage() {
       await queryClient.invalidateQueries({ queryKey: teacherKeys.courseStudents(courseId, 1) });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.courseDetail(courseId) });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.coursesRoot });
+      await queryClient.invalidateQueries({ queryKey: adminKeys.coursesRoot });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.studentsDirectory });
     },
   });
@@ -97,18 +100,54 @@ export default function TeacherCourseStudentsPage() {
       key: "fullName",
       header: "Học viên",
       renderCell: (row) => (
-        <Link
-          href={`/teacher/students/${encodeURIComponent(row.studentId)}`}
-          className="font-semibold text-blue-800 hover:underline"
-        >
-          {row.fullName || "Học viên"}
-        </Link>
+        <div>
+          <Link
+            href={`/teacher/students/${encodeURIComponent(row.studentId)}`}
+            className="font-semibold text-blue-800 hover:underline"
+          >
+            {row.fullName || "Học viên"}
+          </Link>
+          <p className="text-xs text-slate-600">
+            {row.email}
+            {row.phone ? ` · ${row.phone}` : ""}
+          </p>
+        </div>
       ),
     },
     {
-      key: "email",
-      header: "Email",
-      renderCell: (row) => row.email,
+      key: "band",
+      header: "Band điểm",
+      renderCell: (row) => (
+        <span className="text-xs font-medium text-slate-800 tabular-nums">
+          {row.currentBand != null || row.targetBand != null
+            ? `${row.currentBand ?? "—"} → ${row.targetBand ?? "—"}`
+            : "—"}
+        </span>
+      ),
+    },
+    {
+      key: "study",
+      header: "Thời gian học",
+      renderCell: (row) => (
+        <span className="text-xs font-medium text-slate-800 tabular-nums">
+          {formatStudyDuration(row.totalStudySeconds ?? 0)}
+        </span>
+      ),
+    },
+    {
+      key: "penalty",
+      header: "Điểm phạt",
+      renderCell: (row) => (
+        <span
+          className={
+            (row.penaltyPoints ?? 0) > 0
+              ? "text-xs font-semibold text-red-700 tabular-nums"
+              : "text-xs text-slate-700 tabular-nums"
+          }
+        >
+          {row.penaltyPoints ?? 0} điểm
+        </span>
+      ),
     },
     {
       key: "enrolledAt",

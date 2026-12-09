@@ -24,6 +24,7 @@ import {
 } from 'src/database/schemas/student-profile.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { NotificationType, StudentAssignmentStatus, UserRole } from 'src/database/schemas/enums';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
 import { ProcessOverdueDto } from './dto/process-overdue.dto';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
@@ -197,11 +198,12 @@ export class DeadlinesService {
             .session(session)
             .exec();
 
-          if (!existingPenalty) {
+          const configuredPenaltyPoints = getRuntimeAcademicSettings().overduePenaltyPoints;
+          if (!existingPenalty && configuredPenaltyPoints > 0) {
             const penalty = new this.penaltyModel({
               studentId: lockedSa.studentId,
               studentAssignmentId: lockedSa._id,
-              deltaPoints: 1,
+              deltaPoints: configuredPenaltyPoints,
               reason: 'Trễ deadline',
               idempotencyKey,
             });
@@ -209,7 +211,7 @@ export class DeadlinesService {
 
             await this.studentProfileModel.updateOne(
               { userId: lockedSa.studentId },
-              { $inc: { penaltyPointsCache: 1 } },
+              { $inc: { penaltyPointsCache: configuredPenaltyPoints } },
               { session },
             );
             penaltyCreated = true;
@@ -227,7 +229,7 @@ export class DeadlinesService {
                 userId: sa.studentId.toString(),
                 type: NotificationType.OVERDUE,
                 title: 'Cảnh báo: Bài tập đã quá hạn',
-                body: `Bài tập của bạn đã quá hạn nộp. Hệ thống đã ghi nhận 1 điểm phạt.`,
+                body: `Bài tập của bạn đã quá hạn nộp. Hệ thống đã ghi nhận +${getRuntimeAcademicSettings().overduePenaltyPoints} điểm phạt.`,
                 payload: {
                   studentAssignmentId: sa._id.toString(),
                   effectiveDeadlineAt: sa.effectiveDeadlineAt.toISOString(),

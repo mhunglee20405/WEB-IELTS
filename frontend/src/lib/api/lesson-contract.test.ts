@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LessonSchema } from "./schemas";
 import type { Lesson } from "./types";
+import { computeLiveLessonStatus, isPastLesson } from "@/lib/time/lesson-status";
 import { DEFAULT_TIMEZONE, getZonedDateParts } from "@/lib/time/vn-time";
 
 describe("LessonSchema & Calendar Normalization Contract", () => {
@@ -122,6 +123,31 @@ describe("LessonSchema & Calendar Normalization Contract", () => {
     expect(dateParts.dateKey).toBe("2026-11-15");
     expect(dateParts.hour).toBe(19);
     expect(dateParts.minute).toBe(30);
+  });
+
+  it("computes real-time lesson status and detects past lessons accurately", () => {
+    const lesson = {
+      status: "scheduled" as const,
+      startTime: "2026-12-04T12:00:00.000Z",
+      endTime: "2026-12-04T13:30:00.000Z",
+    };
+
+    const beforeStart = Date.parse("2026-12-04T11:30:00.000Z");
+    const duringLesson = Date.parse("2026-12-04T12:30:00.000Z");
+    const afterEnd = Date.parse("2026-12-04T13:31:00.000Z");
+
+    expect(computeLiveLessonStatus(lesson, beforeStart)).toBe("scheduled");
+    expect(isPastLesson(lesson, beforeStart)).toBe(false);
+
+    expect(computeLiveLessonStatus(lesson, duringLesson)).toBe("live");
+    expect(isPastLesson(lesson, duringLesson)).toBe(false);
+
+    expect(computeLiveLessonStatus(lesson, afterEnd)).toBe("completed");
+    expect(isPastLesson(lesson, afterEnd)).toBe(true);
+
+    expect(
+      computeLiveLessonStatus({ ...lesson, status: "cancelled" }, duringLesson),
+    ).toBe("cancelled");
   });
 });
 

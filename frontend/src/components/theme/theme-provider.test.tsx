@@ -34,7 +34,7 @@ describe("ThemeProvider & ThemeToggle", () => {
     window.matchMedia = originalMatchMedia;
   });
 
-  it("defaults to light mode and toggles dark/light while persisting to localStorage", async () => {
+  it("defaults to light mode (Paper #F5F5F5 per Brand 2.0 LMS ratio) and toggles light/dark while persisting to localStorage", async () => {
     render(
       <ThemeProvider>
         <ThemeInspector />

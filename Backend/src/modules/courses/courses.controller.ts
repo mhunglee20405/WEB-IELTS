@@ -46,10 +46,22 @@ export class CoursesController {
 
   // ── POST /courses ─────────────────────────────────────────────────────
   @Post()
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Create a new course (Admin only)' })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({
+    summary: 'Create a new course (Admin: active/upcoming; Teacher: pending_approval)',
+  })
   create(@Body() dto: CreateCourseDto, @CurrentUser() actor: UserDocument) {
-    return this.coursesService.create(dto, (actor._id as Types.ObjectId).toHexString());
+    return this.coursesService.create(dto, actor);
+  }
+
+  // ── POST /courses/:id/approve ─────────────────────────────────────────
+  @Post(':id/approve')
+  @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Approve a pending teacher-created course (Admin only)' })
+  @ApiParam({ name: 'id', description: 'Course ObjectId' })
+  approve(@Param('id') id: string, @CurrentUser() actor: UserDocument) {
+    return this.coursesService.approve(id, actor);
   }
 
   // ── GET /courses/mine ─────────────────────────────────────────────────

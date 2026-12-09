@@ -104,6 +104,7 @@ export class PenaltiesService {
       total,
       page,
       limit,
+      totalPages: Math.ceil(total / limit),
     };
   }
 
@@ -230,6 +231,7 @@ export class PenaltiesService {
       total,
       page,
       limit,
+      totalPages: Math.ceil(total / limit),
     };
   }
 
@@ -251,20 +253,23 @@ export class PenaltiesService {
       throw new BadRequestException('Cannot reverse a transaction that is not a penalty charge (+1)');
     }
 
-    // Teacher check
+    // Teacher check (fail-closed)
     if (actor.role === UserRole.TEACHER) {
-      const studentAssignment = await this.studentAssignmentModel
-        .findById(original.studentAssignmentId)
-        .populate('assignmentId', 'courseId')
-        .exec();
+      const studentAssignment = original.studentAssignmentId
+        ? await this.studentAssignmentModel
+            .findById(original.studentAssignmentId)
+            .populate('assignmentId', 'courseId')
+            .exec()
+        : null;
 
-      if (studentAssignment && studentAssignment.assignmentId) {
-        const assignment: any = studentAssignment.assignmentId;
-        const course = await this.courseModel.findById(assignment.courseId).exec();
-        const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
-        if (!isTeacher) {
-          throw new ForbiddenException('You do not teach this course');
-        }
+      const assignment: any = studentAssignment?.assignmentId;
+      const course = assignment?.courseId
+        ? await this.courseModel.findById(assignment.courseId).exec()
+        : null;
+      const isTeacher =
+        Boolean(course) && extractObjectId(course?.teacherId) === extractObjectId(actor._id);
+      if (!isTeacher) {
+        throw new ForbiddenException('You do not teach this course');
       }
     }
 
@@ -317,10 +322,11 @@ export class PenaltiesService {
           await original.save({ session });
         }
 
+        const reversalDelta = -Math.abs(original.deltaPoints);
         reversalDoc = new this.penaltyModel({
           studentId: original.studentId,
           studentAssignmentId: original.studentAssignmentId,
-          deltaPoints: -1,
+          deltaPoints: reversalDelta,
           reason: `[REVERSAL] ${dto.reason}`,
           idempotencyKey,
           actorId: actor._id,
@@ -329,15 +335,41 @@ export class PenaltiesService {
 
         await reversalDoc.save({ session });
 
-        // Update cached penalty points in profile
-        const profile = await this.studentProfileModel
-          .findOne({ userId: original.studentId })
-          .session(session)
-          .exec();
-
-        if (profile) {
-          profile.penaltyPointsCache = Math.max(0, (profile.penaltyPointsCache || 1) - 1);
-          await profile.save({ session });
+        // Atomically decrement cached penalty points in profile and clamp >= 0
+        if (typeof this.studentProfileModel.findOneAndUpdate === 'function') {
+          const decQuery = this.studentProfileModel.findOneAndUpdate(
+            { userId: original.studentId },
+            { $inc: { penaltyPointsCache: reversalDelta } },
+            { new: true, session },
+          );
+          const updatedProfile =
+            typeof (decQuery as any)?.exec === 'function'
+              ? await (decQuery as any).exec()
+              : await decQuery;
+          if (updatedProfile && updatedProfile.penaltyPointsCache < 0) {
+            const clampQuery = this.studentProfileModel.findOneAndUpdate(
+              { userId: original.studentId, penaltyPointsCache: { $lt: 0 } },
+              { $set: { penaltyPointsCache: 0 } },
+              { new: true, session },
+            );
+            if (typeof (clampQuery as any)?.exec === 'function') {
+              await (clampQuery as any).exec();
+            } else {
+              await clampQuery;
+            }
+          }
+        } else {
+          const profile = await this.studentProfileModel
+            .findOne({ userId: original.studentId })
+            .session(session)
+            .exec();
+          if (profile) {
+            profile.penaltyPointsCache = Math.max(
+              0,
+              (profile.penaltyPointsCache || 0) + reversalDelta,
+            );
+            await profile.save({ session });
+          }
         }
       });
     } catch (err: any) {

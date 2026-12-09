@@ -1,3 +1,4 @@
+export { AnimatedCount, type AnimatedCountProps } from "./animated-number";
 export { Badge, MetaTag, type BadgeProps, type BadgeVariant, type MetaTagProps } from "./badge";
 export {
   Button,
@@ -9,7 +10,7 @@ export {
 } from "./button";
 export { Card, CardFooter, type CardFooterProps, type CardProps } from "./card";
 export { ConfirmDialog, type ConfirmDialogProps } from "./confirm-dialog";
-export { ModalDialog, type ModalDialogProps } from "./modal-dialog";
+export { ModalDialog, type ModalDialogProps, type ModalDialogSize } from "./modal-dialog";
 export {
   DataTable,
   type DataTableColumn,
@@ -18,6 +19,7 @@ export {
 export { PageHeader, type PageHeaderProps } from "./page-header";
 export { Pagination, type PaginationProps } from "./pagination";
 export { QueryState, type QueryStateProps } from "./query-state";
+export { RiseLogo, type RiseLogoProps } from "./rise-logo";
 export { SafeHtml, type SafeHtmlProps } from "./safe-html";
 export {
   RichTextEditor,

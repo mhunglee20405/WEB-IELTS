@@ -25,7 +25,9 @@ export class MailService {
 
   constructor(private configService: ConfigService) {
     this.fromName = this.configService.get<string>('mail.fromName', 'IELTS LMS');
-    this.fromAddress = this.configService.get<string>('mail.fromAddress', 'no-reply@example.com');
+    this.fromAddress =
+      this.configService.get<string>('mail.fromAddress', 'no-reply@example.com') ||
+      'no-reply@example.com';
 
     const host = this.configService.get<string>('mail.host', '');
     const isTest = this.configService.get<string>('nodeEnv') === 'test';

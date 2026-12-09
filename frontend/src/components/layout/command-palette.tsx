@@ -1,0 +1,333 @@
+"use client";
+
+import Link from "next/link";
+import {
+  ArrowRight,
+  Compass,
+  Moon,
+  PanelLeft,
+  Search,
+  Sun,
+  X,
+} from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
+import { useTheme } from "@/components/theme/theme-provider";
+import type { NavItem } from "./sidebar";
+import { cn } from "@/lib/utils/cn";
+
+export interface CommandPaletteProps {
+  open: boolean;
+  onClose: () => void;
+  navItems: readonly NavItem[];
+  pathname: string;
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
+}
+
+interface PaletteEntry {
+  id: string;
+  label: string;
+  group: string;
+  href?: string;
+  onSelect?: () => void;
+  isActive?: boolean;
+  kind: "route" | "action";
+}
+
+function normalizeSearchText(input: string): string {
+  return input
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .trim();
+}
+
+export function CommandPalette({
+  open,
+  onClose,
+  navItems,
+  pathname,
+  sidebarCollapsed = false,
+  onToggleSidebar,
+}: CommandPaletteProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const itemRefs = useRef<Array<HTMLElement | null>>([]);
+  const titleId = useId();
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [prevOpen, setPrevOpen] = useState(open);
+  const { resolvedTheme, toggleTheme } = useTheme();
+
+  if (prevOpen !== open) {
+    setPrevOpen(open);
+    if (open) {
+      setQuery("");
+      setActiveIndex(0);
+    }
+  }
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (open) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+      const focusTimer = window.setTimeout(() => {
+        inputRef.current?.focus();
+      }, 20);
+      return () => window.clearTimeout(focusTimer);
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  const entries = useMemo<PaletteEntry[]>(() => {
+    const cleanPath = pathname.replace(/\/+$/, "") || "/";
+    const routeEntries: PaletteEntry[] = navItems.map((item) => {
+      const cleanHref = item.href.replace(/\/+$/, "") || "/";
+      const isActive =
+        cleanPath === cleanHref ||
+        (cleanHref !== "/" && cleanPath.startsWith(`${cleanHref}/`));
+      return {
+        id: `route:${item.href}`,
+        label: item.label,
+        group: item.group ?? "Điều hướng trang",
+        href: item.href,
+        isActive,
+        kind: "route",
+      };
+    });
+
+    const actionEntries: PaletteEntry[] = [
+      {
+        id: "action:theme",
+        label:
+          resolvedTheme === "dark"
+            ? "Chuyển sang giao diện Sáng"
+            : "Chuyển sang giao diện Tối",
+        group: "Thao tác nhanh",
+        kind: "action",
+        onSelect: () => {
+          toggleTheme();
+          onClose();
+        },
+      },
+    ];
+
+    if (onToggleSidebar) {
+      actionEntries.push({
+        id: "action:sidebar",
+        label: sidebarCollapsed
+          ? "Mở rộng thanh điều hướng bên (Ctrl+B)"
+          : "Thu gọn thanh điều hướng bên (Ctrl+B)",
+        group: "Thao tác nhanh",
+        kind: "action",
+        onSelect: () => {
+          onToggleSidebar();
+          onClose();
+        },
+      });
+    }
+
+    const q = normalizeSearchText(query);
+    if (!q) {
+      return [...routeEntries, ...actionEntries];
+    }
+
+    return [...routeEntries, ...actionEntries].filter((entry) => {
+      const target = normalizeSearchText(`${entry.label} ${entry.group} ${entry.href ?? ""}`);
+      return target.includes(q);
+    });
+  }, [navItems, pathname, query, resolvedTheme, sidebarCollapsed, toggleTheme, onToggleSidebar, onClose]);
+
+  const clampedIndex = entries.length > 0 ? Math.min(activeIndex, entries.length - 1) : 0;
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (entries.length === 0) return;
+
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      const next = (clampedIndex + 1) % entries.length;
+      setActiveIndex(next);
+      itemRefs.current[next]?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      const prev = (clampedIndex - 1 + entries.length) % entries.length;
+      setActiveIndex(prev);
+      itemRefs.current[prev]?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "Enter") {
+      const current = entries[clampedIndex];
+      if (!current) return;
+      event.preventDefault();
+      if (current.onSelect) {
+        current.onSelect();
+      } else {
+        itemRefs.current[clampedIndex]?.click();
+      }
+    }
+  };
+
+  const handleBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
+    if (event.target === dialogRef.current) {
+      onClose();
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onClick={handleBackdropClick}
+      className="lms-dialog max-w-lg overflow-hidden rounded-[2px] border border-[#E2E0E8] p-0 shadow-2xl dark:border-[#2B2936]"
+    >
+      {open ? (
+        <div onKeyDown={handleKeyDown} className="flex max-h-[75dvh] flex-col">
+          <h2 id={titleId} className="sr-only">
+            Bảng điều hướng nhanh
+          </h2>
+
+          <div className="flex items-center gap-2.5 border-b border-[#E2E0E8] px-4 py-3 dark:border-[#2B2936]">
+            <Search className="h-4 w-4 shrink-0 text-[#5538EE] dark:text-[#A998FF]" aria-hidden="true" />
+            <input
+              ref={inputRef}
+              type="search"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActiveIndex(0);
+              }}
+              placeholder="Tìm trang hoặc thao tác nhanh (hỗ trợ tiếng Việt không dấu)..."
+              aria-label="Nhập tên trang hoặc lệnh cần mở nhanh"
+              className="w-full border-0 bg-transparent text-sm text-black placeholder:text-[#66636F] focus:outline-none dark:text-white dark:placeholder:text-[#A5A2B2]"
+            />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Đóng bảng tìm nhanh"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] text-[#66636F] hover:bg-[#ECE9FD] hover:text-black dark:text-[#A5A2B2] dark:hover:bg-[#22202B] dark:hover:text-white"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="lms-scroll-pane flex-1 overflow-y-auto p-2">
+            {entries.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                Không tìm thấy mục nào khớp với &ldquo;{query}&rdquo;.
+              </div>
+            ) : (
+              <ul className="space-y-0.5">
+                {entries.map((entry, idx) => {
+                  const isHighlighted = idx === clampedIndex;
+                  const prevGroup = idx > 0 ? entries[idx - 1]?.group : undefined;
+                  const showGroup = entry.group !== prevGroup;
+
+                  return (
+                    <li key={entry.id}>
+                      {showGroup ? (
+                        <div className="px-2.5 pt-2 pb-1 text-xs font-medium text-[#66636F] select-none dark:text-[#A5A2B2]">
+                          {entry.group}
+                        </div>
+                      ) : null}
+
+                      {entry.href ? (
+                        <Link
+                          href={entry.href}
+                          ref={(el) => {
+                            itemRefs.current[idx] = el;
+                          }}
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={onClose}
+                          className={cn(
+                            "flex items-center justify-between gap-3 rounded-[2px] px-3 py-2 text-sm font-medium no-underline transition-colors",
+                            isHighlighted
+                              ? "bg-[#5538EE] text-white"
+                              : "text-black hover:bg-[#ECE9FD] dark:text-white dark:hover:bg-[#22202B]",
+                          )}
+                        >
+                          <span className="flex items-center gap-2.5 truncate">
+                            <Compass
+                              className="h-4 w-4 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{entry.label}</span>
+                            {entry.isActive ? (
+                              <span className="rounded-[2px] border border-current px-1.5 py-0.5 text-[11px] font-medium">
+                                Hiện tại
+                              </span>
+                            ) : null}
+                          </span>
+                          <ArrowRight
+                            className={cn(
+                              "h-3.5 w-3.5 shrink-0 transition-transform",
+                              isHighlighted && "translate-x-1",
+                            )}
+                            aria-hidden="true"
+                          />
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          ref={(el) => {
+                            itemRefs.current[idx] = el;
+                          }}
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => entry.onSelect?.()}
+                          className={cn(
+                            "flex w-full items-center justify-between gap-3 rounded-[2px] px-3 py-2 text-left text-sm font-medium transition-colors",
+                            isHighlighted
+                              ? "bg-[#5538EE] text-white"
+                              : "text-black hover:bg-[#ECE9FD] dark:text-white dark:hover:bg-[#22202B]",
+                          )}
+                        >
+                          <span className="flex items-center gap-2.5 truncate">
+                            {entry.id === "action:theme" ? (
+                              resolvedTheme === "dark" ? (
+                                <Sun className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <Moon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              )
+                            ) : (
+                              <PanelLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="truncate">{entry.label}</span>
+                          </span>
+                          <ArrowRight
+                            className={cn(
+                              "h-3.5 w-3.5 shrink-0 transition-transform",
+                              isHighlighted && "translate-x-1",
+                            )}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between border-t border-[#E2E0E8] bg-[#F5F5F5] px-4 py-2 text-xs text-[#66636F] dark:border-[#2B2936] dark:bg-[#17161C] dark:text-[#A5A2B2]">
+            <span>↑↓ Di chuyển • Enter Mở nhanh • Esc Đóng</span>
+            <span className="font-mono font-semibold">Ctrl+K</span>
+          </div>
+        </div>
+      ) : null}
+    </dialog>
+  );
+}

@@ -1,12 +1,16 @@
+import type { ReactNode } from "react";
 import { ExternalLink, ShieldAlert, User, Video } from "lucide-react";
-import { MetaTag, StatusBadge } from "@/components/ui";
+import { buttonVariants, MetaTag, StatusBadge } from "@/components/ui";
 import type { Lesson } from "@/lib/api/types";
 import { isHttpsUrl } from "@/lib/sanitize/html";
+import { computeLiveLessonStatus } from "@/lib/time/lesson-status";
 import { formatVnDate, formatVnTime } from "@/lib/time/vn-time";
 
 export interface LessonCardProps {
   lesson: Lesson;
   timeZone?: string;
+  nowMs?: number;
+  actions?: ReactNode;
 }
 
 const LESSON_TYPE_LABEL: Record<string, string> = {
@@ -15,11 +19,18 @@ const LESSON_TYPE_LABEL: Record<string, string> = {
   review: "Buổi chữa bài",
 };
 
-export function LessonCard({ lesson, timeZone = "Asia/Ho_Chi_Minh" }: LessonCardProps) {
+export function LessonCard({
+  lesson,
+  timeZone = "Asia/Ho_Chi_Minh",
+  nowMs,
+  actions,
+}: LessonCardProps) {
   const safeMeetUrl =
     lesson.meetUrl && isHttpsUrl(lesson.meetUrl) ? lesson.meetUrl : null;
-  const lessonStatus = lesson.status ?? "scheduled";
-  const canJoinMeet = Boolean(safeMeetUrl && lessonStatus !== "cancelled");
+  const lessonStatus = computeLiveLessonStatus(lesson, nowMs);
+  const canJoinMeet = Boolean(
+    safeMeetUrl && lessonStatus !== "cancelled" && lessonStatus !== "completed",
+  );
 
   const startTimeIso = lesson.startTime || lesson.startAt;
   const endTimeIso = lesson.endTime || lesson.endAt;
@@ -84,18 +95,22 @@ export function LessonCard({ lesson, timeZone = "Asia/Ho_Chi_Minh" }: LessonCard
         ) : null}
       </div>
 
-      {canJoinMeet && safeMeetUrl ? (
-        <div className="shrink-0">
-          <a
-            href={safeMeetUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
-          >
-            Vào lớp Google Meet
-            <ExternalLink className="h-4 w-4" aria-hidden={true} />
-            <span className="sr-only">: {lesson.title} (mở trong tab mới)</span>
-          </a>
+      {(canJoinMeet && safeMeetUrl) || actions ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
+          {canJoinMeet && safeMeetUrl ? (
+            <a
+              href={safeMeetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonVariants({ variant: "soft", size: "sm", className: "min-h-[40px]" })}
+            >
+              <span className="h-2 w-2 rounded-full bg-[#0B6E4F] dark:bg-[#5FD3A6]" aria-hidden={true} />
+              Vào lớp Google Meet
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden={true} />
+              <span className="sr-only">: {lesson.title} (mở trong tab mới)</span>
+            </a>
+          ) : null}
+          {actions}
         </div>
       ) : null}
     </article>

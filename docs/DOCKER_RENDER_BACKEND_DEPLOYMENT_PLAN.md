@@ -29,7 +29,7 @@ Mã nguồn tại thư mục `Backend/` đã được chuẩn bị đầy đủ 
 ```
                             ┌────────────────────────────────────────────────────────┐
                             │   MongoDB Atlas (Replica Set Cluster)                  │
-                            │   cluster0.2paqxox.mongodb.net/ielts_lms_customer      │
+                            │   <cluster>.mongodb.net/ielts_lms_customer             │
                             └───────────────────────────┬────────────────────────────┘
                                                         │ (TLS / Port 27017)
                                                         ▼
@@ -56,7 +56,7 @@ Mã nguồn tại thư mục `Backend/` đã được chuẩn bị đầy đủ 
 
 ### BƯỚC 1: Kiểm tra kết nối MongoDB Atlas & Network Access
 Backend yêu cầu MongoDB Replica Set để chạy Mongoose Transactions (`session.withTransaction`). Cluster Atlas hiện tại của dự án đã sẵn sàng:
-* **URI:** `mongodb+srv://mhunguit2005_db_user:eVuAvcJQdPQnnyIw@cluster0.2paqxox.mongodb.net/ielts_lms_customer?retryWrites=true&w=majority`
+* **URI:** `mongodb+srv://<DB_USER>:<DB_PASSWORD>@<CLUSTER_HOST>/ielts_lms_customer?retryWrites=true&w=majority`
 * **Xác nhận IP Access trên Atlas:**
   1. Vào [cloud.mongodb.com](https://cloud.mongodb.com) -> Chọn cluster của bạn.
   2. Vào **Security** -> **Network Access**.
@@ -117,7 +117,7 @@ API_PREFIX=api/v1
 # ==============================================================================
 # MONGODB ATLAS (Dữ liệu khách hàng thực tế)
 # ==============================================================================
-MONGODB_URI=mongodb+srv://mhunguit2005_db_user:eVuAvcJQdPQnnyIw@cluster0.2paqxox.mongodb.net/ielts_lms_customer?retryWrites=true&w=majority
+MONGODB_URI=mongodb+srv://<DB_USER>:<DB_PASSWORD>@<CLUSTER_HOST>/ielts_lms_customer?retryWrites=true&w=majority
 MONGODB_DNS_SERVERS=8.8.8.8,1.1.1.1
 
 # ==============================================================================
@@ -131,10 +131,12 @@ REDIS_PASSWORD=
 # ==============================================================================
 # BẢO MẬT JWT AUTHENTICATION
 # ==============================================================================
-JWT_ACCESS_SECRET=LLr3j6TqeHB--GeUSYSUSGIr3i7li1TLzYWzgtgmC3ZZN8DMybnT5G8_HMVAqLm9
+JWT_ACCESS_SECRET=<GENERATE_64_CHAR_RANDOM_SECRET>
 JWT_ACCESS_EXPIRES_IN=15m
-JWT_REFRESH_SECRET=XYUHTfihJLDPdN5_M2gmyFTnVKmtzJ5XCu_8hu61lIFJA0BH-2fWsUGRd5YKZOlI
+JWT_REFRESH_SECRET=<GENERATE_DIFFERENT_64_CHAR_RANDOM_SECRET>
 JWT_REFRESH_EXPIRES_IN=7d
+PUBLIC_API_URL=https://ielts-lms-backend.onrender.com
+FRONTEND_URL=https://web-ielts.vercel.app
 
 # ==============================================================================
 # CORS (Cho phép Frontend Vercel gọi API)
@@ -175,8 +177,8 @@ cd d:\WORK\WEB-IELTS\Backend
 # 2. Khởi tạo toàn bộ Indexes cho các Collection (Đảm bảo hiệu năng và tính toàn vẹn)
 npm run init:indexes
 
-# 3. Tạo tài khoản Quản trị viên (Admin)
-npm run bootstrap:admin -- --email admin@ielts-lms.edu.vn --password "Admin@123456" --fullname "System Admin"
+# 3. Tạo tài khoản Quản trị viên (Admin) với mật khẩu mạnh riêng
+npm run bootstrap:admin -- --email admin@ielts-lms.edu.vn --password "<STRONG_ADMIN_PASSWORD>" --fullname "System Admin"
 
 # 4. (Tùy chọn) Nạp dữ liệu mẫu gồm các đề IELTS, bài đọc, câu hỏi demo
 npm run seed
@@ -209,7 +211,7 @@ Vào project Frontend trên Vercel:
 | **1** | **Docker Container Build Log** | Xem tab **Events** và **Logs** trên Render | - Docker build hoàn thành cả 2 stage `builder` và `runner`<br>- Image size nhỏ gọn (khoảng ~200MB)<br>- Xuất hiện log `🚀 IELTS LMS Backend running on http://localhost:3000` |
 | **2** | **Liveness Probe** | Mở trình duyệt: `https://ielts-lms-backend.onrender.com/api/v1/health/live` | `{"status":"ok","info":{"process":{"status":"up"}}}` |
 | **3** | **Readiness Probe (DB + Redis)** | Mở trình duyệt: `https://ielts-lms-backend.onrender.com/api/v1/health/ready` | `{"status":"ok","info":{"mongodb":{"status":"up"},"redis":{"status":"up"}}}` |
-| **4** | **Swagger API Documentation** | Mở trình duyệt: `https://ielts-lms-backend.onrender.com/api/v1/docs` | Hiển thị đầy đủ tài liệu API tương tác trực tiếp |
+| **4** | **Swagger API Documentation** | Chỉ mở trên môi trường Dev (`NODE_ENV !== 'production'`); ẩn mặc định trên Production để bảo mật | Trên Production trả `404 Not Found` |
 | **5** | **BullMQ Worker & Cronjob** | Quan sát log trên Render sau 1-2 phút | Xuất hiện log định kỳ mỗi 60 giây:<br>`[JOB repeatable-deadline-check] Executing scheduled overdue assignments check...` |
 | **6** | **End-to-End từ Frontend** | Đăng nhập tài khoản `admin@ielts-lms.edu.vn` trên Vercel | Đăng nhập mượt mà, lưu token, tạo/sửa đề thi, nộp bài dịch passage và xin gia hạn thành công |
 

@@ -21,7 +21,10 @@ import {
 import { AssignmentsService } from './assignments.service';
 import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { UpdateAssignmentDto } from './dto/update-assignment.dto';
-import { AssignmentQueryDto } from './dto/assignment-query.dto';
+import {
+  AssignmentQueryDto,
+  StudentAssignmentQueryDto,
+} from './dto/assignment-query.dto';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
@@ -67,8 +70,8 @@ export class AssignmentsController {
   }
 
   @Get()
-  @Roles(UserRole.ADMIN, UserRole.TEACHER)
-  @ApiOperation({ summary: 'List assignments (Admin or assigned Teacher only)' })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT)
+  @ApiOperation({ summary: 'List assignments (scoped by role)' })
   findAll(@CurrentUser() actor: UserDocument, @Query() query: AssignmentQueryDto) {
     return this.assignmentsService.findAll(actor, query);
   }
@@ -91,7 +94,7 @@ export class AssignmentsController {
   @Get('mine')
   @Roles(UserRole.STUDENT)
   @ApiOperation({ summary: 'Get assigned tasks and progress for authenticated student' })
-  findMine(@CurrentUser() actor: UserDocument, @Query() query: AssignmentQueryDto) {
+  findMine(@CurrentUser() actor: UserDocument, @Query() query: StudentAssignmentQueryDto) {
     return this.assignmentsService.findMine(actor, query);
   }
 

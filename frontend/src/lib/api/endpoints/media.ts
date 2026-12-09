@@ -1,5 +1,5 @@
 import { isMockApiMode } from "../../env";
-import { apiRequest, resolveBackendMediaUrl } from "../client";
+import { apiRequest, resolveBackendMediaUrl, resolveDirectUploadUrl } from "../client";
 import type {
   AudioPlaybackResponse,
   AudioUploadCompleteRequest,
@@ -76,6 +76,14 @@ export const mediaApi = {
     });
   },
 
+  completeImageUpload(payload: { assetId: string }): Promise<{ ok?: boolean }> {
+    return apiRequest<{ ok?: boolean }, { assetId: string }>({
+      method: "POST",
+      path: "/media/images/upload-complete",
+      body: payload,
+    });
+  },
+
   async uploadImage(file: File, onProgress?: (percent: number) => void): Promise<string> {
     const mimeType = resolveImageMimeType(file);
     if (!(ALLOWED_IMAGE_MIME_TYPES as readonly string[]).includes(mimeType)) {
@@ -100,7 +108,7 @@ export const mediaApi = {
       return intent.streamUrl;
     }
 
-    const uploadTarget = resolveBackendMediaUrl(intent.uploadUrl);
+    const uploadTarget = resolveDirectUploadUrl(intent.uploadUrl);
     const result = await new Promise<ImageUploadBinaryResponse>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("PUT", uploadTarget, true);
@@ -115,14 +123,26 @@ export const mediaApi = {
 
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) {
+          const rawBody = (xhr.responseText || "").trim();
+          if (!rawBody) {
+            resolve({
+              ok: false,
+              assetId: intent.assetId,
+              objectKey: intent.objectKey,
+              sizeBytes: file.size,
+              url: intent.streamUrl,
+              streamUrl: intent.streamUrl,
+            });
+            return;
+          }
           try {
-            const parsed = JSON.parse(xhr.responseText || "{}");
+            const parsed = JSON.parse(rawBody);
             const payload =
               parsed && typeof parsed === "object" && "data" in parsed ? parsed.data : parsed;
             resolve(payload as ImageUploadBinaryResponse);
           } catch {
             resolve({
-              ok: true,
+              ok: false,
               assetId: intent.assetId,
               objectKey: intent.objectKey,
               sizeBytes: file.size,
@@ -139,6 +159,10 @@ export const mediaApi = {
       xhr.onabort = () => reject(new Error("Đã hủy tải hình ảnh."));
       xhr.send(file);
     });
+
+    if (!result.ok) {
+      await this.completeImageUpload({ assetId: intent.assetId });
+    }
 
     onProgress?.(100);
     return resolveBackendMediaUrl(result.streamUrl || result.url || intent.streamUrl);

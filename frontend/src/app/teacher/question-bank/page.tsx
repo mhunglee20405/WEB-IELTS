@@ -19,8 +19,7 @@ import {
 } from "lucide-react";
 import {
   Badge,
-  Button,
-  Card,
+  buttonVariants,
   ConfirmDialog,
   FilterToolbar,
   PageHeader,
@@ -44,32 +43,42 @@ const SKILL_BADGE_MAP: Record<
   ExamSkill,
   { label: string; className: string }
 > = {
-  READING: { label: "Reading", className: "bg-blue-50 text-blue-700 ring-1 ring-blue-200/70" },
-  LISTENING: { label: "Listening", className: "bg-sky-50 text-sky-700 ring-1 ring-sky-200/70" },
+  READING: {
+    label: "Reading",
+    className:
+      "bg-[#ECE9FD] text-[#3A22C4] ring-1 ring-[#5538EE]/25 dark:bg-[#231C4A] dark:text-[#A998FF] dark:ring-[#A998FF]/30",
+  },
+  LISTENING: {
+    label: "Listening",
+    className:
+      "bg-[#E3F3EC] text-[#0B6E4F] ring-1 ring-[#0B6E4F]/25 dark:bg-[#0E2E24] dark:text-[#5FD3A6] dark:ring-[#5FD3A6]/30",
+  },
   VOCABULARY: {
     label: "Vocabulary",
-    className: "bg-violet-50 text-violet-700 ring-1 ring-violet-200/70",
+    className:
+      "bg-[#FBF0D9] text-[#855400] ring-1 ring-[#855400]/25 dark:bg-[#33240C] dark:text-[#F2BD55] dark:ring-[#F2BD55]/30",
   },
   GRAMMAR: {
     label: "Grammar",
-    className: "bg-teal-50 text-teal-700 ring-1 ring-teal-200/70",
+    className:
+      "bg-[#F5F5F5] text-[#17161C] ring-1 ring-[#C9C7D1] dark:bg-[#22202B] dark:text-[#E2E0E8] dark:ring-[#343242]",
   },
 };
 
 function renderSkillIcon(skill: ExamSkill) {
-  if (skill === "READING") return <BookOpen className="h-3.5 w-3.5" />;
-  if (skill === "LISTENING") return <Headphones className="h-3.5 w-3.5" />;
-  if (skill === "VOCABULARY") return <Sparkles className="h-3.5 w-3.5" />;
-  return <FileCheck2 className="h-3.5 w-3.5" />;
+  if (skill === "READING") return <BookOpen className="h-3.5 w-3.5 shrink-0" />;
+  if (skill === "LISTENING") return <Headphones className="h-3.5 w-3.5 shrink-0" />;
+  if (skill === "VOCABULARY") return <Sparkles className="h-3.5 w-3.5 shrink-0" />;
+  return <FileCheck2 className="h-3.5 w-3.5 shrink-0" />;
 }
 
 const STATUS_BADGE_MAP: Record<
   ExamTestStatus,
   { label: string; variant: "warning" | "success" | "neutral" }
 > = {
-  DRAFT: { label: "Bản nháp (DRAFT)", variant: "warning" },
+  DRAFT: { label: "Nháp", variant: "warning" },
   PUBLISHED: { label: "Đã xuất bản", variant: "success" },
-  ARCHIVED: { label: "Đã lưu trữ", variant: "neutral" },
+  ARCHIVED: { label: "Lưu trữ", variant: "neutral" },
 };
 
 export default function TeacherQuestionBankPage() {
@@ -109,7 +118,7 @@ export default function TeacherQuestionBankPage() {
       refreshAll();
       setFeedback({
         type: "success",
-        text: `Đã xuất bản đề "${updated.title}". Phiên bản v${updated.version} hiện được khóa bất biến.`,
+        text: `Đã xuất bản đề "${updated.title}" (v${updated.version}).`,
       });
     },
     onError: (err) => {
@@ -136,7 +145,7 @@ export default function TeacherQuestionBankPage() {
       refreshAll();
       setFeedback({
         type: "success",
-        text: `Đã xóa đề thi "${deleteTarget?.title ?? testId}" thành công.`,
+        text: `Đã xóa đề thi "${deleteTarget?.title ?? testId}".`,
       });
       setDeleteTarget(null);
     },
@@ -151,24 +160,25 @@ export default function TeacherQuestionBankPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Kho đề thi IELTS (Question Bank v2)"
-        subtitle="Quản lý đề Reading, Listening, Vocabulary & Grammar, xem trước góc nhìn học viên và ghép Full Test."
+        lead="Kho đề thi"
+        title="IELTS"
+        subtitle="Tạo, xuất bản, xem trước và ghép bộ đề Reading, Listening, Vocabulary & Grammar."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/teacher/question-bank/full-test-builder"
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+              className={buttonVariants({ variant: "secondary", size: "md" })}
             >
-              <Layers className="h-4 w-4" />
+              <Layers className="h-4 w-4" aria-hidden={true} />
               Ghép Full Test
             </Link>
             <Link
               href="/teacher/question-bank/new"
               data-testid="create-exam-test-link"
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+              className={buttonVariants({ variant: "primary", size: "md" })}
             >
-              <Plus className="h-4 w-4" />
-              Tạo đề thi mới
+              <Plus className="h-4 w-4" aria-hidden={true} />
+              Tạo đề mới
             </Link>
           </div>
         }
@@ -179,7 +189,7 @@ export default function TeacherQuestionBankPage() {
           <Tabs
             ariaLabel="Lọc kho đề theo kỹ năng IELTS"
             items={[
-              { id: "ALL", label: "Tất cả kỹ năng" },
+              { id: "ALL", label: "Tất cả" },
               { id: "READING", label: "Reading" },
               { id: "LISTENING", label: "Listening" },
               { id: "VOCABULARY", label: "Vocabulary" },
@@ -194,18 +204,19 @@ export default function TeacherQuestionBankPage() {
         <SearchInput
           value={search}
           onChange={setSearch}
-          placeholder="Tìm theo tên đề, chủ đề, tag..."
+          placeholder="Tìm tên đề, chủ đề..."
+          className="sm:w-64"
         />
         <select
           aria-label="Lọc trạng thái xuất bản"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as "" | ExamTestStatus)}
-          className="lms-input h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800"
+          className="lms-input h-11 w-full text-sm sm:w-44"
         >
           <option value="">Tất cả trạng thái</option>
-          <option value="DRAFT">Bản nháp (DRAFT)</option>
+          <option value="DRAFT">Nháp</option>
           <option value="PUBLISHED">Đã xuất bản</option>
-          <option value="ARCHIVED">Đã lưu trữ</option>
+          <option value="ARCHIVED">Lưu trữ</option>
         </select>
       </FilterToolbar>
 
@@ -215,18 +226,28 @@ export default function TeacherQuestionBankPage() {
           aria-live="polite"
           className={
             feedback.type === "success"
-              ? "rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
-              : "rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900"
+              ? "flex items-center justify-between gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-4 py-3 text-sm text-[#0B6E4F] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
+              : "flex items-center justify-between gap-2 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-4 py-3 text-sm text-[#B3261E] dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
           }
         >
-          <p className="font-semibold">{feedback.text}</p>
-          {feedback.validation && feedback.validation.errors.length > 0 && (
-            <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
-              {feedback.validation.errors.map((err, idx) => (
-                <li key={idx}>{err.message}</li>
-              ))}
-            </ul>
-          )}
+          <div>
+            <p className="font-semibold">{feedback.text}</p>
+            {feedback.validation && feedback.validation.errors.length > 0 && (
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-xs">
+                {feedback.validation.errors.map((err, idx) => (
+                  <li key={idx}>{err.message}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-xs font-semibold hover:underline"
+            aria-label="Đóng thông báo"
+          >
+            ✕
+          </button>
         </div>
       )}
 
@@ -236,123 +257,128 @@ export default function TeacherQuestionBankPage() {
         error={listQuery.error}
         isEmpty={items.length === 0}
         emptyTitle="Chưa có đề thi phù hợp"
-        emptyDescription="Nhấn 'Tạo Passage / Section mới' hoặc 'Ghép Full Test' để khởi tạo nội dung IELTS."
+        emptyDescription="Nhấn 'Tạo đề mới' hoặc 'Ghép Full Test' để thêm đề vào kho."
         onRetry={() => void listQuery.refetch()}
       >
-        <div className="lms-card-grid">
-          {items.map((test) => {
-            const badge = STATUS_BADGE_MAP[test.status];
-            const skillBadge = SKILL_BADGE_MAP[test.skill];
-            const isQuizSkill = test.skill === "VOCABULARY" || test.skill === "GRAMMAR";
-            const durationMins = Math.round(test.totalDurationSeconds / 60);
-            return (
-              <Card
-                key={test.id}
-                className="flex flex-col justify-between gap-4 border-slate-200"
-              >
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold ${skillBadge.className}`}
-                    >
-                      {renderSkillIcon(test.skill)}
-                      {skillBadge.label} · v{test.version}
-                    </span>
-                    <Badge variant={badge.variant}>{badge.label}</Badge>
-                  </div>
+        <div className="lms-card overflow-hidden p-0">
+          <div className="flex items-center justify-between border-b border-[#E2E0E8] bg-[#F5F5F5] px-5 py-3 text-xs font-semibold text-[#47454F] dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]">
+            <span>Danh sách đề thi ({items.length})</span>
+            <span className="hidden sm:inline">Nhấn tên đề để chỉnh sửa nhanh</span>
+          </div>
 
-                  <h2 className="text-base font-bold text-slate-900">{test.title}</h2>
-                  {test.subtitle && (
-                    <p className="text-xs text-slate-600">{test.subtitle}</p>
-                  )}
+          <ul className="divide-y divide-[#E2E0E8] dark:divide-[#2B2936]">
+            {items.map((test) => {
+              const badge = STATUS_BADGE_MAP[test.status];
+              const skillBadge = SKILL_BADGE_MAP[test.skill];
+              const isQuizSkill = test.skill === "VOCABULARY" || test.skill === "GRAMMAR";
+              const durationMins = Math.round(test.totalDurationSeconds / 60);
 
-                  <div className="flex flex-wrap gap-2 text-xs text-slate-600">
-                    {!isQuizSkill && (
-                      <>
+              return (
+                <li
+                  key={test.id}
+                  className="flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-[#F5F5F5]/75 dark:hover:bg-[#22202B]/70 lg:flex-row lg:items-center lg:justify-between"
+                >
+                  {/* Left: Skill badge + Title + Inline compact metadata */}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[11px] font-semibold ${skillBadge.className}`}
+                      >
+                        {renderSkillIcon(test.skill)}
+                        {skillBadge.label}
+                        <span className="tabular-nums">v{test.version}</span>
+                      </span>
+                      <Badge variant={badge.variant}>{badge.label}</Badge>
+                      <Link
+                        href={`/teacher/question-bank/${encodeURIComponent(test.id)}/edit`}
+                        className="rise-link truncate text-[15px] font-semibold text-[#17161C] hover:text-[#5538EE] dark:text-[#F5F5F5] dark:hover:text-[#A998FF]"
+                      >
+                        {test.title}
+                      </Link>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[#66636F] dark:text-[#A39FB0]">
+                      {!isQuizSkill && (
                         <span>
                           {test.partCount} {test.skill === "READING" ? "Passage" : "Section"}
                         </span>
-                        <span>·</span>
-                      </>
-                    )}
-                    <span>
-                      {test.totalQuestions} {isQuizSkill ? "câu trắc nghiệm" : "câu hỏi"}
-                    </span>
-                    <span>·</span>
-                    <span>{durationMins > 0 ? `${durationMins} phút` : "Không giới hạn"}</span>
+                      )}
+                      {!isQuizSkill && <span aria-hidden={true}>·</span>}
+                      <span className="tabular-nums">{test.totalQuestions} câu</span>
+                      <span aria-hidden={true}>·</span>
+                      <span className="tabular-nums">
+                        {durationMins > 0 ? `${durationMins} phút` : "Không giới hạn"}
+                      </span>
+                      {test.subtitle ? (
+                        <>
+                          <span aria-hidden={true}>·</span>
+                          <span className="truncate">{test.subtitle}</span>
+                        </>
+                      ) : null}
+                    </div>
                   </div>
 
-                  <p className="text-xs text-slate-500">
-                    Tác giả: {test.createdBy?.fullName ?? "Hệ thống"} · Modes:{" "}
-                    {test.allowedModes.join(", ")}
-                  </p>
-                </div>
+                  {/* Right: Compact single-row actions */}
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    {test.status === "DRAFT" && (
+                      <button
+                        type="button"
+                        disabled={publishMutation.isPending}
+                        onClick={() => publishMutation.mutate(test.id)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-[2px] bg-[#0B6E4F] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#08573E] disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden={true} />
+                        Xuất bản
+                      </button>
+                    )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  {/* Single Primary Action per Card */}
-                  {test.status === "DRAFT" || isQuizSkill ? (
-                    <Link
-                      href={`/teacher/question-bank/${encodeURIComponent(test.id)}/edit`}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      {test.status === "DRAFT" ? "Biên soạn đề" : "Sửa đề"}
-                    </Link>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      loading={newVersionMutation.isPending}
-                      onClick={() => newVersionMutation.mutate(test.id)}
-                    >
-                      <CopyPlus className="h-3.5 w-3.5" />
-                      Tạo bản v{test.version + 1}
-                    </Button>
-                  )}
+                    {test.status === "PUBLISHED" && !isQuizSkill && (
+                      <button
+                        type="button"
+                        disabled={newVersionMutation.isPending}
+                        onClick={() => newVersionMutation.mutate(test.id)}
+                        title={`Tạo bản nháp v${test.version + 1}`}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-[#5538EE]/30 bg-[#ECE9FD] px-3 text-xs font-semibold text-[#3A22C4] transition-colors hover:bg-[#E1DCFC] disabled:opacity-60 dark:border-[#A998FF]/30 dark:bg-[#231C4A] dark:text-[#A998FF]"
+                      >
+                        <CopyPlus className="h-3.5 w-3.5" aria-hidden={true} />
+                        Bản v{test.version + 1}
+                      </button>
+                    )}
 
-                  {/* Subtle Secondary Actions */}
-                  <div className="flex flex-wrap items-center gap-1.5">
                     <Link
                       href={`/teacher/question-bank/${encodeURIComponent(test.id)}/preview`}
-                      className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      title="Xem trước góc nhìn học viên"
+                      aria-label={`Xem trước ${test.title}`}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-[#C9C7D1] bg-white px-3 text-xs font-medium text-[#17161C] transition-colors hover:border-[#5538EE]/50 hover:bg-[#F5F5F5] dark:border-[#343242] dark:bg-[#17161C] dark:text-[#E2E0E8] dark:hover:bg-[#22202B]"
                     >
-                      <Eye className="h-3.5 w-3.5" />
-                      Xem trước
+                      <Eye className="h-3.5 w-3.5" aria-hidden={true} />
+                      <span className="hidden sm:inline">Xem</span>
                     </Link>
 
                     <Link
                       href={`/teacher/question-bank/${encodeURIComponent(test.id)}/edit`}
-                      className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      title="Chỉnh sửa đề thi"
+                      aria-label={`Sửa ${test.title}`}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-[#C9C7D1] bg-white px-3 text-xs font-medium text-[#17161C] transition-colors hover:border-[#5538EE]/50 hover:bg-[#F5F5F5] dark:border-[#343242] dark:bg-[#17161C] dark:text-[#E2E0E8] dark:hover:bg-[#22202B]"
                     >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      Sửa
+                      <Edit3 className="h-3.5 w-3.5" aria-hidden={true} />
+                      <span>Sửa</span>
                     </Link>
 
-                    {test.status === "DRAFT" && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => publishMutation.mutate(test.id)}
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Xuất bản
-                      </Button>
-                    )}
-
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                    <button
+                      type="button"
+                      title="Xóa đề thi"
+                      aria-label={`Xóa ${test.title}`}
                       onClick={() => setDeleteTarget(test)}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-transparent text-[#B3261E] transition-colors hover:border-[#B3261E]/30 hover:bg-[#FCE9E7] dark:text-[#FF9389] dark:hover:border-[#FF9389]/30 dark:hover:bg-[#361515]"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Xóa đề
-                    </Button>
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
+                    </button>
                   </div>
-                </div>
-              </Card>
-            );
-          })}
+                </li>
+              );
+            })}
+          </ul>
         </div>
       </QueryState>
 
@@ -360,16 +386,16 @@ export default function TeacherQuestionBankPage() {
         open={Boolean(deleteTarget)}
         title="Xác nhận xóa đề thi"
         description={
-          <div className="space-y-2 text-sm text-slate-600">
+          <div className="space-y-2 text-sm text-[#47454F] dark:text-[#C9C7D1]">
             <p>
               Bạn có chắc chắn muốn xóa vĩnh viễn đề thi{" "}
-              <strong className="text-slate-900">
+              <strong className="text-[#17161C] dark:text-[#F5F5F5]">
                 &ldquo;{deleteTarget?.title}&rdquo;
               </strong>{" "}
-              (phiên bản v{deleteTarget?.version}) không?
+              (v{deleteTarget?.version}) không?
             </p>
-            <p className="text-rose-600 text-xs font-medium">
-              Cảnh báo: Hành động này không thể hoàn tác. Toàn bộ nội dung bài đọc/nghe và câu hỏi thuộc đề này sẽ bị xóa hoàn toàn.
+            <p className="text-xs font-medium text-[#B3261E] dark:text-[#FF9389]">
+              Cảnh báo: Hành động này không thể hoàn tác. Toàn bộ nội dung và câu hỏi thuộc đề này sẽ bị xóa.
             </p>
           </div>
         }

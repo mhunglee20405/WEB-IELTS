@@ -40,8 +40,8 @@ export class TeacherVocabularyController {
   @Get()
   @ApiOperation({ summary: 'List teacher key vocabulary attached to a Reading passage' })
   @ApiParam({ name: 'passageId', description: 'Reading ExamPart ObjectId' })
-  list(@Param('passageId') passageId: string) {
-    return this.vocabularyService.listTeacherPassageVocabs(passageId);
+  list(@Param('passageId') passageId: string, @CurrentUser() actor: UserDocument) {
+    return this.vocabularyService.listTeacherPassageVocabs(passageId, actor);
   }
 
   @Post()
@@ -72,14 +72,19 @@ export class TeacherVocabularyController {
     @Param('passageId') passageId: string,
     @Param('vocabId') vocabId: string,
     @Body() dto: UpdatePassageVocabItemDto,
+    @CurrentUser() actor: UserDocument,
   ) {
-    return this.vocabularyService.updateTeacherPassageVocab(passageId, vocabId, dto);
+    return this.vocabularyService.updateTeacherPassageVocab(passageId, vocabId, dto, actor);
   }
 
   @Delete(':vocabId')
   @ApiOperation({ summary: 'Remove a Reading passage vocabulary item' })
-  remove(@Param('passageId') passageId: string, @Param('vocabId') vocabId: string) {
-    return this.vocabularyService.deleteTeacherPassageVocab(passageId, vocabId);
+  remove(
+    @Param('passageId') passageId: string,
+    @Param('vocabId') vocabId: string,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.vocabularyService.deleteTeacherPassageVocab(passageId, vocabId, actor);
   }
 }
 
@@ -93,8 +98,11 @@ export class VocabularyController {
   @Get('passages/:passageId')
   @ApiOperation({ summary: 'Get recommended key vocabulary for a Reading passage' })
   @ApiParam({ name: 'passageId', description: 'Reading ExamPart ObjectId' })
-  getPassageVocabs(@Param('passageId') passageId: string) {
-    return this.vocabularyService.getStudentPassageVocabs(passageId);
+  getPassageVocabs(
+    @Param('passageId') passageId: string,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.vocabularyService.getStudentPassageVocabs(passageId, actor);
   }
 
   @Get('notebook')

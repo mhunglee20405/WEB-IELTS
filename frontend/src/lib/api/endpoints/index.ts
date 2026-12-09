@@ -14,10 +14,12 @@ export { healthApi } from "./health";
 export { examTestsApi } from "./exam-tests";
 export { examAttemptsApi } from "./exam-attempts";
 export { readingTranslationsApi } from "./reading-translations";
+export { translationsApi } from "./translations";
 export { teacherExamTestsApi } from "./teacher-exam-tests";
 export { systemApi } from "./system";
 export { vocabularyApi } from "./vocabulary";
 export { feedbacksApi } from "./feedbacks";
 export { studySessionsApi } from "./study-sessions";
+export { auditApi } from "./audit";
 
 

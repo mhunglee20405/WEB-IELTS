@@ -353,6 +353,24 @@ describe('ReadingTranslationsService', () => {
       );
       expect(detailStrict.unlocked).toBe(false);
       expect(detailStrict.status).toBe('LOCKED');
+      expect(detailStrict.passageHtml).toBe('');
+      expect(detailStrict.sourceContentHtml).toBe('');
+
+      // Student requesting passage translation for DRAFT test -> 403
+      examTestModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({ ...customTest, status: ExamTestStatus.DRAFT }),
+      });
+      await expect(
+        service.getPassageTranslation(
+          customPassageId.toHexString(),
+          customTestId.toHexString(),
+          undefined,
+          studentA,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(customTest),
+      });
 
       await expect(
         service.saveDraft(

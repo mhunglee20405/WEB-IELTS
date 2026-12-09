@@ -68,9 +68,9 @@ export default function TeacherStudentDetailPage() {
       header: "Bài tập liên quan",
       renderCell: (row) => (
         <div>
-          <p className="font-semibold text-slate-950">{row.assignmentTitle}</p>
+          <p className="font-semibold text-slate-950 dark:text-slate-100">{row.assignmentTitle}</p>
           {row.courseTitle ? (
-            <p className="text-xs text-slate-600">{row.courseTitle}</p>
+            <p className="text-xs text-slate-600 dark:text-slate-400">{row.courseTitle}</p>
           ) : null}
         </div>
       ),
@@ -78,7 +78,9 @@ export default function TeacherStudentDetailPage() {
     {
       key: "points",
       header: "Điểm phạt",
-      renderCell: (row) => <span className="font-bold text-red-800 tabular-nums">+{row.points}</span>,
+      renderCell: (row) => (
+        <span className="font-bold text-red-800 tabular-nums dark:text-red-400">+{row.points}</span>
+      ),
     },
     {
       key: "reason",
@@ -98,7 +100,7 @@ export default function TeacherStudentDetailPage() {
           <div className="space-y-1">
             <StatusBadge status="reversed" />
             {row.reversalReason ? (
-              <p className="text-xs text-slate-600">Lý do: {row.reversalReason}</p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">Lý do: {row.reversalReason}</p>
             ) : null}
           </div>
         ) : (
@@ -113,8 +115,8 @@ export default function TeacherStudentDetailPage() {
       header: "Bài tập",
       renderCell: (row) => (
         <div>
-          <p className="font-semibold text-slate-950">{row.title}</p>
-          <p className="text-xs text-slate-600">{row.courseTitle}</p>
+          <p className="font-semibold text-slate-950 dark:text-slate-100">{row.title}</p>
+          <p className="text-xs text-slate-600 dark:text-slate-400">{row.courseTitle}</p>
         </div>
       ),
     },
@@ -150,16 +152,16 @@ export default function TeacherStudentDetailPage() {
   const studySummary = studyQuery.data;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title={student ? `Học viên: ${student.fullName}` : `Chi tiết học viên (${studentId})`}
-        subtitle={student ? student.email : "Theo dõi tiến độ bài tập và sổ điểm phạt."}
+        subtitle={student ? student.email : "Tiến độ bài tập, thời gian học và sổ điểm phạt."}
         actions={
           <Link
             href="/teacher/students"
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
           >
-            <ArrowLeft className="h-4 w-4" aria-hidden={true} />
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden={true} />
             Danh sách học viên
           </Link>
         }
@@ -175,27 +177,25 @@ export default function TeacherStudentDetailPage() {
         }}
         loadingLabel="Đang tải hồ sơ học viên..."
       >
-        <div className="space-y-6">
+        <div className="space-y-4">
           {penaltySummary ? (
-            <section className="lms-card flex flex-wrap items-center justify-between gap-4 border-amber-200 bg-amber-50/40">
-              <div className="flex items-center gap-3">
-                <ShieldAlert className="h-6 w-6 text-amber-800" aria-hidden={true} />
-                <div>
-                  <p className="text-xs font-semibold uppercase text-slate-600">
-                    Tổng điểm phạt đang hiệu lực
-                  </p>
-                  <p className="text-2xl font-bold text-slate-950 tabular-nums">
-                    {penaltySummary.totalActivePoints} điểm
-                  </p>
-                </div>
+            <section className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/50 px-3.5 py-2.5 dark:border-amber-900/60 dark:bg-amber-950/30">
+              <div className="flex flex-wrap items-center gap-2">
+                <ShieldAlert className="h-4 w-4 shrink-0 text-amber-800 dark:text-amber-400" aria-hidden={true} />
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                  Tổng điểm phạt đang hiệu lực
+                </span>
+                <span className="text-base font-bold text-slate-950 tabular-nums dark:text-slate-50">
+                  {penaltySummary.totalActivePoints} điểm
+                </span>
               </div>
               {student ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {student.courses.map((course) => (
                     <Link
                       key={course.id}
                       href={`/teacher/courses/${encodeURIComponent(course.id)}/students`}
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                      className="inline-flex h-7 items-center rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
                       {course.code} — {course.title}
                     </Link>
@@ -205,64 +205,65 @@ export default function TeacherStudentDetailPage() {
             </section>
           ) : null}
 
-          <section className="lms-card space-y-4">
+          <section className="lms-card space-y-2.5 px-3.5 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <Clock className="h-5 w-5 text-blue-700" aria-hidden={true} />
-                <div>
-                  <h2 className="text-base font-semibold text-slate-950">
-                    Thống kê thời gian học trực tuyến
-                  </h2>
-                  <p className="text-xs text-slate-600">
-                    Tính theo thời gian học viên mở web và tương tác thực tế trên cổng học tập.
-                  </p>
-                </div>
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" aria-hidden={true} />
+                <h2 className="text-sm font-semibold text-slate-950 dark:text-slate-100">
+                  Thống kê thời gian học trực tuyến
+                </h2>
               </div>
               {studySummary?.lastActiveAt ? (
-                <span className="text-xs text-slate-600">
+                <span className="text-xs text-slate-600 dark:text-slate-400">
                   Hoạt động gần nhất: {formatVnDateTime(studySummary.lastActiveAt)}
                 </span>
               ) : null}
             </div>
 
             {studySummary ? (
-              <div className="space-y-4">
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <p className="text-xs font-medium text-slate-600">Tổng tích lũy</p>
-                    <p className="mt-1 text-lg font-bold text-slate-950 tabular-nums">
+              <div className="space-y-2.5">
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <div className="flex items-baseline justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-800/60">
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                      Tổng tích lũy
+                    </span>
+                    <span className="text-sm font-bold text-slate-950 tabular-nums dark:text-slate-50">
                       {formatStudyDuration(studySummary.totalStudySeconds)}
-                    </p>
+                    </span>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <p className="text-xs font-medium text-slate-600">Hôm nay (giờ VN)</p>
-                    <p className="mt-1 text-lg font-bold text-slate-950 tabular-nums">
+                  <div className="flex items-baseline justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-800/60">
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                      Hôm nay (giờ VN)
+                    </span>
+                    <span className="text-sm font-bold text-slate-950 tabular-nums dark:text-slate-50">
                       {formatStudyDuration(studySummary.todayStudySeconds)}
-                    </p>
+                    </span>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <p className="text-xs font-medium text-slate-600">7 ngày gần nhất</p>
-                    <p className="mt-1 text-lg font-bold text-slate-950 tabular-nums">
+                  <div className="flex items-baseline justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-800/60">
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                      7 ngày gần nhất
+                    </span>
+                    <span className="text-sm font-bold text-slate-950 tabular-nums dark:text-slate-50">
                       {formatStudyDuration(studySummary.last7DaysStudySeconds)}
-                    </p>
+                    </span>
                   </div>
                 </div>
 
                 {studySummary.dailyBreakdown.length > 0 ? (
-                  <div className="space-y-2">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       Chi tiết 14 ngày gần đây
                     </p>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-7">
                       {studySummary.dailyBreakdown.map((point) => (
                         <div
                           key={point.dateVn}
-                          className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                          className="flex items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs dark:border-slate-800 dark:bg-slate-900"
                         >
-                          <span className="font-medium text-slate-700">
+                          <span className="text-slate-600 dark:text-slate-400">
                             {formatDateKeyVi(point.dateVn)}
                           </span>
-                          <span className="font-semibold text-slate-950 tabular-nums">
+                          <span className="font-semibold text-slate-950 tabular-nums dark:text-slate-100">
                             {formatStudyDuration(point.studySeconds)}
                           </span>
                         </div>
@@ -270,15 +271,17 @@ export default function TeacherStudentDetailPage() {
                     </div>
                   </div>
                 ) : (
-                  <p className="text-xs text-slate-600">
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
                     Chưa có phiên học nào được ghi nhận trong 14 ngày qua.
                   </p>
                 )}
               </div>
             ) : studyQuery.isLoading ? (
-              <p className="text-sm text-slate-600">Đang tải thống kê thời gian học...</p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Đang tải thống kê thời gian học...
+              </p>
             ) : (
-              <p className="text-sm text-slate-600">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 Chưa thể tải thống kê thời gian học cho học viên này.
               </p>
             )}

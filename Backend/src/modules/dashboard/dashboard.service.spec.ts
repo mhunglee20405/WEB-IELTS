@@ -378,6 +378,85 @@ describe('DashboardService & DashboardController', () => {
       expect(res.todayExercises[1].passed).toBe(false);
       expect(res.todayExercises[1].translationAvailable).toBe(false);
     });
+
+    it('returns real bandJourney, skillAverages across all graded work, and courseTitle/teacherName on upcomingLessons', async () => {
+      enrollmentModel.find.mockReturnValue(chain([{ courseId }]));
+      courseModel.find.mockReturnValue(
+        chain([
+          {
+            _id: courseId,
+            title: 'IELTS Intensive 6.5',
+            startBand: 5.0,
+            targetBand: 6.5,
+            status: 'active',
+            teacherId: { _id: teacherId, fullName: 'Thầy Hoàng Nam' },
+          },
+        ]),
+      );
+      studentProfileModel.findOne.mockReturnValue(
+        chain({ userId: studentId, currentBand: 5.5, targetBand: 6.5 }),
+      );
+      lessonModel.find.mockReturnValue(
+        chain([
+          {
+            _id: new Types.ObjectId(),
+            courseId,
+            title: 'Buổi chữa đề Reading Passage 2',
+            startAt: new Date('2026-12-07T12:30:00.000Z'),
+            endAt: new Date('2026-12-07T14:00:00.000Z'),
+            meetUrl: 'https://meet.google.com/abc-defg-hij',
+            status: 'scheduled',
+          },
+        ]),
+      );
+      studentAssignmentModel.find.mockReturnValue(
+        chain([
+          {
+            _id: new Types.ObjectId(),
+            assignmentId: {
+              _id: assignmentId,
+              title: 'Reading 1',
+              openAt: new Date('2026-11-09T23:00:00.000Z'),
+              deadlineAt: new Date('2026-11-10T23:00:00.000Z'),
+              courseId: { _id: courseId, code: 'C1', title: 'IELTS Intensive 6.5' },
+              exerciseId: { _id: new Types.ObjectId(), title: 'R1', type: 'reading' },
+            },
+            status: StudentAssignmentStatus.PASSED,
+            bestScore: 80,
+            isTargetAchieved: true,
+          },
+          {
+            _id: new Types.ObjectId(),
+            assignmentId: {
+              _id: new Types.ObjectId(),
+              title: 'Listening 1',
+              openAt: new Date('2026-11-09T23:00:00.000Z'),
+              deadlineAt: new Date('2026-11-10T23:00:00.000Z'),
+              courseId: { _id: courseId, code: 'C1', title: 'IELTS Intensive 6.5' },
+              exerciseId: { _id: new Types.ObjectId(), title: 'L1', type: 'listening' },
+            },
+            status: StudentAssignmentStatus.SUBMITTED,
+            bestScore: 60,
+            isTargetAchieved: false,
+          },
+        ]),
+      );
+
+      const res = await service.getStudentDashboard(studentActor);
+
+      expect(res.bandJourney).toEqual({
+        entryBand: 5.0,
+        currentBand: 5.5,
+        targetBand: 6.5,
+        courseTitle: 'IELTS Intensive 6.5',
+      });
+      expect(res.skillAverages).toEqual([
+        { skill: 'listening', averageScore: 60, estimatedBand: 6.5, gradedCount: 1 },
+        { skill: 'reading', averageScore: 80, estimatedBand: 7.5, gradedCount: 1 },
+      ]);
+      expect(res.upcomingLessons[0].courseTitle).toBe('IELTS Intensive 6.5');
+      expect(res.upcomingLessons[0].teacherName).toBe('Thầy Hoàng Nam');
+    });
   });
 
   describe('getStudentProfile', () => {
@@ -512,6 +591,48 @@ describe('DashboardService & DashboardController', () => {
       expect(translationFilter.$or).not.toContainEqual({
         testId: { $in: expect.arrayContaining([sharedTestId]) },
       });
+    });
+
+    it('resolves actual skill exerciseType (not requiredScope FULL/PART) and courseTitle in getTeacherDashboard, and projects ExamTest queries with .select()', async () => {
+      const listeningTestId = new Types.ObjectId();
+      courseModel.find.mockReturnValue(
+        chain([{ _id: courseId, code: 'IELTS-65', title: 'IELTS Intensive 6.5' }]),
+      );
+      assignmentModel.find.mockReturnValue(
+        chain([
+          {
+            _id: assignmentId,
+            courseId,
+            examTestId: listeningTestId,
+            requiredScope: 'FULL',
+            title: 'Listening Section 1-4 Homework',
+            openAt: new Date(Date.now() - 3600_000),
+            deadlineAt: new Date(Date.now() + 86400_000),
+            createdAt: new Date(),
+          },
+        ]),
+      );
+
+      const scopedExamQuery = chain([{ _id: listeningTestId }]);
+      const hydrateExamQuery = chain([
+        {
+          _id: listeningTestId,
+          title: 'Cambridge 18 Listening Test 2',
+          skill: ExamSkill.LISTENING,
+          passScore: 70,
+        },
+      ]);
+      examTestModel.find
+        .mockReturnValueOnce(scopedExamQuery)
+        .mockReturnValueOnce(hydrateExamQuery);
+
+      const dash = await service.getTeacherDashboard(teacherActor);
+
+      expect(scopedExamQuery.select).toHaveBeenCalled();
+      expect(hydrateExamQuery.select).toHaveBeenCalled();
+      expect(dash.recentAssignments).toHaveLength(1);
+      expect(dash.recentAssignments[0].exerciseType).toBe('listening');
+      expect((dash.recentAssignments[0] as any).courseTitle).toBe('IELTS Intensive 6.5');
     });
   });
 });

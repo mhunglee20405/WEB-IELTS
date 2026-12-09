@@ -35,7 +35,7 @@ export class LessonsController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({ summary: 'Create a lesson (with courseId in body)' })
   createDirect(
-    @Body() dto: CreateLessonDto & { courseId?: string },
+    @Body() dto: CreateLessonDto,
     @CurrentUser() actor: UserDocument,
   ) {
     const courseId = dto.courseId || '';
@@ -47,7 +47,7 @@ export class LessonsController {
   @ApiOperation({ summary: 'List lessons (mine or filtered by courseId)' })
   listDirect(
     @CurrentUser() actor: UserDocument,
-    @Query() query: LessonQueryDto & { courseId?: string },
+    @Query() query: LessonQueryDto,
   ) {
     if (query.courseId) {
       return this.lessonsService.findByCourse(query.courseId, actor, query);
@@ -126,10 +126,10 @@ export class LessonsController {
   @Delete('lessons/:id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Cancel a lesson via DELETE (soft-cancel, preserves history)' })
+  @ApiOperation({ summary: 'Permanently delete a lesson (Admin or course Teacher)' })
   @ApiParam({ name: 'id', description: 'Lesson ObjectId' })
   remove(@Param('id') id: string, @CurrentUser() actor: UserDocument) {
-    return this.lessonsService.cancel(id, actor);
+    return this.lessonsService.remove(id, actor);
   }
 }
 

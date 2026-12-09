@@ -11,7 +11,11 @@ dist/
 next-env.d.ts
 *.tsbuildinfo
 
-# Local env files
+# Local & environment files
+.env
+.env.*
+!.env.example
+!.env.*.example
 .env*.local
 
 # Testing & coverage
@@ -30,8 +34,9 @@ Backend/.bootstrap-token
 .DS_Store
 Thumbs.db
 *.log
-.env
-.env*.local
 AGENTS.md
+.agents/
+.superpowers/
+skills-lock.json
 
 

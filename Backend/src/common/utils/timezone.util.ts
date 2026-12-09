@@ -1,4 +1,4 @@
-import { TIMEZONE_VN } from 'src/common/constants';
+import { getRuntimeAcademicSettings, TIMEZONE_VN } from 'src/common/constants';
 
 /**
  * Formats a UTC Date into an ISO-like string in Asia/Ho_Chi_Minh (+07:00) for display.
@@ -61,10 +61,19 @@ export function createVnDailyAssignmentBounds(targetDate?: string | Date): {
     d = parts[2];
   }
 
-  // 06:00:00.000 local (+07:00) = UTC ms minus 7 hours
-  const openAtUtcMs = Date.UTC(y, m - 1, d, 6, 0, 0, 0) - 7 * 60 * 60 * 1000;
-  // 06:00:00.000 local (+07:00) on following local date (exactly +24h)
-  const deadlineAtUtcMs = openAtUtcMs + 24 * 60 * 60 * 1000;
+  const policy = getRuntimeAcademicSettings();
+  const [openHourStr, openMinStr] = (policy.dailyOpenTimeHm || '06:00').split(':');
+  const openHour = Number(openHourStr ?? 6);
+  const openMin = Number(openMinStr ?? 0);
+  const windowHours = Number(policy.dailyWindowHours ?? 24);
+
+  // Configured local open time (+07:00) = UTC ms minus 7 hours
+  const openAtUtcMs =
+    Date.UTC(y, m - 1, d, Number.isNaN(openHour) ? 6 : openHour, Number.isNaN(openMin) ? 0 : openMin, 0, 0) -
+    7 * 60 * 60 * 1000;
+  // Deadline = openAt + configured windowHours
+  const deadlineAtUtcMs =
+    openAtUtcMs + (Number.isNaN(windowHours) || windowHours <= 0 ? 24 : windowHours) * 60 * 60 * 1000;
 
   const mm = String(m).padStart(2, '0');
   const dd = String(d).padStart(2, '0');

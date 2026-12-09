@@ -149,7 +149,7 @@ export default function TeacherExercisesPage() {
             setTypeFilter(e.target.value);
             setPage(1);
           }}
-          className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+          className="lms-input h-11 w-full text-sm sm:w-44"
         >
           <option value="all">Tất cả kỹ năng</option>
           <option value="reading">Reading</option>

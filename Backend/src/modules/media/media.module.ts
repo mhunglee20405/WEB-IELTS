@@ -4,6 +4,7 @@ import { AudioAsset, AudioAssetSchema } from 'src/database/schemas/audio-asset.s
 import { ImageAsset, ImageAssetSchema } from 'src/database/schemas/image-asset.schema';
 import { MediaController, MediaImagesController } from './media.controller';
 import { MediaService } from './media.service';
+import { S3StorageService } from './s3-storage.service';
 
 @Module({
   imports: [
@@ -13,7 +14,7 @@ import { MediaService } from './media.service';
     ]),
   ],
   controllers: [MediaController, MediaImagesController],
-  providers: [MediaService],
-  exports: [MediaService, MongooseModule],
+  providers: [MediaService, S3StorageService],
+  exports: [MediaService, S3StorageService, MongooseModule],
 })
-export class MediaModule {}
+export class MediaModule { }

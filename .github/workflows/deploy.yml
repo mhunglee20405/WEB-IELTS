@@ -1,9 +1,6 @@
-name: Deploy Backend to GHCR & Render
+name: Build GHCR Backup Image (Manual Only)
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -11,9 +8,42 @@ permissions:
   packages: write
 
 jobs:
+  quality-gate:
+    name: Pre-Deploy Quality Gate (Backend & Frontend)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            Backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Backend install, typecheck, lint & test
+        working-directory: Backend
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npx eslint "{src,apps,libs,test}/**/*.ts"
+          npm test -- --ci
+
+      - name: Frontend install, typecheck, lint & test
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+
   build-and-deploy:
     name: Build Docker & Deploy to Render
     runs-on: ubuntu-latest
+    needs: quality-gate
 
     steps:
       - name: Checkout source code
@@ -60,9 +90,9 @@ jobs:
               echo "Deployment hook successfully accepted by Render!"
             else
               echo "Warning: Render Deploy Hook returned HTTP status $HTTP_CODE"
+              exit 1
             fi
           else
             echo "Notice: RENDER_DEPLOY_HOOK_URL is not configured in GitHub Secrets."
             echo "Image was built and pushed to GHCR successfully."
-            echo "To enable auto-deploy: Add RENDER_DEPLOY_HOOK_URL to Repository Settings -> Secrets and variables -> Actions."
           fi

@@ -207,16 +207,84 @@ describe('ExtensionsService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('creates extension request successfully when within quota (X < 3)', async () => {
+    it('auto-approves extension request when within monthly quota (X < 3), updates effectiveDeadlineAt, reverses active overdue penalties, and notifies course teacher', async () => {
+      const createdReversals: any[] = [];
+      const penaltyModelMock: any = jest.fn().mockImplementation((dto: any) => {
+        createdReversals.push(dto);
+        return {
+          ...dto,
+          _id: new Types.ObjectId(),
+          save: jest.fn().mockResolvedValue(true),
+        };
+      });
+      const activePenalty: any = {
+        _id: new Types.ObjectId(),
+        studentId,
+        studentAssignmentId,
+        deltaPoints: 1,
+        isReversed: false,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      penaltyModelMock.find = jest.fn().mockReturnValue({
+        session: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([activePenalty]),
+        }),
+      });
+
+      const studentProfileUpdateMock = jest.fn().mockResolvedValue(true);
+      const notifMock = { create: jest.fn().mockResolvedValue({}) };
+      const auditMock = { log: jest.fn().mockResolvedValue({}) };
+
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          ExtensionsService,
+          { provide: getModelToken(ExtensionRequest.name), useValue: extensionModel },
+          { provide: getModelToken(StudentAssignment.name), useValue: studentAssignmentModel },
+          { provide: getModelToken(Assignment.name), useValue: assignmentModel },
+          { provide: getModelToken(Course.name), useValue: courseModel },
+          { provide: getModelToken(PenaltyTransaction.name), useValue: penaltyModelMock },
+          { provide: getModelToken(StudentProfile.name), useValue: { updateOne: studentProfileUpdateMock } },
+          { provide: getConnectionToken(), useValue: connection },
+          { provide: NotificationsService, useValue: notifMock },
+          { provide: AuditService, useValue: auditMock },
+        ],
+      }).compile();
+
+      const autoService = module.get<ExtensionsService>(ExtensionsService);
+
+      const overdueSa: any = {
+        _id: studentAssignmentId,
+        studentId,
+        assignmentId,
+        effectiveDeadlineAt: futureEffectiveDeadline,
+        status: StudentAssignmentStatus.OVERDUE,
+        save: jest.fn().mockResolvedValue(true),
+      };
+
       studentAssignmentModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue(sampleStudentAssignment),
+        session: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(overdueSa),
+        }),
+        exec: jest.fn().mockResolvedValue(overdueSa),
       });
 
       assignmentModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue({ courseId }),
+        exec: jest.fn().mockResolvedValue({
+          _id: assignmentId,
+          courseId,
+          title: 'Reading Passage 1 — Urban Microclimates',
+        }),
       });
 
-      // Only 1 existing request
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: courseId,
+          title: 'IELTS 6.5 K12',
+          teacherId,
+        }),
+      });
+
+      // Only 1 existing request in current VN month -> this will be 2/3
       extensionModel.countDocuments.mockReturnValue({
         session: jest.fn().mockReturnValue({
           exec: jest.fn().mockResolvedValue(1),
@@ -225,56 +293,51 @@ describe('ExtensionsService', () => {
 
       extensionModel.findOne.mockReturnValue({
         session: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue(null), // No pending request
+          exec: jest.fn().mockResolvedValue(null),
         }),
       });
 
-      const res = await service.create(
+      const res = await autoService.create(
         {
           studentAssignmentId: studentAssignmentId.toHexString(),
           requestedDeadlineAt: requestedDeadline.toISOString(),
           reason: 'Bị ốm đột xuất xin dời hạn nộp 3 ngày.',
         },
-        studentActor,
+        { ...studentActor, fullName: 'Khổng Phú Cường' } as unknown as UserDocument,
       );
 
       expect(res).toBeDefined();
-      expect(res.status).toBe(ExtensionRequestStatus.PENDING);
-      expect(res.reason).toContain('Bị ốm đột xuất');
-    });
+      expect(res.status).toBe(ExtensionRequestStatus.APPROVED);
+      expect(res.grantedDueAt).toBe(requestedDeadline.toISOString());
+      expect(res.reviewNote).toContain('2/3');
+      expect(overdueSa.originalDeadlineAt).toEqual(futureEffectiveDeadline);
+      expect(overdueSa.effectiveDeadlineAt).toEqual(requestedDeadline);
+      expect(overdueSa.status).toBe(StudentAssignmentStatus.NOT_STARTED);
+      expect(overdueSa.save).toHaveBeenCalled();
 
-    it('throws ConflictException if there is already a pending request for the same student assignment', async () => {
-      studentAssignmentModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue(sampleStudentAssignment),
-      });
+      // Active overdue penalty reversed
+      expect(createdReversals).toHaveLength(1);
+      expect(createdReversals[0].deltaPoints).toBe(-1);
+      expect(activePenalty.isReversed).toBe(true);
 
-      assignmentModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue({ courseId }),
-      });
-
-      extensionModel.countDocuments.mockReturnValue({
-        session: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue(1),
+      // Notification sent to teacher (not student manual review wait)
+      expect(notifMock.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: teacherId.toHexString(),
+          title: expect.stringContaining('2/3'),
+          body: expect.stringContaining('Khổng Phú Cường'),
+          payload: expect.objectContaining({
+            targetUrl: `/teacher/assignments/${assignmentId.toHexString()}/results`,
+            usedInMonth: 2,
+            limitPerMonth: 3,
+          }),
         }),
-      });
-
-      // Existing pending request found
-      extensionModel.findOne.mockReturnValue({
-        session: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue({ _id: new Types.ObjectId(), status: ExtensionRequestStatus.PENDING }),
+      );
+      expect(auditMock.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'EXTENSION_AUTO_APPROVED',
         }),
-      });
-
-      await expect(
-        service.create(
-          {
-            studentAssignmentId: studentAssignmentId.toHexString(),
-            requestedDeadlineAt: requestedDeadline.toISOString(),
-            reason: 'Trùng request đang chờ...',
-          },
-          studentActor,
-        ),
-      ).rejects.toThrow(ConflictException);
+      );
     });
   });
 
@@ -564,6 +627,207 @@ describe('ExtensionsService', () => {
           }),
         }),
       );
+    });
+
+    it('enforces max 7-day extension horizon & transactional .session(session) in create, and rejects past approvedDeadlineAt in review (HIGH-09)', async () => {
+      const sessionSpy = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleStudentAssignment,
+          effectiveDeadlineAt: futureEffectiveDeadline,
+          save: jest.fn().mockResolvedValue(true),
+        }),
+      });
+      studentAssignmentModel.findById.mockReturnValue({
+        session: sessionSpy,
+        exec: jest.fn().mockResolvedValue({
+          ...sampleStudentAssignment,
+          effectiveDeadlineAt: futureEffectiveDeadline,
+          save: jest.fn().mockResolvedValue(true),
+        }),
+      });
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: assignmentId, courseId }),
+      });
+      extensionModel.countDocuments.mockReturnValue({
+        session: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(0),
+        }),
+      });
+
+      // 8 days past effectiveDeadlineAt -> must throw BadRequestException
+      const eightDaysPastEffective = new Date(
+        futureEffectiveDeadline.getTime() + 8 * 24 * 60 * 60 * 1000,
+      );
+      await expect(
+        service.create(
+          {
+            studentAssignmentId: studentAssignmentId.toHexString(),
+            requestedDeadlineAt: eightDaysPastEffective.toISOString(),
+            reason: 'Xin gia hạn quá 7 ngày...',
+          },
+          studentActor,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Valid 3-day extension -> loads studentAssignment with .session(session) inside transaction
+      await service.create(
+        {
+          studentAssignmentId: studentAssignmentId.toHexString(),
+          requestedDeadlineAt: requestedDeadline.toISOString(),
+          reason: 'Xin gia hạn hợp lệ 3 ngày.',
+        },
+        studentActor,
+      );
+      expect(sessionSpy).toHaveBeenCalled();
+
+      // Past approvedDeadlineAt in review -> must throw BadRequestException
+      extensionModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: requestId,
+          studentId,
+          courseId,
+          studentAssignmentId,
+          requestedDeadlineAt: requestedDeadline,
+          status: ExtensionRequestStatus.PENDING,
+        }),
+      });
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: courseId, teacherId }),
+      });
+
+      await expect(
+        service.review(
+          requestId.toHexString(),
+          {
+            status: ExtensionRequestStatus.APPROVED,
+            approvedDeadlineAt: new Date(Date.now() - 60_000).toISOString(),
+          },
+          teacherActor,
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('includes totalPages = Math.ceil(total / limit) on ExtensionsService.findMine and findAll', async () => {
+      const makeChain = () => {
+        const q: any = {
+          populate: jest.fn().mockImplementation(() => q),
+          skip: jest.fn().mockImplementation(() => q),
+          limit: jest.fn().mockImplementation(() => q),
+          sort: jest.fn().mockImplementation(() => q),
+          exec: jest.fn().mockResolvedValue([]),
+        };
+        return q;
+      };
+      extensionModel.find.mockReturnValue(makeChain());
+      extensionModel.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(25),
+      });
+
+      const mineRes: any = await service.findMine(studentActor, { page: 1, limit: 10 });
+      expect(mineRes.totalPages).toBe(3);
+
+      courseModel.find = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([{ _id: courseId }]),
+        }),
+      });
+      extensionModel.find.mockReturnValue(makeChain());
+      extensionModel.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(25),
+      });
+
+      const allRes: any = await service.findAll(teacherActor, { page: 1, limit: 10 });
+      expect(allRes.totalPages).toBe(3);
+    });
+
+    it('clamps StudentProfile.penaltyPointsCache >= 0 when auto-reversing overdue penalties in create (Minor 2)', async () => {
+      const activePenalty: any = {
+        _id: new Types.ObjectId(),
+        studentId,
+        studentAssignmentId,
+        deltaPoints: 2,
+        isReversed: false,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      const penaltyModelMock: any = jest.fn().mockImplementation((dto: any) => ({
+        ...dto,
+        _id: new Types.ObjectId(),
+        save: jest.fn().mockResolvedValue(true),
+      }));
+      penaltyModelMock.find = jest.fn().mockReturnValue({
+        session: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([activePenalty]),
+        }),
+      });
+
+      let cachedPoints = 1; // Reversing 2 points from 1 would drop to -1 without clamping!
+      const findOneAndUpdateMock = jest.fn().mockImplementation((filter: any, update: any) => {
+        if (update?.$inc?.penaltyPointsCache) {
+          cachedPoints += update.$inc.penaltyPointsCache;
+        }
+        if (update?.$set?.penaltyPointsCache !== undefined) {
+          if (!filter?.penaltyPointsCache || cachedPoints < 0) {
+            cachedPoints = update.$set.penaltyPointsCache;
+          }
+        }
+        return {
+          exec: jest.fn().mockResolvedValue({ userId: studentId, penaltyPointsCache: cachedPoints }),
+        };
+      });
+
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          ExtensionsService,
+          { provide: getModelToken(ExtensionRequest.name), useValue: extensionModel },
+          { provide: getModelToken(StudentAssignment.name), useValue: studentAssignmentModel },
+          { provide: getModelToken(Assignment.name), useValue: assignmentModel },
+          { provide: getModelToken(Course.name), useValue: courseModel },
+          { provide: getModelToken(PenaltyTransaction.name), useValue: penaltyModelMock },
+          {
+            provide: getModelToken(StudentProfile.name),
+            useValue: {
+              updateOne: jest.fn().mockResolvedValue(true),
+              findOneAndUpdate: findOneAndUpdateMock,
+            },
+          },
+          { provide: getConnectionToken(), useValue: connection },
+        ],
+      }).compile();
+
+      const clampService = module.get<ExtensionsService>(ExtensionsService);
+
+      const overdueSa: any = {
+        _id: studentAssignmentId,
+        studentId,
+        assignmentId,
+        effectiveDeadlineAt: futureEffectiveDeadline,
+        status: StudentAssignmentStatus.OVERDUE,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      studentAssignmentModel.findById.mockReturnValue({
+        session: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(overdueSa) }),
+        exec: jest.fn().mockResolvedValue(overdueSa),
+      });
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: assignmentId, courseId, title: 'Task 1' }),
+      });
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: courseId, teacherId }),
+      });
+      extensionModel.countDocuments.mockReturnValue({
+        session: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(0) }),
+      });
+
+      await clampService.create(
+        {
+          studentAssignmentId: studentAssignmentId.toHexString(),
+          requestedDeadlineAt: requestedDeadline.toISOString(),
+          reason: 'Xin gia hạn và hoàn điểm phạt không âm.',
+        },
+        studentActor,
+      );
+
+      expect(cachedPoints).toBe(0);
     });
   });
 });

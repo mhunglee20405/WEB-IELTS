@@ -2,13 +2,14 @@
 
 import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle } from "lucide-react";
-import { ModalDialog } from "@/components/ui";
+import { AlertCircle, Trash2 } from "lucide-react";
+import { ConfirmDialog, ModalDialog, StatusBadge } from "@/components/ui";
 import { lessonsApi } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
 import { teacherKeys } from "@/lib/api/query-keys";
 import { LessonFormSchema } from "@/lib/api/schemas";
 import type { Course, Lesson, LessonStatus, LessonType } from "@/lib/api/types";
+import { computeLiveLessonStatus } from "@/lib/time/lesson-status";
 import {
   DEFAULT_TIMEZONE,
   getZonedDateParts,
@@ -54,9 +55,10 @@ export function LessonModal({
     () => initialLesson?.description ?? initialLesson?.content ?? "",
   );
   const [type, setType] = useState<LessonType>(() => initialLesson?.type ?? "live_meet");
-  const [status, setStatus] = useState<LessonStatus>(
-    () => initialLesson?.status ?? "scheduled",
+  const [isCancelled, setIsCancelled] = useState(
+    () => initialLesson?.status === "cancelled",
   );
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [dateKey, setDateKey] = useState(() => {
     if (initialStart && !Number.isNaN(Date.parse(initialStart))) {
       try {
@@ -126,6 +128,16 @@ export function LessonModal({
     },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => lessonsApi.remove(id),
+    onSuccess: async () => {
+      setConfirmDeleteOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ["teacher", "lessons"] });
+      await queryClient.invalidateQueries({ queryKey: teacherKeys.dashboard });
+      onClose();
+    },
+  });
+
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const parsed = LessonFormSchema.safeParse({
@@ -133,7 +145,13 @@ export function LessonModal({
       title,
       description: description || undefined,
       type,
-      status: isEditing ? status : undefined,
+      status: isEditing
+        ? isCancelled
+          ? "cancelled"
+          : initialLesson?.status === "completed"
+            ? "completed"
+            : "scheduled"
+        : undefined,
       dateKey,
       startTimeHm,
       endTimeHm,
@@ -165,13 +183,13 @@ export function LessonModal({
       description="Thời gian được quy đổi chính xác theo múi giờ Việt Nam (GMT+7)."
     >
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
-        {mutation.isError ? (
+        {mutation.isError || deleteMutation.isError ? (
           <div
             role="alert"
             className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
-            <span>{getFriendlyErrorMessage(mutation.error)}</span>
+            <span>{getFriendlyErrorMessage(mutation.error ?? deleteMutation.error)}</span>
           </div>
         ) : null}
 
@@ -326,22 +344,32 @@ export function LessonModal({
             ) : null}
           </div>
 
-          {isEditing ? (
-            <div>
-              <label htmlFor="lesson-status" className="block text-sm font-medium text-slate-900">
-                Trạng thái buổi học
+          {isEditing && initialLesson ? (
+            <div className="flex flex-col justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700">
+                  Trạng thái tự động theo giờ
+                </span>
+                <StatusBadge
+                  status={computeLiveLessonStatus({
+                    ...initialLesson,
+                    status: isCancelled
+                      ? "cancelled"
+                      : initialLesson.status === "completed"
+                        ? "completed"
+                        : "scheduled",
+                  })}
+                />
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={isCancelled}
+                  onChange={(e) => setIsCancelled(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-red-600"
+                />
+                Đánh dấu hủy buổi học này
               </label>
-              <select
-                id="lesson-status"
-                value={status}
-                onChange={(e) => setStatus(e.target.value as LessonStatus)}
-                className="mt-1.5 min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950"
-              >
-                <option value="scheduled">Sắp diễn ra</option>
-                <option value="live">Đang diễn ra</option>
-                <option value="completed">Đã kết thúc</option>
-                <option value="cancelled">Đã hủy</option>
-              </select>
             </div>
           ) : null}
         </div>
@@ -360,27 +388,62 @@ export function LessonModal({
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            Hủy
-          </button>
-          <button
-            type="submit"
-            disabled={mutation.isPending}
-            className="inline-flex min-h-[44px] items-center rounded-lg bg-blue-700 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
-          >
-            {mutation.isPending
-              ? "Đang lưu..."
-              : isEditing
-                ? "Lưu cập nhật"
-                : "Tạo buổi học"}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+          {isEditing && initialLesson ? (
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteOpen(true)}
+              disabled={deleteMutation.isPending || mutation.isPending}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
+            >
+              <Trash2 className="h-4 w-4" aria-hidden={true} />
+              Xóa buổi học
+            </button>
+          ) : (
+            <span />
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={mutation.isPending || deleteMutation.isPending}
+              className="inline-flex min-h-[44px] items-center rounded-lg bg-blue-700 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+            >
+              {mutation.isPending
+                ? "Đang lưu..."
+                : isEditing
+                  ? "Lưu cập nhật"
+                  : "Tạo buổi học"}
+            </button>
+          </div>
         </div>
       </form>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        variant="danger"
+        title="Xóa buổi học đã tạo?"
+        description={
+          initialLesson
+            ? `Buổi học "${initialLesson.title}" sẽ bị xóa vĩnh viễn khỏi lịch dạy và lịch học của học viên.`
+            : ""
+        }
+        confirmLabel="Xóa buổi học"
+        cancelLabel="Giữ lại"
+        isSubmitting={deleteMutation.isPending}
+        onClose={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => {
+          if (initialLesson) {
+            deleteMutation.mutate(initialLesson.id);
+          }
+        }}
+      />
     </ModalDialog>
   );
 }

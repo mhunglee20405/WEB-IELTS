@@ -217,7 +217,8 @@ describe("Task 6 Frontend Remediation Regression Suite", () => {
       status: "DRAFT",
       unlocked: true,
       revision: 1,
-      textVi: "Bản dịch thử nghiệm có độ dài hơn mười ký tự.",
+      minTranslationWords: 5,
+      textVi: "Bản dịch thử nghiệm có độ dài hơn năm từ tiếng Việt hợp lệ.",
     } as ReadingTranslationDetail);
 
     const submitSpy = vi
@@ -244,7 +245,7 @@ describe("Task 6 Frontend Remediation Regression Suite", () => {
     submitSpy.mockRestore();
   });
 
-  it("uses single-role radio selection in AdminUsersPage Create & Edit forms (never silently drops 2nd role)", async () => {
+  it("uses single-role radio selection in CreateUserForm and multi-role checkboxes in EditUserForm (preserving secondary roles)", async () => {
     mockUserRoles = ["admin"];
     const createSpy = vi.spyOn(usersApi, "create");
     const updateSpy = vi.spyOn(usersApi, "update");
@@ -280,22 +281,23 @@ describe("Task 6 Frontend Remediation Regression Suite", () => {
       roles: ["teacher"],
     });
 
-    // Edit form uses radio buttons, switching role replaces instead of keeping stale roles[0]
+    // Edit form uses checkboxes so multi-role accounts (["admin", "teacher"]) keep secondary roles
     const editButtons = await screen.findAllByRole("button", {
       name: /Sửa quyền \/ Trạng thái/i,
     });
     fireEvent.click(editButtons[editButtons.length - 1]!);
 
-    const editTeacherRadio = await screen.findByRole("radio", { name: /Giảng viên/i });
-    fireEvent.click(editTeacherRadio);
-    expect(editTeacherRadio).toBeChecked();
+    const editAdminCheckbox = await screen.findByRole("checkbox", { name: /Quản trị viên/i });
+    const editTeacherCheckbox = screen.getByRole("checkbox", { name: /Giảng viên/i });
+    expect(editAdminCheckbox).toBeChecked();
+    expect(editTeacherCheckbox).toBeChecked();
 
     fireEvent.click(screen.getByRole("button", { name: /Lưu thay đổi/i }));
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({
-          roles: ["teacher"],
+          roles: ["admin", "teacher"],
         }),
       );
     });

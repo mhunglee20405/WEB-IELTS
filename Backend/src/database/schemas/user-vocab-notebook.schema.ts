@@ -72,22 +72,12 @@ export class UserVocabNotebook {
 
 export const UserVocabNotebookSchema = SchemaFactory.createForClass(UserVocabNotebook);
 
-// Prevent saving duplicate normalized words for the same student within the same passage
+// Prevent saving duplicate normalized words per student for both passage-linked words
+// ((userId, passageId, normalizedWord)) and standalone words where passageId is omitted
+// ((userId, null, normalizedWord)). Avoids $exists: false which MongoDB rejects in partial indexes.
 UserVocabNotebookSchema.index(
   { userId: 1, passageId: 1, normalizedWord: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { passageId: { $type: 'string' } },
-  },
-);
-
-// Prevent saving duplicate standalone words (without passageId) for the same student
-UserVocabNotebookSchema.index(
-  { userId: 1, normalizedWord: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { passageId: { $exists: false } },
-  },
+  { unique: true },
 );
 
 UserVocabNotebookSchema.index({ userId: 1, status: 1, createdAt: -1 });

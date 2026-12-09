@@ -37,20 +37,20 @@ export const authApi = {
 
   refresh(payload?: RefreshTokenRequest): Promise<AuthTokens> {
     const refreshToken = payload?.refreshToken ?? tokenStore.getRefreshToken() ?? undefined;
-    return apiRequest<AuthTokens, RefreshTokenRequest | undefined>({
+    return apiRequest<AuthTokens, RefreshTokenRequest>({
       method: "POST",
       path: "/auth/refresh",
-      body: refreshToken ? { refreshToken } : payload,
+      body: refreshToken ? { refreshToken } : (payload ?? {}),
       skipAuth: true,
     });
   },
 
   logout(): Promise<{ ok?: boolean; message?: string }> {
     const refreshToken = tokenStore.getRefreshToken();
-    return apiRequest<{ ok?: boolean; message?: string }, { refreshToken?: string } | undefined>({
+    return apiRequest<{ ok?: boolean; message?: string }, { refreshToken?: string }>({
       method: "POST",
       path: "/auth/logout",
-      body: refreshToken ? { refreshToken } : undefined,
+      body: refreshToken ? { refreshToken } : {},
     });
   },
 
@@ -92,12 +92,21 @@ export const authApi = {
     return data;
   },
 
-  async changePassword(payload: ChangePasswordRequest): Promise<{ success: boolean; message: string }> {
-    return apiRequest<{ success: boolean; message: string }, ChangePasswordRequest>({
+  async changePassword(
+    payload: ChangePasswordRequest,
+  ): Promise<{ success: boolean; message: string; tokens?: AuthTokens }> {
+    const data = await apiRequest<
+      { success: boolean; message: string; tokens?: AuthTokens },
+      ChangePasswordRequest
+    >({
       method: "PATCH",
       path: "/auth/change-password",
       body: payload,
     });
+    if (data.tokens) {
+      tokenStore.setTokens(data.tokens);
+    }
+    return data;
   },
 
   getStudentProfile(): Promise<StudentProfile> {

@@ -49,7 +49,12 @@ export const teacherKeys = {
     ["teacher", "assignments", "course", courseId] as const,
   assignmentResults: (assignmentId: string, page = 1) =>
     ["teacher", "assignment", assignmentId, "students", page] as const,
+  notificationsRoot: ["teacher", "notifications"] as const,
+  notificationsUnreadCount: ["teacher", "notifications", "unread-count"] as const,
+  notificationsList: (readFilter: "all" | "unread" | "read", page = 1) =>
+    ["teacher", "notifications", "list", readFilter, page] as const,
   extensionsPending: (page = 1) => ["teacher", "extensions", "pending", page] as const,
+  extensionsAll: (page = 1) => ["teacher", "extensions", "all", page] as const,
   translationsQueue: ["teacher", "translations", "queue"] as const,
   translationWorkspace: (studentAssignmentId: string) =>
     ["teacher", "translation", studentAssignmentId] as const,
@@ -63,10 +68,18 @@ export const adminKeys = {
   courses: (status?: string, search?: string, page = 1) =>
     ["admin", "courses", status ?? "all", search ?? "", page] as const,
   auditPenalties: ["admin", "audit", "penalties"] as const,
+  auditLogsRoot: ["admin", "audit", "logs"] as const,
+  auditLogs: (action?: string, entityType?: string, page = 1) =>
+    ["admin", "audit", "logs", action ?? "all", entityType ?? "all", page] as const,
   feedbacksRoot: ["admin", "feedbacks"] as const,
   feedbacks: (status?: string, category?: string, search?: string, page = 1) =>
     ["admin", "feedbacks", status ?? "all", category ?? "all", search ?? "", page] as const,
   health: ["admin", "health"] as const,
+  systemSettings: ["system", "settings"] as const,
+};
+
+export const systemKeys = {
+  settings: ["system", "settings"] as const,
 };
 
 export const examKeys = {
@@ -81,10 +94,14 @@ export const examKeys = {
   attemptDetail: (attemptId: string) => ["exam", "attempt", attemptId] as const,
   attemptResult: (attemptId: string) => ["exam", "attempt", attemptId, "result"] as const,
   attemptReview: (attemptId: string) => ["exam", "attempt", attemptId, "review"] as const,
-  translationEligibility: (testId: string) =>
-    ["exam", "translation-eligibility", testId] as const,
-  translationPassage: (passageId: string) =>
-    ["exam", "translation-passage", passageId] as const,
+  translationEligibility: (testId: string, studentAssignmentId?: string) =>
+    studentAssignmentId
+      ? (["exam", "translation-eligibility", testId, studentAssignmentId] as const)
+      : (["exam", "translation-eligibility", testId] as const),
+  translationPassage: (passageId: string, testId?: string, studentAssignmentId?: string) =>
+    studentAssignmentId || testId
+      ? (["exam", "translation-passage", passageId, testId ?? "all", studentAssignmentId ?? "none"] as const)
+      : (["exam", "translation-passage", passageId] as const),
   teacherBankRoot: ["teacher", "exam-tests"] as const,
   teacherBankList: (skill?: string, status?: string, search?: string) =>
     ["teacher", "exam-tests", skill ?? "ALL", status ?? "ALL", search ?? ""] as const,
@@ -103,4 +120,3 @@ export const vocabKeys = {
   notebookList: (search?: string, passageId?: string, status?: string, page = 1) =>
     ["vocabulary", "notebook", search ?? "", passageId ?? "ALL", status ?? "ALL", page] as const,
 };
-

@@ -205,6 +205,14 @@ describe('Phase 5: Submissions, Auto-Grading & Reading Translation (e2e)', () =>
     }
   });
 
+  const activeAcademicVnDate = (() => {
+    const vnNow = new Date(Date.now() + 7 * 3_600_000);
+    if (vnNow.getUTCHours() < 6) {
+      vnNow.setUTCDate(vnNow.getUTCDate() - 1);
+    }
+    return vnNow.toISOString().slice(0, 10);
+  })();
+
   describe('1. Auto-Grading Engine & Submission Lifecycle', () => {
     let readingExerciseId: string;
     let readingAssignmentId: string;
@@ -278,7 +286,7 @@ describe('Phase 5: Submissions, Auto-Grading & Reading Translation (e2e)', () =>
           courseId: courseAId,
           exerciseId: readingExerciseId,
           title: 'Day 5: Industrial Revolution Assignment',
-          targetDate: '2026-11-28',
+          targetDate: activeAcademicVnDate,
           allowRetake: true,
           maxAttempts: 3,
           status: AssignmentStatus.PUBLISHED,
@@ -466,7 +474,7 @@ describe('Phase 5: Submissions, Auto-Grading & Reading Translation (e2e)', () =>
           courseId: courseAId,
           exerciseId,
           title: 'Strict Assignment',
-          targetDate: '2026-11-29',
+          targetDate: activeAcademicVnDate,
           allowRetake: false, // Strict: NO RETAKES
           status: AssignmentStatus.PUBLISHED,
         })
@@ -543,13 +551,22 @@ describe('Phase 5: Submissions, Auto-Grading & Reading Translation (e2e)', () =>
           courseId: courseAId,
           exerciseId: exId,
           title: 'Translation Assignment',
-          targetDate: '2026-11-30',
+          targetDate: activeAcademicVnDate,
           status: AssignmentStatus.PUBLISHED,
         })
         .expect(201);
 
       readingAssignmentId = asRes.body.data.id;
       createdAssignmentIds.push(readingAssignmentId);
+
+      // Student must pass the Reading assignment first before unlocking translation (HIGH-01)
+      await request(app.getHttpServer())
+        .post(`/api/v1/assignments/${readingAssignmentId}/submissions`)
+        .set('Authorization', `Bearer ${student1Token}`)
+        .send({
+          answers: [{ questionId: 'q-tr-1', value: 'A' }],
+        })
+        .expect(201);
     });
 
     it('submits Vietnamese translation for the Reading passage', async () => {

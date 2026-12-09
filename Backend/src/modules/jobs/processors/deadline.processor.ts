@@ -1,10 +1,12 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
+import { Logger, OnApplicationBootstrap, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue, Job } from 'bullmq';
 import { Model } from 'mongoose';
 import { DeadlinesService } from 'src/modules/deadlines/deadlines.service';
+import { SystemService } from 'src/modules/system/system.service';
 import {
   EmailDelivery,
   EmailDeliveryDocument,
@@ -15,7 +17,7 @@ import { JOB_PROCESS_OVERDUE, JOB_SEND_EMAIL, QUEUE_DEADLINES, QUEUE_EMAIL } fro
 @Processor(QUEUE_DEADLINES, {
   concurrency: 1, // Single-worker concurrency to prevent overlapping local queue batches
 })
-export class DeadlineProcessor extends WorkerHost {
+export class DeadlineProcessor extends WorkerHost implements OnApplicationBootstrap {
   private readonly logger = new Logger(DeadlineProcessor.name);
 
   constructor(
@@ -24,8 +26,19 @@ export class DeadlineProcessor extends WorkerHost {
     private emailDeliveryModel: Model<EmailDeliveryDocument>,
     @InjectQueue(QUEUE_EMAIL)
     private emailQueue: Queue,
+    @Optional()
+    private readonly systemService?: SystemService,
+    @Optional()
+    private readonly configService?: ConfigService,
   ) {
     super();
+  }
+
+  async onApplicationBootstrap(): Promise<void> {
+    const role = (this.configService?.get<string>('appRole', 'all') || 'all').toLowerCase();
+    if (role === 'api') {
+      await (this as any).worker?.close?.();
+    }
   }
 
   async process(job: Job<any, any, string>): Promise<any> {
@@ -37,6 +50,7 @@ export class DeadlineProcessor extends WorkerHost {
     this.logger.log(`[JOB ${job.id}] Executing scheduled overdue assignments check...`);
 
     try {
+      await this.systemService?.getAcademicSettings().catch(() => undefined);
       const result = await this.deadlinesService.processOverdueAssignments({ limit: 200 });
 
       this.logger.log(

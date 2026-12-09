@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Pencil, Plus } from "lucide-react";
+import { CheckCircle2, Pencil, Plus, Users } from "lucide-react";
 import { CourseForm } from "@/components/teacher/course-form";
+import { CourseStudentsPanel } from "@/components/teacher/course-students-panel";
 import {
   buttonVariants,
   DataTable,
@@ -26,6 +27,7 @@ export default function AdminCoursesPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [page, setPage] = useState(1);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [viewingStudentsCourse, setViewingStudentsCourse] = useState<Course | null>(null);
   const [isCreatingCourse, setIsCreatingCourse] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -63,6 +65,17 @@ export default function AdminCoursesPage() {
     },
   });
 
+  const approveMutation = useMutation({
+    mutationFn: (id: string) => coursesApi.approve(id),
+    onSuccess: async (approved) => {
+      setFeedback(`Đã phê duyệt khóa học "${approved.title}" (${approved.code}).`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: adminKeys.coursesRoot }),
+        queryClient.invalidateQueries({ queryKey: teacherKeys.coursesRoot }),
+      ]);
+    },
+  });
+
   const courses = query.data?.items ?? [];
 
   const columns: DataTableColumn<Course>[] = [
@@ -70,9 +83,15 @@ export default function AdminCoursesPage() {
       key: "title",
       header: "Khóa học",
       renderCell: (row) => (
-        <div>
-          <p className="font-semibold text-slate-950">{row.title}</p>
-          <p className="font-mono text-xs text-slate-600">{row.code}</p>
+        <div className="leading-tight">
+          <button
+            type="button"
+            onClick={() => setViewingStudentsCourse(row)}
+            className="rise-link text-left text-sm font-semibold text-[#3A22C4] hover:text-[#5538EE] dark:text-[#A998FF]"
+          >
+            {row.title}
+          </button>
+          <p className="mt-0.5 font-mono text-[11px] text-[#66636F] dark:text-[#A39FB0]">{row.code}</p>
         </div>
       ),
     },
@@ -93,10 +112,10 @@ export default function AdminCoursesPage() {
           (teacherObj?.id as string | undefined) ||
           (typeof row.teacherId === "string" ? row.teacherId : "");
         return (
-          <div>
-            <p className="text-sm font-medium text-slate-900">{displayName}</p>
+          <div className="leading-tight">
+            <p className="text-xs font-medium text-slate-900 sm:text-sm">{displayName}</p>
             {displayId ? (
-              <p className="font-mono text-xs text-slate-700">{displayId}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-slate-600">{displayId}</p>
             ) : null}
           </div>
         );
@@ -106,11 +125,11 @@ export default function AdminCoursesPage() {
       key: "type",
       header: "Hình thức / Band",
       renderCell: (row) => (
-        <div className="text-xs">
+        <div className="leading-tight text-xs">
           <p className="font-semibold text-slate-900">
             {row.courseType === "1:1" ? "Lớp 1:1" : "Lớp nhóm"}
           </p>
-          <p className="text-slate-600">
+          <p className="mt-0.5 text-[11px] text-slate-600">
             Band {row.startBand ?? "—"} → {row.targetBand ?? "—"}
           </p>
         </div>
@@ -120,7 +139,7 @@ export default function AdminCoursesPage() {
       key: "students",
       header: "Sĩ số",
       renderCell: (row) => (
-        <span className="font-semibold tabular-nums">
+        <span className="text-xs font-semibold tabular-nums text-slate-900 sm:text-sm">
           {row.studentCount ?? 0}
           {row.courseType === "1:1" ? " / 1" : ""}
         </span>
@@ -136,14 +155,36 @@ export default function AdminCoursesPage() {
       header: "Điều phối",
       align: "end",
       renderCell: (row) => (
-        <button
-          type="button"
-          onClick={() => setEditingCourse(row)}
-          className={buttonVariants({ variant: "secondary", size: "sm" })}
-        >
-          <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
-          Chỉnh sửa / Đổi GV
-        </button>
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {row.status === "pending_approval" ? (
+            <button
+              type="button"
+              disabled={approveMutation.isPending && approveMutation.variables === row.id}
+              onClick={() => approveMutation.mutate(row.id)}
+              aria-label={`Phê duyệt khóa ${row.code}`}
+              className="inline-flex min-h-9 items-center gap-1 rounded-[2px] bg-[#0B6E4F] px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-[#08573E] disabled:opacity-60"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden={true} />
+              Phê duyệt
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setViewingStudentsCourse(row)}
+            className={buttonVariants({ variant: "soft", size: "sm" })}
+          >
+            <Users className="h-3.5 w-3.5" aria-hidden={true} />
+            Học viên ({row.studentCount ?? 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditingCourse(row)}
+            className={buttonVariants({ variant: "secondary", size: "sm" })}
+          >
+            <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
+            Chỉnh sửa / Đổi GV
+          </button>
+        </div>
       ),
     },
   ];
@@ -151,13 +192,14 @@ export default function AdminCoursesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Giám sát khóa học toàn hệ thống"
-        subtitle="Theo dõi phân công giảng viên, sĩ số lớp 1:1 / nhóm và trạng thái vận hành."
+        lead="Giám sát"
+        title="khóa học toàn hệ thống"
+        subtitle="Theo dõi phân công giảng viên, sĩ số lớp và trạng thái vận hành."
         actions={
           <button
             type="button"
             onClick={() => setIsCreatingCourse(true)}
-            className={buttonVariants({ variant: "primary" })}
+            className={buttonVariants({ variant: "primary", size: "md" })}
           >
             <Plus className="h-4 w-4" aria-hidden={true} />
             Tạo khóa học mới
@@ -168,7 +210,7 @@ export default function AdminCoursesPage() {
       {feedback ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm font-medium text-emerald-900"
+          className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-4 py-3 text-sm font-medium text-[#0B6E4F] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{feedback}</span>
@@ -183,9 +225,10 @@ export default function AdminCoursesPage() {
             setStatusFilter(e.target.value);
             setPage(1);
           }}
-          className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+          className="lms-input h-11 w-full text-sm sm:w-48"
         >
           <option value="all">Tất cả trạng thái</option>
+          <option value="pending_approval">Chờ quản trị phê duyệt</option>
           <option value="active">Đang hoạt động</option>
           <option value="upcoming">Sắp mở</option>
           <option value="draft">Bản nháp</option>
@@ -201,7 +244,7 @@ export default function AdminCoursesPage() {
             setSearchTerm(next.trim());
             setPage(1);
           }}
-          className="sm:w-72"
+          className="sm:w-64"
         />
       </Toolbar>
 
@@ -239,6 +282,7 @@ export default function AdminCoursesPage() {
       >
         <CourseForm
           mode="create"
+          actorRole="admin"
           isPending={createMutation.isPending}
           serverError={createMutation.error}
           submitLabel="Tạo khóa học"
@@ -256,6 +300,8 @@ export default function AdminCoursesPage() {
               timezone: values.timezone,
               startDate: values.startDate,
               endDate: values.endDate,
+              defaultMeetUrl: values.defaultMeetUrl,
+              weeklySchedule: values.weeklySchedule,
             });
           }}
         />
@@ -271,6 +317,7 @@ export default function AdminCoursesPage() {
           <CourseForm
             key={editingCourse.id}
             mode="edit"
+            actorRole="admin"
             initialCourse={editingCourse}
             isPending={updateMutation.isPending}
             serverError={updateMutation.error}
@@ -290,9 +337,31 @@ export default function AdminCoursesPage() {
                   timezone: values.timezone,
                   startDate: values.startDate,
                   endDate: values.endDate,
+                  defaultMeetUrl: values.defaultMeetUrl,
+                  weeklySchedule: values.weeklySchedule,
                 },
               });
             }}
+          />
+        ) : null}
+      </ModalDialog>
+      <ModalDialog
+        open={Boolean(viewingStudentsCourse)}
+        onClose={() => setViewingStudentsCourse(null)}
+        size="lg"
+        title={
+          viewingStudentsCourse
+            ? `Học viên khóa ${viewingStudentsCourse.code}`
+            : "Danh sách học viên"
+        }
+      >
+        {viewingStudentsCourse ? (
+          <CourseStudentsPanel
+            courseId={viewingStudentsCourse.id}
+            courseTitle={viewingStudentsCourse.title}
+            courseType={viewingStudentsCourse.courseType}
+            portal="admin"
+            compact
           />
         ) : null}
       </ModalDialog>

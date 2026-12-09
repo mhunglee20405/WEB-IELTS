@@ -11,7 +11,7 @@ import {
   UserVocabNotebook,
   VocabReviewStatus,
 } from 'src/database/schemas/user-vocab-notebook.schema';
-import { UserRole, UserStatus } from 'src/database/schemas/enums';
+import { ExamTestStatus, UserRole, UserStatus } from 'src/database/schemas/enums';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { VocabularyService } from './vocabulary.service';
 
@@ -22,6 +22,12 @@ describe('VocabularyService', () => {
   let examTestModel: any;
 
   const teacher = {
+    _id: new Types.ObjectId(),
+    role: UserRole.TEACHER,
+    status: UserStatus.ACTIVE,
+  } as unknown as UserDocument;
+
+  const otherTeacher = {
     _id: new Types.ObjectId(),
     role: UserRole.TEACHER,
     status: UserStatus.ACTIVE,
@@ -70,7 +76,16 @@ describe('VocabularyService', () => {
 
     examTestModel = {
       find: jest.fn().mockReturnValue(mockExecQuery([])),
-      findOne: jest.fn().mockReturnValue(mockExecQuery(null)),
+      findById: jest.fn().mockReturnValue(mockExecQuery(null)),
+      findOne: jest.fn().mockReturnValue(
+        mockExecQuery({
+          _id: new Types.ObjectId(),
+          title: 'Owned Test',
+          status: ExamTestStatus.PUBLISHED,
+          createdBy: teacher._id,
+          parts: [],
+        }),
+      ),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -142,6 +157,107 @@ describe('VocabularyService', () => {
       expect(res.items).toHaveLength(2);
       expect(res.items[0]!.word).toBe('mitigate');
       expect(res.items[1]!.word).toBe('resilient');
+    });
+
+    it('preserves existing vocab _id belonging to the same passageId during syncTeacherPassageVocabs while ignoring foreign/temp IDs (Minor 5)', async () => {
+      const passageId = new Types.ObjectId().toHexString();
+      const existingVocabId = new Types.ObjectId();
+      const foreignVocabId = new Types.ObjectId();
+
+      passageVocabModel.find.mockReturnValue(
+        mockExecQuery([{ _id: existingVocabId, passageId, normalizedWord: 'mitigate' }]),
+      );
+      passageVocabModel.deleteMany.mockReturnValue(mockExecQuery({ deletedCount: 1 }));
+
+      let capturedInsertPayloads: any[] = [];
+      passageVocabModel.insertMany.mockImplementation(async (docs: any[]) => {
+        capturedInsertPayloads = docs;
+        return docs.map((d) => ({ _id: d._id ?? new Types.ObjectId(), ...d }));
+      });
+
+      const res = await service.syncTeacherPassageVocabs(
+        passageId,
+        {
+          items: [
+            {
+              id: existingVocabId.toHexString(),
+              word: 'mitigate',
+              partOfSpeech: VocabPartOfSpeech.VERB,
+              meaningVi: 'giảm thiểu (đã cập nhật)',
+            },
+            {
+              id: foreignVocabId.toHexString(),
+              word: 'ubiquitous',
+              partOfSpeech: VocabPartOfSpeech.ADJ,
+              meaningVi: 'phổ biến',
+            },
+            {
+              id: 'client-temp-id-1',
+              word: 'catalyst',
+              partOfSpeech: VocabPartOfSpeech.NOUN,
+              meaningVi: 'chất xúc tác',
+            },
+          ],
+        },
+        teacher,
+      );
+
+      expect(capturedInsertPayloads).toHaveLength(3);
+      expect(capturedInsertPayloads[0]._id).toEqual(existingVocabId);
+      expect(capturedInsertPayloads[1]._id).toBeUndefined();
+      expect(capturedInsertPayloads[2]._id).toBeUndefined();
+      expect(res.items[0]!.id).toBe(existingVocabId.toHexString());
+      expect(res.items[1]!.id).not.toBe(foreignVocabId.toHexString());
+    });
+
+    it('enforces parent ExamTest ownership on all teacher passage vocab methods and DRAFT check for students', async () => {
+      const passageId = new Types.ObjectId().toHexString();
+      const vocabId = new Types.ObjectId().toHexString();
+
+      await expect(
+        (service as any).listTeacherPassageVocabs(passageId, otherTeacher),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.createTeacherPassageVocab(
+          passageId,
+          { word: 'hack', meaningVi: 'xâm nhập' },
+          otherTeacher,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.syncTeacherPassageVocabs(passageId, { items: [] }, otherTeacher),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        (service as any).updateTeacherPassageVocab(
+          passageId,
+          vocabId,
+          { meaningVi: 'sửa lậu' },
+          otherTeacher,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        (service as any).deleteTeacherPassageVocab(passageId, vocabId, otherTeacher),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Student requesting passage vocabs for DRAFT test -> 403
+      examTestModel.findOne.mockReturnValueOnce(
+        mockExecQuery({
+          _id: new Types.ObjectId(),
+          title: 'Draft Test',
+          status: ExamTestStatus.DRAFT,
+          createdBy: teacher._id,
+          parts: [{ _id: new Types.ObjectId(passageId), title: 'P1', ordinal: 1 }],
+        }),
+      );
+      passageVocabModel.find.mockReturnValueOnce(mockExecQuery([]));
+
+      await expect(
+        (service as any).getStudentPassageVocabs(passageId, student),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 

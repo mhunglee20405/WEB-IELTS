@@ -2,6 +2,7 @@
 
 import {
   ArrowLeft,
+  BookOpenCheck,
   CheckCircle2,
   Lock,
   MessageSquareText,
@@ -10,7 +11,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ContextualPassageReader,
@@ -21,12 +22,14 @@ import {
   ConfirmDialog,
   PageHeader,
   QueryState,
+  SafeHtml,
   StatusBadge,
 } from "@/components/ui";
 import { studentAssignmentsApi } from "@/lib/api/endpoints";
 import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 import { studentKeys } from "@/lib/api/query-keys";
 import type { TranslationWorkspace } from "@/lib/api/types";
+import { countWords } from "@/lib/exam/question-meta";
 import { formatVnDateTime } from "@/lib/time/vn-time";
 
 interface TranslationEditorProps {
@@ -43,7 +46,6 @@ function TranslationEditor({
   fallbackTestId,
 }: TranslationEditorProps) {
   const queryClient = useQueryClient();
-  const [text, setText] = useState<string>(() => workspace.draftText ?? "");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [vocabDrawerOpen, setVocabDrawerOpen] = useState(false);
   const [selectedPassageId, setSelectedPassageId] = useState<string>(
@@ -59,12 +61,100 @@ function TranslationEditor({
     workspace.status === "approved" ||
     workspace.status === "reviewed";
 
+  const resolvedTestId = workspace.testId ?? workspace.examTestId ?? fallbackTestId;
+  const resolvedPassageId =
+    workspace.passageId ?? fallbackPassageId ?? studentAssignmentId;
+  const passages =
+    workspace.passages && workspace.passages.length > 0
+      ? workspace.passages
+      : [
+          {
+            passageId: resolvedPassageId,
+            partNumber: 1,
+            title: workspace.passageTitle,
+            passageTitle: workspace.passageTitle,
+            passageHtml: workspace.passageHtml,
+            passageVocabs: workspace.passageVocabs ?? [],
+          },
+        ];
+  const activePassage =
+    passages.find((p) => p.passageId === selectedPassageId) ?? passages[0];
+
+  const localDraftKey = `ielts-assignment-translation-draft:${studentAssignmentId}:${activePassage?.passageId ?? resolvedPassageId}`;
+
+  const [draftsByKey, setDraftsByKey] = useState<Record<string, string>>(() => {
+    if (typeof window === "undefined" || isFrozen) return {};
+    try {
+      const cached = window.localStorage.getItem(localDraftKey);
+      return cached !== null ? { [localDraftKey]: cached } : {};
+    } catch {
+      return {};
+    }
+  });
+  const [savedBaselineByKey, setSavedBaselineByKey] = useState<Record<string, string>>({});
+
+  const baselineText = savedBaselineByKey[localDraftKey] ?? workspace.draftText ?? "";
+  const storedLocalText = (() => {
+    if (Object.prototype.hasOwnProperty.call(draftsByKey, localDraftKey)) {
+      return draftsByKey[localDraftKey];
+    }
+    if (typeof window === "undefined" || isFrozen) return undefined;
+    try {
+      const cached = window.localStorage.getItem(localDraftKey);
+      return cached !== null ? cached : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+
+  const text = isFrozen ? (workspace.draftText ?? "") : (storedLocalText ?? baselineText);
+
+  const handleTextChange = (next: string) => {
+    setDraftsByKey((prev) => ({ ...prev, [localDraftKey]: next }));
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(localDraftKey, next);
+      } catch {
+        // Ignore localStorage quota issues
+      }
+    }
+  };
+
+  const clearLocalDraft = (savedValue: string) => {
+    setSavedBaselineByKey((prev) => ({ ...prev, [localDraftKey]: savedValue }));
+    setDraftsByKey((prev) => {
+      const next = { ...prev };
+      delete next[localDraftKey];
+      return next;
+    });
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(localDraftKey);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
+
+  const hasUnsavedChanges = !isFrozen && text !== baselineText;
+
+  useEffect(() => {
+    if (!hasUnsavedChanges || typeof window === "undefined") return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [hasUnsavedChanges]);
+
   const saveDraftMutation = useMutation({
     mutationFn: () =>
       studentAssignmentsApi.saveTranslationDraft(studentAssignmentId, {
         translatedText: text,
       }),
     onSuccess: async () => {
+      clearLocalDraft(text);
       setFeedbackBanner({
         kind: "success",
         message: "Đã lưu bản nháp dịch thuật thành công.",
@@ -87,17 +177,18 @@ function TranslationEditor({
         translatedText: text.trim(),
       }),
     onSuccess: async () => {
+      clearLocalDraft(text.trim());
       setConfirmOpen(false);
       setFeedbackBanner({
         kind: "success",
-        message: "Đã nộp bài dịch và khóa chỉnh sửa chờ giáo viên nhận xét.",
+        message: "Đã hoàn thành và lưu bài dịch của bạn.",
       });
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: studentKeys.assignmentTranslation(studentAssignmentId),
         }),
         queryClient.invalidateQueries({
-          queryKey: studentKeys.assignments("all", "all", 1),
+          queryKey: ["student", "assignments"],
         }),
       ]);
     },
@@ -110,7 +201,12 @@ function TranslationEditor({
     },
   });
 
-  const canSubmit = text.trim().length >= 10 && !isFrozen;
+  const minWords =
+    typeof workspace.minTranslationWords === "number" && workspace.minTranslationWords >= 1
+      ? workspace.minTranslationWords
+      : 30;
+  const wordCount = countWords(text);
+  const canSubmit = wordCount >= minWords && !isFrozen;
 
   const editorPanel = (
     <div className="space-y-4">
@@ -128,12 +224,12 @@ function TranslationEditor({
         </div>
 
         {isFrozen ? (
-          <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-slate-600" aria-hidden={true} />
+          <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden={true} />
             <p>
               {workspace.status === "approved" || workspace.status === "reviewed"
                 ? "Bản dịch đã được giảng viên duyệt hoàn tất."
-                : "Bản dịch đã được nộp và khóa chỉnh sửa để giảng viên chấm. Nếu giảng viên yêu cầu sửa lại, khung nhập sẽ được mở khóa."}
+                : "Bản dịch của bạn đã được hoàn thành và khóa chỉnh sửa. Bạn có thể tự đối chiếu trực tiếp với bài dịch mẫu tham khảo bên dưới."}
             </p>
           </div>
         ) : null}
@@ -179,11 +275,11 @@ function TranslationEditor({
             Bản dịch tiếng Việt của bạn
           </label>
           <span className="text-xs font-medium tabular-nums text-slate-700">
-            {text.length} ký tự
+            {wordCount} / {minWords} từ tối thiểu
           </span>
         </div>
         <p id="translation-draft-hint" className="text-xs text-slate-600">
-          Dịch sát nghĩa học thuật toàn bộ đoạn văn bên trái. Tối thiểu 10 ký tự để nộp.
+          Dịch sát nghĩa học thuật toàn bộ đoạn văn bên trái. Cần tối thiểu {minWords} từ để hoàn thành bài dịch.
         </p>
         <textarea
           id="translation-draft-textarea"
@@ -191,7 +287,7 @@ function TranslationEditor({
           readOnly={isFrozen}
           aria-describedby="translation-draft-hint"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => handleTextChange(e.target.value)}
           placeholder="Nhập bản dịch tiếng Việt tương ứng với từng đoạn văn..."
           className="lms-input min-h-[260px] resize-y"
         />
@@ -220,11 +316,32 @@ function TranslationEditor({
         ) : null}
       </div>
 
+      {isFrozen && workspace.sampleTranslationUnlocked ? (
+        <div className="lms-card space-y-2.5 border-emerald-200 bg-emerald-50/40">
+          <div className="flex items-center gap-2">
+            <BookOpenCheck className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden={true} />
+            <h3 className="text-sm font-bold text-emerald-950">
+              Bài dịch mẫu tham khảo
+            </h3>
+          </div>
+          {workspace.sampleTranslationHtml ? (
+            <SafeHtml
+              html={workspace.sampleTranslationHtml}
+              className="prose prose-sm max-w-none rounded-lg border border-emerald-200/80 bg-white p-3.5 text-slate-800"
+            />
+          ) : (
+            <p className="text-xs text-slate-600">
+              Bài đọc này hiện chưa có bản dịch mẫu đính kèm từ ngân hàng đề.
+            </p>
+          )}
+        </div>
+      ) : null}
+
       <ConfirmDialog
         open={confirmOpen}
-        title="Xác nhận nộp bản dịch chính thức?"
-        description="Sau khi nộp, bản dịch sẽ bị khóa chỉnh sửa để gửi cho giảng viên nhận xét. Bạn có chắc chắn muốn nộp ngay?"
-        confirmLabel="Nộp & Khóa chỉnh sửa"
+        title="Xác nhận hoàn thành bản dịch?"
+        description="Sau khi nộp, bản dịch sẽ được ghi nhận hoàn thành và khóa chỉnh sửa. Bạn có chắc chắn muốn nộp ngay?"
+        confirmLabel="Hoàn thành bài dịch"
         cancelLabel="Tiếp tục chỉnh sửa"
         lightDismiss={false}
         isSubmitting={submitMutation.isPending}
@@ -233,25 +350,6 @@ function TranslationEditor({
       />
     </div>
   );
-
-  const resolvedTestId = workspace.testId ?? workspace.examTestId ?? fallbackTestId;
-  const resolvedPassageId =
-    workspace.passageId ?? fallbackPassageId ?? studentAssignmentId;
-  const passages =
-    workspace.passages && workspace.passages.length > 0
-      ? workspace.passages
-      : [
-          {
-            passageId: resolvedPassageId,
-            partNumber: 1,
-            title: workspace.passageTitle,
-            passageTitle: workspace.passageTitle,
-            passageHtml: workspace.passageHtml,
-            passageVocabs: workspace.passageVocabs ?? [],
-          },
-        ];
-  const activePassage =
-    passages.find((p) => p.passageId === selectedPassageId) ?? passages[0];
 
   return (
     <ReadingSplitWorkspace

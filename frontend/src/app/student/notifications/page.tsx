@@ -48,47 +48,47 @@ const NOTIFICATION_META: Record<
 > = {
   new_assignment: {
     label: "Bài tập mới",
-    badgeClasses: "bg-blue-50 text-blue-900",
+    badgeClasses: "bg-[#ECE9FD] text-[#3A22C4] dark:bg-[#231C4A] dark:text-[#A998FF]",
     Icon: FileText,
   },
   assignment_new: {
     label: "Bài tập mới",
-    badgeClasses: "bg-blue-50 text-blue-900",
+    badgeClasses: "bg-[#ECE9FD] text-[#3A22C4] dark:bg-[#231C4A] dark:text-[#A998FF]",
     Icon: FileText,
   },
   overdue: {
     label: "Cảnh báo quá hạn",
-    badgeClasses: "bg-red-50 text-red-900",
+    badgeClasses: "bg-[#FCE9E7] text-[#B3261E] dark:bg-[#361515] dark:text-[#FF9389]",
     Icon: AlertTriangle,
   },
   course_enrolled: {
     label: "Ghi danh lớp",
-    badgeClasses: "bg-emerald-50 text-emerald-900",
+    badgeClasses: "bg-[#E3F3EC] text-[#0B6E4F] dark:bg-[#0E2E24] dark:text-[#5FD3A6]",
     Icon: BookPlus,
   },
   course_added: {
     label: "Ghi danh lớp",
-    badgeClasses: "bg-emerald-50 text-emerald-900",
+    badgeClasses: "bg-[#E3F3EC] text-[#0B6E4F] dark:bg-[#0E2E24] dark:text-[#5FD3A6]",
     Icon: BookPlus,
   },
   extension_reviewed: {
     label: "Kết quả gia hạn",
-    badgeClasses: "bg-amber-50 text-amber-900",
+    badgeClasses: "bg-[#FBF0D9] text-[#855400] dark:bg-[#33240C] dark:text-[#F2BD55]",
     Icon: Clock,
   },
   extension_decided: {
     label: "Kết quả gia hạn",
-    badgeClasses: "bg-amber-50 text-amber-900",
+    badgeClasses: "bg-[#FBF0D9] text-[#855400] dark:bg-[#33240C] dark:text-[#F2BD55]",
     Icon: Clock,
   },
   assignment_schedule_reminder: {
     label: "Nhắc lịch giao bài",
-    badgeClasses: "bg-amber-50 text-amber-900",
+    badgeClasses: "bg-[#FBF0D9] text-[#855400] dark:bg-[#33240C] dark:text-[#F2BD55]",
     Icon: CalendarClock,
   },
   other: {
     label: "Thông báo hệ thống",
-    badgeClasses: "bg-slate-100 text-slate-800",
+    badgeClasses: "bg-[#F5F5F5] text-[#47454F] dark:bg-[#22202B] dark:text-[#C9C7D1]",
     Icon: Bell,
   },
 };
@@ -133,7 +133,7 @@ export default function StudentNotificationsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Thông báo"
-        subtitle="Theo dõi thông báo giao bài tập, cảnh báo quá hạn, ghi danh lớp và quyết định gia hạn."
+        subtitle="Thông báo giao bài tập, cảnh báo quá hạn, ghi danh lớp và kết quả gia hạn."
       />
 
       <Toolbar
@@ -167,7 +167,7 @@ export default function StudentNotificationsPage() {
             {items.map((item) => {
               const typeConfig = NOTIFICATION_META[item.type] ?? {
                 label: "Thông báo",
-                badgeClasses: "bg-slate-100 text-slate-800",
+                badgeClasses: "bg-[#F5F5F5] text-[#47454F] dark:bg-[#22202B] dark:text-[#C9C7D1]",
                 Icon: Bell,
               };
               const TypeIcon = typeConfig.Icon;
@@ -181,15 +181,15 @@ export default function StudentNotificationsPage() {
                 <li key={item.id}>
                   <article
                     className={cn(
-                      "lms-card lms-card-split",
-                      !item.read && "border-blue-300 bg-blue-50/30",
+                      "lms-card lms-card-split gap-4 px-5 py-4",
+                      !item.read && "border-l-[3px] border-l-[#5538EE] bg-[#ECE9FD]/30 dark:border-l-[#A998FF] dark:bg-[#231C4A]/35",
                     )}
                   >
-                    <div className="space-y-2">
+                    <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold",
+                            "inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-xs font-semibold",
                             typeConfig.badgeClasses,
                           )}
                         >
@@ -197,23 +197,27 @@ export default function StudentNotificationsPage() {
                           {typeConfig.label}
                         </span>
                         {!item.read ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-300 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-900">
-                            <span className="h-2 w-2 rounded-full bg-blue-700" aria-hidden={true} />
+                          <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#5538EE]/30 bg-[#ECE9FD] px-2 py-0.5 text-xs font-semibold text-[#3A22C4] dark:border-[#A998FF]/30 dark:bg-[#231C4A] dark:text-[#A998FF]">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#5538EE] dark:bg-[#A998FF]" aria-hidden={true} />
                             Chưa đọc
                           </span>
                         ) : (
-                          <span className="text-xs font-medium text-slate-700">Đã đọc</span>
+                          <span className="text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">Đã đọc</span>
                         )}
                         <time
                           dateTime={item.createdAt}
-                          className="text-xs text-slate-700"
+                          className="text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]"
                         >
                           {formatVnDateTime(item.createdAt)}
                         </time>
                       </div>
 
-                      <h2 className="text-base font-semibold text-slate-900">{item.title}</h2>
-                      <p className="text-sm text-slate-700">{item.message}</p>
+                      <h2 className="text-[15px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+                        {item.title}
+                      </h2>
+                      <p className="text-[13px] leading-relaxed text-[#47454F] dark:text-[#C9C7D1]">
+                        {item.message}
+                      </p>
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -224,7 +228,7 @@ export default function StudentNotificationsPage() {
                           onClick={() => markReadMutation.mutate(item.id)}
                           className={buttonVariants({ variant: "secondary", size: "sm" })}
                         >
-                          <Check className="h-4 w-4 text-emerald-700" aria-hidden={true} />
+                          <Check className="h-3.5 w-3.5 text-[#0B6E4F] dark:text-[#5FD3A6]" aria-hidden={true} />
                           {isMarkingThis ? "Đang cập nhật..." : "Đánh dấu đã đọc"}
                           <span className="sr-only">: {item.title}</span>
                         </button>
@@ -236,7 +240,7 @@ export default function StudentNotificationsPage() {
                           className={buttonVariants({ variant: "soft", size: "sm" })}
                         >
                           Xem chi tiết
-                          <ArrowRight className="h-4 w-4" aria-hidden={true} />
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden={true} />
                           <span className="sr-only">: {item.title}</span>
                         </Link>
                       ) : null}

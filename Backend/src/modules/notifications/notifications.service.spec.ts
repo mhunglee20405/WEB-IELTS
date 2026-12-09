@@ -89,25 +89,47 @@ describe('NotificationsService', () => {
     expect(emailQueueMock.add).toHaveBeenCalled();
   });
 
-  it('finds user notifications with unread count', async () => {
+  it('finds user notifications with unread count, totalPages, and frontend-compatible message/read/targetUrl fields', async () => {
+    const sampleDoc = {
+      _id: new Types.ObjectId(),
+      userId,
+      type: NotificationType.EXTENSION_REVIEWED,
+      title: 'Học viên gia hạn bài tập (1/3 lượt tháng)',
+      body: 'Khổng Phú Cường đã gia hạn bài Reading đến 15/12/2026.',
+      payload: { targetUrl: '/teacher/assignments/asg-01/results' },
+      isRead: false,
+      createdAt: new Date('2026-12-04T07:00:00.000Z'),
+      toObject() {
+        return { ...this };
+      },
+    };
+
     notificationModelMock.find.mockReturnValue({
       skip: jest.fn().mockReturnValue({
         limit: jest.fn().mockReturnValue({
           sort: jest.fn().mockReturnValue({
-            exec: jest.fn().mockResolvedValue([]),
+            exec: jest.fn().mockResolvedValue([sampleDoc]),
           }),
         }),
       }),
     });
 
     notificationModelMock.countDocuments
-      .mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(5) }) // total
+      .mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(25) }) // total
       .mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(2) }); // unread
 
     const res = await service.findMyNotifications(mockUser, { page: 1, limit: 10 });
-    expect(res.total).toBe(5);
+    expect(res.total).toBe(25);
+    expect((res as any).totalPages).toBe(3);
     expect(res.unreadCount).toBe(2);
-    expect(res.items).toEqual([]);
+    expect(res.items[0]).toMatchObject({
+      title: 'Học viên gia hạn bài tập (1/3 lượt tháng)',
+      body: 'Khổng Phú Cường đã gia hạn bài Reading đến 15/12/2026.',
+      message: 'Khổng Phú Cường đã gia hạn bài Reading đến 15/12/2026.',
+      isRead: false,
+      read: false,
+      targetUrl: '/teacher/assignments/asg-01/results',
+    });
   });
 
   it('marks all notifications as read', async () => {

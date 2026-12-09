@@ -1,12 +1,15 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readingTranslationsApi } from "./endpoints/reading-translations";
 import { ApiError, getFriendlyErrorMessage } from "./error";
 import { dispatchMockRequest, resetMockStore } from "./mocks/router";
 import {
   CourseFormSchema,
+  ExerciseTypeSchema,
   ExtensionDecisionFormSchema,
   LessonFormSchema,
   ReversePenaltyFormSchema,
   StudentAssignmentDetailSchema,
+  StudentAssignmentSummarySchema,
 } from "./schemas";
 import type {
   AnswerReviewResponse,
@@ -128,37 +131,56 @@ describe("API contracts, error normalization & security invariants", () => {
     expect(review.items[0]?.correctAnswer).toBe("TRUE");
   });
 
-  it("enforces max 3 extension requests per month in Asia/Ho_Chi_Minh and single pending request per assignment", async () => {
-    const createPayload = {
-      reason: "Em bị cảm nặng và cần thêm thời gian hoàn thành bài tập ngày hôm nay.",
-      requestedDueAt: "2026-11-14T17:00:00.000Z",
-    };
+  it("auto-approves extensions up to 3 per month in Asia/Ho_Chi_Minh, updates effectiveDueAt, notifies teacher, and blocks the 4th request", async () => {
+    const futureDueIso = new Date(Date.now() + 4 * 24 * 3600 * 1000).toISOString();
+    const pastDueIso = "2020-01-01T00:00:00.000Z";
 
-    // sa-01 already has ext-01 pending in initial mock store
+    // Rejects requestedDueAt not strictly after current effectiveDueAt before consuming quota
     await expect(
       dispatchMockRequest({
         method: "POST",
-        path: "/student-assignments/sa-01/extensions",
-        body: createPayload,
+        path: "/student-assignments/sa-03/extensions",
+        body: {
+          reason: "Ngày xin gia hạn không hợp lệ (sớm hơn hạn hiện tại).",
+          requestedDueAt: pastDueIso,
+        },
       }),
     ).rejects.toMatchObject({
-      statusCode: 409,
-      code: "EXTENSION_ALREADY_PENDING",
+      statusCode: 400,
+      code: "INVALID_REQUESTED_DUE_AT",
     });
 
+    const createPayload = {
+      reason: "Em bị cảm nặng và cần thêm thời gian hoàn thành bài tập ngày hôm nay.",
+      requestedDueAt: futureDueIso,
+    };
+
+    // ext-01 already used 1/3 in initial mock store -> req2 is 2/3 and auto-approved immediately
     const req2 = await dispatchMockRequest<ExtensionRequestItem>({
       method: "POST",
       path: "/student-assignments/sa-03/extensions",
       body: createPayload,
     });
-    expect(req2.status).toBe("pending");
+    expect(req2.status).toBe("approved");
+    expect(req2.grantedDueAt).toBe(futureDueIso);
+    expect(req2.decisionNote).toContain("2/3");
 
-    await dispatchMockRequest<ExtensionRequestItem>({
+    const updatedSa03 = await dispatchMockRequest<StudentAssignmentDetail>({
+      method: "GET",
+      path: "/student-assignments/sa-03",
+    });
+    expect(updatedSa03.effectiveDueAt).toBe(futureDueIso);
+
+    // 3rd request in same VN month -> 3/3 auto-approved
+    const req3 = await dispatchMockRequest<ExtensionRequestItem>({
       method: "POST",
       path: "/student-assignments/sa-04/extensions",
       body: createPayload,
     });
+    expect(req3.status).toBe("approved");
+    expect(req3.decisionNote).toContain("3/3");
 
+    // 4th request in same VN month -> blocked with 400 EXTENSION_MONTHLY_LIMIT_REACHED
     await expect(
       dispatchMockRequest({
         method: "POST",
@@ -213,6 +235,61 @@ describe("API contracts, error normalization & security invariants", () => {
       decisionNote: "Đồng ý gia hạn thêm 24 giờ.",
     });
     expect(validDecision.success).toBe(true);
+  });
+
+  it("accepts vocabulary and grammar in ExerciseTypeSchema and StudentAssignmentSummarySchema", () => {
+    expect(ExerciseTypeSchema.parse("vocabulary")).toBe("vocabulary");
+    expect(ExerciseTypeSchema.parse("grammar")).toBe("grammar");
+
+    const parsedVocab = StudentAssignmentSummarySchema.parse({
+      studentAssignmentId: "sa-vocab-1",
+      assignmentId: "asg-vocab-1",
+      courseId: "crs-01",
+      courseTitle: "IELTS 6.5",
+      title: "Academic Collocations Quiz",
+      exerciseType: "vocabulary",
+      assignedDate: "2026-11-20",
+      openAt: "2026-11-19T23:00:00.000Z",
+      dueAt: "2026-11-20T23:00:00.000Z",
+      effectiveDueAt: "2026-11-20T23:00:00.000Z",
+      status: "not_started",
+      attemptsCount: 0,
+      bestScore: null,
+      passed: false,
+      answerReviewUnlocked: false,
+      translationAvailable: false,
+      translationStatus: "not_started",
+      penaltyApplied: false,
+    });
+    expect(parsedVocab.exerciseType).toBe("vocabulary");
+  });
+
+  it("forwards optional studentAssignmentId in readingTranslationsApi.getEligibility and getPassage", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_MODE", "live");
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "http://localhost:4000/api/v1");
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      await readingTranslationsApi.getEligibility("test-01", "sa-99");
+      await readingTranslationsApi.getPassage("part-01", "test-01", "sa-99");
+
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+        "http://localhost:4000/api/v1/reading-translations/eligibility?testId=test-01&studentAssignmentId=sa-99",
+      );
+      expect(String(fetchMock.mock.calls[1]?.[0])).toBe(
+        "http://localhost:4000/api/v1/reading-translations/part-01?testId=test-01&studentAssignmentId=sa-99",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    }
   });
 });
 

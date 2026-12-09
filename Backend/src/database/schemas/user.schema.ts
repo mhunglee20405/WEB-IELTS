@@ -27,6 +27,13 @@ export class User {
   role: UserRole;
 
   @Prop({
+    type: [String],
+    enum: Object.values(UserRole),
+    default: undefined,
+  })
+  roles?: UserRole[];
+
+  @Prop({
     type: String,
     enum: Object.values(UserStatus),
     default: UserStatus.ACTIVE,

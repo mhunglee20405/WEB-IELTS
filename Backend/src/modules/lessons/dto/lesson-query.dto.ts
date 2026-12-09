@@ -1,6 +1,6 @@
-import { IsOptional, IsDateString, IsEnum, IsInt, Min, Max, IsMongoId } from 'class-validator';
+import { IsOptional, IsDateString, IsEnum, IsInt, Min, Max, IsMongoId, IsBoolean } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { LessonStatus } from 'src/database/schemas/enums';
 
 export class LessonQueryDto {
@@ -38,5 +38,20 @@ export class LessonQueryDto {
   @IsOptional()
   @IsEnum(LessonStatus)
   status?: LessonStatus;
+
+  @ApiPropertyOptional({
+    description: 'When true, exclude lessons whose endAt <= now and cancelled lessons',
+    default: false,
+  })
+  @IsOptional()
+  @Transform(({ obj, value }) => {
+    const raw = obj?.hidePast !== undefined ? obj.hidePast : value;
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    if (raw === false || raw === 'false' || raw === '0') return false;
+    if (raw === true || raw === 'true' || raw === '1') return true;
+    return Boolean(raw);
+  })
+  @IsBoolean()
+  hidePast?: boolean;
 }
 

@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { BookOpen, LogIn } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
+import { RiseMonogramBadge } from "@/components/auth/monogram-login-stage";
 import { getDefaultHomeForUser } from "@/lib/auth/roles";
 
 export default function HomePage() {
@@ -23,27 +24,40 @@ export default function HomePage() {
   }, [status, user, router]);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+    <div className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-[#0B0B0F] px-4 text-[#F6F3F4]">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-24 -bottom-16 h-72 w-[30rem] bg-[#4B32D6]/90"
+        style={{ clipPath: "polygon(34% 0, 100% 0, 66% 100%, 0% 100%)" }}
+      />
+
       <main
         id="main-content"
-        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm"
+        data-enter
+        className="relative z-10 w-full max-w-md border border-white/10 bg-[#14131B] p-8 text-left"
+        style={{ clipPath: "polygon(0 0, 100% 0, 100% calc(100% - 28px), calc(100% - 28px) 100%, 0 100%)" }}
       >
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-blue-700 text-white">
-          <BookOpen className="h-6 w-6" aria-hidden={true} />
+        <div className="space-y-3">
+          <RiseMonogramBadge className="h-11 text-[#F6F3F4]" />
+          <p className="text-xs font-light tracking-[0.16em] text-[#A998FF]">
+            Rise Beyond Limits.
+          </p>
         </div>
-        <h1 className="mt-4 text-xl font-bold text-slate-950">IELTS Academic LMS</h1>
-        <p className="mt-2 text-sm text-slate-600">
+
+        <p className="mt-6 text-sm leading-relaxed text-[#C9C7D1]">
           {status === "loading"
             ? "Đang kiểm tra phiên đăng nhập..."
-            : "Đang chuyển hướng đến cổng làm việc phù hợp..."}
+            : "Đang chuyển hướng đến không gian RISE IELTS..."}
         </p>
-        <div className="mt-6">
-          <Link
-            href={targetHref}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
-          >
-            <LogIn className="h-4 w-4" aria-hidden={true} />
-            <span>{user ? "Vào trang chính" : "Đến trang đăng nhập"}</span>
+
+        <div className="relative mt-4 h-1 w-full overflow-hidden bg-white/10" aria-hidden="true">
+          <div className="opt2-loadline h-full w-2/5 bg-[#A797FF]" />
+        </div>
+
+        <div className="mt-7">
+          <Link href={targetHref} className="opt2-btn">
+            <span>{user ? "Vào không gian làm việc" : "Đến trang đăng nhập"}</span>
+            <ArrowRight className="h-5 w-5" aria-hidden={true} />
           </Link>
         </div>
       </main>

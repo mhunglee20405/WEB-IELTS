@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { createHash } from 'crypto';
+import { EventEmitter } from 'events';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { FeedbacksService } from './feedbacks.service';
@@ -613,6 +614,39 @@ describe('FeedbacksService', () => {
       });
       expect(goodStatus.adminNote).toBe('Đang xử lý');
       expect(await validate(goodStatus)).toEqual([]);
+    });
+  });
+
+  describe('Redis self-healing lifecycle events', () => {
+    it('toggles isRedisConnected false on close/error/end and back to true on ready', async () => {
+      const emitterRedis: any = Object.assign(new EventEmitter(), {
+        incr: jest.fn().mockResolvedValue(1),
+        expire: jest.fn().mockResolvedValue(1),
+        quit: jest.fn().mockResolvedValue('OK'),
+      });
+
+      const redisModule: TestingModule = await Test.createTestingModule({
+        providers: [
+          FeedbacksService,
+          { provide: getModelToken(Feedback.name), useValue: feedbackModelMock },
+          { provide: AuditService, useValue: auditServiceMock },
+          {
+            provide: ConfigService,
+            useValue: { get: jest.fn((_key: string, fallback?: any) => fallback) },
+          },
+          { provide: 'FEEDBACK_REDIS_CLIENT', useValue: emitterRedis },
+        ],
+      }).compile();
+
+      const healingService = redisModule.get<FeedbacksService>(FeedbacksService);
+      await healingService.onModuleInit();
+      expect((healingService as any).isRedisConnected).toBe(true);
+
+      emitterRedis.emit('close');
+      expect((healingService as any).isRedisConnected).toBe(false);
+
+      emitterRedis.emit('ready');
+      expect((healingService as any).isRedisConnected).toBe(true);
     });
   });
 });

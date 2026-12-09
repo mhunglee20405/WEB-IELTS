@@ -73,7 +73,7 @@ export class CreateExerciseDto {
   @IsNumber()
   @Min(0)
   @Max(100)
-  passScore?: number = 70;
+  passScore?: number;
 
   @ApiPropertyOptional({ enum: ExerciseStatus, default: ExerciseStatus.DRAFT })
   @IsOptional()

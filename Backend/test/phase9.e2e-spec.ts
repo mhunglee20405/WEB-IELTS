@@ -334,7 +334,25 @@ describe('Phase 9: IELTS Exam Modes, Question Bank & Reading Translation (e2e)',
       expect(upRes.body.data).toHaveProperty('uploadUrl');
       const assetId = upRes.body.data.assetId;
 
-      // 2. Student retrieves signed playback URL
+      // Playback before upload completes is rejected with 400
+      await request(app.getHttpServer())
+        .get(`/api/v1/media/audio/${assetId}/playback`)
+        .set('Authorization', `Bearer ${student1Token}`)
+        .expect(400);
+
+      // 2. Teacher streams valid MP3 binary (ID3 header) to HMAC-signed uploadUrl
+      const parsedUploadUrl = new URL(upRes.body.data.uploadUrl, 'http://localhost');
+      const mp3Buffer = Buffer.concat([
+        Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+        Buffer.from('minimal-mp3-frame-payload-for-e2e-verification'),
+      ]);
+      await request(app.getHttpServer())
+        .put(`${parsedUploadUrl.pathname}${parsedUploadUrl.search}`)
+        .set('Content-Type', 'audio/mpeg')
+        .send(mp3Buffer)
+        .expect(200);
+
+      // 3. Student retrieves signed playback URL once asset is READY
       const playRes = await request(app.getHttpServer())
         .get(`/api/v1/media/audio/${assetId}/playback`)
         .set('Authorization', `Bearer ${student1Token}`)
@@ -591,13 +609,15 @@ describe('Phase 9: IELTS Exam Modes, Question Bank & Reading Translation (e2e)',
     });
 
     it('Student 1 saves translation draft and submits for Passage 1', async () => {
-      // 1. Save draft
+      // 1. Save draft (meets >= 30 words minimum requirement)
+      const fullViTranslation =
+        'Ong là loài côn trùng có cánh có quan hệ họ hàng gần gũi với ong bắp cày và kiến, đóng vai trò vô cùng quan trọng trong quá trình thụ phấn tự nhiên cho các hệ sinh thái nông nghiệp và đa dạng sinh học toàn cầu.';
       const draftRes = await request(app.getHttpServer())
         .put(`/api/v1/reading-translations/${passage1Id}/draft`)
         .set('Authorization', `Bearer ${student1Token}`)
         .send({
           testId: readingTestId,
-          textVi: 'Ong là loài côn trùng có cánh có quan hệ họ hàng gần gũi với ong bắp cày và kiến...',
+          textVi: fullViTranslation,
         })
         .expect(200);
 

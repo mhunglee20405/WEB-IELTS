@@ -168,5 +168,65 @@ describe("RoleGuard & PortalShell", () => {
     expect(screen.queryByText("Teacher Translations")).not.toBeInTheDocument();
     expect(mockReplace).not.toHaveBeenCalled();
   });
+
+  it("preserves query string in ?next= redirect and renders dark-mode-safe neutral skeletons", () => {
+    mockPathname = "/teacher/exercises";
+    window.history.replaceState({}, "", "/teacher/exercises?skill=READING&page=2");
+    mockAuthState = {
+      status: "unauthenticated",
+      user: null,
+      login: vi.fn(),
+      logout: vi.fn(),
+      refreshUser: vi.fn(),
+    };
+
+    const { container } = render(
+      <RoleGuard allowedRoles={["teacher"]}>
+        <div>Protected</div>
+      </RoleGuard>,
+    );
+
+    expect(mockReplace).toHaveBeenCalledWith(
+      "/login?next=%2Fteacher%2Fexercises%3Fskill%3DREADING%26page%3D2",
+    );
+    expect(container.querySelector(".bg-slate-200")).toBeNull();
+    expect(container.querySelector(".bg-zinc-200")).not.toBeNull();
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("redirects authenticated users with mustChangePassword=true to /change-password before mounting portal children", () => {
+    mockPathname = "/student/dashboard";
+    const childSpy = vi.fn();
+    function ProtectedDashboard() {
+      childSpy();
+      return <div>Student Dashboard</div>;
+    }
+
+    mockAuthState = {
+      status: "authenticated",
+      user: {
+        id: "stu-reset",
+        email: "student@ielts.vn",
+        fullName: "Học Viên Cấp Lại MK",
+        roles: ["student"],
+        status: "active",
+        timezone: "Asia/Ho_Chi_Minh",
+        mustChangePassword: true,
+      },
+      login: vi.fn(),
+      logout: vi.fn(),
+      refreshUser: vi.fn(),
+    };
+
+    render(
+      <RoleGuard allowedRoles={["student"]}>
+        <ProtectedDashboard />
+      </RoleGuard>,
+    );
+
+    expect(childSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText("Student Dashboard")).not.toBeInTheDocument();
+    expect(mockReplace).toHaveBeenCalledWith("/change-password");
+  });
 });
 

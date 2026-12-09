@@ -1,10 +1,10 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AlertCircle, BookOpen, Eye, EyeOff, LogIn, ShieldCheck } from "lucide-react";
+import { AlertCircle, ArrowRight, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { useForm } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
@@ -24,6 +24,8 @@ export function LoginForm() {
   const { status, user, login } = useAuth();
 
   const [showPassword, setShowPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
+  const [errorSeq, setErrorSeq] = useState(0);
   const [serverError, setServerError] = useState<{
     message: string;
     requestId?: string;
@@ -66,6 +68,7 @@ export function LoginForm() {
         apiErr?.statusCode === 401
           ? "Email hoặc mật khẩu không đúng. Vui lòng kiểm tra lại."
           : getFriendlyErrorMessage(error);
+      setErrorSeq((n) => n + 1);
       setServerError({
         message: friendly,
         requestId: apiErr?.requestId,
@@ -73,185 +76,218 @@ export function LoginForm() {
     }
   };
 
+  const handlePasswordKeyUp = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (typeof event.getModifierState === "function") {
+      const nextCaps = event.getModifierState("CapsLock");
+      if (nextCaps !== capsLockOn) {
+        setCapsLockOn(nextCaps);
+      }
+    }
+  };
+
   const emailError = loginForm.formState.errors.email;
   const passwordError = loginForm.formState.errors.password;
+  const isSubmitting = loginForm.formState.isSubmitting;
 
   return (
-    <div className="flex w-full flex-1 flex-col items-center">
-      <div className="my-auto w-full max-w-md">
-        <div className="lms-auth-card rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xl shadow-blue-500/5 sm:p-8">
-          <div className="mb-6 flex items-center gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white">
-              <BookOpen className="h-6 w-6" aria-hidden={true} />
-            </span>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-blue-800">
-                IELTS Academic LMS
-              </p>
-              <h1 id={loginTitleId} className="text-xl font-bold text-slate-950">
-                Đăng nhập hệ thống
-              </h1>
-            </div>
+    <div className="flex w-full flex-col gap-7 text-[#0B0B0F]">
+      {/* Option 2 Monogram Header: Slanted Iris Accent + 40px SemiBold Title */}
+      <div className="opt2-in opt2-in-1 flex flex-col gap-3">
+        <span
+          aria-hidden="true"
+          className="h-2 w-10 bg-[#4B32D6]"
+          style={{ clipPath: "polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%)" }}
+        />
+        <h1
+          id={loginTitleId}
+          className="mt-1 text-[36px] leading-[1.15] font-semibold tracking-[-0.025em] text-[#0B0B0F] sm:text-[40px]"
+        >
+          Đăng nhập
+        </h1>
+        <p className="m-0 text-[15px] leading-[1.6] text-[#55526A]">
+          Chào mừng bạn quay lại. Tiếp tục lộ trình IELTS của mình.
+        </p>
+      </div>
+
+      {isUninitialized ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 border border-[#4B32D6]/25 bg-[#ECE9FD] p-3.5 text-xs text-[#3A22C4]"
+        >
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
+          <div className="flex-1 space-y-1">
+            <p className="font-semibold">Hệ thống chưa có Quản trị viên ban đầu</p>
+            <p className="text-[#47454F]">
+              Đây là cài đặt mới. Vui lòng thiết lập tài khoản Quản trị viên Tối cao để bắt đầu vận hành.
+            </p>
+            <Link
+              href="/setup"
+              className="inline-flex items-center gap-1 pt-0.5 font-semibold text-[#4B32D6] underline underline-offset-4"
+            >
+              Khởi tạo Quản trị viên ngay →
+            </Link>
           </div>
-
-          {isUninitialized ? (
-            <div
-              role="alert"
-              className="mb-5 flex items-start gap-2.5 rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-xs text-blue-900"
-            >
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" aria-hidden={true} />
-              <div className="flex-1 space-y-1">
-                <p className="font-semibold text-slate-900">Hệ thống chưa có Quản trị viên ban đầu</p>
-                <p className="text-slate-600">
-                  Đây là cài đặt mới. Vui lòng thiết lập tài khoản Quản trị viên Tối cao để bắt đầu vận hành.
-                </p>
-                <Link
-                  href="/setup"
-                  className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline pt-0.5"
-                >
-                  Khởi tạo Quản trị viên ngay →
-                </Link>
-              </div>
-            </div>
-          ) : null}
-
-          {serverError ? (
-            <div
-              role="alert"
-              className="mb-5 flex items-start gap-2.5 rounded-lg border border-red-300 bg-red-50 p-3.5 text-sm text-red-950"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden={true} />
-              <div className="space-y-0.5">
-                <p className="font-medium">{serverError.message}</p>
-                {serverError.requestId ? (
-                  <p className="text-xs font-mono text-red-800">
-                    Mã tra cứu: {serverError.requestId}
-                  </p>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
-          <form
-            method="post"
-            aria-labelledby={loginTitleId}
-            noValidate
-            onSubmit={loginForm.handleSubmit(handleLoginSubmit)}
-            className="space-y-4"
-          >
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="email" className="text-sm font-semibold text-slate-900">
-                Email đăng nhập <span aria-hidden="true" className="text-red-700">*</span>
-              </label>
-              <input
-                id="email"
-                type="email"
-                autoComplete="username"
-                spellCheck={false}
-                autoCorrect="off"
-                autoCapitalize="none"
-                enterKeyHint="next"
-                required
-                aria-invalid={emailError ? "true" : "false"}
-                aria-describedby={emailError ? "email-hint email-error" : "email-hint"}
-                className="lms-input"
-                {...loginForm.register("email")}
-              />
-              {emailError ? (
-                <p id="email-error" className="text-sm font-medium text-red-700">
-                  <span aria-hidden="true">Lỗi: </span>
-                  {emailError.message}
-                </p>
-              ) : null}
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="password" className="text-sm font-semibold text-slate-900">
-                Mật khẩu <span aria-hidden="true" className="text-red-700">*</span>
-              </label>
-              <div className="relative">
-                <input
-                  id="password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
-                  enterKeyHint="done"
-                  required
-                  minLength={6}
-                  aria-invalid={passwordError ? "true" : "false"}
-                  aria-describedby={
-                    passwordError ? "password-hint password-error" : "password-hint"
-                  }
-                  className="lms-input pr-12"
-                  {...loginForm.register("password")}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-pressed={showPassword}
-                  aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-                  aria-describedby={toggleWarningId}
-                  className="absolute inset-y-1 right-1 inline-flex w-10 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-950"
-                >
-                  {showPassword ? (
-                    <EyeOff className="h-4 w-4" aria-hidden={true} />
-                  ) : (
-                    <Eye className="h-4 w-4" aria-hidden={true} />
-                  )}
-                </button>
-                <span id={toggleWarningId} className="visually-hidden">
-                  Lưu ý: bật hiển thị sẽ hiện rõ mật khẩu trên màn hình.
-                </span>
-              </div>
-              {passwordError ? (
-                <p id="password-error" className="text-sm font-medium text-red-700">
-                  <span aria-hidden="true">Lỗi: </span>
-                  {passwordError.message}
-                </p>
-              ) : null}
-            </div>
-
-            <button
-              type="submit"
-              disabled={loginForm.formState.isSubmitting}
-              className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-base font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <LogIn className="h-4 w-4" aria-hidden={true} />
-              <span>
-                {loginForm.formState.isSubmitting ? "Đang đăng nhập..." : "Đăng nhập"}
-              </span>
-            </button>
-          </form>
         </div>
+      ) : null}
+
+      {serverError ? (
+        <div
+          key={errorSeq}
+          role="alert"
+          className="lms-shake flex items-start gap-2.5 border border-[#B3202F]/30 bg-[#FCE9E7] p-3.5 text-sm text-[#B3202F]"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
+          <div className="space-y-0.5">
+            <p className="font-medium">{serverError.message}</p>
+            {serverError.requestId ? (
+              <p className="font-mono text-xs">
+                Mã tra cứu: {serverError.requestId}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      <form
+        method="post"
+        aria-labelledby={loginTitleId}
+        noValidate
+        onSubmit={loginForm.handleSubmit(handleLoginSubmit)}
+        className="flex flex-col gap-5"
+      >
+        <div className="opt2-in opt2-in-2 flex flex-col gap-2">
+          <label htmlFor="email" className="text-sm font-semibold text-[#0B0B0F]">
+            Email đăng nhập
+          </label>
+          <input
+            id="email"
+            type="email"
+            placeholder="tenban@gmail.com"
+            autoComplete="username"
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="none"
+            enterKeyHint="next"
+            required
+            aria-invalid={emailError ? "true" : "false"}
+            aria-describedby={emailError ? "email-hint email-error" : "email-hint"}
+            className="opt2-field"
+            {...loginForm.register("email")}
+          />
+          <span id="email-hint" className="sr-only">
+            Nhập địa chỉ email tài khoản học tập hoặc giảng dạy của bạn.
+          </span>
+          {emailError ? (
+            <p id="email-error" className="m-0 text-[13px] leading-[1.4] text-[#B3202F]">
+              <span aria-hidden="true">Lỗi: </span>
+              {emailError.message}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="opt2-in opt2-in-3 flex flex-col gap-2">
+          <label htmlFor="password" className="text-sm font-semibold text-[#0B0B0F]">
+            Mật khẩu
+          </label>
+          <div className="relative">
+            <input
+              id="password"
+              type={showPassword ? "text" : "password"}
+              placeholder="Nhập mật khẩu"
+              autoComplete="current-password"
+              enterKeyHint="done"
+              required
+              minLength={6}
+              onKeyUp={handlePasswordKeyUp}
+              aria-invalid={passwordError ? "true" : "false"}
+              aria-describedby={
+                passwordError ? "password-hint password-error" : "password-hint"
+              }
+              className="opt2-field pr-[72px]"
+              {...loginForm.register("password")}
+            />
+            <span id="password-hint" className="sr-only">
+              Mật khẩu tối thiểu 6 ký tự.
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-pressed={showPassword}
+              aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+              aria-describedby={toggleWarningId}
+              className="opt2-eye absolute top-1.5 right-1.5 inline-flex h-11 min-w-[52px] cursor-pointer items-center justify-center border-0 bg-transparent text-[13px] font-semibold text-[#55526A] transition-colors hover:text-[#0B0B0F]"
+            >
+              {showPassword ? "Ẩn" : "Hiện"}
+            </button>
+            <span id={toggleWarningId} className="visually-hidden">
+              Lưu ý: bật hiển thị sẽ hiện rõ mật khẩu trên màn hình.
+            </span>
+          </div>
+          {passwordError ? (
+            <p id="password-error" className="m-0 text-[13px] leading-[1.4] text-[#B3202F]">
+              <span aria-hidden="true">Lỗi: </span>
+              {passwordError.message}
+            </p>
+          ) : null}
+          {capsLockOn ? (
+            <p role="status" className="m-0 text-[13px] text-[#55526A]">
+              Caps Lock đang bật.
+            </p>
+          ) : null}
+        </div>
+
+        <div className="opt2-in opt2-in-4 pt-1">
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            aria-busy={isSubmitting ? "true" : "false"}
+            className="opt2-btn"
+          >
+            <span>{isSubmitting ? "Đang đăng nhập..." : "Đăng nhập"}</span>
+            <ArrowRight className="h-5 w-5" aria-hidden={true} />
+            {isSubmitting ? (
+              <span
+                aria-hidden="true"
+                className="opt2-loadline absolute bottom-0 left-0 h-[3px] w-[40%] bg-[#A797FF]"
+              />
+            ) : null}
+          </button>
+        </div>
+      </form>
+
+      {/* Footer note matching Option 2 visual baseline */}
+      <div className="opt2-in opt2-in-5 border-t border-[#D9D5DD] pt-5 text-sm leading-[1.7] text-[#55526A]">
+        <p className="m-0 text-xs">
+          Tài khoản học viên &amp; giảng viên được cấp bởi quản trị hệ thống RISE IELTS.
+        </p>
       </div>
 
       {isMockApiMode() ? (
         <aside
           aria-label="Tài khoản thử nghiệm chế độ Mock"
-          className="lms-auth-devbar mt-6 w-fit max-w-full rounded-2xl border border-slate-200/80 bg-white/80 px-4 py-2.5 text-xs text-slate-700 shadow-sm backdrop-blur-md"
+          className="opt2-in opt2-in-6 border border-[#D9D5DD] bg-[#FFFFFF] p-4 text-xs"
         >
-          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5">
-            <span className="font-medium text-slate-700">
-              Mock API — Chọn nhanh vai trò:
-            </span>
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {[
-                { label: "Học viên", email: "student@ielts.vn" },
-                { label: "Giảng viên", email: "teacher@ielts.vn" },
-                { label: "Admin + GV", email: "admin@ielts.vn" },
-              ].map((demo) => (
-                <button
-                  key={demo.email}
-                  type="button"
-                  onClick={() => {
-                    loginForm.setValue("email", demo.email, { shouldValidate: true });
-                    loginForm.setValue("password", "demo1234", { shouldValidate: true });
-                  }}
-                  className="inline-flex min-h-9 items-center rounded-lg border border-slate-200/90 bg-slate-50/90 px-2.5 py-1 font-medium text-slate-800 transition-colors hover:border-blue-300 hover:bg-blue-50/80 hover:text-blue-900"
-                >
-                  {demo.label} ({demo.email})
-                </button>
-              ))}
-            </div>
+          <p className="mb-2 text-xs font-medium text-[#55526A]">
+            Chế độ thử nghiệm — chọn nhanh vai trò:
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {[
+              { label: "Học viên", email: "student@ielts.vn" },
+              { label: "Giảng viên", email: "teacher@ielts.vn" },
+              { label: "Admin + GV", email: "admin@ielts.vn" },
+            ].map((demo) => (
+              <button
+                key={demo.email}
+                type="button"
+                onClick={() => {
+                  loginForm.setValue("email", demo.email, { shouldValidate: true });
+                  loginForm.setValue("password", "demo1234", { shouldValidate: true });
+                }}
+                className="inline-flex min-h-9 items-center border border-[#C9C7D1] bg-[#F6F3F4] px-2.5 py-1 font-medium text-[#0B0B0F] hover:border-[#4B32D6] hover:bg-[#ECE9FD] hover:text-[#4B32D6]"
+              >
+                {demo.label} ({demo.email})
+              </button>
+            ))}
           </div>
         </aside>
       ) : null}

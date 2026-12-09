@@ -44,6 +44,22 @@ export class ReviewExtensionRequestDto {
   decisionNote?: string;
 
   @ApiPropertyOptional({
+    description: 'Alternative alias for reviewNote in /decision endpoint',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @ApiPropertyOptional({
+    description: 'Alternative alias for reviewNote in /decision endpoint',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+
+  @ApiPropertyOptional({
     example: '2026-12-05T23:59:59.999Z',
     description: 'Optional custom approved deadline override. Defaults to student requested deadline.',
   })

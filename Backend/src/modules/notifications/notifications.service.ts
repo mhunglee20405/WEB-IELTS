@@ -166,6 +166,7 @@ export class NotificationsService {
     return {
       items: docs.map((d) => this.formatNotification(d)),
       total,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
       unreadCount,
       page,
       limit,
@@ -225,14 +226,21 @@ export class NotificationsService {
 
   private formatNotification(doc: NotificationDocument) {
     const raw = typeof doc.toObject === 'function' ? doc.toObject() : doc;
+    const payload = raw.payload as Record<string, unknown> | undefined;
+    const targetUrl =
+      payload && typeof payload.targetUrl === 'string' ? payload.targetUrl : undefined;
+
     return {
       id: extractObjectId(raw._id),
       userId: extractObjectId(raw.userId),
       type: raw.type,
       title: raw.title,
       body: raw.body,
+      message: raw.body,
       payload: raw.payload,
-      isRead: raw.isRead,
+      targetUrl,
+      isRead: Boolean(raw.isRead),
+      read: Boolean(raw.isRead),
       readAt: raw.readAt,
       createdAt: raw.createdAt,
       createdAtVn: raw.createdAt ? formatVnDateTime(raw.createdAt) : undefined,

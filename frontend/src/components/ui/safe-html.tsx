@@ -25,7 +25,7 @@ export function SafeHtml({ html, preset = "richText", lang, className }: SafeHtm
     }
 
     let cancelled = false;
-    void safeSetHtml(element, html, preset).catch(() => {
+    void safeSetHtml(element, html, preset, () => cancelled).catch(() => {
       if (!cancelled && containerRef.current) {
         containerRef.current.textContent = "";
       }

@@ -1,20 +1,35 @@
 import {
   Injectable,
+  BadRequestException,
   ConflictException,
   UnauthorizedException,
   Logger,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, ClientSession } from 'mongoose';
+import { Model, ClientSession, Types } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import * as argon2 from 'argon2';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import {
+  AcademicPolicyRuntimeConfig,
+  DEFAULT_ACADEMIC_POLICY,
+  getRuntimeAcademicSettings,
+  setRuntimeAcademicSettings,
+} from 'src/common/constants';
 import { User, UserDocument } from 'src/database/schemas/user.schema';
+import {
+  SystemSettings,
+  SystemSettingsDocument,
+} from 'src/database/schemas/system-settings.schema';
 import { UserRole, UserStatus } from 'src/database/schemas/enums';
+import { PASSWORD_ARGON2_OPTIONS } from '../auth/auth.service';
+import { AuditService } from '../audit/audit.service';
 import { BootstrapAdminDto } from './dto/bootstrap-admin.dto';
+import { UpdateAcademicSettingsDto } from './dto/update-academic-settings.dto';
 
 export interface SetupStatusResponse {
   isInitialized: boolean;
@@ -30,6 +45,11 @@ export class SystemService implements OnModuleInit {
   constructor(
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     private readonly configService: ConfigService,
+    @Optional()
+    @InjectModel(SystemSettings.name)
+    private readonly settingsModel?: Model<SystemSettingsDocument>,
+    @Optional()
+    private readonly auditService?: AuditService,
   ) {}
 
   /**
@@ -67,9 +87,129 @@ export class SystemService implements OnModuleInit {
       if (adminCount === 0) {
         this.ensureBootstrapToken();
       }
+      await this.getAcademicSettings();
     } catch {
       // Database might still be connecting on bootstrap
     }
+  }
+
+  async getAcademicSettings(): Promise<AcademicPolicyRuntimeConfig> {
+    if (this.settingsModel && typeof this.settingsModel.findOne === 'function') {
+      const q = this.settingsModel.findOne({ key: 'academic_policy' });
+      const doc = typeof (q as any)?.exec === 'function' ? await (q as any).exec() : await q;
+      if (doc) {
+        return setRuntimeAcademicSettings({
+          dailyOpenTimeHm: doc.dailyOpenTimeHm || DEFAULT_ACADEMIC_POLICY.dailyOpenTimeHm,
+          dailyWindowHours: doc.dailyWindowHours ?? DEFAULT_ACADEMIC_POLICY.dailyWindowHours,
+          passScorePercent: doc.passScorePercent ?? DEFAULT_ACADEMIC_POLICY.passScorePercent,
+          maxExtensionsPerMonth:
+            doc.maxExtensionsPerMonth ?? DEFAULT_ACADEMIC_POLICY.maxExtensionsPerMonth,
+          overduePenaltyPoints:
+            doc.overduePenaltyPoints ?? DEFAULT_ACADEMIC_POLICY.overduePenaltyPoints,
+          updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : undefined,
+        });
+      }
+    }
+    return getRuntimeAcademicSettings();
+  }
+
+  async updateAcademicSettings(
+    dto: UpdateAcademicSettingsDto,
+    actor?: UserDocument,
+  ): Promise<AcademicPolicyRuntimeConfig> {
+    const current = await this.getAcademicSettings();
+
+    const nextOpenTimeHm = dto.dailyOpenTimeHm ?? current.dailyOpenTimeHm;
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(nextOpenTimeHm)) {
+      throw new BadRequestException(
+        'Giờ mở bài tập hằng ngày phải theo định dạng HH:mm (00:00 - 23:59)',
+      );
+    }
+
+    const nextWindowHours =
+      dto.dailyWindowHours !== undefined ? Number(dto.dailyWindowHours) : current.dailyWindowHours;
+    if (!Number.isInteger(nextWindowHours) || nextWindowHours < 1 || nextWindowHours > 168) {
+      throw new BadRequestException('Thời lượng cửa sổ làm bài phải từ 1 đến 168 giờ');
+    }
+
+    const nextPassScore =
+      dto.passScorePercent !== undefined ? Number(dto.passScorePercent) : current.passScorePercent;
+    if (Number.isNaN(nextPassScore) || nextPassScore < 1 || nextPassScore > 100) {
+      throw new BadRequestException('Ngưỡng qua bài phải nằm trong khoảng 1% đến 100%');
+    }
+
+    const nextMaxExt =
+      dto.maxExtensionsPerMonth !== undefined
+        ? Number(dto.maxExtensionsPerMonth)
+        : current.maxExtensionsPerMonth;
+    if (!Number.isInteger(nextMaxExt) || nextMaxExt < 0 || nextMaxExt > 20) {
+      throw new BadRequestException('Hạn mức xin gia hạn mỗi tháng phải từ 0 đến 20 lượt');
+    }
+
+    const nextPenalty =
+      dto.overduePenaltyPoints !== undefined
+        ? Number(dto.overduePenaltyPoints)
+        : current.overduePenaltyPoints;
+    if (!Number.isInteger(nextPenalty) || nextPenalty < 0 || nextPenalty > 10) {
+      throw new BadRequestException('Mức điểm phạt quá hạn phải từ 0 đến 10 điểm');
+    }
+
+    let updatedAtIso = new Date().toISOString();
+
+    if (
+      this.settingsModel &&
+      typeof this.settingsModel.findOneAndUpdate === 'function'
+    ) {
+      const updatePayload: Record<string, unknown> = {
+        key: 'academic_policy',
+        dailyOpenTimeHm: nextOpenTimeHm,
+        dailyWindowHours: nextWindowHours,
+        passScorePercent: nextPassScore,
+        maxExtensionsPerMonth: nextMaxExt,
+        overduePenaltyPoints: nextPenalty,
+      };
+      if (actor?._id) {
+        updatePayload['updatedBy'] =
+          actor._id instanceof Types.ObjectId
+            ? actor._id
+            : new Types.ObjectId(String(actor._id));
+      }
+
+      const updQuery = this.settingsModel.findOneAndUpdate(
+        { key: 'academic_policy' },
+        { $set: updatePayload },
+        { upsert: true, new: true },
+      );
+      const saved =
+        typeof (updQuery as any)?.exec === 'function'
+          ? await (updQuery as any).exec()
+          : await updQuery;
+      if (saved?.updatedAt) {
+        updatedAtIso = new Date(saved.updatedAt).toISOString();
+      }
+    }
+
+    const nextConfig = setRuntimeAcademicSettings({
+      dailyOpenTimeHm: nextOpenTimeHm,
+      dailyWindowHours: nextWindowHours,
+      passScorePercent: nextPassScore,
+      maxExtensionsPerMonth: nextMaxExt,
+      overduePenaltyPoints: nextPenalty,
+      updatedAt: updatedAtIso,
+    });
+
+    if (this.auditService && actor?._id) {
+      this.auditService
+        .log({
+          action: 'SYSTEM_ACADEMIC_SETTINGS_UPDATED',
+          entityType: 'SystemSettings',
+          actorId: actor._id,
+          metadata: { ...nextConfig },
+        })
+        .catch(() => undefined);
+    }
+
+    return nextConfig;
   }
 
   /**
@@ -223,13 +363,8 @@ export class SystemService implements OnModuleInit {
         throw new ConflictException('Email này đã được sử dụng bởi một tài khoản khác trong hệ thống.');
       }
 
-      // 4. Secure Argon2id password hash
-      const hashedPassword = await argon2.hash(dto.password, {
-        type: argon2.argon2id,
-        memoryCost: 65536,
-        timeCost: 3,
-        parallelism: 1,
-      });
+      // 4. Secure bounded 19MB Argon2id password hash
+      const hashedPassword = await argon2.hash(dto.password, PASSWORD_ARGON2_OPTIONS);
 
       // 5. Persist initial Administrator
       const adminUser = new this.userModel({

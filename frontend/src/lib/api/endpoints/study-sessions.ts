@@ -26,10 +26,11 @@ export const studySessionsApi = {
     return StudyHeartbeatResponseSchema.parse(raw);
   },
 
-  async getMySummary(): Promise<StudySummary> {
+  async getMySummary(days?: number): Promise<StudySummary> {
+    const qs = buildQueryString({ days });
     const raw = await apiRequest<unknown>({
       method: "GET",
-      path: "/study-sessions/me/summary",
+      path: `/study-sessions/me/summary${qs}`,
     });
     return StudySummarySchema.parse(raw);
   },

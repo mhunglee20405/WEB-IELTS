@@ -37,7 +37,11 @@ import {
 } from 'src/database/schemas/enums';
 import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { UpdateAssignmentDto } from './dto/update-assignment.dto';
-import { AssignmentQueryDto } from './dto/assignment-query.dto';
+import {
+  AssignmentQueryDto,
+  StudentAssignmentQueryDto,
+} from './dto/assignment-query.dto';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { formatVnDateTime, createVnDailyBounds, createVnDailyAssignmentBounds } from 'src/common/utils/timezone.util';
 import { ExerciseMapper } from 'src/modules/exercises/mappers/exercise.mapper';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
@@ -366,20 +370,6 @@ export class AssignmentsService implements OnModuleInit {
 
   async onModuleInit() {
     try {
-      // Auto-heal existing assignments where allowRetake defaulted to false
-      // and maxAttempts was either not set or set to > 1
-      await this.assignmentModel.updateMany(
-        {
-          allowRetake: false,
-          $or: [
-            { maxAttempts: { $gt: 1 } },
-            { maxAttempts: { $exists: false } },
-            { maxAttempts: null },
-          ],
-        },
-        { $set: { allowRetake: true } },
-      );
-
       // Ensure already-passed student_assignments keep isTargetAchieved = true
       await this.studentAssignmentModel.updateMany(
         {
@@ -393,57 +383,6 @@ export class AssignmentsService implements OnModuleInit {
         },
       );
 
-      // Evaluate unpassed student_assignments against each assignment's configured targetScorePercent (default 70)
-      if (
-        typeof this.studentAssignmentModel?.find === 'function' &&
-        typeof this.assignmentModel?.find === 'function'
-      ) {
-        const candidateSas = await this.execQuery<any[]>(
-          this.studentAssignmentModel
-            .find({
-              status: { $ne: StudentAssignmentStatus.PASSED },
-              bestScore: { $ne: null },
-            })
-            .select('_id assignmentId bestScore'),
-        );
-
-        if (candidateSas && candidateSas.length > 0) {
-          const asgIds = Array.from(
-            new Set(candidateSas.map((sa) => extractObjectId(sa.assignmentId)).filter(Boolean)),
-          );
-          const assignments = await this.execQuery<any[]>(
-            this.assignmentModel
-              .find({
-                _id: {
-                  $in: asgIds.map((id) =>
-                    Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : id,
-                  ),
-                },
-              })
-              .select('targetScorePercent'),
-          );
-          const targetMap = new Map<string, number>();
-          for (const a of assignments || []) {
-            targetMap.set(extractObjectId(a._id), a.targetScorePercent ?? 70);
-          }
-
-          for (const sa of candidateSas) {
-            const targetScore = targetMap.get(extractObjectId(sa.assignmentId)) ?? 70;
-            if (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= targetScore) {
-              await this.studentAssignmentModel.updateOne(
-                { _id: sa._id },
-                {
-                  $set: {
-                    isTargetAchieved: true,
-                    status: StudentAssignmentStatus.PASSED,
-                  },
-                },
-              );
-            }
-          }
-        }
-      }
-
       // Auto-publish scheduled assignments whose openAt has arrived
       await this.assignmentModel.updateMany(
         {
@@ -453,89 +392,8 @@ export class AssignmentsService implements OnModuleInit {
         },
         { $set: { status: AssignmentStatus.PUBLISHED } },
       );
-
-      // Auto-heal attemptsCount from submissions, respecting each assignment's targetScorePercent
-      if (this.submissionModel) {
-        const counts = await this.submissionModel.aggregate([
-          {
-            $group: {
-              _id: '$studentAssignmentId',
-              assignmentId: { $first: '$assignmentId' },
-              count: { $sum: 1 },
-              maxScore: { $max: '$scorePercent' },
-            },
-          },
-        ]);
-        if (counts && counts.length > 0) {
-          const targetByAsgId = new Map<string, number>();
-          const missingAsgSaIds: any[] = [];
-          const asgIdsToLoad = new Set<string>();
-
-          for (const c of counts) {
-            if (c.assignmentId) {
-              asgIdsToLoad.add(extractObjectId(c.assignmentId));
-            } else if (c._id) {
-              missingAsgSaIds.push(c._id);
-            }
-          }
-
-          const saToAsgMap = new Map<string, string>();
-          if (missingAsgSaIds.length > 0 && typeof this.studentAssignmentModel?.find === 'function') {
-            const sas = await this.execQuery<any[]>(
-              this.studentAssignmentModel
-                .find({ _id: { $in: missingAsgSaIds } })
-                .select('_id assignmentId'),
-            );
-            for (const sa of sas || []) {
-              const aId = extractObjectId(sa.assignmentId);
-              if (aId) {
-                saToAsgMap.set(extractObjectId(sa._id), aId);
-                asgIdsToLoad.add(aId);
-              }
-            }
-          }
-
-          if (asgIdsToLoad.size > 0 && typeof this.assignmentModel?.find === 'function') {
-            const asgs = await this.execQuery<any[]>(
-              this.assignmentModel
-                .find({
-                  _id: {
-                    $in: Array.from(asgIdsToLoad).map((id) =>
-                      Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : id,
-                    ),
-                  },
-                })
-                .select('targetScorePercent'),
-            );
-            for (const a of asgs || []) {
-              targetByAsgId.set(extractObjectId(a._id), a.targetScorePercent ?? 70);
-            }
-          }
-
-          for (const c of counts) {
-            if (c._id) {
-              const saIdStr = extractObjectId(c._id);
-              const asgIdStr = c.assignmentId
-                ? extractObjectId(c.assignmentId)
-                : saToAsgMap.get(saIdStr);
-              const targetScore = asgIdStr ? (targetByAsgId.get(asgIdStr) ?? 70) : 70;
-              await this.studentAssignmentModel.updateOne(
-                { _id: c._id },
-                {
-                  $set: {
-                    attemptsCount: c.count,
-                    ...(c.maxScore !== undefined && c.maxScore >= targetScore
-                      ? { isTargetAchieved: true, status: StudentAssignmentStatus.PASSED }
-                      : {}),
-                  },
-                },
-              );
-            }
-          }
-        }
-      }
     } catch (err: any) {
-      this.logger.warn(`Failed to auto-heal existing assignments allowRetake: ${err.message}`);
+      this.logger.warn(`Failed lightweight assignment startup sync: ${err.message}`);
     }
   }
 
@@ -832,7 +690,8 @@ export class AssignmentsService implements OnModuleInit {
       deadlineAt: bounds.dueAt,
       deadlineAtVn: formatVnDateTime(bounds.dueAt),
       durationSeconds,
-      targetScorePercent: dto.targetScorePercent ?? 70,
+      targetScorePercent:
+        dto.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent,
       questionCount: questionsPreview.length,
       totalPoints,
       enrolledStudentsCount: enrolledCount,
@@ -1034,7 +893,8 @@ export class AssignmentsService implements OnModuleInit {
         title: dto.title || exerciseTitle,
         type: exerciseSnapshot?.type || 'reading',
         questions: customQuestions,
-        passScore: dto.targetScorePercent ?? 70,
+        passScore:
+          dto.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent,
         version: 1,
       };
     }
@@ -1125,7 +985,8 @@ export class AssignmentsService implements OnModuleInit {
       deadlineAt,
       assignedDate,
       selectedQuestionGroupIds: dto.selectedQuestionGroupIds || [],
-      targetScorePercent: dto.targetScorePercent ?? 70,
+      targetScorePercent:
+        dto.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent,
       idempotencyKey: dto.idempotencyKey,
       allowRetake:
         dto.allowRetake !== undefined
@@ -1229,6 +1090,8 @@ export class AssignmentsService implements OnModuleInit {
         }
         filter.courseId = new Types.ObjectId(query.courseId);
       }
+    } else if (actor.role === UserRole.STUDENT) {
+      return this.findMine(actor, query);
     } else {
       throw new ForbiddenException('Students must view their assignments via /assignments/mine');
     }
@@ -1280,64 +1143,17 @@ export class AssignmentsService implements OnModuleInit {
       total,
       page,
       limit,
+      totalPages: Math.ceil(total / limit),
     };
   }
 
-  async findMine(student: UserDocument, query: AssignmentQueryDto) {
+  async findMine(student: UserDocument, query: AssignmentQueryDto | StudentAssignmentQueryDto) {
     if (student.role !== UserRole.STUDENT) {
       throw new ForbiddenException('Only students can view their personal assignments list');
     }
 
     const page = Math.max(1, query.page || 1);
     const limit = Math.min(100, Math.max(1, query.limit || 20));
-
-    // Ensure active enrollments have student assignments dispatched
-    try {
-      const activeEnrollments = await this.enrollmentModel
-        .find({
-          studentId: student._id,
-          status: EnrollmentStatus.ACTIVE,
-        })
-        .select('courseId')
-        .exec();
-
-      if (activeEnrollments.length > 0) {
-        const activeCourseIds = activeEnrollments.map((e) => e.courseId);
-        const nonDraftAssignments = await this.assignmentModel
-          .find({
-            courseId: { $in: activeCourseIds },
-            status: { $in: [AssignmentStatus.PUBLISHED, AssignmentStatus.SCHEDULED, AssignmentStatus.AVAILABLE] },
-          })
-          .select('_id deadlineAt')
-          .exec();
-
-        if (nonDraftAssignments.length > 0) {
-          const existingSAs = await this.studentAssignmentModel
-            .find({
-              studentId: student._id,
-              assignmentId: { $in: nonDraftAssignments.map((a) => a._id) },
-            })
-            .select('assignmentId')
-            .exec();
-
-          const existingSet = new Set(existingSAs.map((sa) => sa.assignmentId.toString()));
-          const missing = nonDraftAssignments.filter((a) => !existingSet.has(a._id.toString()));
-
-          if (missing.length > 0) {
-            const toInsert = missing.map((a) => ({
-              assignmentId: a._id,
-              studentId: student._id,
-              originalDeadlineAt: a.deadlineAt,
-              effectiveDeadlineAt: a.deadlineAt,
-              status: StudentAssignmentStatus.NOT_STARTED,
-            }));
-            await this.studentAssignmentModel.insertMany(toInsert, { ordered: false });
-          }
-        }
-      }
-    } catch (backfillErr: any) {
-      this.logger.warn(`findMine on-the-fly backfill failed: ${backfillErr.message}`);
-    }
 
     const saFilter: Record<string, any> = {
       studentId: student._id,
@@ -1426,11 +1242,13 @@ export class AssignmentsService implements OnModuleInit {
         attemptsCount: actualAttempts,
       };
       const studentLifecycle = computeStudentAssignmentLifecycleStatus(assignment, rawSaForLifecycle, now);
+      const targetScore =
+        assignment.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
       const isPassed = Boolean(
         sa.isTargetAchieved ||
         sa.status === StudentAssignmentStatus.PASSED ||
         sa.status === 'passed' ||
-        (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= (assignment.targetScorePercent ?? 70)),
+        (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= targetScore),
       );
       const meta = this.resolveAssignmentMediaMeta(
         typeof assignment.toObject === 'function' ? assignment.toObject() : assignment,
@@ -1459,7 +1277,8 @@ export class AssignmentsService implements OnModuleInit {
           : undefined,
         exercise: meta.exercise,
         assignedDate: assignment.assignedDate || formatVnDateTime(assignment.openAt).slice(0, 10),
-        targetScorePercent: assignment.targetScorePercent ?? 70,
+        targetScorePercent: targetScore,
+        passThreshold: targetScore,
         openAt: assignment.openAt,
         openAtVn: formatVnDateTime(assignment.openAt),
         availableAt: assignment.openAt,
@@ -1499,6 +1318,7 @@ export class AssignmentsService implements OnModuleInit {
       total,
       page,
       limit,
+      totalPages: Math.ceil(total / limit),
     };
   }
 

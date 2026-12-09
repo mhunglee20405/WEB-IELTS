@@ -83,7 +83,7 @@ function TriageFeedbackForm({
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
       {fieldError ? (
-        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+        <div role="alert" className="rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs font-medium text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]">
           {fieldError}
         </div>
       ) : null}
@@ -91,29 +91,29 @@ function TriageFeedbackForm({
       {mutation.isError ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900"
+          className="flex items-start gap-2 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs font-medium text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{getFriendlyErrorMessage(mutation.error)}</span>
         </div>
       ) : null}
 
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
-        <p className="font-semibold text-slate-900">
+      <div className="space-y-1 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-3.5 py-3 text-xs text-[#47454F] dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]">
+        <p className="font-semibold text-[#17161C] dark:text-[#F5F5F5]">
           {CATEGORY_LABELS[item.category]} · Ẩn danh
         </p>
-        <p className="whitespace-pre-wrap text-slate-800">{item.content}</p>
+        <p className="whitespace-pre-wrap text-[#17161C] dark:text-[#E2E0E8]">{item.content}</p>
       </div>
 
       <div>
-        <label htmlFor="triage-feedback-status" className="block text-sm font-medium text-slate-900">
+        <label htmlFor="triage-feedback-status" className="block text-xs font-semibold text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
           Trạng thái xử lý
         </label>
         <select
           id="triage-feedback-status"
           value={status}
           onChange={(e) => setStatus(e.target.value as FeedbackStatus)}
-          className="lms-input mt-1.5"
+          className="lms-input mt-1.5 h-11"
         >
           <option value="NEW">Mới tiếp nhận</option>
           <option value="REVIEWED">Đang xem xét</option>
@@ -122,7 +122,7 @@ function TriageFeedbackForm({
       </div>
 
       <div>
-        <label htmlFor="triage-feedback-note" className="block text-sm font-medium text-slate-900">
+        <label htmlFor="triage-feedback-note" className="block text-xs font-semibold text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
           Ghi chú nội bộ (tùy chọn)
         </label>
         <textarea
@@ -136,18 +136,18 @@ function TriageFeedbackForm({
         />
       </div>
 
-      <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
+      <div className="flex justify-end gap-2 border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
         <button
           type="button"
           onClick={onClose}
-          className={buttonVariants({ variant: "secondary" })}
+          className={buttonVariants({ variant: "secondary", size: "md" })}
         >
           Hủy
         </button>
         <button
           type="submit"
           disabled={mutation.isPending}
-          className={buttonVariants({ variant: "primary" })}
+          className={buttonVariants({ variant: "primary", size: "md" })}
         >
           {mutation.isPending ? "Đang lưu..." : "Lưu trạng thái"}
         </button>
@@ -188,20 +188,15 @@ export default function AdminFeedbacksPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Hộp thư góp ý học viên"
-        subtitle="Theo dõi và xử lý các góp ý ẩn danh từ học viên (không lưu thông tin định danh)."
-        actions={
-          <MetaTag variant={unreadCount > 0 ? "warning" : "neutral"}>
-            <MessageSquareText className="h-3.5 w-3.5" aria-hidden={true} />
-            {unreadCount} góp ý mới chưa xử lý
-          </MetaTag>
-        }
+        lead="Hộp thư"
+        title="góp ý học viên"
+        subtitle="Tiếp nhận và xử lý góp ý ẩn danh từ học viên."
       />
 
       {notice ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm font-medium text-emerald-900"
+          className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-4 py-3 text-sm font-medium text-[#0B6E4F] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{notice}</span>
@@ -209,7 +204,12 @@ export default function AdminFeedbacksPage() {
       ) : null}
 
       <Toolbar>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <MetaTag variant={unreadCount > 0 ? "warning" : "neutral"}>
+            <MessageSquareText className="h-3.5 w-3.5" aria-hidden={true} />
+            {unreadCount} góp ý mới chưa xử lý
+          </MetaTag>
+
           <select
             aria-label="Lọc theo trạng thái"
             value={statusFilter}
@@ -217,7 +217,7 @@ export default function AdminFeedbacksPage() {
               setStatusFilter(e.target.value as "all" | FeedbackStatus);
               setPage(1);
             }}
-            className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+            className="lms-input h-11 w-full text-sm sm:w-44"
           >
             <option value="all">Tất cả trạng thái</option>
             <option value="NEW">Mới tiếp nhận</option>
@@ -232,7 +232,7 @@ export default function AdminFeedbacksPage() {
               setCategoryFilter(e.target.value as "all" | FeedbackCategory);
               setPage(1);
             }}
-            className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+            className="lms-input h-11 w-full text-sm sm:w-44"
           >
             <option value="all">Tất cả phân loại</option>
             <option value="CONTENT">Nội dung học &amp; đề thi</option>
@@ -265,17 +265,17 @@ export default function AdminFeedbacksPage() {
         emptyTitle="Chưa có góp ý nào phù hợp"
         emptyDescription="Thay đổi bộ lọc tìm kiếm hoặc chờ học viên gửi góp ý ẩn danh mới."
       >
-        <ul className="space-y-4">
+        <ul className="space-y-3">
           {items.map((item) => (
             <li key={item.id}>
-              <article className="lms-card space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
+              <article className="lms-card space-y-3 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <MetaTag variant="neutral">Ẩn danh</MetaTag>
                     <MetaTag variant="info">{CATEGORY_LABELS[item.category]}</MetaTag>
                     {item.rating !== null && item.rating !== undefined ? (
                       <MetaTag variant="warning">
-                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" aria-hidden={true} />
+                        <Star className="h-3.5 w-3.5 fill-[#855400] text-[#855400] dark:fill-[#F2BD55] dark:text-[#F2BD55]" aria-hidden={true} />
                         {item.rating}/5 sao
                       </MetaTag>
                     ) : null}
@@ -285,7 +285,7 @@ export default function AdminFeedbacksPage() {
                     />
                     <time
                       dateTime={item.createdAt}
-                      className="text-xs text-slate-600"
+                      className="text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]"
                     >
                       {formatVnDateTime(item.createdAt)}
                     </time>
@@ -300,13 +300,13 @@ export default function AdminFeedbacksPage() {
                   </button>
                 </div>
 
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-900">
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#17161C] dark:text-[#F5F5F5]">
                   {item.content}
                 </p>
 
                 {item.adminNote ? (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-                    <span className="font-semibold text-slate-900">Ghi chú quản trị: </span>
+                  <div className="rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-3.5 py-2.5 text-xs text-[#47454F] dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]">
+                    <span className="font-semibold text-[#17161C] dark:text-[#F5F5F5]">Ghi chú quản trị: </span>
                     <span className="whitespace-pre-wrap">{item.adminNote}</span>
                   </div>
                 ) : null}

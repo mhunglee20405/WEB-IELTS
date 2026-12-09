@@ -75,6 +75,10 @@ export class ExamQuestion {
   /** Optional answer explanation shown to student after submission */
   @Prop({ trim: true })
   explanation?: string;
+
+  /** Max selections allowed for MULTIPLE_CHOICE_MULTIPLE */
+  @Prop()
+  maxSelections?: number;
 }
 
 export const ExamQuestionSchema = SchemaFactory.createForClass(ExamQuestion);
@@ -107,6 +111,14 @@ export class QuestionGroup {
   @Prop()
   maxWords?: number;
 
+  /** Max selections allowed for MULTIPLE_CHOICE_MULTIPLE */
+  @Prop()
+  maxSelections?: number;
+
+  /** Diagram / map / chart image URL for visual IELTS question groups */
+  @Prop()
+  diagramImageUrl?: string;
+
   /** Rich formatted HTML stimulus template containing numbered blanks (e.g. (1)_____) */
   @Prop()
   summaryTemplateHtml?: string;
@@ -138,6 +150,14 @@ export class ExamPart {
   /** HTML passage / reading text (Reading tests) */
   @Prop()
   contentHtml?: string;
+
+  /** Reference Vietnamese translation unlocked automatically after student completes their translation */
+  @Prop()
+  sampleTranslationHtml?: string;
+
+  /** Minimum word count required for student translation submission (default 30) */
+  @Prop({ type: Number, default: 30, min: 1 })
+  minTranslationWords?: number;
 
   /** Reference to an audio asset (Listening tests) */
   @Prop({ type: Types.ObjectId })
@@ -262,3 +282,4 @@ ExamTestSchema.index({ createdBy: 1, status: 1 });
 ExamTestSchema.index({ skill: 1, status: 1 });
 ExamTestSchema.index({ allowedModes: 1, status: 1 });
 ExamTestSchema.index({ difficulty: 1, status: 1 });
+ExamTestSchema.index({ 'parts._id': 1 });

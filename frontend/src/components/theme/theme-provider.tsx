@@ -244,14 +244,14 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
       title={label}
       data-testid="theme-toggle"
       className={cn(
-        "inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-slate-50",
+        "inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-[#47454F] transition-colors hover:border-black hover:bg-[#ECE9FD] hover:text-black dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:bg-[#22202B] dark:hover:text-white",
         className,
       )}
     >
       {isDark ? (
-        <Sun className="h-5 w-5 text-amber-400" aria-hidden={true} />
+        <Sun className="h-4 w-4 text-[#A998FF]" aria-hidden={true} />
       ) : (
-        <Moon className="h-5 w-5" aria-hidden={true} />
+        <Moon className="h-4 w-4" aria-hidden={true} />
       )}
     </button>
   );

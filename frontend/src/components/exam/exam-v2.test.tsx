@@ -353,9 +353,7 @@ describe("Phase 9 IELTS Practice, CBT Exam Engine, Question Bank & Translation W
     mockUserRole = "teacher";
     renderWithQuery(<TeacherNewAssignmentPage />);
     await screen.findByText(/Khung mở\/đóng bài tự động theo giờ Việt Nam/i);
-    fireEvent.change(screen.getByLabelText(/Chọn khóa học/i), {
-      target: { value: "crs-01" },
-    });
+    fireEvent.click(screen.getAllByRole("checkbox")[0]!);
     fireEvent.change(screen.getByLabelText(/Chọn đề đã xuất bản/i), {
       target: { value: "exam-read-full-01" },
     });

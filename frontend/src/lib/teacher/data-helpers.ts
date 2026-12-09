@@ -5,9 +5,10 @@ import {
   penaltiesApi,
   studentAssignmentsApi,
   studySessionsApi,
+  translationsApi,
   usersApi,
 } from "@/lib/api/endpoints";
-import { resolveBackendMediaUrl } from "@/lib/api/client";
+import { resolveDirectUploadUrl } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/error";
 import type {
   Assignment,
@@ -16,9 +17,12 @@ import type {
   PenaltyRecord,
   StudentAssignmentSummary,
   TeacherStudySummaryItem,
+  TranslationQueueItem,
   TranslationWorkspace,
 } from "@/lib/api/types";
 import { isMockApiMode } from "@/lib/env";
+
+export type { TranslationQueueItem };
 
 export interface TeacherStudentEntry extends CourseStudent {
   courses: Array<{
@@ -30,11 +34,6 @@ export interface TeacherStudentEntry extends CourseStudent {
   totalStudySeconds: number;
   last7DaysStudySeconds: number;
   lastActiveAt: string | null;
-}
-
-export interface TranslationQueueItem {
-  summary: StudentAssignmentSummary;
-  workspace: TranslationWorkspace;
 }
 
 export async function fetchAllCourses(): Promise<Course[]> {
@@ -103,6 +102,12 @@ export async function fetchTeacherStudentDirectory(
   );
 }
 
+type CourseWithLegacyId = Course & { _id?: string };
+type AssignmentWithLegacyFields = Omit<Assignment, "courseId"> & {
+  _id?: string;
+  courseId?: string | { id?: string; _id?: string; title?: string } | null;
+};
+
 export async function fetchAllTeacherAssignments(
   coursesInput?: Course[],
 ): Promise<Assignment[]> {
@@ -113,27 +118,27 @@ export async function fetchAllTeacherAssignments(
 
   const lists = await Promise.all(
     courses.map(async (course) => {
-      const cId = course.id || (course as any)._id;
+      const cId = course.id || (course as CourseWithLegacyId)._id;
       if (!cId) return [] as Assignment[];
       try {
         const res = await assignmentsApi.listByCourse(cId, { limit: 100 });
-        return (res.items ?? []).map((item: any) => {
+        return (res.items ?? []).map((rawItem) => {
+          const item = rawItem as unknown as AssignmentWithLegacyFields;
           const itemId = item.id || item._id;
-          const aCourseId =
-            typeof item.courseId === "object" && item.courseId !== null
-              ? item.courseId.id || item.courseId._id
-              : item.courseId || cId;
+          const courseObj =
+            typeof item.courseId === "object" && item.courseId !== null ? item.courseId : null;
+          const aCourseId = courseObj
+            ? courseObj.id || courseObj._id
+            : item.courseId || cId;
           const aCourseTitle =
-            item.courseTitle ||
-            (typeof item.courseId === "object" ? item.courseId.title : undefined) ||
-            course.title;
+            item.courseTitle || courseObj?.title || course.title;
           return {
-            ...item,
+            ...rawItem,
             id: itemId,
             _id: itemId,
             courseId: aCourseId,
             courseTitle: aCourseTitle,
-          } as Assignment;
+          } as unknown as Assignment;
         });
       } catch {
         return [] as Assignment[];
@@ -144,7 +149,7 @@ export async function fetchAllTeacherAssignments(
   const unique = new Map<string, Assignment>();
   for (const list of lists) {
     for (const item of list) {
-      const key = item.id || (item as any)._id;
+      const key = item.id || (item as Assignment & { _id?: string })._id;
       if (key) {
         unique.set(key, item);
       }
@@ -156,7 +161,44 @@ export async function fetchAllTeacherAssignments(
   );
 }
 
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) {
+    return [];
+  }
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+
+  const runWorker = async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      results[current] = await mapper(items[current]!, current);
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
+
+function isIgnorableMissingResourceError(err: unknown): boolean {
+  return err instanceof ApiError && (err.statusCode === 404 || err.statusCode === 403);
+}
+
 export async function fetchTeacherTranslationQueue(): Promise<TranslationQueueItem[]> {
+  try {
+    const res = await translationsApi.getTeacherQueue({ limit: 100 });
+    return res.items;
+  } catch (err) {
+    if (!(err instanceof ApiError && err.statusCode === 404)) {
+      throw err;
+    }
+  }
+
   const assignments = await fetchAllTeacherAssignments();
   const readingAssignments = assignments.filter(
     (item) => item.exerciseType === "reading" || !item.exerciseType,
@@ -165,15 +207,20 @@ export async function fetchTeacherTranslationQueue(): Promise<TranslationQueueIt
     return [];
   }
 
-  const studentRowsByAssignment = await Promise.all(
-    readingAssignments.map(async (assignment) => {
+  const studentRowsByAssignment = await mapWithConcurrency(
+    readingAssignments,
+    5,
+    async (assignment) => {
       try {
         const res = await assignmentsApi.listStudents(assignment.id, { limit: 100 });
         return res.items;
-      } catch {
-        return [] as StudentAssignmentSummary[];
+      } catch (err) {
+        if (isIgnorableMissingResourceError(err)) {
+          return [] as StudentAssignmentSummary[];
+        }
+        throw err;
       }
-    }),
+    },
   );
 
   const candidates = studentRowsByAssignment
@@ -184,18 +231,19 @@ export async function fetchTeacherTranslationQueue(): Promise<TranslationQueueIt
         (sa.translationAvailable || sa.translationStatus !== "not_started"),
     );
 
-  const hydrated = await Promise.all(
-    candidates.map(async (summary) => {
-      try {
-        const workspace = await studentAssignmentsApi.getTranslation(
-          summary.studentAssignmentId,
-        );
-        return { summary, workspace };
-      } catch {
+  const hydrated = await mapWithConcurrency(candidates, 5, async (summary) => {
+    try {
+      const workspace = await studentAssignmentsApi.getTranslation(
+        summary.studentAssignmentId,
+      );
+      return { summary, workspace };
+    } catch (err) {
+      if (isIgnorableMissingResourceError(err)) {
         return null;
       }
-    }),
-  );
+      throw err;
+    }
+  });
 
   const priorityOrder: Record<TranslationWorkspace["status"], number> = {
     submitted: 0,
@@ -318,7 +366,7 @@ function uploadFileWithXhr(
   mimeType: string,
   onProgress: (percent: number) => void,
 ): Promise<void> {
-  const resolvedUrl = resolveBackendMediaUrl(url);
+  const resolvedUrl = resolveDirectUploadUrl(url);
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", resolvedUrl, true);

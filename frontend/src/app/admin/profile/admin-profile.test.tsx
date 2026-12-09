@@ -156,14 +156,14 @@ describe("AdminProfilePage", () => {
     const submitBtn = screen.getByRole("button", { name: /Xác nhận đổi mật khẩu/i });
 
     fireEvent.change(currentPassInput, { target: { value: "Admin@2026!Secure" } });
-    fireEvent.change(newPassInput, { target: { value: "NewPassword@2026!Strong" } });
-    fireEvent.change(confirmPassInput, { target: { value: "NewPassword@2026!Strong" } });
+    fireEvent.change(newPassInput, { target: { value: "NewPassword.2026+Strong" } });
+    fireEvent.change(confirmPassInput, { target: { value: "NewPassword.2026+Strong" } });
     fireEvent.click(submitBtn);
 
     await vi.waitFor(() => {
       expect(authApi.changePassword).toHaveBeenCalledWith({
         currentPassword: "Admin@2026!Secure",
-        newPassword: "NewPassword@2026!Strong",
+        newPassword: "NewPassword.2026+Strong",
       });
     });
 

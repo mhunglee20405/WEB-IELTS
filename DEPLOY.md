@@ -1,224 +1,263 @@
-# HƯỚNG DẪN TRIỂN KHAI PRODUCTION MIỄN PHÍ DỰ ÁN WEB-IELTS
-> **Kiến trúc:** Frontend (Vercel) + Backend (Docker trên Render Free 512MB) + MongoDB Atlas + Redis Cloud
+# CẨM NANG TRIỂN KHAI PRODUCTION (PHƯƠNG ÁN B — MANAGED CLOUD PAAS ~500K/THÁNG)
+
+> **Kiến trúc:** Railway Singapore (`frontend` + `backend-api` + `backend-worker` + `redis`) + MongoDB Atlas `Flex` (Singapore) + Cloudflare (Free DNS/WAF/CDN + R2 Object Storage `0đ` băng thông) + Resend SMTP  
+> **Tổng chi phí vận hành thực tế:** `~460.000đ – 535.000đ / tháng` (`~$18 – $21 / tháng`) — Không ngủ đông 24/7, hợp pháp 100% thương mại, tự động Zero-Downtime Deploy sau khi GitHub CI xanh.
 
 ---
 
-## I. TỔNG QUAN KIẾN TRÚC & CHECKLIST CHUẨN BỊ
+## I. TỔNG QUAN SƠ ĐỒ KẾT NỐI & DỰ TOÁN CHI PHÍ
 
-### 1. Sơ đồ luồng hoạt động
+```text
+[Học viên / Giáo viên / Admin tại Việt Nam]
+                 │
+                 ▼ (HTTPS - Tên miền riêng, VD: riseielts.com)
+┌─────────────────────────────────────────────────────────────────────┐
+│  CLOUDFLARE EDGE (0đ DNS + WAF + Anti-DDoS + Cache /_next/static/*) │
+└────────────────┬───────────────────────────────────┬────────────────┘
+                 │                                   │ (Presigned PUT / GET trực tiếp)
+                 ▼                                   ▼
+┌──────────────────────────────────────┐  ┌─────────────────────────────────────┐
+│  RAILWAY.COM (Region: Singapore)     │  │  CLOUDFLARE R2 (APAC)               │
+│  Gói Hobby $5 + Pay-per-use (~$9-$11)│  │  - Bucket: rise-ielts-prod-media    │
+│  Mạng nội bộ IPv6 *.railway.internal │  │  - Audio Listening 50MB & Ảnh 10MB  │
+│                                      │  │  - Miễn phí 10GB đầu, 0đ băng thông │
+│  1. frontend (Next.js 16 Standalone) │  └─────────────────────────────────────┘
+│     └── Rewrite /api/v1/* (<1ms)     │
+│         ▼                            │  ┌─────────────────────────────────────┐
+│  2. backend-api (NestJS, APP_ROLE=api)──►  MONGODB ATLAS FLEX ($8/tháng)      │
+│  3. backend-worker (APP_ROLE=worker) ───►  - Region: AWS Singapore            │
+│  4. redis (Managed Redis Private)    │  │  - 3-Node Replica Set + Daily Backup│
+└──────────────────┬───────────────────┘  └─────────────────────────────────────┘
+                   │ (SMTP TLS 465)
+                   ▼
+┌──────────────────────────────────────┐
+│  RESEND.COM (0đ cho 3.000 mail/tháng)│
+│  - DKIM / SPF / DMARC tên miền riêng │
+└──────────────────────────────────────┘
 ```
-[Học viên / Giáo viên]
-         │
-         ▼ (HTTPS)
-┌────────────────────────────────────────────────────────┐
-│               VERCEL (Global Edge CDN)                 │
-│   Frontend Next.js 16 (App Router + React 19)          │
-│   - Rewrite Proxy: /api/v1/* ──► Render Backend        │
-└───────────────────────────┬────────────────────────────┘
-                            │ (Server-to-Server HTTPS)
-                            ▼
-┌────────────────────────────────────────────────────────┐
-│             RENDER.COM (Docker Container)              │
-│   Gói Free: 512MB RAM / 0.1 CPU                        │
-│   Image kéo từ: ghcr.io/<owner>/web-ielts-backend      │
-│   - Port: 3000 (bind 0.0.0.0)                          │
-│   - Memory cap: V8 max-old-space-size = 384MB          │
-│   - Runtime: NestJS API + BullMQ Worker + Scheduler    │
-└──────────────┬──────────────────────────┬──────────────┘
-               │                          │
-               ▼                          ▼
-┌──────────────────────────────┐ ┌──────────────────────────────┐
-│   MongoDB Atlas (M0 Free)    │ │ Upstash Redis / Render Redis │
-│   - 3-Node Replica Set       │ │ - Lưu trữ hàng đợi BullMQ    │
-│   - Hỗ trợ Mongoose Tx       │ │ - Cronjob quét deadline 60s  │
-└──────────────────────────────┘ └──────────────────────────────┘
-```
 
-### 2. Checklist tài khoản & dịch vụ cần chuẩn bị trước:
-- [ ] **GitHub Account:** Repository chứa mã nguồn dự án (`mhunglee20405/WEB-IELTS`).
-- [ ] **Render Account:** Đăng ký miễn phí tại [render.com](https://render.com).
-- [ ] **Vercel Account:** Đăng ký miễn phí tại [vercel.com](https://vercel.com) (kết nối tài khoản GitHub).
-- [ ] **MongoDB Atlas Account:** Đăng ký tại [cloud.mongodb.com](https://cloud.mongodb.com) (tạo cluster M0 Free, đã bật sẵn Replica Set).
-- [ ] **Redis Account:** Dùng **Render Redis** (tạo trực tiếp trên Render) hoặc **Upstash Redis** ([upstash.com](https://upstash.com)).
+### Bảng kiểm soát ngân sách hàng tháng:
+1. **Railway (`ap-southeast-1` Singapore):** `~$9 – $11 / tháng` (`~230k – 280k VNĐ`). *Khuyến nghị đặt Hard Usage Limit = `$12` trong Railway Billing để khóa trần chi phí.*
+2. **MongoDB Atlas `Flex` (`ap-southeast-1` Singapore):** `$8 / tháng` cố định (`~204k VNĐ`).
+3. **Cloudflare DNS/WAF (Free) + Cloudflare R2 (Pay-as-you-go):** `0đ – 15k VNĐ / tháng` (miễn phí `10 GB` đầu + `0đ` băng thông nghe đề).
+4. **Resend SMTP (`3.000 mail/tháng`) + Better Stack Uptime:** `0đ`.
+5. **Tên miền riêng (`.com` / `.edu.vn` chia trung bình năm):** `~25k – 35k VNĐ / tháng`.
 
 ---
 
-## II. KẾT QUẢ AUDIT CODEBASE & NHỮNG VIỆC CẦN LƯU Ý / ĐIỀU CHỈNH
+## II. BƯỚC 1 — CẤU HÌNH TÊN MIỀN & CLOUDFLARE R2 (LƯU ĐỀ NGHE / ẢNH)
 
-Dựa trên việc kiểm tra toàn bộ mã nguồn hiện tại của dự án:
+1. **Đưa tên miền lên Cloudflare (Gói Free):**
+   - Đăng ký/đăng nhập [dash.cloudflare.com](https://dash.cloudflare.com), thêm tên miền của trung tâm (ví dụ `riseielts.com`) và đổi Nameserver tại nhà đăng ký tên miền về Cloudflare.
+   - Vào mục **SSL/TLS** -> Chọn chế độ **`Full (Strict)`**.
 
-| Hạng mục kiểm tra | Trạng thái hiện tại | Đánh giá & Việc cần làm |
-| :--- | :--- | :--- |
-| **1. Cổng (Port) & Host** | `app.listen(port)` đọc `process.env.PORT` | Cần đảm bảo backend lắng nghe rõ ràng trên host `0.0.0.0` (thay vì mặc định có thể trỏ `localhost`) để Render có thể định tuyến lưu lượng vào container Docker. |
-| **2. Kiểm soát RAM 512MB** | Node.js V8 mặc định có thể dùng tới 1.4GB RAM | **Rất nguy hiểm trên Render Free (512MB):** Container sẽ bị hệ thống Render "kill" ngay lập tức (lỗi OOM Exit Code 137). Cần cấu hình biến môi trường `NODE_OPTIONS="--max-old-space-size=384"` để Node dọn rác trước khi vượt quá 512MB. |
-| **3. Cấu hình CORS** | Đã hỗ trợ `CORS_ALLOWED_ORIGINS` | Đã hỗ trợ danh sách domain từ env. Ngoài ra, Frontend đã có cơ chế `rewrites` trong `next.config.ts`, giúp chuyển tiếp server-to-server và triệt tiêu 100% lỗi CORS. |
-| **4. Docker & .dockerignore** | Đã có `Backend/Dockerfile` multi-stage build và `.dockerignore` | Dockerfile đã tối ưu chạy trên `node:22-alpine` với user không có quyền root (`appuser`). File `.dockerignore` đã chặn rò rỉ `node_modules` và `.env` vào image. |
-| **5. CI/CD GitHub Actions** | Đã có workflow `.github/workflows/deploy.yml` | Workflow tự động kích hoạt khi push code vào nhánh `main`, build Docker image tối ưu đẩy lên `ghcr.io`, và kích hoạt Render Deploy Hook. |
-| **6. Health check & Lưu trữ** | Đã có `/api/v1/health/live` và `/api/v1/health/ready` | Health check đã chuẩn NestJS Terminus. Về lưu trữ: Ổ cứng Render Free là **tạm thời (ephemeral)**, nếu có tệp tải lên cần dùng Cloudflare R2 / AWS S3 nếu muốn lưu trữ vĩnh viễn sau các lần khởi động lại. |
-
-### Chi tiết các vị trí code ứng dụng cần sửa đổi (để duyệt trước khi sửa):
-
-1. **Host Binding (`Backend/src/main.ts` - Dòng 16):**
-   - **Hiện tại:** `await app.listen(port);`
-   - **Cần sửa:** `await app.listen(port, '0.0.0.0');`
-   - **Lý do:** Trong Docker trên Render, nếu không chỉ định rõ ràng `0.0.0.0`, Node.js có thể bind vào `127.0.0.1` (loopback nội bộ), khiến reverse proxy của Render không thể chuyển tiếp request bên ngoài vào container.
-
-2. **CORS Origins (`Backend/src/config/configuration.ts` - Dòng 93):**
-   - **Hiện tại:** `allowedOrigins: (process.env.CORS_ALLOWED_ORIGINS || 'http://localhost:3000').split(',')`
-   - **Không cần sửa code**, chỉ cần khai báo biến `CORS_ALLOWED_ORIGINS` trên Render bao gồm domain Frontend (ví dụ `https://web-ielts.vercel.app,http://localhost:3000`). Ngoài ra, Next.js rewrite proxy ở Frontend đã tự loại trừ CORS cho các request xuất phát từ web.
-
-3. **Redis URL / Connection (`Backend/src/config/configuration.ts` - Dòng 51-62 & `Backend/src/app.module.ts` - Dòng 50-51):**
-   - **Hiện tại:** Đang đọc 3 biến riêng lẻ `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`.
-   - **Nếu dùng Render Managed Redis:** Điền trực tiếp `REDIS_HOST=red-xxxxxxxxxxxx` và `REDIS_PORT=6379` (không cần password, không cần sửa code).
-   - **Nếu dùng Upstash Redis (chuỗi URL dạng `rediss://...`):** Cần sửa code để parse chuỗi `REDIS_URL` hoặc bổ sung tùy chọn `tls: {}` trong cấu hình ioredis/bullmq. Khuyến nghị dùng **Render Managed Redis** để không cần can thiệp logic code.
-
----
-
-## III. BẢNG BIẾN MÔI TRƯỜNG (ENVIRONMENT VARIABLES) CHI TIẾT
-
-### 1. Biến môi trường cho Backend (Cấu hình trên Render Web Service)
-
-| Tên biến (Key) | Giá trị thực tế của dự án | Giải thích ý nghĩa |
-| :--- | :--- | :--- |
-| `NODE_ENV` | `production` | Bật chế độ production tối ưu hiệu năng |
-| `PORT` | `3000` | Cổng HTTP server bên trong Docker container (khớp với `EXPOSE 3000`) |
-| `API_PREFIX` | `api/v1` | Tiền tố cho toàn bộ REST API endpoint |
-| `NODE_OPTIONS` | `--max-old-space-size=384` | **Tối ưu RAM 512MB:** Giới hạn V8 Heap tối đa 384MB để không bị OOM Kill |
-| `HEALTH_HEAP_THRESHOLD_MB` | `384` | Ngưỡng kiểm tra cảnh báo bộ nhớ trong endpoint `/health/memory` |
-| `MONGODB_URI` | `mongodb+srv://mhunguit2005_db_user:eVuAvcJQdPQnnyIw@cluster0.2paqxox.mongodb.net/ielts_lms_customer?retryWrites=true&w=majority` | Chuỗi kết nối MongoDB Atlas (Replica Set cho Transaction) |
-| `MONGODB_DNS_SERVERS` | `8.8.8.8,1.1.1.1` | Override DNS resolver tránh lỗi phân giải SRV trên cloud |
-| `REDIS_HOST` | `red-xxxxxxxxxxxx` (hoặc Upstash endpoint) | Host máy chủ Redis để chạy BullMQ Worker |
-| `REDIS_PORT` | `6379` | Cổng kết nối Redis |
-| `REDIS_PASSWORD` | *(Mật khẩu Redis hoặc để trống)* | Mật khẩu xác thực Redis |
-| `JWT_ACCESS_SECRET` | `LLr3j6TqeHB--GeUSYSUSGIr3i7li1TLzYWzgtgmC3ZZN8DMybnT5G8_HMVAqLm9` | Khóa bí mật ký JWT Access Token (tối thiểu 32 ký tự) |
-| `JWT_ACCESS_EXPIRES_IN` | `15m` | Thời gian hết hạn của Access Token |
-| `JWT_REFRESH_SECRET` | `XYUHTfihJLDPdN5_M2gmyFTnVKmtzJ5XCu_8hu61lIFJA0BH-2fWsUGRd5YKZOlI` | Khóa bí mật ký JWT Refresh Token |
-| `JWT_REFRESH_EXPIRES_IN` | `7d` | Thời gian hết hạn của Refresh Token |
-| `CORS_ALLOWED_ORIGINS` | `https://web-ielts.vercel.app,http://localhost:3000` | Danh sách domain được phép gọi API trực tiếp |
-| `STORAGE_TYPE` | `disk` | Kiểu lưu trữ (cục bộ) |
-| `STORAGE_LOCAL_PATH` | `/app/uploads` | Thư mục lưu file trong container |
-
----
-
-### 2. Biến môi trường cho Frontend (Cấu hình trên Vercel Project)
-
-| Tên biến (Key) | Giá trị cấu hình | Giải thích ý nghĩa |
-| :--- | :--- | :--- |
-| `NEXT_PUBLIC_API_MODE` | `live` | **Bắt buộc:** Kích hoạt chế độ gọi API thật (thay vì dùng in-memory mock) |
-| `BACKEND_INTERNAL_URL` | `https://ielts-lms-backend.onrender.com` | URL của Backend trên Render dùng cho Next.js server rewrite proxy |
-| `NEXT_PUBLIC_API_BASE_URL` | `/api/v1` | Đường dẫn API tương đối (trình duyệt gọi cùng domain, loại bỏ hoàn toàn lỗi CORS) |
-| `NEXT_PUBLIC_DEFAULT_TIMEZONE` | `Asia/Ho_Chi_Minh` | Thiết lập múi giờ Việt Nam (GMT+7) cho hệ thống bài tập và lịch thi |
-
----
-
-## IV. HƯỚNG DẪN CẤU HÌNH TỪNG BƯỚC
-
-### BƯỚC 1: Chuẩn bị MongoDB Atlas & Redis
-1. **MongoDB Atlas:**
-   - Đăng nhập [cloud.mongodb.com](https://cloud.mongodb.com) -> Vào **Network Access**.
-   - Đảm bảo đã thêm IP `0.0.0.0/0` (Allow Access from Anywhere) để Render kết nối được.
-2. **Redis Service:**
-   - Tạo Redis trên [render.com](https://render.com) (chọn **New +** -> **Redis**, Region: `Singapore`).
-   - Sao chép **Internal Redis Host** (dạng `red-xxxxxxxxxxxx`) và **Port** `6379`.
-
----
-
-### BƯỚC 2: Cấu hình GitHub Actions & Quyền cho GitHub Packages (GHCR)
-1. **Kiểm tra workflow:** File `.github/workflows/deploy.yml` đã được thiết lập sẵn trong repo (tự động kích hoạt khi push vào nhánh `main` hoặc kích hoạt thủ công qua `workflow_dispatch`).
-2. **Kích hoạt build Docker image:**
-   - Commit và push code lên nhánh `main`:
-     ```bash
-     git push origin main
+2. **Tạo Bucket Cloudflare R2:**
+   - Trên thanh bên trái Cloudflare, chọn **R2 Object Storage** (kích hoạt Pay-as-you-go, không mất phí khi dưới 10GB).
+   - Bấm **Create bucket**:
+     - **Bucket name:** `rise-ielts-prod-media`
+     - **Location:** Chọn **Asia-Pacific (APAC)**
+   - Vào tab **Settings** của bucket `rise-ielts-prod-media` -> cuộn xuống mục **CORS Policy** -> bấm **Add CORS policy** và dán chính xác đoạn JSON sau (thay `https://riseielts.com` bằng tên miền thật của bạn):
+     ```json
+     [
+       {
+         "AllowedOrigins": [
+           "https://riseielts.com",
+           "https://www.riseielts.com"
+         ],
+         "AllowedMethods": [
+           "GET",
+           "PUT",
+           "HEAD"
+         ],
+         "AllowedHeaders": [
+           "Content-Type",
+           "Range"
+         ],
+         "ExposeHeaders": [
+           "ETag",
+           "Content-Length",
+           "Content-Range"
+         ],
+         "MaxAgeSeconds": 3600
+       }
+     ]
      ```
-   - Vào tab **Actions** trên GitHub để theo dõi build Docker và push image lên `ghcr.io`.
-3. **Chuyển quyền Package sang Public (để Render kéo image không cần mật khẩu):**
-   - Vào trang cá nhân GitHub: `https://github.com/mhunglee20405?tab=packages`.
-   - Bấm vào package **`web-ielts-backend`** -> Bấm **Package settings** (cột bên phải).
-   - Cuộn xuống **Danger Zone** -> **Change package visibility** -> Chọn **Public**.
-   *(Nếu muốn giữ Private, bạn cần tạo GitHub Personal Access Token và khai báo vào mục Image Credentials trên Render)*.
+   - Cũng trong tab **Settings** của bucket `rise-ielts-prod-media` -> mục **Object lifecycle rules** -> bấm **Add rule**:
+     - **Rule name:** `cleanup-abandoned-staging-uploads`
+     - **Rule scope:** Apply to objects with prefix `staging/`
+     - **Lifecycle action:** Delete uploaded objects after **`1` day** *(tự động dọn sạch mọi file đang tải dở mà giáo viên đóng trình duyệt giữa chừng, không tốn dung lượng R2)*.
+
+3. **Tạo khóa truy cập R2 S3 API:**
+   - Quay ra trang chính **R2** -> bấm **Manage R2 API Tokens** -> **Create API token**:
+     - **Permissions:** `Object Read & Write`
+     - **Specify bucket(s):** Chỉ định riêng bucket `rise-ielts-prod-media`
+   - Lưu lại 3 thông số hiển thị trên màn hình:
+     - `S3_ENDPOINT`: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` *(chỉ lấy tới `.com`, không kèm tên bucket ở đuôi)*
+     - `S3_ACCESS_KEY_ID`: `<Access Key ID>`
+     - `S3_SECRET_ACCESS_KEY`: `<Secret Access Key>`
 
 ---
 
-### BƯỚC 3: Tạo Free Web Service trên Render từ Image GHCR
-1. Đăng nhập [render.com](https://render.com) -> Bấm **New +** -> Chọn **Web Service**.
-2. Chọn tab: **Existing Image** (Deploy an existing image from a registry).
-3. Nhập đường dẫn image trên GitHub Packages:
+## III. BƯỚC 2 — CẤU HÌNH EMAIL GIAO DỊCH TRÊN RESEND (0Đ / 3.000 MAIL)
+
+1. Đăng nhập [resend.com](https://resend.com) -> Vào **Domains** -> **Add Domain**.
+2. Nhập tên miền phụ gửi thư: `notify.riseielts.com` (Region: `Singapore / ap-northeast-1`).
+3. Bấm xác thực tự động với Cloudflare (hoặc copy 3 bản ghi TXT/MX `DKIM`, `SPF`, `DMARC` dán vào DNS Cloudflare) cho tới khi trạng thái chuyển sang **`Verified`**.
+4. Vào mục **API Keys** -> **Create API Key** -> Copy chuỗi khóa dạng `re_xxxxxxxxxxxxxxxxx` (dùng làm `SMTP_PASS`).
+
+---
+
+## IV. BƯỚC 3 — KHỞI TẠO DATABASE MONGODB ATLAS FLEX ($8/THÁNG)
+
+1. Đăng nhập [cloud.mongodb.com](https://cloud.mongodb.com) -> **Create Deployment**:
+   - Chọn gói **`Flex`** (`$8/month` cap, có sẵn 3-Node Replica Set và Daily Backup).
+   - **Cloud Provider & Region:** Chọn **AWS — Singapore (`ap-southeast-1`)**.
+   - **Cluster Name:** `rise-ielts-prod`.
+2. Vào **Database Access** -> Tạo Database User (ví dụ `ielts_prod_app`) với mật khẩu ngẫu nhiên mạnh (chỉ gồm chữ và số để khỏi phải URL-encode ký tự đặc biệt), quyền **`Read and write to any database`**.
+3. Vào **Network Access**:
+   - Thêm `0.0.0.0/0` (hoặc nếu sau này nâng gói Railway Pro có Static Outbound IP thì thay bằng IP tĩnh của Railway Singapore).
+4. Bấm **Connect** -> **Drivers** -> Copy chuỗi kết nối và thêm tên database `ielts_lms_prod` vào trước dấu `?`:
    ```text
-   ghcr.io/mhunglee20405/web-ielts-backend:latest
+   mongodb+srv://ielts_prod_app:<MAT_KHAU_DB>@rise-ielts-prod.xxxxx.mongodb.net/ielts_lms_prod?retryWrites=true&w=majority
    ```
-4. Điền các trường thông số:
-   - **Name:** `ielts-lms-backend`
-   - **Region:** `Singapore`
-   - **Instance Type:** `Free` (512MB RAM / 0.1 CPU)
-5. Nhập toàn bộ biến môi trường ở **Mục III.1** vào phần **Environment Variables**.
-6. Mục **Advanced**:
-   - **Health Check Path:** `/api/v1/health/live`
-7. Bấm **Create Web Service**. Render sẽ kéo image về và khởi động container trong vòng 30 giây.
 
 ---
 
-### BƯỚC 4: Lấy Deploy Hook để tự động hóa 100% CI/CD
-1. Sau khi service trên Render tạo xong, vào tab **Settings** của service đó.
-2. Cuộn xuống mục **Deploy Hook** -> Sao chép URL có dạng: `https://api.render.com/deploy/srv-xxxx?key=yyyy`.
-3. Quay lại GitHub repository: `https://github.com/mhunglee20405/WEB-IELTS/settings/secrets/actions`.
-4. Bấm **New repository secret**:
-   - **Name:** `RENDER_DEPLOY_HOOK_URL`
-   - **Value:** *(Dán URL Deploy Hook vừa copy)*
-5. Bấm **Add secret**.
-*Từ thời điểm này, mỗi khi push code Backend lên GitHub, GitHub Actions sẽ tự build Docker image và tự kích hoạt Render deploy bản mới hoàn toàn tự động!*
+## V. BƯỚC 4 — TRIỂN KHAI 4 SERVICES TRÊN RAILWAY SINGAPORE
+
+1. Đăng nhập [railway.com](https://railway.com), nâng cấp tài khoản lên gói **Hobby (`$5/month`)**.
+   - Vào **Workspace Settings -> Usage** -> Bật **Usage Limit = `$12`** để bảo vệ ngân sách luôn quanh mốc ~500k/tháng.
+2. Bấm **New Project** -> **Empty Project** -> Đặt tên `rise-ielts-production`.
+   - Vào **Project Settings -> Environments / Default Region** -> Chọn **`Asia-Southeast (Singapore)`**.
+
+### 4.1. Khai báo Shared Variables (Dùng chung cho cả API & Worker, chỉ cần nhập 1 lần)
+Vào **Project Settings -> Shared Variables**, thêm các biến dùng chung sau:
+
+| Tên biến (Shared Variable) | Giá trị chuẩn |
+| :--- | :--- |
+| `NODE_ENV` | `production` |
+| `API_PREFIX` | `api/v1` |
+| `MONGODB_URI` | `mongodb+srv://ielts_prod_app:<PASS>@<CLUSTER>/ielts_lms_prod?retryWrites=true&w=majority` |
+| `MONGODB_DNS_SERVERS` | `8.8.8.8,1.1.1.1` |
+| `JWT_ACCESS_SECRET` | `<Sinh chuỗi ngẫu nhiên 64 ký tự riêng cho Production>` |
+| `JWT_ACCESS_EXPIRES_IN` | `15m` |
+| `JWT_REFRESH_SECRET` | `<Sinh chuỗi ngẫu nhiên 64 ký tự KHÁC Access Secret>` |
+| `JWT_REFRESH_EXPIRES_IN` | `7d` |
+| `STORAGE_TYPE` | `s3` |
+| `S3_ENDPOINT` | `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` |
+| `S3_REGION` | `auto` |
+| `S3_BUCKET` | `rise-ielts-prod-media` |
+| `S3_ACCESS_KEY_ID` | `<R2_ACCESS_KEY_ID>` |
+| `S3_SECRET_ACCESS_KEY` | `<R2_SECRET_ACCESS_KEY>` |
+| `S3_PRESIGN_EXPIRES_SECONDS` | `3600` |
+| `SMTP_HOST` | `smtp.resend.com` |
+| `SMTP_PORT` | `465` |
+| `SMTP_SECURE` | `true` |
+| `SMTP_USER` | `resend` |
+| `SMTP_PASS` | `re_xxxxxxxxxxxxxxxxx` |
+| `MAIL_FROM_NAME` | `RISE IELTS Academy` |
+| `MAIL_FROM_ADDRESS` | `no-reply@notify.riseielts.com` |
+| `FRONTEND_URL` | `https://riseielts.com` |
+| `CORS_ALLOWED_ORIGINS` | `https://riseielts.com,https://www.riseielts.com` |
 
 ---
 
-### BƯỚC 5: Khởi tạo Database Indexes & Tài khoản Quản trị (Admin)
-Sau khi Backend trên Render chuyển trạng thái **Live**, chạy lệnh khởi tạo từ máy local:
+### 4.2. Tạo Service 1 — `redis` (Managed Redis nội bộ)
+1. Trong giao diện Railway Project, bấm **+ Create** -> **Database** -> **Add Redis**.
+2. Vào **Settings** của service `Redis`:
+   - Đảm bảo Region là **Singapore**.
+   - Trong mục **Networking -> Public Networking**: Giữ trạng thái **TẮT** (chỉ dùng mạng riêng `redis.railway.internal` bảo mật tuyệt đối).
+
+---
+
+### 4.3. Tạo Service 2 — `backend-api` (HTTP API)
+1. Bấm **+ Create** -> **GitHub Repo** -> Chọn repo `WEB-IELTS` -> Đặt tên service là **`backend-api`**.
+2. Vào tab **Settings** của `backend-api`:
+   - **Source -> Root Directory:** `/Backend`
+   - **Source -> Wait for CI:** Bật **`ON`** *(Railway sẽ chờ GitHub Actions chạy pass toàn bộ Unit + E2E rồi mới deploy)*.
+   - **Deploy -> Healthcheck Path:** `/api/v1/health/ready`
+   - **Networking -> Public Networking:** Bấm **Generate Domain** (hoặc gắn custom domain `api.riseielts.com` nếu muốn giám sát trực tiếp từ Better Stack).
+3. Vào tab **Variables** của `backend-api`:
+   - Bấm **Add Shared Variables** -> chọn toàn bộ các biến Shared đã tạo ở mục 4.1.
+   - Thêm các biến riêng của `backend-api`:
+     ```env
+     APP_ROLE=api
+     PORT=3000
+     REDIS_URL=${{Redis.REDIS_URL}}
+     NODE_OPTIONS=--max-old-space-size=1024
+     HEALTH_HEAP_THRESHOLD_MB=850
+     ```
+   *(Lưu ý: Viết đúng tên service Redis của bạn trong `${{Redis.REDIS_URL}}` — Railway sẽ tự gợi ý biến tham chiếu khi gõ `${{`)*.
+
+---
+
+### 4.4. Tạo Service 3 — `backend-worker` (BullMQ Worker độc lập)
+1. Bấm **+ Create** -> **GitHub Repo** -> Chọn lại repo `WEB-IELTS` -> Đặt tên service là **`backend-worker`**.
+2. Vào tab **Settings** của `backend-worker`:
+   - **Source -> Root Directory:** `/Backend`
+   - **Source -> Wait for CI:** Bật **`ON`**.
+   - **Deploy -> Custom Start Command:** `node dist/workers/worker.main`
+   - **Deploy -> Healthcheck Path:** **Để trống** *(Worker chạy ngầm qua Redis, không mở cổng HTTP)*.
+   - **Networking -> Public Networking:** Giữ trạng thái **TẮT**.
+3. Vào tab **Variables** của `backend-worker`:
+   - Bấm **Add Shared Variables** -> chọn toàn bộ biến Shared ở mục 4.1.
+   - Thêm các biến riêng của `backend-worker`:
+     ```env
+     APP_ROLE=worker
+     REDIS_URL=${{Redis.REDIS_URL}}
+     NODE_OPTIONS=--max-old-space-size=384
+     ```
+
+---
+
+### 4.5. Tạo Service 4 — `frontend` (Next.js 16 Standalone)
+1. Bấm **+ Create** -> **GitHub Repo** -> Chọn repo `WEB-IELTS` -> Đặt tên service là **`frontend`**.
+2. Vào tab **Settings** của `frontend`:
+   - **Source -> Root Directory:** `/frontend` *(tự động nhận `frontend/railway.json` và `frontend/Dockerfile` với Healthcheck `/login`)*.
+   - **Source -> Wait for CI:** Bật **`ON`**.
+   - **Networking -> Custom Domain:** Nhập `riseielts.com` (và `www.riseielts.com`). Copy giá trị `CNAME` mà Railway cấp sang bảng DNS trên Cloudflare (bật đám mây cam **Proxied**).
+3. Vào tab **Variables** của `frontend`, thêm đúng 5 biến sau:
+   ```env
+   PORT=3000
+   NEXT_PUBLIC_API_MODE=live
+   NEXT_PUBLIC_API_BASE_URL=/api/v1
+   NEXT_PUBLIC_DEFAULT_TIMEZONE=Asia/Ho_Chi_Minh
+   BACKEND_INTERNAL_URL=http://${{backend-api.RAILWAY_PRIVATE_DOMAIN}}:3000
+   ```
+   *(Cơ chế này định tuyến toàn bộ `/api/v1/*` đi xuyên qua mạng riêng IPv6 Singapore của Railway với độ trễ `< 1ms`, miễn phí băng thông nội bộ và giữ Cookie đăng nhập là First-Party 100% trên mọi trình duyệt Safari/iOS. Lưu ý: `BACKEND_INTERNAL_URL` được Next.js nhúng vào lúc build nên hãy tạo `backend-api` ở mục 4.3 trước khi deploy `frontend`)*.
+
+---
+
+## VI. BƯỚC 5 — KHỞI TẠO INDEXES & TÀI KHOẢN QUẢN TRỊ VIÊN (CHẠY 1 LẦN)
+
+Sau khi `backend-api` trên Railway báo **Active (Healthy)**, chạy 2 lệnh khởi tạo một lần từ máy local trỏ vào `MONGODB_URI` của Atlas Flex (hoặc chạy qua `railway run` bằng Railway CLI):
+
 ```powershell
-cd Backend
+Set-Location Backend
 
-# 1. Khởi tạo toàn bộ Indexes trên MongoDB Atlas
+# Tạm truyền MONGODB_URI Production chỉ cho phiên PowerShell hiện tại (không lưu vào file Git)
+$env:MONGODB_URI = "mongodb+srv://ielts_prod_app:<PASS>@<CLUSTER>/ielts_lms_prod?retryWrites=true&w=majority"
+$env:JWT_ACCESS_SECRET = "<CHUOI_64_KY_TU_TREN_RAILWAY>"
+$env:JWT_REFRESH_SECRET = "<CHUOI_64_KY_TU_KHAC_TREN_RAILWAY>"
+
+# 1. Tạo toàn bộ Unique & Compound Indexes trên MongoDB Atlas
 npm run init:indexes
 
-# 2. Tạo tài khoản Admin hệ thống
-npm run bootstrap:admin -- --email admin@ielts-lms.edu.vn --password "Admin@123456" --fullname "System Admin"
+# 2. Tạo tài khoản Admin gốc đầu tiên
+npm run bootstrap:admin -- --email admin@riseielts.com --password "<MAT_KHAU_ADMIN_MANH>" --fullname "RISE System Admin"
 ```
 
 ---
 
-### BƯỚC 6: Deploy Frontend lên Vercel
-1. Đăng nhập [vercel.com](https://vercel.com) -> Bấm **Add New...** -> **Project**.
-2. Chọn repository `WEB-IELTS` -> Bấm **Import**.
-3. **Cấu hình Project Settings:**
-   - **Framework Preset:** `Next.js`
-   - **Root Directory:** Bấm **Edit** -> Chọn thư mục `frontend` -> Bấm **Continue**.
-4. **Nhập Biến môi trường:** Thêm đầy đủ 4 biến ở **Mục III.2**:
-   - `NEXT_PUBLIC_API_MODE`: `live`
-   - `BACKEND_INTERNAL_URL`: `https://ielts-lms-backend.onrender.com`
-   - `NEXT_PUBLIC_API_BASE_URL`: `/api/v1`
-   - `NEXT_PUBLIC_DEFAULT_TIMEZONE`: `Asia/Ho_Chi_Minh`
-5. Bấm **Deploy**. Vercel sẽ tự động build và xuất bản trang web.
+## VII. GIÁM SÁT VẬN HÀNH & XỬ LÝ SỰ CỐ NHANH
 
----
-
-## V. CÁC LƯU Ý KHI VẬN HÀNH & XỬ LÝ SỰ CỐ (TROUBLESHOOTING)
-
-### 1. Giới hạn 512MB RAM trên Render Free
-- **Hiện tượng lỗi OOM (Out Of Memory):** Log trên Render xuất hiện `Exit Code 137` hoặc `Killed`.
-- **Cách phòng ngừa:** Đảm bảo biến `NODE_OPTIONS="--max-old-space-size=384"` luôn tồn tại trong tab Environment. Cờ này ép V8 dọn dẹp bộ nhớ (Garbage Collection) trước khi chạm trần 512MB của Render.
-
-### 2. Hiện tượng Render Free tự ngủ (Cold Start)
-- Gói Free của Render sẽ tạm dừng (spin down) container nếu không có request trong vòng **15 phút**.
-- Khi có học viên truy cập lại, server sẽ mất từ **30 - 50 giây** để khởi động lại, đồng thời job quét bài tập quá hạn của BullMQ cũng tạm dừng trong lúc ngủ.
-- **Giải pháp giữ server chạy 24/7 hoàn toàn miễn phí:**
-  1. Tạo tài khoản miễn phí tại [uptimerobot.com](https://uptimerobot.com).
-  2. Tạo 1 monitor kiểm tra định kỳ mỗi **5 phút** gửi request `GET` đến:
-     `https://ielts-lms-backend.onrender.com/api/v1/health/live`
-  3. Server sẽ luôn duy trì trạng thái thức và BullMQ chạy liên tục không bị gián đoạn.
-
-### 3. Vấn đề lưu trữ tệp tin (Audio / Attachments)
-- Ổ cứng của Render Free là **Ephemeral** (mọi file tải lên thư mục `/app/uploads` sẽ bị xóa sạch nếu container khởi động lại hoặc deploy bản mới).
-- Trong giai đoạn thử nghiệm: Dùng các bài nghe IELTS có link CDN bên ngoài hoặc dữ liệu seed sẵn.
-- Khi lên production thực tế: Cần cấu hình lưu file sang các dịch vụ Object Storage miễn phí/rẻ như **Cloudflare R2** (10GB miễn phí, không tính phí băng thông) hoặc **AWS S3**.
-
-### 4. Cách kiểm tra lỗi (Debugging)
-- **Lỗi không gọi được API từ Frontend:** Mở DevTools (F12) trên trình duyệt -> tab **Network**. Kiểm tra xem request `/api/v1/...` trả về mã lỗi gì (401, 403, 500 hay 502 Bad Gateway). Nếu 502/503 nghĩa là Backend trên Render chưa khởi động xong hoặc bị crash.
-- **Lỗi kết nối Database / Redis:** Mở URL `https://ielts-lms-backend.onrender.com/api/v1/health/ready` để xem MongoDB hay Redis đang bị `down`.
-- **Xem log thời gian thực:** Vào Dashboard Render -> chọn Web Service `ielts-lms-backend` -> tab **Logs** để theo dõi lỗi chi tiết của Node.js.
+1. **Kiểm tra sức khỏe toàn diện:**
+   - Truy cập `https://riseielts.com/api/v1/health/ready` -> Nếu trả về `"status": "ok"` cùng `"database": { "status": "up" }` và `"redis": { "status": "up" }` nghĩa là toàn bộ Frontend -> Private Network -> API -> MongoDB Atlas -> Redis đã thông suốt 100%.
+2. **Thiết lập cảnh báo tự động (0đ):**
+   - Tạo tài khoản miễn phí tại [betterstack.com](https://betterstack.com/uptime), thêm monitor kiểm tra URL `https://riseielts.com/api/v1/health/ready` mỗi **3 phút** từ khu vực **Asia (Singapore)** -> bật thông báo qua Email hoặc Telegram.
+3. **Lỗi tải Audio / Ảnh lên Cloudflare R2 bị chặn CORS:**
+   - Mở F12 -> tab Network khi giáo viên upload file. Nếu request `PUT` tới `*.r2.cloudflarestorage.com` báo lỗi CORS, kiểm tra lại mảng `"AllowedOrigins"` trong mục II.2 trên Cloudflare R2 đã khớp chính xác domain `https://...` (không có dấu `/` ở cuối) hay chưa.
+4. **Quy trình cập nhật tính năng về sau:**
+   - Chỉ cần commit và `git push origin main`.
+   - GitHub Actions (`.github/workflows/ci.yml`) sẽ tự động chạy toàn bộ Typecheck, Lint, Unit Tests, 11 bộ Backend Jest E2E và Playwright E2E.
+   - Ngay khi CI báo xanh, Railway Singapore tự động build bản mới và chuyển lưu lượng sang container mới mượt mà (Zero-Downtime Rolling Deploy). Nếu cần quay lại bản cũ, chỉ cần bấm **Rollback** 1 cú click trong tab **Deployments** của Railway.

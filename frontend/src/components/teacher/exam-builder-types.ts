@@ -1,15 +1,21 @@
 import type {
+  ExamAnswerValue,
   ExamPartAuthoring,
+  ExamQuestionAuthoring,
+  ExamQuestionGroupAuthoring,
   ExamQuestionType,
   ExamSkill,
+  UpsertExamPartInput,
   VocabPartOfSpeech,
 } from "@/lib/api/types";
+import { MATCHING_QUESTION_TYPES } from "@/lib/exam/question-meta";
 import {
   extractBlankTokens,
   formatSlashAnswers,
   generateBlankUid,
   isRichBlankCompletionType,
   normalizeGroupBlanks,
+  parseSlashAnswers,
 } from "@/lib/exam/listening-template";
 
 export interface DraftPassageVocab {
@@ -41,6 +47,7 @@ export interface DraftGroup {
   title: string;
   instructionHtml: string;
   summaryTemplateHtml: string;
+  diagramImageUrl?: string;
   questionType: ExamQuestionType;
   sharedOptionsText: string; // key|text per line
   maxWords: number;
@@ -53,6 +60,8 @@ export interface DraftPart {
   title: string;
   passageTitle: string;
   passageHtml: string;
+  sampleTranslationHtml?: string;
+  minTranslationWords?: number;
   instructions: string;
   durationMinutes: number;
   audioAssetId: string;
@@ -193,6 +202,8 @@ export function createEmptyDraftPart(skill: ExamSkill, partIndex: number): Draft
     passageTitle: "",
     passageHtml:
       "<p><strong>Paragraph A.</strong> Nhập nội dung đoạn văn tiếng Anh học thuật tại đây...</p>",
+    sampleTranslationHtml: "",
+    minTranslationWords: 30,
     instructions: "",
     durationMinutes: 20,
     audioAssetId: "",
@@ -215,28 +226,52 @@ export function createEmptyDraftPart(skill: ExamSkill, partIndex: number): Draft
   };
 }
 
+type LegacyExamQuestionAuthoring = ExamQuestionAuthoring & {
+  type?: ExamQuestionType;
+  grading?: {
+    acceptedKeys?: string[];
+  };
+};
+
+type LegacyExamQuestionGroupAuthoring = Omit<ExamQuestionGroupAuthoring, "questions"> & {
+  instruction?: string;
+  type?: ExamQuestionType;
+  questions?: LegacyExamQuestionAuthoring[];
+};
+
+type LegacyExamPartAuthoring = Omit<ExamPartAuthoring, "questionGroups"> & {
+  contentHtml?: string;
+  fullDurationSeconds?: number;
+  audioAssetId?: string;
+  audioPlaybackUrl?: string;
+  questionGroups?: LegacyExamQuestionGroupAuthoring[];
+};
+
 export function toDraftPart(part: ExamPartAuthoring): DraftPart {
+  const rawPart = part as LegacyExamPartAuthoring;
   return {
     id: part.id,
     title: part.title,
     passageTitle: part.passageTitle ?? part.title,
     passageHtml:
       part.passageHtml ??
-      (part as any).contentHtml ??
+      rawPart.contentHtml ??
       (part.paragraphs
         ? part.paragraphs
             .map((p) => `<p><strong>Paragraph ${p.label}.</strong> ${p.text}</p>`)
             .join("")
         : ""),
+    sampleTranslationHtml: part.sampleTranslationHtml ?? "",
+    minTranslationWords: part.minTranslationWords ?? 30,
     instructions: part.instructions ?? "",
     durationMinutes: Math.max(
       1,
       Math.round(
-        ((part.durationSeconds ?? (part as any).fullDurationSeconds) ?? 1200) / 60,
+        ((part.durationSeconds ?? rawPart.fullDurationSeconds) ?? 1200) / 60,
       ),
     ),
-    audioAssetId: part.audioAsset?.assetId ?? (part as any).audioAssetId ?? "",
-    audioPlaybackUrl: part.audioAsset?.playbackUrl ?? (part as any).audioPlaybackUrl,
+    audioAssetId: part.audioAsset?.assetId ?? rawPart.audioAssetId ?? "",
+    audioPlaybackUrl: part.audioAsset?.playbackUrl ?? rawPart.audioPlaybackUrl,
     audioAllowPause: part.audioAsset?.allowPause ?? true,
     audioAllowSeek: part.audioAsset?.allowSeek ?? true,
     audioMaxPlayCount:
@@ -245,20 +280,23 @@ export function toDraftPart(part: ExamPartAuthoring): DraftPart {
         ? String(part.audioAsset.maxPlayCount)
         : "",
     transcript: part.transcript ?? "",
-    groups: (part.questionGroups || []).map((g: any) => {
+    groups: (rawPart.questionGroups || []).map((g) => {
       const templateHtml: string = g.summaryTemplateHtml ?? "";
       const uids = extractBlankTokens(templateHtml);
+      const groupQuestionType = (g.questionType ?? g.type) as ExamQuestionType;
       return {
         id: g.id,
         title: g.title ?? "",
         instructionHtml: g.instructionHtml ?? g.instruction ?? "",
         summaryTemplateHtml: templateHtml,
-        questionType: g.questionType ?? g.type,
+        diagramImageUrl: g.diagramImageUrl,
+        questionType: groupQuestionType,
         sharedOptionsText: formatOptionsToText(g.sharedOptions),
         maxWords: g.maxWords ?? 2,
         maxSelections: g.maxSelections ?? 2,
-        questions: (g.questions || []).map((q: any, qIdx: number) => {
-          const qType: ExamQuestionType = q.questionType ?? q.type ?? g.questionType ?? g.type;
+        questions: (g.questions || []).map((q, qIdx) => {
+          const qType: ExamQuestionType =
+            q.questionType ?? q.type ?? groupQuestionType;
           const correctKeys = Array.isArray(q.correctAnswer)
             ? q.correctAnswer
             : q.correctAnswer
@@ -277,9 +315,10 @@ export function toDraftPart(part: ExamPartAuthoring): DraftPart {
             maxSelections: q.maxSelections ?? g.maxSelections ?? 2,
             correctAnswerText:
               qType === "MULTIPLE_CHOICE_MULTIPLE"
-                ? correctKeys.join(", ")
+                ? (accepted.length > 0 ? accepted : correctKeys).join(", ")
                 : formatSlashAnswers(correctKeys[0], accepted),
-            acceptedAnswersText: accepted.join(", "),
+            acceptedAnswersText:
+              qType === "MULTIPLE_CHOICE_MULTIPLE" ? "" : accepted.join(", "),
             referenceParagraph: q.referenceParagraph ?? "",
             explanation: q.explanation ?? "",
           };
@@ -358,4 +397,114 @@ export function computeGroupStartNumbers(parts: DraftPart[]): number[][] {
       return start;
     }),
   );
+}
+
+export function buildDraftPartPayload(
+  parts: DraftPart[],
+  skill: ExamSkill,
+  part: DraftPart,
+  partIndex: number,
+  explicitPartId?: string,
+): UpsertExamPartInput {
+  let runningQ = 1;
+  for (let i = 0; i < partIndex; i++) {
+    runningQ += parts[i]!.groups.reduce((s, g) => s + g.questions.length, 0);
+  }
+
+  const resolvedPartId = explicitPartId ?? part.id;
+
+  return {
+    ...(resolvedPartId ? { id: resolvedPartId } : {}),
+    partNumber: partIndex + 1,
+    partType:
+      skill === "READING" ? "PASSAGE" : skill === "LISTENING" ? "SECTION" : "QUIZ",
+    title:
+      part.title.trim() ||
+      (skill === "READING"
+        ? `Passage ${partIndex + 1}`
+        : skill === "LISTENING"
+          ? `Section ${partIndex + 1}`
+          : `${skill === "VOCABULARY" ? "Vocabulary" : "Grammar"} Quiz`),
+    instructions: part.instructions.trim() || undefined,
+    passageTitle:
+      skill === "READING" ? part.passageTitle.trim() || part.title.trim() : undefined,
+    passageHtml: skill === "READING" ? part.passageHtml : undefined,
+    sampleTranslationHtml:
+      skill === "READING" ? (part.sampleTranslationHtml ?? "") : undefined,
+    minTranslationWords:
+      skill === "READING"
+        ? Math.max(1, Number(part.minTranslationWords ?? 30) || 30)
+        : undefined,
+    audioAsset:
+      skill === "LISTENING" &&
+      (part.audioAssetId.trim() || Boolean(part.audioPlaybackUrl?.trim()))
+        ? {
+            assetId: part.audioAssetId.trim(),
+            playbackUrl: part.audioPlaybackUrl?.trim() || undefined,
+            durationSeconds: part.durationMinutes * 60,
+            allowPause: part.audioAllowPause,
+            allowSeek: part.audioAllowSeek,
+            maxPlayCount: part.audioMaxPlayCount.trim()
+              ? Number(part.audioMaxPlayCount)
+              : null,
+          }
+        : undefined,
+    durationSeconds: part.durationMinutes * 60,
+    transcript: skill === "LISTENING" ? part.transcript.trim() || undefined : undefined,
+    questionGroups: part.groups.map((g, gIdx) => ({
+      id: g.id,
+      groupNumber: gIdx + 1,
+      title: g.title.trim() || undefined,
+      instructionHtml: g.instructionHtml || "<p>Answer the questions below.</p>",
+      summaryTemplateHtml: g.summaryTemplateHtml?.trim() || undefined,
+      diagramImageUrl: g.diagramImageUrl || undefined,
+      questionType: g.questionType,
+      sharedOptions: MATCHING_QUESTION_TYPES.has(g.questionType)
+        ? parseOptionsFromText(g.sharedOptionsText)
+        : undefined,
+      maxWords: g.maxWords,
+      maxSelections: g.maxSelections,
+      questions: g.questions.map((q) => {
+        const qNum = runningQ++;
+        let correctAnswer: ExamAnswerValue = q.correctAnswerText.trim();
+        let extraAccepted: string[] = [];
+
+        if (q.questionType === "MULTIPLE_CHOICE_MULTIPLE") {
+          correctAnswer = q.correctAnswerText
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        } else if (skill === "LISTENING" || q.correctAnswerText.includes("/")) {
+          const parsed = parseSlashAnswers(q.correctAnswerText, q.questionType);
+          correctAnswer = parsed.primary;
+          extraAccepted = parsed.accepted;
+        }
+
+        const manualAccepted = q.acceptedAnswersText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const mergedAccepted = Array.from(new Set([...extraAccepted, ...manualAccepted]));
+
+        return {
+          id: q.id,
+          questionNumber: qNum,
+          prompt:
+            q.prompt.trim() ||
+            (g.summaryTemplateHtml?.trim() ? `Blank (${qNum})` : ""),
+          questionType: q.questionType,
+          options:
+            q.optionsText.trim().length > 0
+              ? parseOptionsFromText(q.optionsText)
+              : undefined,
+          maxWords: q.maxWords,
+          maxSelections: q.maxSelections,
+          correctAnswer,
+          acceptedAnswers: mergedAccepted.length > 0 ? mergedAccepted : undefined,
+          referenceParagraph: q.referenceParagraph.trim() || undefined,
+          explanation: q.explanation.trim() || undefined,
+        };
+      }),
+    })),
+  };
 }

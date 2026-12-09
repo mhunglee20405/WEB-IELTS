@@ -216,6 +216,15 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
     }
   });
 
+  const getAcademicVnDate = (offsetDays = 0): string => {
+    const vnNow = new Date(Date.now() + 7 * 3_600_000);
+    if (vnNow.getUTCHours() < 6) {
+      vnNow.setUTCDate(vnNow.getUTCDate() - 1);
+    }
+    vnNow.setUTCDate(vnNow.getUTCDate() + offsetDays);
+    return vnNow.toISOString().slice(0, 10);
+  };
+
   describe('1. Extension Request Quota, Validation & Lifecycle', () => {
     let studentAssignment1Id: string;
     let studentAssignment2Id: string;
@@ -225,9 +234,14 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
     let request1Id: string;
     let request2Id: string;
     let request3Id: string;
+    const req1DeadlineIso = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    const req2DeadlineIso = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    const req3DeadlineIso = new Date(Date.now() + 4 * 86_400_000).toISOString();
+    const req4DeadlineIso = new Date(Date.now() + 5 * 86_400_000).toISOString();
+    const manualApprovedDeadlineIso = new Date(Date.now() + 6 * 86_400_000).toISOString();
 
     beforeAll(async () => {
-      // Create 4 published exercises & assignments for Course A to test 4 requests
+      // Create 4 published exercises & active assignments for Course A to test 4 requests
       for (let i = 1; i <= 4; i++) {
         const exRes = await request(app.getHttpServer())
           .post('/api/v1/exercises')
@@ -268,7 +282,7 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
             courseId: courseAId,
             exerciseId: exId,
             title: `Assignment ${i}`,
-            targetDate: `2026-11-${20 + i}`,
+            targetDate: getAcademicVnDate(0),
             status: AssignmentStatus.PUBLISHED,
           })
           .expect(201);
@@ -301,49 +315,56 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
         .expect(400);
     });
 
-    it('submits request 1, 2, and 3 successfully within monthly quota (3/month)', async () => {
-      // Request 1
+    it('submits request 1, 2, and 3 successfully within monthly quota (3/month) with immediate auto-approval', async () => {
+      // Request 1 (auto-approved)
       const res1 = await request(app.getHttpServer())
         .post('/api/v1/extension-requests')
         .set('Authorization', `Bearer ${student1Token}`)
         .send({
           studentAssignmentId: studentAssignment1Id,
-          requestedDeadlineAt: '2026-12-01T23:59:59.999Z',
+          requestedDeadlineAt: req1DeadlineIso,
           reason: 'Xin gia hạn bài tập 1 vì lý do cá nhân',
         })
         .expect(201);
 
       request1Id = res1.body.data.id;
       createdExtensionIds.push(request1Id);
-      expect(res1.body.data.status).toBe(ExtensionRequestStatus.PENDING);
+      expect(res1.body.data.status).toBe(ExtensionRequestStatus.APPROVED);
 
-      // Request 2
+      const sa1AfterAuto = await connection
+        .collection('student_assignments')
+        .findOne({ _id: new Types.ObjectId(studentAssignment1Id) });
+      expect(new Date(sa1AfterAuto!.effectiveDeadlineAt).toISOString()).toBe(req1DeadlineIso);
+
+      // Request 2 (auto-approved)
       const res2 = await request(app.getHttpServer())
         .post('/api/v1/extension-requests')
         .set('Authorization', `Bearer ${student1Token}`)
         .send({
           studentAssignmentId: studentAssignment2Id,
-          requestedDeadlineAt: '2026-12-02T23:59:59.999Z',
+          requestedDeadlineAt: req2DeadlineIso,
           reason: 'Xin gia hạn bài tập 2 vì bận lịch thi học kỳ',
         })
         .expect(201);
 
       request2Id = res2.body.data.id;
       createdExtensionIds.push(request2Id);
+      expect(res2.body.data.status).toBe(ExtensionRequestStatus.APPROVED);
 
-      // Request 3
+      // Request 3 (auto-approved)
       const res3 = await request(app.getHttpServer())
         .post('/api/v1/extension-requests')
         .set('Authorization', `Bearer ${student1Token}`)
         .send({
           studentAssignmentId: studentAssignment3Id,
-          requestedDeadlineAt: '2026-12-03T23:59:59.999Z',
+          requestedDeadlineAt: req3DeadlineIso,
           reason: 'Xin gia hạn bài tập 3 vì lý do sức khỏe',
         })
         .expect(201);
 
       request3Id = res3.body.data.id;
       createdExtensionIds.push(request3Id);
+      expect(res3.body.data.status).toBe(ExtensionRequestStatus.APPROVED);
     });
 
     it('verifies monthly quota endpoint shows 3/3 used and 0 remaining', async () => {
@@ -363,26 +384,44 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
         .set('Authorization', `Bearer ${student1Token}`)
         .send({
           studentAssignmentId: studentAssignment4Id,
-          requestedDeadlineAt: '2026-12-04T23:59:59.999Z',
+          requestedDeadlineAt: req4DeadlineIso,
           reason: 'Cố xin gia hạn lần thứ 4 trong tháng',
         })
         .expect(400);
     });
 
-    it('prevents duplicate pending requests for the same student assignment (409 Conflict)', async () => {
-      // studentAssignment1 already has request1 in PENDING status
+    it('rejects extension request exceeding +7d max horizon past current effective deadline (400 Bad Request)', async () => {
       await request(app.getHttpServer())
         .post('/api/v1/extension-requests')
         .set('Authorization', `Bearer ${student1Token}`)
         .send({
-          studentAssignmentId: studentAssignment1Id,
-          requestedDeadlineAt: '2026-12-10T23:59:59.999Z',
-          reason: 'Cố xin thêm một request nữa cho cùng bài tập',
+          studentAssignmentId: studentAssignment4Id,
+          requestedDeadlineAt: new Date(Date.now() + 20 * 86_400_000).toISOString(),
+          reason: 'Cố xin gia hạn vượt quá giới hạn 7 ngày cho phép',
         })
-        .expect(409);
+        .expect(400);
     });
 
-    it('denies Teacher B from approving requests in Teacher A course (403 Forbidden)', async () => {
+    it('denies Teacher B from approving pending requests in Teacher A course (403 Forbidden)', async () => {
+      // Transition request1, request2, request3 to PENDING to verify manual review & cancel RBAC endpoints
+      await connection.collection('extension_requests').updateMany(
+        {
+          _id: {
+            $in: [
+              new Types.ObjectId(request1Id),
+              new Types.ObjectId(request2Id),
+              new Types.ObjectId(request3Id),
+            ],
+          },
+        },
+        {
+          $set: {
+            status: ExtensionRequestStatus.PENDING,
+            requestedDeadlineAt: new Date(manualApprovedDeadlineIso),
+          },
+        },
+      );
+
       await request(app.getHttpServer())
         .patch(`/api/v1/extension-requests/${request1Id}/review`)
         .set('Authorization', `Bearer ${teacherBToken}`)
@@ -393,7 +432,7 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
         .expect(403);
     });
 
-    it('teacher approves request 1: atomically updates effectiveDeadlineAt on student assignment', async () => {
+    it('teacher approves pending request 1: atomically updates effectiveDeadlineAt on student assignment', async () => {
       const res = await request(app.getHttpServer())
         .patch(`/api/v1/extension-requests/${request1Id}/review`)
         .set('Authorization', `Bearer ${teacherAToken}`)
@@ -410,7 +449,7 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
         .collection('student_assignments')
         .findOne({ _id: new Types.ObjectId(studentAssignment1Id) });
 
-      expect(new Date(sa!.effectiveDeadlineAt).toISOString()).toBe('2026-12-01T23:59:59.999Z');
+      expect(new Date(sa!.effectiveDeadlineAt).toISOString()).toBe(manualApprovedDeadlineIso);
     });
 
     it('teacher rejects request 2: preserves previous effectiveDeadlineAt', async () => {
@@ -735,7 +774,7 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
         .expect(200);
       expect(s3LedgerBefore.body.data.totalPoints).toBe(1);
 
-      // Student 3 requests extension into the future
+      // Student 3 requests extension into the future (auto-approved within monthly quota)
       const extRes = await request(app.getHttpServer())
         .post('/api/v1/extension-requests')
         .set('Authorization', `Bearer ${student3Token}`)
@@ -748,16 +787,7 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
 
       const s3RequestId = extRes.body.data.id;
       createdExtensionIds.push(s3RequestId);
-
-      // Teacher approves the extension request
-      await request(app.getHttpServer())
-        .patch(`/api/v1/extension-requests/${s3RequestId}/review`)
-        .set('Authorization', `Bearer ${teacherAToken}`)
-        .send({
-          status: ExtensionRequestStatus.APPROVED,
-          reviewNote: 'Đồng ý gia hạn, hủy phạt tự động',
-        })
-        .expect(200);
+      expect(extRes.body.data.status).toBe(ExtensionRequestStatus.APPROVED);
 
       // Verify: studentAssignment status reverted from OVERDUE to NOT_STARTED
       const updatedSa = await connection.collection('student_assignments').findOne({

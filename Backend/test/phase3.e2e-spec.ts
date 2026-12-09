@@ -65,6 +65,7 @@ describe('Phase 3 HTTP Integration (Courses, Enrollments, Lessons)', () => {
     findById: jest.fn().mockResolvedValue({ id: lessonId.toHexString(), title: 'Lesson 1' }),
     update: jest.fn().mockResolvedValue({ id: lessonId.toHexString(), title: 'Updated Lesson' }),
     cancel: jest.fn().mockResolvedValue({ id: lessonId.toHexString(), status: LessonStatus.CANCELLED }),
+    remove: jest.fn().mockResolvedValue({ deleted: true, id: lessonId.toHexString() }),
   };
 
   beforeAll(async () => {

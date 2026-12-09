@@ -1,12 +1,12 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { CheckCircle2, Info, ShieldAlert, UserCircle2 } from "lucide-react";
+import { CheckCircle2, ShieldAlert, UserCircle2 } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/components/auth/auth-provider";
-import { PageHeader, QueryState, StatusBadge } from "@/components/ui";
+import { buttonVariants, PageHeader, QueryState, StatusBadge } from "@/components/ui";
 import { authApi, usersApi } from "@/lib/api/endpoints";
 import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 import { studentKeys } from "@/lib/api/query-keys";
@@ -75,24 +75,19 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
     <form
       noValidate
       onSubmit={handleSubmit(onSubmit)}
-      className="lms-card space-y-5"
+      className="lms-card h-full justify-between space-y-5 p-6"
       aria-labelledby="profile-form-heading"
     >
-      <div className="space-y-1">
-        <h2 id="profile-form-heading" className="text-lg font-semibold text-slate-900">
-          Cập nhật thông tin cá nhân
-        </h2>
-        <p className="text-sm text-slate-600">
-          Các trường quyền hạn (vai trò, trạng thái khóa, mục tiêu lớp) do Quản trị viên quản lý.
-        </p>
-      </div>
+      <h2 id="profile-form-heading" className="text-[18px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+        Cập nhật thông tin cá nhân
+      </h2>
 
       {savedMessage ? (
         <div
           role="status"
-          className="flex items-start gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950"
+          className="flex items-start gap-2.5 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-3.5 py-2.5 text-xs text-[#0B6E4F] sm:text-sm dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
         >
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden={true} />
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{savedMessage}</span>
         </div>
       ) : null}
@@ -100,15 +95,15 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
       {submitError ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-950"
+          className="flex items-start gap-2.5 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
         >
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden={true} />
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{submitError}</span>
         </div>
       ) : null}
 
       <div className="space-y-1.5">
-        <label htmlFor="profile-email" className="block text-sm font-medium text-slate-800">
+        <label htmlFor="profile-email" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
           Email tài khoản
         </label>
         <input
@@ -116,55 +111,34 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
           type="email"
           readOnly
           value={profile.user.email}
-          className="lms-input cursor-not-allowed bg-slate-100 text-slate-600"
+          className="lms-input h-11 cursor-not-allowed bg-[#F5F5F5] text-sm text-[#66636F] dark:bg-[#22202B] dark:text-[#A39FB0]"
         />
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="profile-full-name" className="block text-sm font-medium text-slate-800">
+        <label htmlFor="profile-full-name" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
           Họ và tên
         </label>
-        <p id="profile-full-name-hint" className="text-xs text-slate-600">
-          Hiển thị trên bài nộp, lịch học và thông báo với giáo viên.
-        </p>
         <input
           id="profile-full-name"
           type="text"
           autoComplete="name"
-          aria-describedby="profile-full-name-hint"
           aria-invalid={errors.fullName ? "true" : undefined}
-          className="lms-input"
+          className="lms-input h-11 text-sm"
           {...register("fullName")}
         />
         {errors.fullName ? (
-          <p role="alert" className="text-xs font-medium text-red-700">
+          <p role="alert" className="text-xs font-medium text-[#B3261E] dark:text-[#FF9389]">
             {errors.fullName.message}
           </p>
         ) : null}
       </div>
 
-      <div className="space-y-1.5">
-        <label htmlFor="profile-timezone" className="block text-sm font-medium text-slate-800">
-          Múi giờ hiển thị cá nhân (chỉ đọc)
-        </label>
-        <p id="profile-timezone-hint" className="text-xs text-slate-600">
-          Lịch mở bài tập hàng ngày và hạn nộp chuẩn được cố định theo hệ thống (Asia/Ho_Chi_Minh).
-        </p>
-        <input
-          id="profile-timezone"
-          type="text"
-          readOnly
-          aria-describedby="profile-timezone-hint"
-          value={currentTimezone}
-          className="lms-input cursor-not-allowed bg-slate-100 text-slate-600"
-        />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3 pt-1">
+      <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
         <button
           type="submit"
           disabled={updateMutation.isPending || !isDirty}
-          className="inline-flex min-h-[48px] items-center justify-center rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+          className={buttonVariants({ variant: "primary", size: "md" })}
         >
           {updateMutation.isPending ? "Đang lưu thay đổi..." : "Lưu thay đổi"}
         </button>
@@ -182,10 +156,11 @@ export default function StudentProfilePage() {
   const profile = profileQuery.data;
 
   return (
-    <div className="space-y-6">
+    <div className="w-full space-y-6">
       <PageHeader
-        title="Hồ sơ học viên"
-        subtitle="Xem thông tin tài khoản, hạn mức gia hạn và cập nhật thông tin hiển thị an toàn."
+        lead="Hồ sơ"
+        title="học viên"
+        subtitle="Thông tin tài khoản, hạn mức gia hạn và thiết lập hiển thị cá nhân."
       />
 
       <QueryState
@@ -196,62 +171,56 @@ export default function StudentProfilePage() {
         loadingLabel="Đang tải hồ sơ học viên..."
       >
         {profile ? (
-          <div className="grid gap-6 lg:grid-cols-5">
-            <section aria-label="Thông tin học tập tổng hợp" className="space-y-4 lg:col-span-2">
-              <article className="lms-card space-y-4">
+          <div className="grid items-stretch gap-5 lg:grid-cols-12">
+            <section aria-label="Thông tin học tập tổng hợp" className="lg:col-span-5">
+              <article className="lms-card h-full justify-between space-y-4 p-6">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-100 text-blue-800">
-                      <UserCircle2 className="h-7 w-7" aria-hidden={true} />
+                    <div className="rise-chamfer-sm flex h-11 w-11 shrink-0 items-center justify-center bg-[#ECE9FD] text-[#5538EE] dark:bg-[#231C4A] dark:text-[#A998FF]">
+                      <UserCircle2 className="h-6 w-6" aria-hidden={true} />
                     </div>
-                    <div>
-                      <h2 className="text-base font-bold text-slate-900">
+                    <div className="min-w-0">
+                      <h2 className="truncate text-base font-bold text-[#17161C] dark:text-[#F5F5F5]">
                         {profile.user.fullName}
                       </h2>
-                      <p className="text-xs text-slate-600">{profile.user.email}</p>
+                      <p className="truncate text-xs text-[#66636F] dark:text-[#A39FB0]">
+                        {profile.user.email}
+                      </p>
                     </div>
                   </div>
                   <StatusBadge status={profile.user.status} />
                 </div>
 
-                <dl className="grid gap-3 border-t border-slate-100 pt-3 text-sm">
+                <dl className="grid gap-2.5 border-t border-[#E2E0E8] pt-4 text-xs sm:text-sm dark:border-[#2B2936]">
                   <div className="flex items-center justify-between">
-                    <dt className="text-slate-600">Mục tiêu IELTS Band</dt>
-                    <dd className="font-semibold text-slate-900">
+                    <dt className="text-[#66636F] dark:text-[#A39FB0]">Mục tiêu IELTS Band</dt>
+                    <dd className="font-semibold text-[#17161C] dark:text-[#F5F5F5]">
                       {profile.targetBand ? `Band ${profile.targetBand.toFixed(1)}` : "Chưa đặt"}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">
-                    <dt className="text-slate-600">Khóa học đang tham gia</dt>
-                    <dd className="font-semibold tabular-nums text-slate-900">
+                    <dt className="text-[#66636F] dark:text-[#A39FB0]">Khóa học đang tham gia</dt>
+                    <dd className="font-semibold tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
                       {profile.enrolledCoursesCount}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">
-                    <dt className="text-slate-600">Điểm phạt đang hiệu lực</dt>
-                    <dd className="font-semibold tabular-nums text-slate-900">
+                    <dt className="text-[#66636F] dark:text-[#A39FB0]">Điểm phạt đang hiệu lực</dt>
+                    <dd className="font-semibold tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
                       {profile.activePenaltiesCount}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">
-                    <dt className="text-slate-600">Gia hạn đã dùng trong tháng</dt>
-                    <dd className="font-semibold tabular-nums text-slate-900">
+                    <dt className="text-[#66636F] dark:text-[#A39FB0]">Gia hạn đã dùng trong tháng</dt>
+                    <dd className="font-semibold tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
                       {profile.extensionsUsedThisMonth} / {profile.maxExtensionsPerMonth} lượt
                     </dd>
                   </div>
                 </dl>
-
-                <div className="flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
-                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-600" aria-hidden={true} />
-                  <span>
-                    Múi giờ chuẩn của hệ thống để khóa/mở bài tập và tính lượt gia hạn hàng tháng là{" "}
-                    <strong className="font-semibold text-slate-800">Asia/Ho_Chi_Minh</strong>.
-                  </span>
-                </div>
               </article>
             </section>
 
-            <div className="lg:col-span-3">
+            <div className="lg:col-span-7">
               <ProfileEditForm profile={profile} />
             </div>
           </div>

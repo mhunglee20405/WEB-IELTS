@@ -68,6 +68,14 @@ export class UsersController {
     return this.usersService.findAll(page, limit, effectiveRole, status, search);
   }
 
+  @Get('teachers')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'List active teachers and admins for course assignment cards' })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  async listTeachers(@Query('search') search?: string) {
+    return this.usersService.listActiveTeachers(search);
+  }
+
   @Get('me')
   @ApiOperation({ summary: 'Get own profile' })
   async getMe(@CurrentUser() user: UserDocument) {
@@ -102,15 +110,25 @@ export class UsersController {
   @Patch(':id')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Update user (Admin only)' })
-  async update(@Param('id') id: string, @Body() updateDto: UpdateUserDto) {
-    return this.usersService.update(id, updateDto);
+  async update(
+    @Param('id') id: string,
+    @Body() updateDto: UpdateUserDto,
+    @CurrentUser() actor?: UserDocument,
+  ) {
+    const updated = await this.usersService.update(id, updateDto, actor);
+    return this.usersService.sanitize(updated);
   }
 
   @Patch(':id/status')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Update user status (Admin only)' })
-  async updateStatus(@Param('id') id: string, @Body() dto: UpdateUserStatusDto) {
-    return this.usersService.updateStatus(id, dto);
+  async updateStatus(
+    @Param('id') id: string,
+    @Body() dto: UpdateUserStatusDto,
+    @CurrentUser() actor?: UserDocument,
+  ) {
+    const updated = await this.usersService.updateStatus(id, dto, actor);
+    return this.usersService.sanitize(updated);
   }
 
   @Post(':id/reset-password')

@@ -144,14 +144,29 @@ export default function StudentAssignmentReviewPage() {
             <div className="space-y-1.5">
               <h2 className="text-lg font-bold">Đáp án chưa được mở khóa</h2>
               <p className="text-sm">
-                Bạn cần đạt tối thiểu <strong>{PASS_SCORE_THRESHOLD}%</strong> để xem đáp án
-                đúng và giải thích chi tiết cho bài tập này.
+                Bạn cần đạt tối thiểu{" "}
+                <strong>
+                  {detailQuery.data?.passThreshold ??
+                    detailQuery.data?.exercise?.passThreshold ??
+                    summary?.passThreshold ??
+                    PASS_SCORE_THRESHOLD}
+                  %
+                </strong>{" "}
+                để xem đáp án đúng và giải thích chi tiết cho bài tập này.
               </p>
               {(detailQuery.data?.bestScore ?? summary?.bestScore) !== null &&
               (detailQuery.data?.bestScore ?? summary?.bestScore) !== undefined ? (
                 <p className="text-sm font-semibold">
                   Điểm cao nhất hiện tại của bạn: {detailQuery.data?.bestScore ?? summary?.bestScore}% (cần thêm{" "}
-                  {Math.max(0, PASS_SCORE_THRESHOLD - (detailQuery.data?.bestScore ?? summary?.bestScore ?? 0))}%).
+                  {Math.max(
+                    0,
+                    (detailQuery.data?.passThreshold ??
+                      detailQuery.data?.exercise?.passThreshold ??
+                      summary?.passThreshold ??
+                      PASS_SCORE_THRESHOLD) -
+                      (detailQuery.data?.bestScore ?? summary?.bestScore ?? 0),
+                  )}
+                  %).
                 </p>
               ) : null}
             </div>

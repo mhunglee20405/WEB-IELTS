@@ -68,8 +68,10 @@ export const coursesApi = {
       targetBand: Number(payload.targetBand ?? 6.5),
       type,
       courseType: rawType,
-      teacherId: payload.teacherId,
     };
+    if (typeof payload.teacherId === "string" && payload.teacherId.trim()) {
+      body.teacherId = payload.teacherId.trim();
+    }
     if (payload.description !== undefined) body.description = payload.description;
     if (payload.status !== undefined) body.status = payload.status;
     if (payload.timezone !== undefined) body.timezone = payload.timezone;
@@ -82,6 +84,12 @@ export const coursesApi = {
     if (endVal) {
       body.endAt = endVal;
       body.endDate = payload.endDate || endVal;
+    }
+    if (payload.defaultMeetUrl !== undefined) {
+      body.defaultMeetUrl = payload.defaultMeetUrl;
+    }
+    if (payload.weeklySchedule !== undefined) {
+      body.weeklySchedule = payload.weeklySchedule;
     }
     const raw = await apiRequest<unknown, typeof body>({
       method: "POST",
@@ -107,7 +115,9 @@ export const coursesApi = {
     if (payload.description !== undefined) body.description = payload.description;
     if (payload.startBand !== undefined) body.startBand = Number(payload.startBand);
     if (payload.targetBand !== undefined) body.targetBand = Number(payload.targetBand);
-    if (payload.teacherId !== undefined) body.teacherId = payload.teacherId;
+    if (typeof payload.teacherId === "string" && payload.teacherId.trim()) {
+      body.teacherId = payload.teacherId.trim();
+    }
     if (payload.status !== undefined) body.status = payload.status;
     if (payload.timezone !== undefined) body.timezone = payload.timezone;
 
@@ -126,10 +136,24 @@ export const coursesApi = {
       body.type = type;
       body.courseType = rawType;
     }
+    if (payload.defaultMeetUrl !== undefined) {
+      body.defaultMeetUrl = payload.defaultMeetUrl;
+    }
+    if (payload.weeklySchedule !== undefined) {
+      body.weeklySchedule = payload.weeklySchedule;
+    }
     const raw = await apiRequest<unknown, typeof body>({
       method: "PATCH",
       path: `/courses/${encodeURIComponent(id)}`,
       body,
+    });
+    return normalizeCourse(raw);
+  },
+
+  async approve(id: string): Promise<Course> {
+    const raw = await apiRequest<unknown>({
+      method: "POST",
+      path: `/courses/${encodeURIComponent(id)}/approve`,
     });
     return normalizeCourse(raw);
   },
@@ -155,16 +179,43 @@ export const coursesApi = {
       );
       const fullName = String(raw.fullName || stu.fullName || stu.name || "");
       const email = String(raw.email || stu.email || "");
+      const phoneRaw = raw.phone ?? stu.phone;
+      const phone = typeof phoneRaw === "string" && phoneRaw.trim() ? phoneRaw.trim() : undefined;
       const enrolledAt = String(raw.enrolledAt || raw.joinedAt || raw.createdAt || new Date().toISOString());
+      const leftAt = typeof raw.leftAt === "string" ? raw.leftAt : null;
       const rawStatus = String(raw.status || "active");
       const status = rawStatus === "dropped" ? "inactive" : (rawStatus as CourseStudent["status"]);
+      const userStatus =
+        typeof raw.userStatus === "string"
+          ? (raw.userStatus as CourseStudent["userStatus"])
+          : typeof stu.status === "string"
+            ? (stu.status as CourseStudent["userStatus"])
+            : undefined;
+      const currentBand =
+        typeof raw.currentBand === "number" ? raw.currentBand : null;
+      const targetBand =
+        typeof raw.targetBand === "number" ? raw.targetBand : null;
+      const totalStudySeconds =
+        typeof raw.totalStudySeconds === "number" ? raw.totalStudySeconds : undefined;
+      const lastActiveAt =
+        typeof raw.lastActiveAt === "string" ? raw.lastActiveAt : null;
+      const penaltyPoints =
+        typeof raw.penaltyPoints === "number" ? raw.penaltyPoints : undefined;
 
       return {
         studentId,
         fullName,
         email,
+        phone,
         enrolledAt,
+        leftAt,
         status,
+        userStatus,
+        currentBand,
+        targetBand,
+        totalStudySeconds,
+        lastActiveAt,
+        penaltyPoints,
       };
     });
     return {

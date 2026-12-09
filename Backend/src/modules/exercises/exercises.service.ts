@@ -16,6 +16,7 @@ import {
 } from 'src/database/schemas/student-assignment.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
+  AssignmentStatus,
   ExerciseStatus,
   ExerciseType,
   QuestionType,
@@ -26,6 +27,7 @@ import { UpdateExerciseDto } from './dto/update-exercise.dto';
 import { ExerciseQueryDto } from './dto/exercise-query.dto';
 import { QuestionDto } from './dto/question.dto';
 import { ExerciseMapper, FullExercise, SanitizedExercise } from './mappers/exercise.mapper';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 
 export function validateQuestionSpecs(questions: QuestionDto[]): void {
   if (!questions || questions.length === 0) {
@@ -138,7 +140,7 @@ export class ExercisesService {
       passage: dto.passage,
       audioAssets: dto.audioAssets,
       questions: preparedQuestions,
-      passScore: dto.passScore ?? 70,
+      passScore: dto.passScore ?? getRuntimeAcademicSettings().passScorePercent,
       version: 1,
       status: dto.status ?? ExerciseStatus.DRAFT,
       createdBy: actor._id,
@@ -223,17 +225,31 @@ export class ExercisesService {
       return ExerciseMapper.forTeacher(exercise);
     }
 
-    // Role is STUDENT: student can ONLY access if an assignment has been published and assigned to them!
+    // Role is STUDENT: student can ONLY access if an assignment has been published, opened, and assigned to them!
     const matchingAssignments = await this.assignmentModel
       .find({ exerciseId: new Types.ObjectId(id) })
-      .select('_id')
+      .select('_id status openAt')
       .exec();
 
     if (matchingAssignments.length === 0) {
       throw new ForbiddenException('You do not have access to this exercise');
     }
 
-    const assignmentIds = matchingAssignments.map((a) => a._id);
+    const nowMs = Date.now();
+    const accessibleAssignments = matchingAssignments.filter((a: any) => {
+      const isDraft =
+        a.status === AssignmentStatus.DRAFT ||
+        String(a.status || '').toLowerCase() === 'draft';
+      if (isDraft) return false;
+      if (a.openAt && new Date(a.openAt).getTime() > nowMs) return false;
+      return true;
+    });
+
+    if (accessibleAssignments.length === 0) {
+      throw new ForbiddenException('This assignment is not yet available');
+    }
+
+    const assignmentIds = accessibleAssignments.map((a) => a._id);
     const studentAssignment = await this.studentAssignmentModel
       .findOne({
         studentId: actor._id,

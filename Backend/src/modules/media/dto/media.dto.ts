@@ -76,3 +76,9 @@ export class ImageUploadIntentDto {
   @Max(10 * 1024 * 1024)
   fileSize: number;
 }
+
+export class ImageUploadCompleteDto {
+  @ApiProperty({ example: '6745abc123def45678901234' })
+  @IsString()
+  assetId: string;
+}

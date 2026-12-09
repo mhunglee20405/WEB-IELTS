@@ -1,8 +1,11 @@
-import { Module } from '@nestjs/common';
+import { ExecutionContext, Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerGuard, ThrottlerModule, ThrottlerOptions } from '@nestjs/throttler';
 import { BullModule } from '@nestjs/bullmq';
 import configuration, { validationSchema } from 'src/config/configuration';
+import { buildRedisConnectionOptions } from 'src/config/redis.util';
+import { RedisThrottlerStorage } from 'src/common/throttler/redis-throttler.storage';
 import { DatabaseModule } from 'src/database/database.module';
 import { AuthModule } from 'src/modules/auth/auth.module';
 import { UsersModule } from 'src/modules/users/users.module';
@@ -31,6 +34,27 @@ import { VocabularyModule } from 'src/modules/vocabulary/vocabulary.module';
 import { FeedbacksModule } from 'src/modules/feedbacks/feedbacks.module';
 import { StudySessionsModule } from 'src/modules/study-sessions/study-sessions.module';
 
+export const THROTTLER_CONFIG: ThrottlerOptions[] = [
+  {
+    name: 'default',
+    ttl: 60000, // 1 minute
+    limit: 100,
+  },
+  {
+    name: 'login',
+    ttl: 60000,
+    limit: 10, // 10 attempts per minute on @Throttle({ login: ... }) routes
+    skipIf: (context: ExecutionContext) => {
+      const handler = context.getHandler();
+      const classRef = context.getClass();
+      return (
+        Reflect.getMetadata('THROTTLER:LIMITlogin', handler) === undefined &&
+        Reflect.getMetadata('THROTTLER:LIMITlogin', classRef) === undefined
+      );
+    },
+  },
+];
+
 @Module({
   imports: [
     // Config
@@ -50,9 +74,7 @@ import { StudySessionsModule } from 'src/modules/study-sessions/study-sessions.m
         return {
           prefix: `${keyPrefix}bull`,
           connection: {
-            host: configService.get<string>('redis.host', 'localhost'),
-            port: configService.get<number>('redis.port', 6379),
-            password: configService.get<string>('redis.password', '') || undefined,
+            ...buildRedisConnectionOptions(configService),
             maxRetriesPerRequest: null,
           },
           defaultJobOptions: {
@@ -68,19 +90,15 @@ import { StudySessionsModule } from 'src/modules/study-sessions/study-sessions.m
       },
     }),
 
-    // Rate limiting
-    ThrottlerModule.forRoot([
-      {
-        name: 'default',
-        ttl: 60000, // 1 minute
-        limit: 100,
-      },
-      {
-        name: 'login',
-        ttl: 60000,
-        limit: 10, // 10 login attempts per minute
-      },
-    ]),
+    // Distributed Redis-backed rate limiting (safe fallback to memory in unit tests)
+    ThrottlerModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        throttlers: THROTTLER_CONFIG,
+        storage: new RedisThrottlerStorage(configService),
+      }),
+    }),
 
     // Database
     DatabaseModule,
@@ -112,6 +130,12 @@ import { StudySessionsModule } from 'src/modules/study-sessions/study-sessions.m
     VocabularyModule,
     FeedbacksModule,
     StudySessionsModule,
+  ],
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
   ],
 })
 export class AppModule { }

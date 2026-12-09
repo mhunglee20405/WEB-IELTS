@@ -105,7 +105,9 @@ export function splitSentenceByWord(sentence: string, word: string): SentenceSeg
   }
 
   const escaped = cleanWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regex = new RegExp(`(${escaped})`, "gi");
+  const leadingBoundary = /^\w/.test(cleanWord) ? "\\b" : "";
+  const trailingBoundary = /\w$/.test(cleanWord) ? "\\b" : "";
+  const regex = new RegExp(`(${leadingBoundary}${escaped}${trailingBoundary})`, "gi");
   const parts = cleanSentence.split(regex);
   if (parts.length <= 1) {
     return [{ text: cleanSentence, highlight: false }];

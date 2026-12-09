@@ -3,6 +3,7 @@ import {
   IsEnum,
   IsOptional,
   IsNumber,
+  IsInt,
   Min,
   Max,
   IsBoolean,
@@ -50,6 +51,11 @@ export class ExamGradingDto {
 }
 
 export class ExamQuestionDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  id?: string;
+
   @ApiProperty({ example: 1 })
   @IsNumber()
   @Min(1)
@@ -85,6 +91,17 @@ export class ExamQuestionDto {
   @IsOptional()
   @IsString()
   explanation?: string;
+
+  @ApiPropertyOptional({ example: 2 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxSelections?: number;
+
+  @ApiPropertyOptional({ description: 'Optional diagram / map / chart image URL' })
+  @IsOptional()
+  @IsString()
+  diagramImageUrl?: string;
 }
 
 export class CreateExamTestDto {
@@ -228,6 +245,17 @@ export class CreateExamPartDto {
   @IsString()
   contentHtml?: string;
 
+  @ApiPropertyOptional({ description: 'Reference Vietnamese translation unlocked after student submits translation' })
+  @IsOptional()
+  @IsString()
+  sampleTranslationHtml?: string;
+
+  @ApiPropertyOptional({ example: 30, description: 'Minimum word count required for student translation submission' })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  minTranslationWords?: number;
+
   @ApiPropertyOptional({ description: 'Asset ObjectId for audio' })
   @IsOptional()
   @IsString()
@@ -281,6 +309,17 @@ export class UpdateExamPartDto {
   @IsOptional()
   @IsString()
   contentHtml?: string;
+
+  @ApiPropertyOptional({ description: 'Reference Vietnamese translation unlocked after student submits translation' })
+  @IsOptional()
+  @IsString()
+  sampleTranslationHtml?: string;
+
+  @ApiPropertyOptional({ example: 30, description: 'Minimum word count required for student translation submission' })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  minTranslationWords?: number;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -352,6 +391,17 @@ export class CreateQuestionGroupDto {
   @Min(1)
   maxWords?: number;
 
+  @ApiPropertyOptional({ example: 2 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxSelections?: number;
+
+  @ApiPropertyOptional({ description: 'Diagram / map / chart image URL' })
+  @IsOptional()
+  @IsString()
+  diagramImageUrl?: string;
+
   @ApiPropertyOptional({ description: 'Rich formatted HTML stimulus with numbered blanks' })
   @IsOptional()
   @IsString()
@@ -399,6 +449,17 @@ export class UpdateQuestionGroupDto {
   @Min(1)
   maxWords?: number;
 
+  @ApiPropertyOptional({ example: 2 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxSelections?: number;
+
+  @ApiPropertyOptional({ description: 'Diagram / map / chart image URL' })
+  @IsOptional()
+  @IsString()
+  diagramImageUrl?: string;
+
   @ApiPropertyOptional({ description: 'Rich formatted HTML stimulus with numbered blanks' })
   @IsOptional()
   @IsString()
@@ -410,6 +471,30 @@ export class UpdateQuestionGroupDto {
   @ValidateNested({ each: true })
   @Type(() => ExamQuestionDto)
   questions?: ExamQuestionDto[];
+}
+
+export class ReplaceQuestionGroupDto extends CreateQuestionGroupDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  id?: string;
+}
+
+export class ReplaceExamPartDto extends CreateExamPartDto {
+  @ApiPropertyOptional({ type: [ReplaceQuestionGroupDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ReplaceQuestionGroupDto)
+  questionGroups?: ReplaceQuestionGroupDto[];
+}
+
+export class ReplaceExamStructureDto {
+  @ApiProperty({ type: [ReplaceExamPartDto] })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ReplaceExamPartDto)
+  parts: ReplaceExamPartDto[];
 }
 
 export class ExamTestQueryDto {

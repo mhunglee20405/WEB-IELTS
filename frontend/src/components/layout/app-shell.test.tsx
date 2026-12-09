@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppShell } from "./app-shell";
+import { AppShell, SIDEBAR_COLLAPSED_STORAGE_KEY } from "./app-shell";
 import { Header } from "./header";
 import { SidebarNav, type NavItem } from "./sidebar";
 import { Footer } from "./footer";
@@ -13,6 +13,7 @@ vi.mock("next/navigation", () => ({
 describe("LMS Layout Architecture & Responsive App Shell", () => {
   afterEach(() => {
     vi.useRealTimers();
+    window.localStorage.removeItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
   });
 
   const sampleNavItems: NavItem[] = [
@@ -38,7 +39,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     expect(screen.getByTestId("page-content")).toBeInTheDocument();
     expect(screen.getByRole("contentinfo")).toBeInTheDocument();
     expect(
-      screen.getByText("© 2026 IELTS Academic LMS. All rights reserved."),
+      screen.getByText(/© 2026 RISE IELTS/i),
     ).toBeInTheDocument();
   });
 
@@ -69,7 +70,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
 
     expect(screen.queryByText(/GMT\+7/i)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/\d{2}:\d{2} • (Thứ [2-7]|Chủ nhật) • Tuần \d{2} • \d{2}\/\d{2}\/\d{4}/),
+      screen.getByText(/\d{2}:\d{2} • (Thứ [2-7]|Chủ nhật) • \d{2}\/\d{2}\/\d{4}/),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /chế độ|giao diện/i }),
@@ -86,13 +87,13 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     vi.setSystemTime(new Date("2026-11-27T06:45:00.000Z")); // 13:45 VN
 
     render(<Header brandLabel="IELTS Academic LMS" roleLabel="Học tập" />);
-    expect(screen.getByText("13:45 • Thứ 6 • Tuần 48 • 27/11/2026")).toBeInTheDocument();
+    expect(screen.getByText("13:45 • Thứ 6 • 27/11/2026")).toBeInTheDocument();
 
     act(() => {
       vi.advanceTimersByTime(60_000);
     });
 
-    expect(screen.getByText("13:46 • Thứ 6 • Tuần 48 • 27/11/2026")).toBeInTheDocument();
+    expect(screen.getByText("13:46 • Thứ 6 • 27/11/2026")).toBeInTheDocument();
   });
 
   it("renders SidebarNav where active and inactive items share identical font-weight and dimensions", () => {
@@ -109,19 +110,95 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     expect(inactiveLink.className).toContain("font-medium");
     expect(activeLink.className).toContain("min-h-[44px]");
     expect(inactiveLink.className).toContain("min-h-[44px]");
-    // Active uses inset box-shadow accent indicator rather than shifting border
-    expect(activeLink.className).toContain("shadow-[inset_3px_0_0_0_#1d4ed8]");
+    // Active uses Brand 2.0 Rise Iris (#5538EE) chamfered highlight on Pure Ink (#000000) sidebar
+    expect(activeLink.className).toContain("bg-[#5538EE]");
+    expect(activeLink.className).toContain("rise-chamfer-sm");
   });
 
   it("renders Footer with copyright and accessible contextual documentation links", () => {
     render(<Footer />);
 
     expect(
-      screen.getByText("© 2026 IELTS Academic LMS. All rights reserved."),
+      screen.getByText(/© 2026 RISE IELTS/i),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Hướng dẫn sử dụng" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Hỗ trợ kỹ thuật" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Điều khoản dịch vụ" })).toBeInTheDocument();
+  });
+
+  it("collapses and expands the desktop sidebar via buttons and Ctrl+B while persisting to localStorage", () => {
+    const { container } = render(
+      <AppShell
+        brandLabel="IELTS Academic LMS"
+        roleLabel="Cổng Giảng viên"
+        navItems={sampleNavItems}
+      >
+        <input aria-label="Ô tìm kiếm" />
+      </AppShell>,
+    );
+
+    const aside = container.querySelector("aside");
+    expect(aside).not.toBeNull();
+    expect(aside).toHaveAttribute("data-collapsed", "false");
+    expect(aside?.className).toContain("w-56");
+
+    // Collapse via Header button
+    const headerCollapseBtn = screen.getByRole("button", {
+      name: "Thu gọn thanh điều hướng",
+    });
+    fireEvent.click(headerCollapseBtn);
+
+    expect(aside).toHaveAttribute("data-collapsed", "true");
+    expect(aside?.className).toContain("w-16");
+    expect(window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe("1");
+
+    // Nav links remain accessible by name when collapsed
+    expect(
+      screen.getAllByRole("link", { name: "Tổng quan" }).length,
+    ).toBeGreaterThanOrEqual(1);
+
+    // Expand back via Sidebar bottom button
+    const sidebarExpandBtn = screen.getByRole("button", {
+      name: "Mở rộng thanh menu bên",
+    });
+    fireEvent.click(sidebarExpandBtn);
+
+    expect(aside).toHaveAttribute("data-collapsed", "false");
+    expect(aside?.className).toContain("w-56");
+    expect(window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe("0");
+
+    // Ctrl+B toggles collapse when focus is outside input
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    expect(aside).toHaveAttribute("data-collapsed", "true");
+
+    // Ctrl+B inside input is ignored so text editing isn't hijacked
+    const searchInput = screen.getByLabelText("Ô tìm kiếm");
+    fireEvent.keyDown(searchInput, { key: "b", ctrlKey: true });
+    expect(aside).toHaveAttribute("data-collapsed", "true");
+  });
+
+  it("opens Ctrl+K Command Palette and filters portal routes without accent sensitivity", () => {
+    render(
+      <AppShell
+        brandLabel="IELTS Academic LMS"
+        roleLabel="Cổng Giảng viên"
+        navItems={sampleNavItems}
+      >
+        <div>Nội dung</div>
+      </AppShell>,
+    );
+
+    // WCAG 2.1 SC 2.5.3 (Label in Name): accessible name must include visible text "Tìm nhanh" and "Ctrl K"
+    const quickSearchBtn = screen.getByRole("button", { name: "Tìm nhanh Ctrl K" });
+    expect(quickSearchBtn).toHaveTextContent("Tìm nhanh");
+    expect(quickSearchBtn).toHaveTextContent("Ctrl K");
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const paletteInput = screen.getByLabelText("Nhập tên trang hoặc lệnh cần mở nhanh");
+    expect(paletteInput).toBeInTheDocument();
+
+    fireEvent.change(paletteInput, { target: { value: "khoa hoc" } });
+    expect(screen.getAllByRole("link", { name: /Khóa học/i }).length).toBeGreaterThanOrEqual(2);
   });
 });
 

@@ -6,6 +6,13 @@ export interface GradingResult {
   awardedPoints: number;
 }
 
+function toAnswerString(studentAnswer: unknown): string {
+  if (studentAnswer === null || studentAnswer === undefined) {
+    return '';
+  }
+  return typeof studentAnswer === 'string' ? studentAnswer : String(studentAnswer);
+}
+
 export function gradeQuestion(
   type: ExamQuestionType | string,
   studentAnswer: any,
@@ -26,7 +33,7 @@ export function gradeQuestion(
     case ExamQuestionType.MATCHING_INFORMATION:
     case ExamQuestionType.MATCHING_FEATURES:
     case ExamQuestionType.MATCHING_SENTENCE_ENDINGS: {
-      const valStr = typeof studentAnswer === 'string' ? studentAnswer : String(studentAnswer || '');
+      const valStr = toAnswerString(studentAnswer);
       const normalizedStudent = normalizeText(valStr, false);
       isCorrect = acceptedKeys.some(
         (key) => normalizeText(key, false) === normalizedStudent,
@@ -38,7 +45,9 @@ export function gradeQuestion(
       // studentAnswer should be an array of string keys
       let studentArr: string[] = [];
       if (Array.isArray(studentAnswer)) {
-        studentArr = studentAnswer.map((s) => normalizeText(String(s), false)).filter(Boolean);
+        studentArr = studentAnswer
+          .map((s) => normalizeText(toAnswerString(s), false))
+          .filter(Boolean);
       } else if (typeof studentAnswer === 'string' && studentAnswer.trim()) {
         studentArr = [normalizeText(studentAnswer, false)];
       }
@@ -61,7 +70,7 @@ export function gradeQuestion(
 
     case ExamQuestionType.TRUE_FALSE_NOT_GIVEN:
     case ExamQuestionType.YES_NO_NOT_GIVEN: {
-      const valStr = typeof studentAnswer === 'string' ? studentAnswer : String(studentAnswer || '');
+      const valStr = toAnswerString(studentAnswer);
       const normalizedStudent = normalizeTFNG(valStr);
       isCorrect = acceptedKeys.some(
         (key) => normalizeTFNG(key) === normalizedStudent,
@@ -76,7 +85,7 @@ export function gradeQuestion(
     case ExamQuestionType.FLOW_CHART_COMPLETION:
     case ExamQuestionType.DIAGRAM_LABEL_COMPLETION:
     case ExamQuestionType.SHORT_ANSWER: {
-      const valStr = typeof studentAnswer === 'string' ? studentAnswer : String(studentAnswer || '');
+      const valStr = toAnswerString(studentAnswer);
       const normalizedStudent = normalizeText(valStr, caseSensitive);
 
       // Check max words if defined
@@ -94,7 +103,7 @@ export function gradeQuestion(
     }
 
     default: {
-      const valStr = typeof studentAnswer === 'string' ? studentAnswer : String(studentAnswer || '');
+      const valStr = toAnswerString(studentAnswer);
       isCorrect = acceptedKeys.some(
         (key) => normalizeText(key, caseSensitive) === normalizeText(valStr, caseSensitive),
       );

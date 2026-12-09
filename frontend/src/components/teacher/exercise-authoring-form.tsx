@@ -14,7 +14,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 import { SignedAudioPlayer } from "@/components/student/signed-audio-player";
-import { RichTextEditor, SafeHtml, StatusBadge } from "@/components/ui";
+import { RichTextEditor, StatusBadge } from "@/components/ui";
 import { exercisesApi } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
 import { teacherKeys } from "@/lib/api/query-keys";
@@ -123,6 +123,25 @@ function createEmptyQuestion(orderIndex: number, exerciseType: ExerciseType): Dr
   };
 }
 
+type LegacyAuthoringQuestion = Omit<
+  ExerciseAuthoringDetail["questions"][number],
+  "options"
+> & {
+  questionId?: string;
+  options?: Array<QuestionOption & { key?: string }>;
+  answerSpecification?: {
+    correctKey?: string;
+    acceptedAnswers?: string[];
+  };
+};
+
+type LegacyExerciseAuthoringDetail = Omit<ExerciseAuthoringDetail, "questions"> & {
+  description?: string;
+  passage?: string;
+  audioAssets?: Array<{ objectKey?: string; durationSeconds?: number }>;
+  questions: LegacyAuthoringQuestion[];
+};
+
 export interface ExerciseAuthoringFormProps {
   mode: "create" | "edit";
   initialExercise?: ExerciseAuthoringDetail;
@@ -137,37 +156,38 @@ export function ExerciseAuthoringForm({
   const uploadProgressId = useId();
 
   const isPublishedLocked = initialExercise?.status === "published";
+  const legacyExercise = initialExercise as LegacyExerciseAuthoringDetail | undefined;
 
   const [title, setTitle] = useState(() => initialExercise?.title ?? "");
   const [type, setType] = useState<ExerciseType>(() => initialExercise?.type ?? "reading");
   const [instructions, setInstructions] = useState(
-    () => initialExercise?.instructions ?? (initialExercise as any)?.description ?? "",
+    () => initialExercise?.instructions ?? legacyExercise?.description ?? "",
   );
   const [durationMinutes, setDurationMinutes] = useState(() =>
     String(
       initialExercise?.durationMinutes ??
-        ((initialExercise as any)?.audioAssets?.[0]?.durationSeconds
-          ? Math.round((initialExercise as any).audioAssets[0].durationSeconds / 60)
+        (legacyExercise?.audioAssets?.[0]?.durationSeconds
+          ? Math.round(legacyExercise.audioAssets[0].durationSeconds / 60)
           : 20),
     ),
   );
   const [passageHtml, setPassageHtml] = useState(
-    () => (initialExercise as any)?.passage ?? initialExercise?.passageHtml ?? "",
+    () => legacyExercise?.passage ?? initialExercise?.passageHtml ?? "",
   );
   const [audioAssetId, setAudioAssetId] = useState(
     () =>
-      (initialExercise as any)?.audioAssets?.[0]?.objectKey ??
+      legacyExercise?.audioAssets?.[0]?.objectKey ??
       initialExercise?.audioAssetId ??
       "",
   );
   const [questions, setQuestions] = useState<DraftQuestion[]>(() =>
-    initialExercise?.questions.length
-      ? initialExercise.questions.map((q: any, idx) => ({
+    legacyExercise?.questions.length
+      ? legacyExercise.questions.map((q, idx) => ({
           localId: q.id || q.questionId || `q-${idx + 1}`,
           prompt: q.prompt,
           type: normalizeBackendQuestionTypeToUi(q.type),
           options:
-            q.options?.map((o: any) => ({
+            q.options?.map((o) => ({
               id: o.key ?? o.id ?? o.label ?? "A",
               label: o.key ?? o.label ?? o.id ?? "A",
               text: o.text ?? "",
@@ -314,7 +334,7 @@ export function ExerciseAuthoringForm({
               }))
           : undefined;
 
-      const qDto: any = {
+      const qDto: CreateExerciseRequest["questions"][number] = {
         type: backendType,
         prompt: q.prompt.trim(),
         answerSpecification,

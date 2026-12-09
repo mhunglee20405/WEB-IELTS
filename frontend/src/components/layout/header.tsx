@@ -2,12 +2,20 @@
 
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Bell, BookOpen, Clock, Menu } from "lucide-react";
+import {
+  Bell,
+  Clock,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+} from "lucide-react";
 import { ThemeToggle } from "@/components/theme/theme-provider";
+import { RiseLogo } from "@/components/ui/rise-logo";
 import { formatVnHeaderClock } from "@/lib/time/vn-clock";
 import { cn } from "@/lib/utils/cn";
 
-const emptySubscribe = () => () => {};
+const emptySubscribe = () => () => { };
 const CLOCK_REFRESH_INTERVAL_MS = 15_000;
 
 export interface HeaderProps {
@@ -20,15 +28,20 @@ export interface HeaderProps {
   onOpenDrawer?: () => void;
   drawerOpen?: boolean;
   drawerId?: string;
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
+  onOpenCommandPalette?: () => void;
+  scrolled?: boolean;
   className?: string;
 }
 
 /**
- * Stationary top application header.
- * Locked at the top of the viewport (shrink-0 h-16 w-full z-20 border-b).
+ * RISE IELTS Brand Identity 2.0 Stationary Header.
+ * Follows LMS ratio (Sáng 85 · Đen 10 · Iris 5): clean White surface on Light mode
+ * (#17161C on Dark) with crisp #E2E0E8 divider and pure Ink left brand rail.
  */
 export function Header({
-  brandLabel = "IELTS Academic LMS",
+  brandLabel = "RISE IELTS",
   roleLabel,
   userName,
   unreadNotificationsCount = 0,
@@ -37,6 +50,10 @@ export function Header({
   onOpenDrawer,
   drawerOpen = false,
   drawerId,
+  sidebarCollapsed = false,
+  onToggleSidebar,
+  onOpenCommandPalette,
+  scrolled = false,
   className,
 }: HeaderProps) {
   const isClient = useSyncExternalStore(
@@ -59,13 +76,13 @@ export function Header({
 
   return (
     <header
+      data-scrolled={scrolled ? "true" : "false"}
       className={cn(
-        "sticky top-0 z-20 h-16 w-full shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900",
+        "sticky top-0 z-20 h-14 w-full shrink-0 border-b border-[#E2E0E8] bg-white text-black dark:border-[#2B2936] dark:bg-[#17161C] dark:text-white",
         className,
       )}
     >
-      <div className="flex h-full w-full items-center justify-between gap-4 px-4 sm:px-6">
-        {/* Left: Mobile hamburger + Brand logo + Role badge */}
+      <div className="flex h-full w-full items-center justify-between gap-3 px-4 sm:px-6">
         <div className="flex items-center gap-3">
           {onOpenDrawer ? (
             <button
@@ -74,46 +91,78 @@ export function Header({
               aria-expanded={drawerOpen}
               aria-controls={drawerId}
               aria-label="Mở menu điều hướng"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 transition-colors hover:bg-slate-100 lg:hidden dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-black hover:border-black hover:bg-[#ECE9FD] lg:hidden dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-white dark:hover:border-[#A998FF]"
             >
-              <Menu className="h-5 w-5" aria-hidden={true} />
+              <Menu className="h-4 w-4" aria-hidden={true} />
+            </button>
+          ) : null}
+
+          {onToggleSidebar ? (
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              aria-expanded={!sidebarCollapsed}
+              aria-label={sidebarCollapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"}
+              title={sidebarCollapsed ? "Mở rộng menu (Ctrl+B)" : "Thu gọn menu (Ctrl+B)"}
+              className="hidden h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-[#47454F] hover:border-black hover:bg-[#ECE9FD] hover:text-black lg:inline-flex dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:text-white"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" aria-hidden={true} />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" aria-hidden={true} />
+              )}
             </button>
           ) : null}
 
           <Link
             href="/"
-            className="flex items-center gap-2.5 text-slate-950 no-underline transition-opacity hover:opacity-90 dark:text-slate-100"
+            aria-label={brandLabel}
+            className="flex items-center gap-2.5 text-black no-underline dark:text-white"
           >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white dark:bg-blue-600">
-              <BookOpen className="h-5 w-5" aria-hidden={true} />
-            </span>
-            <span className="text-base font-bold tracking-tight sm:text-lg">
-              {brandLabel}
-            </span>
+            <RiseLogo size="sm" tone="auto" />
+            {brandLabel !== "RISE IELTS" ? (
+              <span className="hidden text-xs font-medium text-[#47454F] xl:inline dark:text-[#C9C7D1]">
+                {brandLabel}
+              </span>
+            ) : null}
           </Link>
 
           {roleLabel ? (
-            <span className="hidden rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-800 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+            <span className="hidden rounded-[2px] bg-[#ECE9FD] px-2.5 py-0.5 text-xs font-medium text-[#3A22C4] sm:inline-flex dark:bg-[#5538EE]/25 dark:text-[#A998FF]">
               {roleLabel}
             </span>
           ) : null}
         </div>
 
-        {/* Right: Live VN clock + Theme toggle + Notifications + User + Actions */}
-        <div className="flex items-center gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          {onOpenCommandPalette ? (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              title="Tìm nhanh trang (Ctrl+K)"
+              className="hidden h-9 items-center gap-2 rounded-[2px] border border-[#C9C7D1] bg-[#F5F5F5] px-2.5 text-xs font-medium text-[#47454F] hover:border-[#5538EE] hover:bg-[#ECE9FD] hover:text-black md:inline-flex dark:border-[#3E3B4D] dark:bg-[#22202B] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:text-white"
+            >
+              <Search className="h-3.5 w-3.5" aria-hidden={true} />
+              <span className="sr-only xl:not-sr-only">Tìm nhanh</span>{" "}
+              <kbd className="rounded-[2px] border border-[#C9C7D1] bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#47454F] dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1]">
+                Ctrl K
+              </kbd>
+            </button>
+          ) : null}
+
           {formattedClock ? (
             <span
               data-testid="vn-live-clock"
               aria-label={`Giờ Việt Nam: ${formattedClock}`}
-              className="hidden items-center gap-1.5 rounded-md border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-medium tabular-nums text-slate-700 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="hidden items-center gap-1.5 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-2.5 py-1.5 text-xs font-medium text-[#47454F] tabular-nums sm:inline-flex dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]"
             >
-              <Clock className="h-3.5 w-3.5 shrink-0 text-slate-600 dark:text-slate-300" aria-hidden={true} />
+              <Clock className="h-3.5 w-3.5 shrink-0 text-[#66636F] dark:text-[#A5A2B2]" aria-hidden={true} />
               <span>{formattedClock}</span>
             </span>
           ) : (
             <span
               aria-hidden={true}
-              className="hidden h-7 w-52 animate-pulse rounded-md border border-slate-200 bg-slate-100 sm:inline-flex dark:border-slate-700 dark:bg-slate-800"
+              className="hidden h-7 w-52 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] sm:inline-flex dark:border-[#2B2936] dark:bg-[#22202B]"
             />
           )}
 
@@ -127,11 +176,11 @@ export function Header({
                   ? `Thông báo, ${unreadNotificationsCount} chưa đọc`
                   : "Thông báo"
               }
-              className="relative inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="relative inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-[#47454F] hover:border-black hover:bg-[#ECE9FD] hover:text-black dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:text-white"
             >
-              <Bell className="h-5 w-5" aria-hidden={true} />
+              <Bell className="h-4 w-4" aria-hidden={true} />
               {unreadNotificationsCount > 0 ? (
-                <span className="absolute -right-1 -top-1 inline-flex min-w-5 items-center justify-center rounded-full bg-red-700 px-1 text-[11px] font-bold text-white">
+                <span className="absolute -top-1.5 -right-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[#B3261E] px-1 text-[10px] font-semibold text-white">
                   {unreadNotificationsCount > 99 ? "99+" : unreadNotificationsCount}
                 </span>
               ) : null}
@@ -139,7 +188,7 @@ export function Header({
           ) : null}
 
           {userName ? (
-            <span className="hidden max-w-[160px] truncate text-sm font-medium text-slate-800 sm:inline dark:text-slate-200">
+            <span className="hidden max-w-[160px] truncate text-xs font-medium text-black sm:inline dark:text-white">
               {userName}
             </span>
           ) : null}
@@ -150,4 +199,3 @@ export function Header({
     </header>
   );
 }
-

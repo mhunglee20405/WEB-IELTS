@@ -15,13 +15,22 @@ import { User, UserDocument } from 'src/database/schemas/user.schema';
 import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.schema';
 import { Lesson, LessonDocument } from 'src/database/schemas/lesson.schema';
 import {
+  StudentProfile,
+  StudentProfileDocument,
+} from 'src/database/schemas/student-profile.schema';
+import {
   CourseStatus,
   CourseType,
   EnrollmentStatus,
+  LessonStatus,
+  LessonType,
+  NotificationType,
   UserRole,
   UserStatus,
 } from 'src/database/schemas/enums';
-import { CreateCourseDto } from './dto/create-course.dto';
+import { NotificationsService } from '../notifications/notifications.service';
+import { leanIfAvailable } from 'src/common/utils/mongoose.util';
+import { CreateCourseDto, WeeklyScheduleSlotDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 import { CourseQueryDto } from './dto/course-query.dto';
 
@@ -30,6 +39,7 @@ export interface PaginatedCourses {
   total: number;
   page: number;
   limit: number;
+  totalPages: number;
 }
 
 /** Validate IELTS band: 0–9 in 0.5 steps */
@@ -67,6 +77,11 @@ export class CoursesService {
     @InjectModel(Assignment.name) private assignmentModel: Model<AssignmentDocument>,
     @InjectModel(Lesson.name) private lessonModel: Model<LessonDocument>,
     @Optional() @InjectConnection() private readonly connection?: Connection,
+    @Optional()
+    @InjectModel(StudentProfile.name)
+    private studentProfileModel?: Model<StudentProfileDocument>,
+    @Optional()
+    private readonly notificationsService?: NotificationsService,
   ) {}
 
   private async runInTransaction<T>(work: (session?: any) => Promise<T>): Promise<T> {
@@ -97,30 +112,82 @@ export class CoursesService {
     return typeof bound?.exec === 'function' ? await bound.exec() : await bound;
   }
 
-  async create(dto: CreateCourseDto, actorId: string): Promise<CourseDocument> {
+  private validateWeeklySchedule(slots?: WeeklyScheduleSlotDto[]): void {
+    if (!slots || slots.length === 0) return;
+    for (const slot of slots) {
+      if (
+        !Number.isInteger(slot.dayOfWeek) ||
+        slot.dayOfWeek < 0 ||
+        slot.dayOfWeek > 6
+      ) {
+        throw new BadRequestException('dayOfWeek must be an integer between 0 and 6');
+      }
+      if (
+        !/^\d{2}:\d{2}$/.test(slot.startTimeHm) ||
+        !/^\d{2}:\d{2}$/.test(slot.endTimeHm) ||
+        slot.startTimeHm >= slot.endTimeHm
+      ) {
+        throw new BadRequestException(
+          'Giờ kết thúc của ca học trong tuần phải sau giờ bắt đầu (định dạng HH:mm)',
+        );
+      }
+    }
+  }
+
+  async create(
+    dto: CreateCourseDto,
+    actorOrId: UserDocument | string,
+  ): Promise<CourseDocument> {
     validateBand(dto.startBand, 'startBand');
     validateBand(dto.targetBand, 'targetBand');
+    this.validateWeeklySchedule(dto.weeklySchedule);
 
-    const teacher = await this.userModel
-      .findOne({
-        _id: new Types.ObjectId(dto.teacherId),
-        role: { $in: [UserRole.TEACHER, UserRole.ADMIN] },
-        status: UserStatus.ACTIVE,
-      })
-      .exec();
+    const isActorObj =
+      typeof actorOrId === 'object' && actorOrId !== null && '_id' in actorOrId;
+    const actorRole = isActorObj ? actorOrId.role : UserRole.ADMIN;
+    const actorIdStr = isActorObj
+      ? extractObjectId(actorOrId._id)
+      : String(actorOrId);
 
-    if (!teacher) {
-      throw new UnprocessableEntityException('Giảng viên phụ trách không tồn tại hoặc tài khoản chưa kích hoạt');
+    const effectiveTeacherId =
+      actorRole === UserRole.TEACHER
+        ? actorIdStr
+        : dto.teacherId || actorIdStr;
+
+    if (!effectiveTeacherId || !Types.ObjectId.isValid(effectiveTeacherId)) {
+      throw new BadRequestException('Invalid teacherId');
     }
 
-    const existing = await this.courseModel.findOne({ code: dto.code.toUpperCase() }).exec();
+    const [teacher, existing] = await Promise.all([
+      leanIfAvailable(
+        this.userModel.findOne({
+          _id: new Types.ObjectId(effectiveTeacherId),
+          role: { $in: [UserRole.TEACHER, UserRole.ADMIN] },
+          status: UserStatus.ACTIVE,
+        }),
+      ).exec(),
+      leanIfAvailable(
+        this.courseModel.findOne({ code: dto.code.toUpperCase() }),
+      ).exec(),
+    ]);
+
+    if (!teacher) {
+      throw new UnprocessableEntityException(
+        'Giảng viên phụ trách không tồn tại hoặc tài khoản chưa kích hoạt',
+      );
+    }
+
     if (existing) {
       throw new ConflictException(`Course code "${dto.code}" already exists`);
     }
 
     let courseType = dto.type;
     const rawType = dto.courseType || dto.type;
-    if (rawType === '1:1' || rawType === 'one_to_one' || rawType === CourseType.ONE_TO_ONE) {
+    if (
+      rawType === '1:1' ||
+      rawType === 'one_to_one' ||
+      rawType === CourseType.ONE_TO_ONE
+    ) {
       courseType = CourseType.ONE_TO_ONE;
     } else {
       courseType = CourseType.GROUP;
@@ -131,17 +198,20 @@ export class CoursesService {
     const rawEnd = dto.endAt || dto.endDate;
     const endAtDate = rawEnd ? new Date(rawEnd) : undefined;
 
-    if (startAtDate && endAtDate && startAtDate >= endAtDate) {
-      throw new BadRequestException('startAt must be before endAt');
+    if (startAtDate && endAtDate && startAtDate > endAtDate) {
+      throw new BadRequestException('startAt must be before or equal to endAt');
     }
 
     let courseStatus = dto.status;
-    if (!courseStatus) {
+    if (actorRole === UserRole.TEACHER) {
+      courseStatus = CourseStatus.PENDING_APPROVAL;
+    } else if (!courseStatus) {
       if (startAtDate) {
         const now = new Date();
         const todayStr = now.toISOString().slice(0, 10);
         const startStr = startAtDate.toISOString().slice(0, 10);
-        courseStatus = startStr > todayStr ? CourseStatus.UPCOMING : CourseStatus.ACTIVE;
+        courseStatus =
+          startStr > todayStr ? CourseStatus.UPCOMING : CourseStatus.ACTIVE;
       } else {
         courseStatus = CourseStatus.ACTIVE;
       }
@@ -151,15 +221,19 @@ export class CoursesService {
       ...dto,
       type: courseType,
       code: dto.code.toUpperCase(),
-      teacherId: new Types.ObjectId(dto.teacherId),
-      createdBy: new Types.ObjectId(actorId),
+      teacherId: new Types.ObjectId(effectiveTeacherId),
+      createdBy: new Types.ObjectId(actorIdStr),
       startAt: startAtDate,
       endAt: endAtDate,
+      defaultMeetUrl: dto.defaultMeetUrl?.trim() || undefined,
+      weeklySchedule: dto.weeklySchedule ?? [],
+      deletedScheduleSlotKeys: [],
       status: courseStatus,
     });
 
+    let saved: CourseDocument;
     try {
-      return await course.save();
+      saved = await course.save();
     } catch (error: unknown) {
       if (
         typeof error === 'object' &&
@@ -170,6 +244,173 @@ export class CoursesService {
         throw new ConflictException(`Course code "${dto.code}" already exists`);
       }
       throw error;
+    }
+
+    if (saved.weeklySchedule && saved.weeklySchedule.length > 0) {
+      await this.syncCourseWeeklyLessons(saved, { replaceUntouchedFuture: false });
+    }
+
+    return saved;
+  }
+
+  async approve(id: string, actor: UserDocument): Promise<CourseDocument> {
+    if (actor.role !== UserRole.ADMIN) {
+      throw new ForbiddenException('Only Admin can approve courses');
+    }
+    if (!Types.ObjectId.isValid(id)) {
+      throw new NotFoundException('Course not found');
+    }
+
+    const course = await this.courseModel.findById(id).exec();
+    if (!course) {
+      throw new NotFoundException('Course not found');
+    }
+
+    const now = new Date();
+    const todayVn = new Date(now.getTime() + 7 * 3600_000)
+      .toISOString()
+      .slice(0, 10);
+    const startVn = course.startAt
+      ? new Date(new Date(course.startAt).getTime() + 7 * 3600_000)
+          .toISOString()
+          .slice(0, 10)
+      : todayVn;
+    const nextStatus =
+      startVn > todayVn ? CourseStatus.UPCOMING : CourseStatus.ACTIVE;
+
+    const updated = await this.courseModel
+      .findByIdAndUpdate(id, { $set: { status: nextStatus } }, { new: true })
+      .populate('teacherId', 'fullName email')
+      .exec();
+
+    if (updated?.weeklySchedule?.length) {
+      await this.syncCourseWeeklyLessons(updated, { replaceUntouchedFuture: false });
+    }
+
+    if (this.notificationsService && course.teacherId) {
+      this.notificationsService
+        .create({
+          userId: extractObjectId(course.teacherId),
+          type: NotificationType.OTHER,
+          title: 'Khóa học đã được Quản trị viên phê duyệt',
+          body: `Khóa học "${course.title}" (${course.code}) đã được phê duyệt và chuyển sang trạng thái hoạt động.`,
+          payload: {
+            courseId: extractObjectId(course._id),
+            targetUrl: `/teacher/courses/${extractObjectId(course._id)}`,
+          },
+        })
+        .catch(() => undefined);
+    }
+
+    return updated!;
+  }
+
+  private async getActiveStudentCountsByCourseIds(
+    courseIds: Types.ObjectId[],
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (courseIds.length === 0) return map;
+
+    if (typeof (this.enrollmentModel as any).aggregate === 'function') {
+      const aggQuery = (this.enrollmentModel as any).aggregate([
+        {
+          $match: {
+            courseId: { $in: courseIds },
+            status: EnrollmentStatus.ACTIVE,
+          },
+        },
+        {
+          $group: {
+            _id: '$courseId',
+            count: { $sum: 1 },
+          },
+        },
+      ]);
+      const rows =
+        typeof aggQuery?.exec === 'function'
+          ? await aggQuery.exec()
+          : await aggQuery;
+      for (const row of rows || []) {
+        if (row?._id != null) {
+          map.set(extractObjectId(row._id), Number(row.count ?? 0));
+        }
+      }
+      return map;
+    }
+
+    return map;
+  }
+
+  private async formatCourseListWithCounts(items: any[]): Promise<any[]> {
+    const courseObjectIds = items
+      .map((c: any) => {
+        const rawId = c?._id ?? c?.id;
+        const hex = rawId ? extractObjectId(rawId) : '';
+        return Types.ObjectId.isValid(hex) ? new Types.ObjectId(hex) : null;
+      })
+      .filter((id): id is Types.ObjectId => id !== null);
+
+    const studentCountsMap =
+      await this.getActiveStudentCountsByCourseIds(courseObjectIds);
+
+    return items.map((c: any) => {
+      const raw = typeof c.toObject === 'function' ? c.toObject() : c;
+      const courseIdStr = (raw._id || raw.id)?.toString() || '';
+      const teacher = raw.teacherId;
+      const teacherIdStr =
+        teacher && typeof teacher === 'object'
+          ? (teacher._id || teacher.id)?.toString()
+          : teacher?.toString() || '';
+      const teacherNameStr =
+        teacher && typeof teacher === 'object' ? teacher.fullName : undefined;
+      let displayStatus = raw.status;
+      if (
+        displayStatus === CourseStatus.DRAFT &&
+        raw.startAt &&
+        new Date(raw.startAt) <= new Date()
+      ) {
+        displayStatus = CourseStatus.ACTIVE;
+      }
+      return {
+        ...raw,
+        id: courseIdStr,
+        teacherId: teacherIdStr,
+        teacherName: teacherNameStr,
+        studentCount: studentCountsMap.get(courseIdStr) ?? 0,
+        status: displayStatus,
+      };
+    });
+  }
+
+  private appendCourseQueryConditions(
+    conditions: Record<string, unknown>[],
+    query: CourseQueryDto,
+  ): void {
+    if (query.status) {
+      const now = new Date();
+      if (query.status === CourseStatus.UPCOMING) {
+        conditions.push({
+          $or: [
+            { status: CourseStatus.UPCOMING },
+            { status: CourseStatus.DRAFT, startAt: { $gt: now } },
+            { startAt: { $gt: now }, status: { $ne: CourseStatus.ARCHIVED } },
+          ],
+        });
+      } else if (query.status === CourseStatus.ACTIVE) {
+        conditions.push({
+          $or: [
+            { status: CourseStatus.ACTIVE },
+            { status: CourseStatus.DRAFT, startAt: { $lte: now } },
+          ],
+        });
+      } else {
+        conditions.push({ status: query.status });
+      }
+    }
+    if (query.type) conditions.push({ type: query.type });
+    if (query.search) {
+      const regex = new RegExp(escapeRegex(query.search.trim()), 'i');
+      conditions.push({ $or: [{ code: regex }, { title: regex }] });
     }
   }
 
@@ -184,154 +425,73 @@ export class CoursesService {
       return this.findMine(actor, query);
     }
 
-    if (query.status) {
-      if (query.status === CourseStatus.UPCOMING) {
-        conditions.push({
-          $or: [
-            { status: CourseStatus.UPCOMING },
-            { status: CourseStatus.DRAFT, startAt: { $gt: new Date() } },
-            { startAt: { $gt: new Date() }, status: { $ne: CourseStatus.ARCHIVED } },
-          ],
-        });
-      } else if (query.status === CourseStatus.ACTIVE) {
-        conditions.push({
-          $or: [
-            { status: CourseStatus.ACTIVE },
-            { status: CourseStatus.DRAFT, startAt: { $lte: new Date() } },
-          ],
-        });
-      } else {
-        conditions.push({ status: query.status });
-      }
-    }
-    if (query.type) conditions.push({ type: query.type });
-    if (query.search) {
-      const regex = new RegExp(escapeRegex(query.search.trim()), 'i');
-      conditions.push({ $or: [{ code: regex }, { title: regex }] });
-    }
+    this.appendCourseQueryConditions(conditions, query);
 
     const filter: Record<string, unknown> =
       conditions.length === 0 ? {} : conditions.length === 1 ? conditions[0] : { $and: conditions };
 
     const [items, total] = await Promise.all([
-      this.courseModel
-        .find(filter)
-        .populate('teacherId', 'fullName email')
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .sort({ createdAt: -1 })
-        .exec(),
+      leanIfAvailable(
+        this.courseModel
+          .find(filter)
+          .populate('teacherId', 'fullName email')
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .sort({ createdAt: -1 }),
+      ).exec(),
       this.courseModel.countDocuments(filter).exec(),
     ]);
 
-    const formattedItems = items.map((c: any) => {
-      const raw = typeof c.toObject === 'function' ? c.toObject() : c;
-      const teacher = raw.teacherId;
-      const teacherIdStr =
-        teacher && typeof teacher === 'object'
-          ? (teacher._id || teacher.id)?.toString()
-          : teacher?.toString() || '';
-      const teacherNameStr =
-        teacher && typeof teacher === 'object' ? teacher.fullName : undefined;
-      let displayStatus = raw.status;
-      if (
-        displayStatus === CourseStatus.DRAFT &&
-        raw.startAt &&
-        new Date(raw.startAt) <= new Date()
-      ) {
-        displayStatus = CourseStatus.ACTIVE;
-      }
-      return {
-        ...raw,
-        id: (raw._id || raw.id)?.toString(),
-        teacherId: teacherIdStr,
-        teacherName: teacherNameStr,
-        status: displayStatus,
-      };
-    });
+    const formattedItems = await this.formatCourseListWithCounts(items);
 
-    return { items: formattedItems as any, total, page, limit };
+    return {
+      items: formattedItems as any,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / Math.max(1, limit)),
+    };
   }
 
   async findMine(student: UserDocument, query: CourseQueryDto): Promise<PaginatedCourses> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
 
-    const enrollments = await this.enrollmentModel
-      .find({ studentId: student._id, status: EnrollmentStatus.ACTIVE })
-      .select('courseId')
-      .exec();
+    const enrollments = await leanIfAvailable(
+      this.enrollmentModel
+        .find({ studentId: student._id, status: EnrollmentStatus.ACTIVE })
+        .select('courseId'),
+    ).exec();
 
     const courseIds = enrollments.map((e) => e.courseId);
     const conditions: Record<string, unknown>[] = [{ _id: { $in: courseIds } }];
 
-    if (query.status) {
-      if (query.status === CourseStatus.UPCOMING) {
-        conditions.push({
-          $or: [
-            { status: CourseStatus.UPCOMING },
-            { status: CourseStatus.DRAFT, startAt: { $gt: new Date() } },
-            { startAt: { $gt: new Date() }, status: { $ne: CourseStatus.ARCHIVED } },
-          ],
-        });
-      } else if (query.status === CourseStatus.ACTIVE) {
-        conditions.push({
-          $or: [
-            { status: CourseStatus.ACTIVE },
-            { status: CourseStatus.DRAFT, startAt: { $lte: new Date() } },
-          ],
-        });
-      } else {
-        conditions.push({ status: query.status });
-      }
-    }
-    if (query.type) conditions.push({ type: query.type });
-    if (query.search) {
-      const regex = new RegExp(escapeRegex(query.search.trim()), 'i');
-      conditions.push({ $or: [{ code: regex }, { title: regex }] });
-    }
+    this.appendCourseQueryConditions(conditions, query);
 
     const filter: Record<string, unknown> =
       conditions.length === 1 ? conditions[0] : { $and: conditions };
 
     const [items, total] = await Promise.all([
-      this.courseModel
-        .find(filter)
-        .populate('teacherId', 'fullName email')
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .sort({ createdAt: -1 })
-        .exec(),
+      leanIfAvailable(
+        this.courseModel
+          .find(filter)
+          .populate('teacherId', 'fullName email')
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .sort({ createdAt: -1 }),
+      ).exec(),
       this.courseModel.countDocuments(filter).exec(),
     ]);
 
-    const formattedItems = items.map((c: any) => {
-      const raw = typeof c.toObject === 'function' ? c.toObject() : c;
-      const teacher = raw.teacherId;
-      const teacherIdStr =
-        teacher && typeof teacher === 'object'
-          ? (teacher._id || teacher.id)?.toString()
-          : teacher?.toString() || '';
-      const teacherNameStr =
-        teacher && typeof teacher === 'object' ? teacher.fullName : undefined;
-      let displayStatus = raw.status;
-      if (
-        displayStatus === CourseStatus.DRAFT &&
-        raw.startAt &&
-        new Date(raw.startAt) <= new Date()
-      ) {
-        displayStatus = CourseStatus.ACTIVE;
-      }
-      return {
-        ...raw,
-        id: (raw._id || raw.id)?.toString(),
-        teacherId: teacherIdStr,
-        teacherName: teacherNameStr,
-        status: displayStatus,
-      };
-    });
+    const formattedItems = await this.formatCourseListWithCounts(items);
 
-    return { items: formattedItems as any, total, page, limit };
+    return {
+      items: formattedItems as any,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / Math.max(1, limit)),
+    };
   }
 
   async findById(id: string, actor: UserDocument): Promise<CourseDocument> {
@@ -352,7 +512,26 @@ export class CoursesService {
       this.assertTeacherOwns(course, (actor._id as Types.ObjectId).toHexString());
     }
 
-    return course;
+    let studentCount = 0;
+    if (typeof (this.enrollmentModel as any).countDocuments === 'function') {
+      const cntQuery = this.enrollmentModel.countDocuments({
+        courseId: new Types.ObjectId(id),
+        status: EnrollmentStatus.ACTIVE,
+      });
+      studentCount =
+        typeof (cntQuery as any)?.exec === 'function'
+          ? await (cntQuery as any).exec()
+          : await (cntQuery as any);
+    }
+
+    if (typeof (course as any).toObject === 'function') {
+      const raw = (course as any).toObject();
+      return {
+        ...raw,
+        studentCount,
+      } as any;
+    }
+    return Object.assign(course, { studentCount });
   }
 
   async update(id: string, dto: UpdateCourseDto, actor: UserDocument): Promise<CourseDocument> {
@@ -362,23 +541,35 @@ export class CoursesService {
     if (!course) throw new NotFoundException('Course not found');
 
     if (actor.role === UserRole.TEACHER) {
-      this.assertTeacherOwns(course, (actor._id as Types.ObjectId).toHexString());
-      if (dto.teacherId) {
+      const actorHex = (actor._id as Types.ObjectId).toHexString();
+      this.assertTeacherOwns(course, actorHex);
+      if (dto.teacherId && dto.teacherId !== actorHex) {
         throw new ForbiddenException('Teachers cannot reassign course ownership');
       }
       if (dto.status === CourseStatus.ARCHIVED) {
         throw new ForbiddenException('Only Admin can archive courses');
       }
+      if (
+        course.status === CourseStatus.PENDING_APPROVAL &&
+        dto.status &&
+        dto.status !== CourseStatus.PENDING_APPROVAL
+      ) {
+        throw new ForbiddenException(
+          'Khóa học đang chờ Quản trị viên phê duyệt, giảng viên không thể tự kích hoạt',
+        );
+      }
     }
 
+    this.validateWeeklySchedule(dto.weeklySchedule);
+
     if (dto.teacherId) {
-      const teacher = await this.userModel
-        .findOne({
+      const teacher = await leanIfAvailable(
+        this.userModel.findOne({
           _id: new Types.ObjectId(dto.teacherId),
           role: { $in: [UserRole.TEACHER, UserRole.ADMIN] },
           status: UserStatus.ACTIVE,
-        })
-        .exec();
+        }),
+      ).exec();
       if (!teacher) {
         throw new UnprocessableEntityException('Giảng viên phụ trách không tồn tại hoặc tài khoản chưa kích hoạt');
       }
@@ -405,9 +596,17 @@ export class CoursesService {
     const startAt = rawUpdateStart ? new Date(rawUpdateStart) : course.startAt;
     const rawUpdateEnd = dto.endAt || dto.endDate;
     const endAt = rawUpdateEnd ? new Date(rawUpdateEnd) : course.endAt;
-    if (startAt && endAt && startAt >= endAt) {
-      throw new BadRequestException('startAt must be before endAt');
+    if (startAt && endAt && startAt > endAt) {
+      throw new BadRequestException('startAt must be before or equal to endAt');
     }
+
+    const shouldSyncSchedule =
+      dto.weeklySchedule !== undefined ||
+      dto.defaultMeetUrl !== undefined ||
+      dto.startAt !== undefined ||
+      dto.startDate !== undefined ||
+      dto.endAt !== undefined ||
+      dto.endDate !== undefined;
 
     const updatePayload: Record<string, unknown> = { ...dto };
     if (effectiveType) updatePayload['type'] = effectiveType;
@@ -418,6 +617,9 @@ export class CoursesService {
     if (dto.teacherId) updatePayload['teacherId'] = new Types.ObjectId(dto.teacherId);
     if (startAt) updatePayload['startAt'] = startAt;
     if (endAt) updatePayload['endAt'] = endAt;
+    if (dto.defaultMeetUrl !== undefined) {
+      updatePayload['defaultMeetUrl'] = dto.defaultMeetUrl.trim() || undefined;
+    }
 
     if (!isSwitchingToOneToOne && !isSwitchingToGroup) {
       const updated = await this.courseModel
@@ -425,13 +627,18 @@ export class CoursesService {
         .populate('teacherId', 'fullName email')
         .exec();
 
+      if (updated && shouldSyncSchedule) {
+        await this.syncCourseWeeklyLessons(updated, { replaceUntouchedFuture: true });
+      }
+
       return updated!;
     }
 
     const courseObjectId = new Types.ObjectId(id);
 
+    let updated: CourseDocument;
     try {
-      return await this.runInTransaction(async (session) => {
+      updated = await this.runInTransaction(async (session) => {
         if (isSwitchingToOneToOne) {
           const activeCount = await this.execWithOptionalSession<number>(
             this.enrollmentModel.countDocuments({
@@ -479,7 +686,7 @@ export class CoursesService {
           }
         }
 
-        const updated = await this.courseModel
+        const txUpdated = await this.courseModel
           .findByIdAndUpdate(
             id,
             { $set: updatePayload },
@@ -488,7 +695,7 @@ export class CoursesService {
           .populate('teacherId', 'fullName email')
           .exec();
 
-        return updated!;
+        return txUpdated!;
       });
     } catch (err: any) {
       if (err?.code === 11000) {
@@ -498,6 +705,12 @@ export class CoursesService {
       }
       throw err;
     }
+
+    if (updated && shouldSyncSchedule) {
+      await this.syncCourseWeeklyLessons(updated, { replaceUntouchedFuture: true });
+    }
+
+    return updated;
   }
 
   /**
@@ -565,10 +778,10 @@ export class CoursesService {
     page: number,
     limit: number,
     status?: EnrollmentStatus,
-  ): Promise<{ items: unknown[]; total: number; page: number; limit: number }> {
+  ): Promise<{ items: unknown[]; total: number; page: number; limit: number; totalPages: number }> {
     if (!Types.ObjectId.isValid(courseId)) throw new NotFoundException('Course not found');
 
-    const course = await this.courseModel.findById(courseId).exec();
+    const course = await leanIfAvailable(this.courseModel.findById(courseId)).exec();
     if (!course) throw new NotFoundException('Course not found');
 
     if (actor.role === UserRole.TEACHER) {
@@ -581,15 +794,43 @@ export class CoursesService {
     }
 
     const [enrollments, total] = await Promise.all([
-      this.enrollmentModel
-        .find(filter)
-        .populate('studentId', 'fullName email phone')
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .sort({ joinedAt: 1 })
-        .exec(),
+      leanIfAvailable(
+        this.enrollmentModel
+          .find(filter)
+          .populate('studentId', 'fullName email phone status')
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .sort({ joinedAt: 1 }),
+      ).exec(),
       this.enrollmentModel.countDocuments(filter).exec(),
     ]);
+
+    const studentObjectIds: Types.ObjectId[] = [];
+    for (const e of enrollments) {
+      const raw = typeof e.toObject === 'function' ? e.toObject() : e;
+      const stu = raw.studentId as any;
+      const idStr =
+        stu && typeof stu === 'object'
+          ? (stu._id || stu.id)?.toString()
+          : stu
+            ? String(stu)
+            : '';
+      if (idStr && Types.ObjectId.isValid(idStr)) {
+        studentObjectIds.push(new Types.ObjectId(idStr));
+      }
+    }
+
+    const profileMap = new Map<string, Partial<StudentProfile>>();
+    if (this.studentProfileModel && studentObjectIds.length > 0) {
+      const profiles = await leanIfAvailable(
+        this.studentProfileModel.find({ userId: { $in: studentObjectIds } }),
+      ).exec();
+      for (const p of profiles) {
+        if (p?.userId) {
+          profileMap.set(p.userId.toString(), p);
+        }
+      }
+    }
 
     const items = enrollments.map((e) => {
       const raw = typeof e.toObject === 'function' ? e.toObject() : e;
@@ -603,14 +844,24 @@ export class CoursesService {
       const fullName = stu && typeof stu === 'object' ? stu.fullName || '' : '';
       const email = stu && typeof stu === 'object' ? stu.email || '' : '';
       const phone = stu && typeof stu === 'object' ? stu.phone || '' : '';
+      const userStatus = stu && typeof stu === 'object' ? stu.status : undefined;
+      const profile = profileMap.get(studentIdStr);
 
       return {
-        enrollmentId: (e._id as Types.ObjectId).toHexString(),
+        enrollmentId: extractObjectId(e._id),
         studentId: studentIdStr,
         student: e.studentId,
         fullName,
         email,
         phone,
+        userStatus,
+        currentBand: profile?.currentBand ?? null,
+        targetBand: profile?.targetBand ?? null,
+        totalStudySeconds: profile?.totalStudySeconds ?? 0,
+        lastActiveAt: profile?.lastStudyHeartbeatAt
+          ? new Date(profile.lastStudyHeartbeatAt).toISOString()
+          : null,
+        penaltyPoints: profile?.penaltyPointsCache ?? 0,
         enrolledAt: e.joinedAt,
         joinedAt: e.joinedAt,
         leftAt: e.leftAt,
@@ -619,7 +870,13 @@ export class CoursesService {
       };
     });
 
-    return { items, total, page, limit };
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / Math.max(1, limit)),
+    };
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────
@@ -631,13 +888,13 @@ export class CoursesService {
   }
 
   async assertStudentEnrolled(courseId: string, studentId: string): Promise<void> {
-    const enrollment = await this.enrollmentModel
-      .findOne({
+    const enrollment = await leanIfAvailable(
+      this.enrollmentModel.findOne({
         courseId: new Types.ObjectId(courseId),
         studentId: new Types.ObjectId(studentId),
         status: EnrollmentStatus.ACTIVE,
-      })
-      .exec();
+      }),
+    ).exec();
 
     if (!enrollment) {
       throw new ForbiddenException('You are not enrolled in this course');
@@ -646,5 +903,231 @@ export class CoursesService {
 
   async verifyCourseAccess(courseId: string, actor: UserDocument): Promise<CourseDocument> {
     return this.findById(courseId, actor);
+  }
+
+  /**
+   * Synchronize recurring weekly teaching slots into Lesson documents in Asia/Ho_Chi_Minh (+07:00).
+   * - Respects `deletedScheduleSlotKeys` so lessons deleted by the teacher never reappear.
+   * - Respects `isManuallyEdited: true` lessons so manual tweaks on the calendar are preserved.
+   * - Automatically rolls 6 weeks ahead (or up to `endAt` / `horizonDate`) when `endAt` is omitted.
+   */
+  async syncCourseWeeklyLessons(
+    course: any,
+    options?: {
+      replaceUntouchedFuture?: boolean;
+      referenceNow?: Date;
+      horizonDate?: Date;
+    },
+  ): Promise<number> {
+    if (!course || !course._id || course.status === CourseStatus.ARCHIVED) {
+      return 0;
+    }
+
+    const now = options?.referenceNow ?? new Date();
+    const courseObjectId =
+      course._id instanceof Types.ObjectId
+        ? course._id
+        : new Types.ObjectId(extractObjectId(course._id));
+
+    if (options?.replaceUntouchedFuture && typeof (this.lessonModel as any).deleteMany === 'function') {
+      const delQuery = (this.lessonModel as any).deleteMany({
+        courseId: courseObjectId,
+        isAutoGenerated: true,
+        isManuallyEdited: { $ne: true },
+        startAt: { $gt: now },
+      });
+      if (typeof delQuery?.exec === 'function') {
+        await delQuery.exec();
+      } else {
+        await delQuery;
+      }
+    }
+
+    const slots: WeeklyScheduleSlotDto[] = Array.isArray(course.weeklySchedule)
+      ? course.weeklySchedule
+      : [];
+    if (slots.length === 0) {
+      return 0;
+    }
+
+    const toVnDateKey = (d: Date): string =>
+      new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+    const addDaysKey = (dateKey: string, days: number): string =>
+      new Date(Date.parse(`${dateKey}T00:00:00Z`) + days * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+    const dayOfWeekKey = (dateKey: string): number =>
+      new Date(`${dateKey}T00:00:00Z`).getUTCDay();
+
+    const todayVnKey = toVnDateKey(now);
+    const startVnKey = course.startAt
+      ? toVnDateKey(new Date(course.startAt))
+      : todayVnKey;
+    const fromKey = startVnKey > todayVnKey ? startVnKey : todayVnKey;
+    const maxCapKey = addDaysKey(fromKey, 120);
+    const rollingDefaultKey = addDaysKey(fromKey, 56); // 8 weeks rolling window
+
+    let toKey = rollingDefaultKey;
+    if (options?.horizonDate && !Number.isNaN(options.horizonDate.getTime())) {
+      const horizonKey = toVnDateKey(options.horizonDate);
+      if (horizonKey > toKey) {
+        toKey = horizonKey < maxCapKey ? horizonKey : maxCapKey;
+      }
+    }
+    if (course.endAt) {
+      const endVnKey = toVnDateKey(new Date(course.endAt));
+      toKey = endVnKey < maxCapKey ? endVnKey : maxCapKey;
+    }
+
+    if (fromKey > toKey) {
+      return 0;
+    }
+
+    const skipSlotKeys = new Set<string>(
+      Array.isArray(course.deletedScheduleSlotKeys)
+        ? course.deletedScheduleSlotKeys
+        : [],
+    );
+
+    if (typeof (this.lessonModel as any).find === 'function') {
+      let existingQuery = (this.lessonModel as any).find({
+        courseId: courseObjectId,
+        scheduleSlotKey: { $exists: true, $ne: null },
+      });
+      if (typeof existingQuery?.select === 'function') {
+        existingQuery = existingQuery.select('scheduleSlotKey isManuallyEdited');
+      }
+      if (typeof existingQuery?.lean === 'function') {
+        existingQuery = existingQuery.lean();
+      }
+      const existingDocs =
+        typeof existingQuery?.exec === 'function'
+          ? await existingQuery.exec()
+          : await existingQuery;
+      for (const item of existingDocs || []) {
+        if (item?.scheduleSlotKey) {
+          skipSlotKeys.add(String(item.scheduleSlotKey));
+        }
+      }
+    }
+
+    const dayLabels = [
+      'Chủ nhật',
+      'Thứ 2',
+      'Thứ 3',
+      'Thứ 4',
+      'Thứ 5',
+      'Thứ 6',
+      'Thứ 7',
+    ];
+    const docsToInsert: Record<string, unknown>[] = [];
+
+    let curKey = fromKey;
+    while (curKey <= toKey) {
+      const dow = dayOfWeekKey(curKey);
+      for (const slot of slots) {
+        if (Number(slot.dayOfWeek) !== dow) continue;
+        const slotKey = `${curKey}|${slot.dayOfWeek}|${slot.startTimeHm}`;
+        if (skipSlotKeys.has(slotKey)) continue;
+
+        const startAt = new Date(`${curKey}T${slot.startTimeHm}:00+07:00`);
+        const endAt = new Date(`${curKey}T${slot.endTimeHm}:00+07:00`);
+        if (Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime()) || startAt >= endAt) {
+          continue;
+        }
+
+        const resolvedMeetUrl =
+          slot.meetUrl?.trim() || course.defaultMeetUrl?.trim() || undefined;
+        const dayLabel = dayLabels[dow] ?? 'Buổi học';
+        const lessonTitle = slot.title?.trim()
+          ? `${slot.title.trim()} (${course.code})`
+          : `Buổi học ${dayLabel} — ${course.title}`;
+
+        docsToInsert.push({
+          courseId: courseObjectId,
+          title: lessonTitle,
+          startAt,
+          endAt,
+          meetUrl: resolvedMeetUrl,
+          type: resolvedMeetUrl ? LessonType.LIVE_MEET : LessonType.WORKSHOP,
+          status: LessonStatus.SCHEDULED,
+          isAutoGenerated: true,
+          isManuallyEdited: false,
+          scheduleSlotKey: slotKey,
+        });
+        skipSlotKeys.add(slotKey);
+      }
+      curKey = addDaysKey(curKey, 1);
+    }
+
+    if (docsToInsert.length > 0) {
+      if (typeof (this.lessonModel as any).insertMany === 'function') {
+        try {
+          const inserted = await (this.lessonModel as any).insertMany(docsToInsert, {
+            ordered: false,
+          });
+          return Array.isArray(inserted) ? inserted.length : docsToInsert.length;
+        } catch (err: any) {
+          const isAllDuplicateKey =
+            err?.code === 11000 ||
+            (Array.isArray(err?.writeErrors) &&
+              err.writeErrors.length > 0 &&
+              err.writeErrors.every((we: any) => we?.code === 11000));
+          if (isAllDuplicateKey) {
+            return Array.isArray(err?.insertedDocs) ? err.insertedDocs.length : 0;
+          }
+          throw err;
+        }
+      } else {
+        for (const doc of docsToInsert) {
+          const instance = new (this.lessonModel as any)(doc);
+          if (typeof instance?.save === 'function') {
+            await instance.save();
+          }
+        }
+      }
+    }
+
+    return docsToInsert.length;
+  }
+
+  async ensureRollingLessonsForCourses(
+    courseIds: Types.ObjectId[] | null,
+    horizonDate?: Date,
+    referenceNow?: Date,
+  ): Promise<number> {
+    if (courseIds !== null && courseIds.length === 0) {
+      return 0;
+    }
+    if (typeof (this.courseModel as any).find !== 'function') {
+      return 0;
+    }
+    const filter: Record<string, unknown> = {
+      status: { $ne: CourseStatus.ARCHIVED },
+      'weeklySchedule.0': { $exists: true },
+    };
+    if (courseIds !== null) {
+      filter['_id'] = { $in: courseIds };
+    }
+    const q = (this.courseModel as any).find(filter);
+    const courses = typeof q?.exec === 'function' ? await q.exec() : await q;
+    if (!Array.isArray(courses)) return 0;
+
+    let totalInserted = 0;
+    for (const c of courses) {
+      if (Array.isArray(c?.weeklySchedule) && c.weeklySchedule.length > 0) {
+        totalInserted += await this.syncCourseWeeklyLessons(c, {
+          replaceUntouchedFuture: false,
+          referenceNow,
+          horizonDate,
+        });
+      }
+    }
+    return totalInserted;
+  }
+
+  async syncAllActiveCourseWeeklyLessons(referenceNow: Date = new Date()): Promise<number> {
+    const horizonDate = new Date(referenceNow.getTime() + 56 * 86_400_000);
+    return this.ensureRollingLessonsForCourses(null, horizonDate, referenceNow);
   }
 }

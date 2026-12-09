@@ -21,6 +21,8 @@ import {
   StudentAssignmentStatus,
   UserRole,
 } from 'src/database/schemas/enums';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
+import { leanIfAvailable } from 'src/common/utils/mongoose.util';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
 import { SubmissionQueryDto } from './dto/submission-query.dto';
@@ -189,7 +191,8 @@ export function gradeExamQuestion(
   }
 
   const normType = normalizeQuestionType(type);
-  const valStr = typeof studentAnswer === 'string' ? studentAnswer : String(studentAnswer || '');
+  const valStr =
+    studentAnswer === null || studentAnswer === undefined ? '' : String(studentAnswer);
 
   let isCorrect = false;
 
@@ -262,10 +265,9 @@ export class SubmissionsService {
       throw new NotFoundException('Assignment not found');
     }
 
-    const assignment = await this.assignmentModel
-      .findById(assignmentId)
-      .select('+exerciseSnapshot')
-      .exec();
+    const assignment = await leanIfAvailable(
+      this.assignmentModel.findById(assignmentId).select('+exerciseSnapshot'),
+    ).exec();
 
     if (!assignment) {
       throw new NotFoundException('Assignment not found');
@@ -319,10 +321,11 @@ export class SubmissionsService {
     }
 
     // Check existing submissions count
-    const existingSubmissions = await this.submissionModel
-      .find({ studentAssignmentId: studentAssignment._id })
-      .sort({ attemptNo: 1 })
-      .exec();
+    const existingSubmissions = await leanIfAvailable(
+      this.submissionModel
+        .find({ studentAssignmentId: studentAssignment._id })
+        .sort({ attemptNo: 1 }),
+    ).exec();
 
     const attemptCount = existingSubmissions.length;
     const attemptNo = attemptCount + 1;
@@ -447,7 +450,10 @@ export class SubmissionsService {
 
     // Exact raw percentage: unrounded comparison for pass threshold
     const rawScorePercent = totalPossiblePoints > 0 ? (earnedPoints / totalPossiblePoints) * 100 : 0;
-    const passThreshold = assignment.targetScorePercent ?? snapshot.passScore ?? 70;
+    const passThreshold =
+      assignment.targetScorePercent ??
+      snapshot.passScore ??
+      getRuntimeAcademicSettings().passScorePercent;
 
     // Strict threshold check: compare against assignment.targetScorePercent ?? snapshot.passScore ?? 70
     const isPassed = rawScorePercent >= passThreshold;
@@ -522,15 +528,14 @@ export class SubmissionsService {
       throw new NotFoundException('Submission not found');
     }
 
-    const submission = await this.submissionModel.findById(id).exec();
+    const submission = await leanIfAvailable(this.submissionModel.findById(id)).exec();
     if (!submission) {
       throw new NotFoundException('Submission not found');
     }
 
-    const assignment = await this.assignmentModel
-      .findById(submission.assignmentId)
-      .select('+exerciseSnapshot')
-      .exec();
+    const assignment = await leanIfAvailable(
+      this.assignmentModel.findById(submission.assignmentId).select('+exerciseSnapshot'),
+    ).exec();
 
     if (!assignment) {
       throw new NotFoundException('Assignment not found');
@@ -545,7 +550,7 @@ export class SubmissionsService {
     }
 
     // Teacher / Admin: verify course ownership
-    const course = await this.courseModel.findById(assignment.courseId).exec();
+    const course = await leanIfAvailable(this.courseModel.findById(assignment.courseId)).exec();
     if (actor.role === UserRole.TEACHER) {
       const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
       if (!isTeacher) {
@@ -562,10 +567,9 @@ export class SubmissionsService {
       throw new NotFoundException('Assignment not found');
     }
 
-    const assignment = await this.assignmentModel
-      .findById(assignmentId)
-      .select('+exerciseSnapshot')
-      .exec();
+    const assignment = await leanIfAvailable(
+      this.assignmentModel.findById(assignmentId).select('+exerciseSnapshot'),
+    ).exec();
 
     if (!assignment) {
       throw new NotFoundException('Assignment not found');
@@ -577,23 +581,23 @@ export class SubmissionsService {
     }
 
     if (actor.role === UserRole.STUDENT) {
-      const studentAssignment = await this.studentAssignmentModel
-        .findOne({
+      const studentAssignment = await leanIfAvailable(
+        this.studentAssignmentModel.findOne({
           assignmentId: assignment._id,
           studentId: actor._id,
-        })
-        .exec();
+        }),
+      ).exec();
 
       if (!studentAssignment) {
         throw new ForbiddenException('You are not assigned to this assignment');
       }
 
-      const passedSubmission = await this.submissionModel
-        .findOne({
+      const passedSubmission = await leanIfAvailable(
+        this.submissionModel.findOne({
           studentAssignmentId: studentAssignment._id,
           isPassed: true,
-        })
-        .exec();
+        }),
+      ).exec();
 
       const hasPassed =
         Boolean(studentAssignment.isTargetAchieved) ||
@@ -607,7 +611,7 @@ export class SubmissionsService {
         );
       }
     } else if (actor.role === UserRole.TEACHER) {
-      const course = await this.courseModel.findById(assignment.courseId).exec();
+      const course = await leanIfAvailable(this.courseModel.findById(assignment.courseId)).exec();
       const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
       if (!isTeacher) {
         throw new ForbiddenException('You do not teach this course');
@@ -637,26 +641,27 @@ export class SubmissionsService {
       throw new NotFoundException('Assignment not found');
     }
 
-    const studentAssignment = await this.studentAssignmentModel
-      .findOne({
+    const studentAssignment = await leanIfAvailable(
+      this.studentAssignmentModel.findOne({
         assignmentId: new Types.ObjectId(assignmentId),
         studentId: student._id,
-      })
-      .exec();
+      }),
+    ).exec();
 
     if (!studentAssignment) {
       throw new ForbiddenException('You are not assigned to this assignment');
     }
 
-    const assignment = await this.assignmentModel
-      .findById(assignmentId)
-      .select('+exerciseSnapshot')
-      .exec();
-
-    const submissions = await this.submissionModel
-      .find({ studentAssignmentId: studentAssignment._id })
-      .sort({ attemptNo: 1 })
-      .exec();
+    const [assignment, submissions] = await Promise.all([
+      leanIfAvailable(
+        this.assignmentModel.findById(assignmentId).select('+exerciseSnapshot'),
+      ).exec(),
+      leanIfAvailable(
+        this.submissionModel
+          .find({ studentAssignmentId: studentAssignment._id })
+          .sort({ attemptNo: 1 }),
+      ).exec(),
+    ]);
 
     return submissions.map((s) =>
       this.formatSubmissionResult(s, assignment?.exerciseSnapshot, false),
@@ -672,16 +677,15 @@ export class SubmissionsService {
       throw new NotFoundException('Assignment not found');
     }
 
-    const assignment = await this.assignmentModel
-      .findById(assignmentId)
-      .select('+exerciseSnapshot')
-      .exec();
+    const assignment = await leanIfAvailable(
+      this.assignmentModel.findById(assignmentId).select('+exerciseSnapshot'),
+    ).exec();
 
     if (!assignment) {
       throw new NotFoundException('Assignment not found');
     }
 
-    const course = await this.courseModel.findById(assignment.courseId).exec();
+    const course = await leanIfAvailable(this.courseModel.findById(assignment.courseId)).exec();
 
     if (actor.role === UserRole.TEACHER) {
       const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
@@ -701,13 +705,14 @@ export class SubmissionsService {
     }
 
     const [docs, total] = await Promise.all([
-      this.submissionModel
-        .find(filter)
-        .populate('studentId', 'name fullName email avatar')
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .sort({ submittedAt: -1 })
-        .exec(),
+      leanIfAvailable(
+        this.submissionModel
+          .find(filter)
+          .populate('studentId', 'name fullName email avatar')
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .sort({ submittedAt: -1 }),
+      ).exec(),
       this.submissionModel.countDocuments(filter).exec(),
     ]);
 

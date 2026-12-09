@@ -285,6 +285,7 @@ describe('Phase 3 Real MongoDB Integration (e2e)', () => {
           startBand: 4.5,
           targetBand: 5.5,
           type: CourseType.GROUP,
+          status: CourseStatus.DRAFT,
           teacherId: teacherAId,
         })
         .expect(201);
@@ -568,7 +569,7 @@ describe('Phase 3 Real MongoDB Integration (e2e)', () => {
       expect(updated.body.data.title).toBe('Updated Reading Session');
 
       const cancelled = await request(app.getHttpServer())
-        .delete(`/api/v1/lessons/${lessonId}`)
+        .patch(`/api/v1/lessons/${lessonId}/cancel`)
         .set('Authorization', `Bearer ${teacherAToken}`)
         .expect(200);
       expect(cancelled.body.data.status).toBe(LessonStatus.CANCELLED);
