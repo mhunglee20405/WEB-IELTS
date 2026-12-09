@@ -60,7 +60,7 @@ export function QueryState({
   }
 
   if (isError) {
-    const requestId = error instanceof ApiError ? error.requestId : undefined;
+    // const requestId = error instanceof ApiError ? error.requestId : undefined;
     const message = getFriendlyErrorMessage(error);
 
     return (
@@ -78,11 +78,11 @@ export function QueryState({
               Không thể tải dữ liệu
             </h2>
             <p className="text-sm text-[#47454F] dark:text-[#C9C7D1]">{message}</p>
-            {requestId ? (
+            {/* {requestId ? (
               <p className="font-mono text-xs text-[#66636F] dark:text-[#A5A2B2]">
                 Mã tra cứu: {requestId}
               </p>
-            ) : null}
+            ) : null} */}
           </div>
         </div>
         {onRetry ? (

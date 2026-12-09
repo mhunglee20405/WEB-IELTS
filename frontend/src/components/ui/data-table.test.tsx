@@ -61,7 +61,8 @@ describe("DataTable & QueryState", () => {
     );
 
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Mã tra cứu: req-999");
+    expect(alert).toHaveTextContent("Máy chủ bận");
+    // expect(alert).toHaveTextContent("Mã tra cứu: req-999");
 
     await user.click(screen.getByRole("button", { name: "Thử lại" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
