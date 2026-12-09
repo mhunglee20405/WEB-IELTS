@@ -330,7 +330,7 @@ export class UsersService {
     return `IELTS-${suffix}`;
   }
 
-  async adminResetStudentPassword(
+  async adminResetUserPassword(
     targetUserId: string,
     dto: AdminResetPasswordDto = {},
     actor?: UserDocument,
@@ -344,10 +344,19 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    if (user.role !== UserRole.STUDENT) {
+    const effectiveRoles =
+      Array.isArray(user.roles) && user.roles.length > 0
+        ? user.roles.filter(Boolean)
+        : [user.role];
+    const isAdminTarget = effectiveRoles.includes(UserRole.ADMIN);
+    const isAllowedTarget =
+      !isAdminTarget &&
+      (effectiveRoles.includes(UserRole.STUDENT) || effectiveRoles.includes(UserRole.TEACHER));
+
+    if (!isAllowedTarget) {
       throw new ForbiddenException({
-        code: 'ADMIN_RESET_STUDENT_ONLY',
-        message: 'Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên.',
+        code: 'ADMIN_RESET_ROLE_NOT_ALLOWED',
+        message: 'Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên hoặc giảng viên.',
       });
     }
 
@@ -381,8 +390,12 @@ export class UsersService {
       revokedAllSessions = true;
     }
 
+    const auditAction = effectiveRoles.includes(UserRole.TEACHER)
+      ? 'ADMIN_RESET_TEACHER_PASSWORD'
+      : 'ADMIN_RESET_STUDENT_PASSWORD';
+
     await this.auditService?.log({
-      action: 'ADMIN_RESET_STUDENT_PASSWORD',
+      action: auditAction,
       entityType: 'User',
       entityId: user._id as Types.ObjectId,
       actorId: (actor?._id ?? (actor as { id?: Types.ObjectId | string } | undefined)?.id) as
@@ -391,6 +404,7 @@ export class UsersService {
         | undefined,
       metadata: {
         targetRole: user.role,
+        targetRoles: effectiveRoles,
         mustChangePassword: user.mustChangePassword,
         reason: dto?.reason?.trim() || undefined,
       },

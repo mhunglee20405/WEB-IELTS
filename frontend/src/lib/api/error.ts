@@ -92,6 +92,8 @@ export const CODE_MESSAGES_VI: Record<string, string> = {
     "Bạn đã đạt giới hạn gửi góp ý trong ngày hôm nay (tối đa 5 lần).",
   ADMIN_RESET_STUDENT_ONLY:
     "Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên.",
+  ADMIN_RESET_ROLE_NOT_ALLOWED:
+    "Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên hoặc giảng viên.",
 };
 
 export function normalizeApiError(error: unknown): ApiError {
