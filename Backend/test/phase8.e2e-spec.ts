@@ -340,17 +340,26 @@ describe('Phase 8: Security Audit, System Integration Testing & Production Readi
       expect(secondRefreshToken).toBeDefined();
       expect(secondRefreshToken).not.toBe(firstRefreshToken);
 
-      // Replay attempt: submitting the first refresh token again must be rejected with 401
+      // Using the second valid refresh token rotates cleanly to a third token
+      const secondRefreshRes = await request(app.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .send({ refreshToken: secondRefreshToken })
+        .expect(200);
+      const thirdRefreshToken = secondRefreshRes.body.data.refreshToken;
+      expect(thirdRefreshToken).toBeDefined();
+
+      // Replay attempt: submitting the already-rotated first refresh token must be rejected with 401
+      // and must revoke the entire token family (OWASP token-family replay detection)
       await request(app.getHttpServer())
         .post('/api/v1/auth/refresh')
         .send({ refreshToken: firstRefreshToken })
         .expect(401);
 
-      // Using the second valid refresh token succeeds
+      // Compromised family active token (thirdRefreshToken) is now also revoked
       await request(app.getHttpServer())
         .post('/api/v1/auth/refresh')
-        .send({ refreshToken: secondRefreshToken })
-        .expect(200);
+        .send({ refreshToken: thirdRefreshToken })
+        .expect(401);
     });
 
     it('supports logout and immediate refresh token revocation', async () => {

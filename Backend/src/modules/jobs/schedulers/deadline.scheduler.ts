@@ -15,9 +15,10 @@ export class DeadlineScheduler implements OnModuleInit {
 
   async onModuleInit() {
     const isTest = this.configService.get<string>('nodeEnv') === 'test';
+    const appRole = (this.configService.get<string>('appRole', 'all') || 'all').toLowerCase();
 
-    // In non-test environments, register a repeatable check every 1 minute
-    if (!isTest) {
+    // In non-test worker/all environments, register a repeatable check every 1 minute
+    if (!isTest && appRole !== 'api') {
       let timer: NodeJS.Timeout | undefined;
       try {
         await Promise.race([

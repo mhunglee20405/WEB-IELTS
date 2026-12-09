@@ -25,6 +25,8 @@ import { DeadlineScheduler } from './schedulers/deadline.scheduler';
 import { AssignmentReminderScheduler } from './schedulers/assignment-reminder.scheduler';
 import { AssignmentReminderService } from './assignment-reminder.service';
 import { JobsController } from './jobs.controller';
+import { buildJobsModuleProviders } from './jobs.module';
+import { bootstrapWorker } from 'src/workers/worker.main';
 import {
   JOB_CHECK_TEACHER_SCHEDULE,
   JOB_PROCESS_OVERDUE,
@@ -522,6 +524,97 @@ describe('JobsModule Processors & Scheduler', () => {
         deadlineQueue: { waiting: 0, active: 0 },
         reminderQueue: { waiting: 0, active: 0 },
       });
+    });
+  });
+
+  describe('APP_ROLE separation (api vs worker vs all)', () => {
+    it('excludes BullMQ consumer processors when APP_ROLE=api and includes them for worker/all', () => {
+      const apiProviders = buildJobsModuleProviders('api');
+      expect(apiProviders).not.toContain(EmailProcessor);
+      expect(apiProviders).not.toContain(DeadlineProcessor);
+      expect(apiProviders).not.toContain(AssignmentReminderProcessor);
+      expect(apiProviders).toContain(DeadlineScheduler);
+      expect(apiProviders).toContain(AssignmentReminderService);
+
+      const workerProviders = buildJobsModuleProviders('worker');
+      expect(workerProviders).toContain(EmailProcessor);
+      expect(workerProviders).toContain(DeadlineProcessor);
+      expect(workerProviders).toContain(AssignmentReminderProcessor);
+
+      const allProviders = buildJobsModuleProviders('all');
+      expect(allProviders).toContain(EmailProcessor);
+    });
+
+    it('skips repeatable cron registration on APP_ROLE=api while registering on APP_ROLE=worker', async () => {
+      const apiProdConfig = {
+        get: jest.fn((key: string, def?: any) => {
+          if (key === 'nodeEnv') return 'production';
+          if (key === 'appRole') return 'api';
+          return def ?? null;
+        }),
+      } as unknown as ConfigService;
+
+      const apiDlScheduler = new DeadlineScheduler(deadlineQueueMock, apiProdConfig);
+      const apiRemScheduler = new AssignmentReminderScheduler(reminderQueueMock, apiProdConfig);
+      await apiDlScheduler.onModuleInit();
+      await apiRemScheduler.onModuleInit();
+      expect(deadlineQueueMock.add).not.toHaveBeenCalled();
+      expect(reminderQueueMock.add).not.toHaveBeenCalled();
+
+      const workerProdConfig = {
+        get: jest.fn((key: string, def?: any) => {
+          if (key === 'nodeEnv') return 'production';
+          if (key === 'appRole') return 'worker';
+          return def ?? null;
+        }),
+      } as unknown as ConfigService;
+
+      const workerDlScheduler = new DeadlineScheduler(deadlineQueueMock, workerProdConfig);
+      const workerRemScheduler = new AssignmentReminderScheduler(
+        reminderQueueMock,
+        workerProdConfig,
+      );
+      await workerDlScheduler.onModuleInit();
+      await workerRemScheduler.onModuleInit();
+      expect(deadlineQueueMock.add).toHaveBeenCalledTimes(1);
+      expect(reminderQueueMock.add).toHaveBeenCalledTimes(1);
+    });
+
+    it('exports bootstrapWorker entrypoint for standalone worker containers', () => {
+      expect(typeof bootstrapWorker).toBe('function');
+    });
+
+    it('refreshes AcademicPolicyRuntimeConfig from MongoDB via SystemService in worker processors and closes worker if ConfigService appRole=api', async () => {
+      const getAcademicSettings = jest.fn().mockResolvedValue({});
+      const systemServiceStub: any = { getAcademicSettings };
+      const apiCfg: any = {
+        get: jest.fn((key: string) => (key === 'appRole' ? 'api' : undefined)),
+      };
+
+      const dlProc = new DeadlineProcessor(
+        deadlinesServiceMock,
+        emailDeliveryModelMock,
+        emailQueueMock,
+        systemServiceStub,
+        apiCfg,
+      );
+      await dlProc.process({ name: JOB_PROCESS_OVERDUE, id: 'j-sync-1' } as unknown as Job);
+      expect(getAcademicSettings).toHaveBeenCalledTimes(1);
+
+      const remProc = new AssignmentReminderProcessor(
+        assignmentReminderService,
+        systemServiceStub,
+        apiCfg,
+      );
+      await remProc.process({ name: JOB_CHECK_TEACHER_SCHEDULE, id: 'j-sync-2' } as unknown as Job);
+      expect(getAcademicSettings).toHaveBeenCalledTimes(2);
+
+      const fakeWorkerClose = jest.fn().mockResolvedValue(undefined);
+      Object.defineProperty(dlProc, 'worker', {
+        get: () => ({ close: fakeWorkerClose }),
+      });
+      await (dlProc as any).onApplicationBootstrap();
+      expect(fakeWorkerClose).toHaveBeenCalledTimes(1);
     });
   });
 });

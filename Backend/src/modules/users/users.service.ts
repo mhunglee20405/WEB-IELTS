@@ -119,10 +119,11 @@ export class UsersService {
 
         const savedUser = await user.save(saveOptions);
 
-        // Create profile based on role
-        if (effectiveRole === UserRole.STUDENT) {
+        // Create profile(s) for all assigned roles (supports multi-role accounts)
+        if (effectiveRoles.includes(UserRole.STUDENT)) {
           await new this.studentProfileModel({ userId: savedUser._id }).save(saveOptions);
-        } else if (effectiveRole === UserRole.TEACHER) {
+        }
+        if (effectiveRoles.includes(UserRole.TEACHER)) {
           await new this.teacherProfileModel({ userId: savedUser._id }).save(saveOptions);
         }
 
@@ -147,14 +148,24 @@ export class UsersService {
     const safeLimit = Math.min(100, Math.max(1, Math.floor(Number(limit) || 20)));
 
     const filter: Record<string, unknown> = {};
-    if (role) filter['role'] = role;
+    const andClauses: Record<string, unknown>[] = [];
+    if (role) {
+      andClauses.push({ $or: [{ role }, { roles: role }] });
+    }
     if (status) filter['status'] = status;
     if (search && search.trim()) {
       const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter['$or'] = [
-        { fullName: { $regex: escaped, $options: 'i' } },
-        { email: { $regex: escaped, $options: 'i' } },
-      ];
+      andClauses.push({
+        $or: [
+          { fullName: { $regex: escaped, $options: 'i' } },
+          { email: { $regex: escaped, $options: 'i' } },
+        ],
+      });
+    }
+    if (andClauses.length === 1) {
+      Object.assign(filter, andClauses[0]);
+    } else if (andClauses.length > 1) {
+      filter['$and'] = andClauses;
     }
 
     const [items, total] = await Promise.all([
@@ -180,16 +191,28 @@ export class UsersService {
   }
 
   async listActiveTeachers(search?: string): Promise<PaginatedUsers> {
+    const teacherRoleClause = {
+      $or: [
+        { role: { $in: [UserRole.TEACHER, UserRole.ADMIN] } },
+        { roles: { $in: [UserRole.TEACHER, UserRole.ADMIN] } },
+      ],
+    };
     const filter: Record<string, unknown> = {
-      role: { $in: [UserRole.TEACHER, UserRole.ADMIN] },
       status: UserStatus.ACTIVE,
     };
     if (search && search.trim()) {
       const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter['$or'] = [
-        { fullName: { $regex: escaped, $options: 'i' } },
-        { email: { $regex: escaped, $options: 'i' } },
+      filter['$and'] = [
+        teacherRoleClause,
+        {
+          $or: [
+            { fullName: { $regex: escaped, $options: 'i' } },
+            { email: { $regex: escaped, $options: 'i' } },
+          ],
+        },
       ];
+    } else {
+      Object.assign(filter, teacherRoleClause);
     }
 
     const items = await this.userModel
@@ -199,13 +222,7 @@ export class UsersService {
       .sort({ fullName: 1 })
       .exec();
 
-    const sanitizedItems = items.map((u) => {
-      const obj = u.toObject() as unknown as Record<string, unknown>;
-      delete obj['passwordHash'];
-      obj['id'] = (u._id as Types.ObjectId).toHexString();
-      obj['roles'] = [obj['role']];
-      return obj;
-    });
+    const sanitizedItems = items.map((u) => this.sanitize(u));
 
     const total = sanitizedItems.length;
     const limit = 100;

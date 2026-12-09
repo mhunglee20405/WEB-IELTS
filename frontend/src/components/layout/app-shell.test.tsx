@@ -188,6 +188,11 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
       </AppShell>,
     );
 
+    // WCAG 2.1 SC 2.5.3 (Label in Name): accessible name must include visible text "Tìm nhanh" and "Ctrl K"
+    const quickSearchBtn = screen.getByRole("button", { name: "Tìm nhanh Ctrl K" });
+    expect(quickSearchBtn).toHaveTextContent("Tìm nhanh");
+    expect(quickSearchBtn).toHaveTextContent("Ctrl K");
+
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const paletteInput = screen.getByLabelText("Nhập tên trang hoặc lệnh cần mở nhanh");
     expect(paletteInput).toBeInTheDocument();

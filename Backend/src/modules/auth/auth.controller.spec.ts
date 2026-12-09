@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -276,6 +276,66 @@ describe('AuthController — Package B HttpOnly Refresh & Role Cookies', () => {
         'teacher,admin',
         expect.objectContaining({ httpOnly: false, path: '/' }),
       );
+    });
+  });
+
+  describe('Production CSRF Origin enforcement on cookie auth endpoints', () => {
+    it('blocks cross-site Origin / Sec-Fetch-Site cookie refresh & logout in production while allowing trusted origins', async () => {
+      const prodConfig = {
+        get: jest.fn((key: string, def?: any) => {
+          if (key === 'nodeEnv') return 'production';
+          if (key === 'frontendUrl') return 'https://rise-ielts.edu.vn';
+          if (key === 'cors.allowedOrigins') return ['https://rise-ielts.edu.vn'];
+          return def;
+        }),
+      } as unknown as ConfigService;
+
+      (authService.refresh as jest.Mock).mockResolvedValue({
+        accessToken: makeFakeJwt({ sub: '507f1f77bcf86cd799439011', role: UserRole.STUDENT }),
+        refreshToken: 'rt-ok',
+        expiresIn: '15m',
+      });
+      (authService.logout as jest.Mock).mockResolvedValue(undefined);
+
+      const controller = new AuthController(authService as AuthService, prodConfig);
+
+      // Untrusted Origin on cookie refresh -> 403
+      await expect(
+        controller.refresh(
+          {},
+          {
+            cookies: { [JWT_COOKIE_NAME]: 'rt-cookie' },
+            headers: { origin: 'https://evil.attacker.com' },
+          } as any,
+          mockRes,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Sec-Fetch-Site: cross-site on cookie logout -> 403
+      await expect(
+        controller.logout(
+          {},
+          {
+            cookies: { [JWT_COOKIE_NAME]: 'rt-cookie' },
+            headers: { 'sec-fetch-site': 'cross-site' },
+          } as any,
+          mockRes,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Trusted Origin succeeds
+      const ok = await controller.refresh(
+        {},
+        {
+          cookies: { [JWT_COOKIE_NAME]: 'rt-cookie' },
+          headers: {
+            origin: 'https://rise-ielts.edu.vn',
+            'sec-fetch-site': 'same-origin',
+          },
+        } as any,
+        mockRes,
+      );
+      expect(ok.refreshToken).toBe('rt-ok');
     });
   });
 });

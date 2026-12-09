@@ -1,9 +1,6 @@
-name: Deploy Backend to GHCR & Render
+name: Build GHCR Backup Image (Manual Only)
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:

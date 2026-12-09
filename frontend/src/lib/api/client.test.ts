@@ -279,7 +279,7 @@ describe("apiRequest HTTP client invariants", () => {
       open(_method: string, url: string) {
         openedUrls.push(url);
       }
-      setRequestHeader() {}
+      setRequestHeader() { }
       send() {
         this.onload?.();
       }
@@ -299,6 +299,43 @@ describe("apiRequest HTTP client invariants", () => {
       "https://ielts-lms-backend.onrender.com/api/v1/media/images/upload/img-1?expires=1799999999&sig=xyz",
     ]);
     expect(streamUrl).toBe("/api/v1/media/images/stream/img-1");
+
+    // Verify S3/Cloudflare R2 direct PUT (empty 200 body) calls completeImageUpload
+    class MockR2XHR {
+      status = 200;
+      responseText = "";
+      upload: { onprogress: ((evt: ProgressEvent) => void) | null } = { onprogress: null };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      open(_method: string, url: string) {
+        openedUrls.push(url);
+      }
+      setRequestHeader() { }
+      send() {
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", MockR2XHR);
+    vi.spyOn(mediaApi, "initImageUpload").mockResolvedValueOnce({
+      assetId: "img-r2-1",
+      objectKey: "img-r2-1-map.png",
+      uploadUrl: "https://acc.r2.cloudflarestorage.com/rise-ielts/images/img-r2-1-map.png?X-Amz-Signature=abc",
+      streamUrl: "https://media.rise-ielts.edu.vn/images/img-r2-1-map.png",
+      expiresAt: new Date(Date.now() + 900_000).toISOString(),
+    });
+    const completeImgSpy = vi
+      .spyOn(
+        mediaApi as unknown as {
+          completeImageUpload: (p: { assetId: string }) => Promise<{ ok?: boolean }>;
+        },
+        "completeImageUpload",
+      )
+      .mockResolvedValueOnce({ ok: true });
+
+    const r2StreamUrl = await mediaApi.uploadImage(file);
+    expect(completeImgSpy).toHaveBeenCalledWith({ assetId: "img-r2-1" });
+    expect(r2StreamUrl).toBe("https://media.rise-ielts.edu.vn/images/img-r2-1-map.png");
   });
 
   it("configures strengthened Content-Security-Policy and 120s proxyTimeout in next.config.ts", async () => {
@@ -316,6 +353,17 @@ describe("apiRequest HTTP client invariants", () => {
     expect(cspHeader?.value).toContain("base-uri 'none'");
     expect(cspHeader?.value).toContain("frame-ancestors 'none'");
     expect(cspHeader?.value).toContain("form-action 'self'");
+
+    const nextCfgModule = (await import("../../../next.config")) as {
+      buildSecurityHeaders?: (env?: string) => Array<{ key: string; value: string }>;
+    };
+    expect(typeof nextCfgModule.buildSecurityHeaders).toBe("function");
+    const prodHeaders = nextCfgModule.buildSecurityHeaders!("production");
+    const prodCsp = prodHeaders.find((h) => h.key === "Content-Security-Policy");
+    const prodHsts = prodHeaders.find((h) => h.key === "Strict-Transport-Security");
+    expect(prodCsp?.value).not.toContain("'unsafe-eval'");
+    expect(prodCsp?.value).toContain("script-src 'self' 'unsafe-inline'");
+    expect(prodHsts?.value).toContain("max-age=63072000");
   });
 
   it("reuses already-rotated access token on staggered 401 responses without firing duplicate /auth/refresh", async () => {
@@ -412,8 +460,8 @@ describe("apiRequest HTTP client invariants", () => {
           messageHandler = listener;
         }
       }
-      removeEventListener() {}
-      close() {}
+      removeEventListener() { }
+      close() { }
     }
     vi.stubGlobal("BroadcastChannel", MockBroadcastChannel);
 

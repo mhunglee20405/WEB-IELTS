@@ -463,7 +463,7 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
         .expect(403);
     });
 
-    it('creates assignment with Vietnam daily bounds (00:00 to 23:59:59.999 local) and snapshots exercise', async () => {
+    it('creates assignment with Vietnam daily bounds (06:00 to 06:00 next day local) and snapshots exercise', async () => {
       const res = await request(app.getHttpServer())
         .post('/api/v1/assignments')
         .set('Authorization', `Bearer ${teacherAToken}`)
@@ -482,8 +482,8 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
       createdAssignmentIds.push(assignmentAId);
 
       expect(res.body.data.title).toBe('Day 1: Renewable Energy Assignment');
-      expect(res.body.data.openAtVn).toBe('2026-11-20T00:00:00+07:00');
-      expect(res.body.data.deadlineAtVn).toBe('2026-11-20T23:59:59+07:00');
+      expect(res.body.data.openAtVn).toBe('2026-11-20T06:00:00+07:00');
+      expect(res.body.data.deadlineAtVn).toBe('2026-11-21T06:00:00+07:00');
       expect(res.body.data.allowRetake).toBe(true);
       expect(res.body.data.maxAttempts).toBe(3);
     });
@@ -568,12 +568,18 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
       expect(res.body.data.total).toBe(1);
       expect(res.body.data.items[0].student.id).toBe(student1Id);
       expect(res.body.data.items[0].status).toBe(StudentAssignmentStatus.NOT_STARTED);
-      expect(res.body.data.items[0].effectiveDeadlineAtVn).toBe('2026-11-25T23:59:59+07:00');
+      expect(res.body.data.items[0].effectiveDeadlineAtVn).toBe('2026-11-26T06:00:00+07:00');
     });
 
     it('backfills student_assignments when Student 2 enrolls into Course A after assignment was published', async () => {
-      // 1. Enroll Student 2 into Course A
+      // 1. Enroll Student 2 into Course A (auto-backfills on enroll)
       await enrollStudent(teacherAToken, courseAId, student2Id);
+
+      // Remove auto-backfilled record once to verify manual /backfill-students recovery + idempotency
+      await connection.collection('student_assignments').deleteOne({
+        assignmentId: new Types.ObjectId(testAssignmentId),
+        studentId: new Types.ObjectId(student2Id),
+      });
 
       // 2. Trigger backfill
       const backfillRes = await request(app.getHttpServer())
@@ -607,7 +613,7 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
       expect(found).toBeDefined();
       expect(found.title).toBe('Assignment with Roster Tracking');
       expect(found.status).toBe(StudentAssignmentStatus.NOT_STARTED);
-      expect(found.effectiveDeadlineAtVn).toBe('2026-11-25T23:59:59+07:00');
+      expect(found.effectiveDeadlineAtVn).toBe('2026-11-26T06:00:00+07:00');
     });
   });
 

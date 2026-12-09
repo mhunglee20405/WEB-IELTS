@@ -22,6 +22,7 @@ import { MediaService } from './media.service';
 import {
   AudioUploadCompleteDto,
   AudioUploadIntentDto,
+  ImageUploadCompleteDto,
   ImageUploadIntentDto,
 } from './dto/media.dto';
 import { RolesGuard } from 'src/common/guards/roles.guard';
@@ -167,6 +168,18 @@ export class MediaImagesController {
       actor,
       extractRequestOrigin(req, this.configService),
     );
+  }
+
+  @Post('upload-complete')
+  @UseGuards(AuthGuard('jwt'), RolesGuard)
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Verify S3/R2 uploaded image magic bytes and mark asset READY' })
+  completeImageUpload(
+    @Body() dto: ImageUploadCompleteDto,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.mediaService.completeImageUpload(dto, actor);
   }
 
   @Put('upload/:filename')

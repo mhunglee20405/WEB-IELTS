@@ -11,6 +11,7 @@ export enum ImageAssetStatus {
 export enum ImageStorageDriver {
   GRIDFS = 'gridfs',
   DISK = 'disk',
+  S3 = 's3',
 }
 
 @Schema({ timestamps: true, collection: 'image_assets' })

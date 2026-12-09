@@ -23,11 +23,12 @@ RUN apk add --no-cache tini
 
 WORKDIR /app
 
-# Thiết lập môi trường production & giới hạn V8 heap 384MB tránh Render Free 512MB OOM Kill
+# Thiết lập môi trường production & ngưỡng bộ nhớ mặc định cho Cloud PaaS (có thể ghi đè qua biến môi trường)
 ENV NODE_ENV=production
+ENV APP_ROLE=all
 ENV PORT=3000
-ENV HEALTH_HEAP_THRESHOLD_MB=320
-ENV NODE_OPTIONS="--max-old-space-size=384"
+ENV HEALTH_HEAP_THRESHOLD_MB=850
+ENV NODE_OPTIONS="--max-old-space-size=1024"
 
 # Chỉ cài đặt production dependencies và dọn dẹp sạch npm cache để tối ưu dung lượng image
 COPY package*.json ./
@@ -46,9 +47,9 @@ USER appuser
 
 EXPOSE 3000
 
-# Healthcheck định kỳ kiểm tra trạng thái live của ứng dụng
+# Healthcheck hỗ trợ cả 2 vai trò: HTTP API (/health/live) và Background Worker (tránh pgrep tự khớp sh -c)
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD sh -c 'wget -qO- "http://127.0.0.1:${PORT:-3000}/api/v1/health/live" || exit 1'
+  CMD sh -c 'if [ "$APP_ROLE" = "worker" ]; then pgrep -f "[n]ode.*worker.main" >/dev/null || exit 1; else wget -qO- "http://127.0.0.1:${PORT:-3000}/${API_PREFIX:-api/v1}/health/live" || exit 1; fi'
 
 # Khởi chạy thông qua tini để xử lý graceful shutdown
 ENTRYPOINT ["/sbin/tini", "--"]

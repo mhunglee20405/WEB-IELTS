@@ -46,7 +46,7 @@ const TONE_CLASSES: Record<StatusTone, string> = {
   warn: "bg-[#FBF0D9] text-[#855400] dark:bg-[#855400]/28 dark:text-[#F2BD55]",
   error: "bg-[#FCE9E7] text-[#B3261E] dark:bg-[#B3261E]/26 dark:text-[#FF9389]",
   info: "bg-[#ECE9FD] text-[#3A22C4] dark:bg-[#5538EE]/25 dark:text-[#A998FF]",
-  muted: "bg-[#E2E0E8] text-[#66636F] dark:bg-[#2B2936] dark:text-[#C9C7D1]",
+  muted: "bg-[#E2E0E8] text-[#47454F] dark:bg-[#2B2936] dark:text-[#C9C7D1]",
 };
 
 const DEFAULT_STATUS_CONFIG: StatusConfig = {

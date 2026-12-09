@@ -5,6 +5,7 @@ import { ThrottlerGuard, ThrottlerModule, ThrottlerOptions } from '@nestjs/throt
 import { BullModule } from '@nestjs/bullmq';
 import configuration, { validationSchema } from 'src/config/configuration';
 import { buildRedisConnectionOptions } from 'src/config/redis.util';
+import { RedisThrottlerStorage } from 'src/common/throttler/redis-throttler.storage';
 import { DatabaseModule } from 'src/database/database.module';
 import { AuthModule } from 'src/modules/auth/auth.module';
 import { UsersModule } from 'src/modules/users/users.module';
@@ -89,8 +90,15 @@ export const THROTTLER_CONFIG: ThrottlerOptions[] = [
       },
     }),
 
-    // Rate limiting
-    ThrottlerModule.forRoot(THROTTLER_CONFIG),
+    // Distributed Redis-backed rate limiting (safe fallback to memory in unit tests)
+    ThrottlerModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        throttlers: THROTTLER_CONFIG,
+        storage: new RedisThrottlerStorage(configService),
+      }),
+    }),
 
     // Database
     DatabaseModule,

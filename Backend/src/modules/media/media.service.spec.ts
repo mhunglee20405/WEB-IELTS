@@ -363,9 +363,10 @@ describe('MediaService & MediaController Security', () => {
       );
 
       expect(playback.assetId).toBe(assetId.toHexString());
-      expect(playback.streamUrl).toBe(
-        `http://localhost:3001/api/v1/media/audio/stream/${encodeURIComponent(objectKey)}`,
+      expect(playback.streamUrl).toContain(
+        `http://localhost:3001/api/v1/media/audio/stream/${encodeURIComponent(objectKey)}?expires=`,
       );
+      expect(playback.streamUrl).toContain('&sig=');
       expect(playback.mimeType).toBe('audio/mpeg');
       expect(playback.durationSeconds).toBe(245);
     });
@@ -670,14 +671,166 @@ describe('MediaService & MediaController Security', () => {
       };
 
       const audioRes = makeMockRes();
-      await service.streamAudio('audio.mp3', { headers: { range: 'bytes=0-99' } }, audioRes);
+      const streamExpires = Date.now() + 60_000;
+      const streamSig = crypto
+        .createHmac('sha256', TEST_SIGNING_SECRET)
+        .update(`stream:audio:audio.mp3:${streamExpires}`)
+        .digest('hex');
+      await service.streamAudio(
+        'audio.mp3',
+        {
+          headers: { range: 'bytes=0-99' },
+          query: { expires: String(streamExpires), sig: streamSig },
+        },
+        audioRes,
+      );
       audioRes.emitClose();
       expect(audioDownloadStream.destroy).toHaveBeenCalled();
+
+      // Rejects unsigned streamAudio request on DB AudioAsset
+      await expect(
+        service.streamAudio('audio.mp3', { headers: {}, query: {} }, makeMockRes()),
+      ).rejects.toThrow(ForbiddenException);
 
       const imgRes = makeMockRes();
       await service.streamImage('img.png', imgRes);
       imgRes.emitClose();
       expect(imageDownloadStream.destroy).toHaveBeenCalled();
+    });
+
+    it('supports full S3/Cloudflare R2 lifecycle for audio & images including magic-byte validation on completion', async () => {
+      const s3Mock = {
+        isEnabled: jest.fn().mockReturnValue(true),
+        createPresignedPutUrl: jest
+          .fn()
+          .mockImplementation(
+            async ({ key }: { key: string }) =>
+              `https://r2.example.com/${key}?X-Amz-Signature=put`,
+          ),
+        createPresignedGetUrl: jest
+          .fn()
+          .mockImplementation(
+            async ({ key }: { key: string }) =>
+              `https://r2.example.com/${key}?X-Amz-Signature=get`,
+          ),
+        inspectObjectHeader: jest.fn(),
+        promoteObject: jest.fn().mockResolvedValue(undefined),
+        deleteObject: jest.fn().mockResolvedValue(undefined),
+        buildPublicObjectUrl: jest.fn().mockReturnValue(null),
+      };
+      (service as any).s3StorageService = s3Mock;
+
+      audioAssetModel.create.mockImplementation(async (doc: any) => doc);
+      const audioIntent = await service.createUploadIntent(
+        { filename: 'part4.mp3', mimeType: 'audio/mpeg', fileSize: 1024 },
+        teacher,
+      );
+      expect(audioIntent.uploadUrl).toBe(
+        `https://r2.example.com/staging/audio/${audioIntent.objectKey}?X-Amz-Signature=put`,
+      );
+      expect(audioAssetModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ storageDriver: 's3' }),
+      );
+
+      const pendingAudioDoc: any = {
+        _id: new Types.ObjectId(audioIntent.assetId),
+        objectKey: audioIntent.objectKey,
+        filename: 'part4.mp3',
+        mimeType: 'audio/mpeg',
+        fileSize: 1024,
+        status: AudioAssetStatus.PENDING,
+        storageDriver: 's3',
+        uploadedBy: teacher._id,
+        save: jest.fn().mockResolvedValue(undefined),
+      };
+      audioAssetModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(pendingAudioDoc),
+      });
+      s3Mock.inspectObjectHeader.mockResolvedValueOnce({
+        contentLength: 42,
+        contentType: 'text/html',
+        headerBuffer: Buffer.from('<html>not-an-mp3</html>'),
+      });
+      await expect(
+        service.completeUpload({ assetId: audioIntent.assetId, durationSeconds: 300 }, teacher),
+      ).rejects.toThrow(BadRequestException);
+      expect(s3Mock.deleteObject).toHaveBeenCalledWith(
+        `staging/audio/${audioIntent.objectKey}`,
+      );
+
+      s3Mock.inspectObjectHeader.mockResolvedValueOnce({
+        contentLength: 1024,
+        contentType: 'audio/mpeg',
+        headerBuffer: Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00\x00\x00'),
+      });
+      const completed = await service.completeUpload(
+        { assetId: audioIntent.assetId, durationSeconds: 300 },
+        teacher,
+      );
+      expect(completed.ok).toBe(true);
+      expect(s3Mock.promoteObject).toHaveBeenCalledWith(
+        `staging/audio/${audioIntent.objectKey}`,
+        `audio/${audioIntent.objectKey}`,
+      );
+      expect(pendingAudioDoc.status).toBe(AudioAssetStatus.READY);
+      expect(pendingAudioDoc.actualSize).toBe(1024);
+
+      audioAssetModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(pendingAudioDoc),
+      });
+      const playback = await service.getPlaybackUrl(audioIntent.assetId, teacher);
+      expect(playback.streamUrl).toBe(
+        `https://r2.example.com/audio/${audioIntent.objectKey}?X-Amz-Signature=get`,
+      );
+
+      imageAssetModel.create.mockImplementation(async (doc: any) => doc);
+      const imgIntent = await service.createImageUploadIntent(
+        { filename: 'chart.png', mimeType: 'image/png', fileSize: 512 },
+        teacher,
+        'https://api.rise-ielts.edu.vn',
+      );
+      expect(imgIntent.uploadUrl).toBe(
+        `https://r2.example.com/staging/images/${imgIntent.objectKey}?X-Amz-Signature=put`,
+      );
+
+      const pendingImgDoc: any = {
+        _id: new Types.ObjectId(imgIntent.assetId),
+        objectKey: imgIntent.objectKey,
+        filename: 'chart.png',
+        mimeType: 'image/png',
+        fileSize: 512,
+        status: ImageAssetStatus.PENDING,
+        storageDriver: 's3',
+        uploadedBy: teacher._id,
+        save: jest.fn().mockResolvedValue(undefined),
+      };
+      imageAssetModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(pendingImgDoc),
+      });
+      s3Mock.inspectObjectHeader.mockResolvedValueOnce({
+        contentLength: 512,
+        contentType: 'image/png',
+        headerBuffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]),
+      });
+      const imgCompleted = await (service as any).completeImageUpload(
+        { assetId: imgIntent.assetId },
+        teacher,
+      );
+      expect(imgCompleted.ok).toBe(true);
+      expect(pendingImgDoc.status).toBe(ImageAssetStatus.READY);
+
+      imageAssetModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(pendingImgDoc),
+      });
+      const redirectRes = {
+        set: jest.fn().mockReturnThis(),
+        redirect: jest.fn(),
+      };
+      await service.streamImage(imgIntent.objectKey, redirectRes);
+      expect(redirectRes.redirect).toHaveBeenCalledWith(
+        302,
+        `https://r2.example.com/images/${imgIntent.objectKey}?X-Amz-Signature=get`,
+      );
     });
   });
 });

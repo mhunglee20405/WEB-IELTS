@@ -558,7 +558,7 @@ export default function TeacherTranslationsPage() {
                           )}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-semibold text-slate-950">
+                            <span className="text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">
                               {entry.studentName || "Học viên"}
                             </span>
                             <StatusBadge
@@ -566,10 +566,10 @@ export default function TeacherTranslationsPage() {
                               labelOverride={entry.status}
                             />
                           </div>
-                          <p className="text-xs font-medium text-slate-700">
+                          <p className="text-xs font-medium text-[#47454F] dark:text-[#C9C7D1]">
                             {entry.testTitle || "Đề thi"} · Passage {entry.partNumber || 1}
                           </p>
-                          <p className="truncate text-xs text-slate-600">
+                          <p className="truncate text-xs text-[#47454F] dark:text-[#C9C7D1]">
                             {entry.passageTitle || `Passage ${entry.partNumber || 1}`}
                           </p>
                         </button>
@@ -625,15 +625,15 @@ export default function TeacherTranslationsPage() {
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-slate-950">
+                          <span className="text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">
                             {entry.summary.studentName ?? entry.summary.studentId}
                           </span>
                           <StatusBadge status={entry.workspace.status} />
                         </div>
-                        <p className="text-xs font-medium text-slate-700">
+                        <p className="text-xs font-medium text-[#47454F] dark:text-[#C9C7D1]">
                           {entry.summary.title}
                         </p>
-                        <p className="truncate text-xs text-slate-700">
+                        <p className="truncate text-xs text-[#47454F] dark:text-[#C9C7D1]">
                           {entry.workspace.passageTitle}
                         </p>
                       </button>

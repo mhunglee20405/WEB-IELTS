@@ -803,6 +803,65 @@ describe('UsersService', () => {
         service.update(targetId, { roles: [UserRole.TEACHER] }, selfAdmin),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('matches secondary roles in findAll/listActiveTeachers and preserves full roles[] in listActiveTeachers', async () => {
+      const dualAdminTeacher = {
+        ...mockUser,
+        _id: new Types.ObjectId('507f1f77bcf86cd799439022'),
+        role: UserRole.ADMIN,
+        roles: [UserRole.ADMIN, UserRole.TEACHER],
+        mustChangePassword: false,
+        toObject() {
+          return {
+            _id: this._id,
+            fullName: 'Admin & Teacher',
+            email: 'adminteacher@example.com',
+            role: UserRole.ADMIN,
+            roles: [UserRole.ADMIN, UserRole.TEACHER],
+            status: UserStatus.ACTIVE,
+          };
+        },
+      };
+
+      userModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          skip: jest.fn().mockReturnValue({
+            limit: jest.fn().mockReturnValue({
+              sort: jest.fn().mockReturnValue({
+                exec: jest.fn().mockResolvedValue([dualAdminTeacher]),
+              }),
+            }),
+          }),
+        }),
+      });
+      userModel.countDocuments.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(1),
+      });
+
+      const found = await service.findAll(1, 20, UserRole.TEACHER, UserStatus.ACTIVE, 'Admin');
+      expect(userModel.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: UserStatus.ACTIVE,
+          $and: expect.arrayContaining([
+            { $or: [{ role: UserRole.TEACHER }, { roles: UserRole.TEACHER }] },
+          ]),
+        }),
+      );
+      expect((found.items[0] as any).roles).toEqual([UserRole.ADMIN, UserRole.TEACHER]);
+
+      userModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          limit: jest.fn().mockReturnValue({
+            sort: jest.fn().mockReturnValue({
+              exec: jest.fn().mockResolvedValue([dualAdminTeacher]),
+            }),
+          }),
+        }),
+      });
+
+      const teachers = await service.listActiveTeachers('Admin');
+      expect((teachers.items[0] as any).roles).toEqual([UserRole.ADMIN, UserRole.TEACHER]);
+    });
   });
 });
 

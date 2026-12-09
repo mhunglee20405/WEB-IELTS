@@ -15,7 +15,7 @@ import { RiseLogo } from "@/components/ui/rise-logo";
 import { formatVnHeaderClock } from "@/lib/time/vn-clock";
 import { cn } from "@/lib/utils/cn";
 
-const emptySubscribe = () => () => {};
+const emptySubscribe = () => () => { };
 const CLOCK_REFRESH_INTERVAL_MS = 15_000;
 
 export interface HeaderProps {
@@ -139,12 +139,11 @@ export function Header({
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              aria-label="Tìm nhanh trang (Ctrl+K)"
               title="Tìm nhanh trang (Ctrl+K)"
               className="hidden h-9 items-center gap-2 rounded-[2px] border border-[#C9C7D1] bg-[#F5F5F5] px-2.5 text-xs font-medium text-[#47454F] hover:border-[#5538EE] hover:bg-[#ECE9FD] hover:text-black md:inline-flex dark:border-[#3E3B4D] dark:bg-[#22202B] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:text-white"
             >
               <Search className="h-3.5 w-3.5" aria-hidden={true} />
-              <span className="hidden xl:inline">Tìm nhanh</span>
+              <span className="sr-only xl:not-sr-only">Tìm nhanh</span>{" "}
               <kbd className="rounded-[2px] border border-[#C9C7D1] bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#47454F] dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1]">
                 Ctrl K
               </kbd>

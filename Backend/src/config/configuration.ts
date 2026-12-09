@@ -4,7 +4,12 @@ export const validationSchema = Joi.object({
   NODE_ENV: Joi.string()
     .valid('development', 'production', 'test')
     .default('development'),
+  APP_ROLE: Joi.string()
+    .valid('all', 'api', 'worker')
+    .default('all'),
+  HOST: Joi.string().allow('').optional(),
   PORT: Joi.number().default(3000),
+  TRUST_PROXY_HOPS: Joi.number().integer().min(0).max(10).optional(),
   API_PREFIX: Joi.string().default('api/v1'),
 
   MONGODB_URI: Joi.string().required(),
@@ -34,6 +39,33 @@ export const validationSchema = Joi.object({
 
   STORAGE_TYPE: Joi.string().valid('disk', 's3').default('disk'),
   STORAGE_LOCAL_PATH: Joi.string().default('./uploads'),
+  S3_ENDPOINT: Joi.when('STORAGE_TYPE', {
+    is: 's3',
+    then: Joi.when('S3_REGION', {
+      is: 'auto',
+      then: Joi.string().uri({ scheme: ['http', 'https'] }).required(),
+      otherwise: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').optional(),
+    }),
+    otherwise: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').optional(),
+  }),
+  S3_REGION: Joi.string().default('auto'),
+  S3_BUCKET: Joi.when('STORAGE_TYPE', {
+    is: 's3',
+    then: Joi.string().trim().min(1).required(),
+    otherwise: Joi.string().allow('').optional(),
+  }),
+  S3_ACCESS_KEY_ID: Joi.when('STORAGE_TYPE', {
+    is: 's3',
+    then: Joi.string().trim().min(1).required(),
+    otherwise: Joi.string().allow('').optional(),
+  }),
+  S3_SECRET_ACCESS_KEY: Joi.when('STORAGE_TYPE', {
+    is: 's3',
+    then: Joi.string().trim().min(1).required(),
+    otherwise: Joi.string().allow('').optional(),
+  }),
+  S3_PUBLIC_BASE_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').optional(),
+  S3_PRESIGN_EXPIRES_SECONDS: Joi.number().integer().min(60).max(86400).default(3600),
 
   SEED_ADMIN_EMAIL: Joi.string().email({ tlds: { allow: false } }).allow('').optional(),
   SEED_ADMIN_PASSWORD: Joi.string().min(8).allow('').optional(),
@@ -47,7 +79,15 @@ export const validationSchema = Joi.object({
 
 export default () => ({
   nodeEnv: process.env.NODE_ENV || 'development',
+  appRole: process.env.APP_ROLE || 'all',
+  host: (process.env.HOST || '').trim(),
   port: parseInt(process.env.PORT || '3000', 10),
+  trustProxyHops:
+    process.env.TRUST_PROXY_HOPS !== undefined && process.env.TRUST_PROXY_HOPS !== ''
+      ? parseInt(process.env.TRUST_PROXY_HOPS, 10)
+      : (process.env.NODE_ENV || 'development') === 'production'
+        ? 2
+        : 1,
   apiPrefix: process.env.API_PREFIX || 'api/v1',
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
   publicApiUrl: process.env.PUBLIC_API_URL || '',
@@ -91,6 +131,15 @@ export default () => ({
   storage: {
     type: process.env.STORAGE_TYPE || 'disk',
     localPath: process.env.STORAGE_LOCAL_PATH || './uploads',
+    s3: {
+      endpoint: (process.env.S3_ENDPOINT || '').trim(),
+      region: (process.env.S3_REGION || 'auto').trim(),
+      bucket: (process.env.S3_BUCKET || '').trim(),
+      accessKeyId: (process.env.S3_ACCESS_KEY_ID || '').trim(),
+      secretAccessKey: (process.env.S3_SECRET_ACCESS_KEY || '').trim(),
+      publicBaseUrl: (process.env.S3_PUBLIC_BASE_URL || '').trim(),
+      presignExpiresSeconds: parseInt(process.env.S3_PRESIGN_EXPIRES_SECONDS || '3600', 10),
+    },
   },
 
   seed: {

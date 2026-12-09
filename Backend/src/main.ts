@@ -9,6 +9,7 @@ import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
+import { JsonConsoleLogger } from './common/logger/json.logger';
 import { applyDnsServersOverride } from './database/dns-resolver';
 
 export function buildCorsOriginValidator(
@@ -34,14 +35,23 @@ export function buildCorsOriginValidator(
   };
 }
 
+export function resolveListenHost(envHost?: string): string | undefined {
+  const trimmed = (envHost || '').trim();
+  return trimmed ? trimmed : undefined;
+}
+
 export function configureApp(app: INestApplication): { apiPrefix: string; nodeEnv: string } {
   const configService = app.get(ConfigService);
   const nodeEnv = configService.get<string>('nodeEnv', 'development');
 
-  // Trust single reverse proxy hop (Vercel / Render) so ThrottlerGuard reads real client IP
+  // Trust reverse proxy hops (2 hops in production behind Cloudflare + Edge/Next.js proxy; 1 in dev)
+  const trustProxyHops = configService.get<number>(
+    'trustProxyHops',
+    nodeEnv === 'production' ? 2 : 1,
+  );
   const httpAdapter = app.getHttpAdapter()?.getInstance?.();
   if (typeof httpAdapter?.set === 'function') {
-    httpAdapter.set('trust proxy', 1);
+    httpAdapter.set('trust proxy', trustProxyHops);
   }
 
   // Request size limit (55MB for audio, 15MB for image binary uploads, 10MB for non-JSON streams)
@@ -138,22 +148,32 @@ export function configureApp(app: INestApplication): { apiPrefix: string; nodeEn
   return { apiPrefix, nodeEnv };
 }
 
-async function bootstrap() {
+export async function bootstrap() {
   applyDnsServersOverride();
 
-  const app = await NestFactory.create(AppModule, { bodyParser: false });
+  const isProd = process.env.NODE_ENV === 'production';
+  const app = await NestFactory.create(AppModule, {
+    bodyParser: false,
+    ...(isProd ? { logger: new JsonConsoleLogger() } : {}),
+  });
   app.enableShutdownHooks();
 
   const { apiPrefix, nodeEnv } = configureApp(app);
   const configService = app.get(ConfigService);
 
   const port = configService.get<number>('port', 3000);
-  await app.listen(port, '0.0.0.0');
+  const host = resolveListenHost(configService.get<string>('host') || process.env.HOST);
+  if (host) {
+    await app.listen(port, host);
+  } else {
+    // Omitting host binds dual-stack IPv6 (::) + IPv4 (0.0.0.0), required for *.railway.internal IPv6 WireGuard
+    await app.listen(port);
+  }
 
   const logger = new Logger('Bootstrap');
-  logger.log(`🚀 IELTS LMS Backend running on http://0.0.0.0:${port}`);
+  logger.log(`IELTS LMS Backend running on ${host || '[::]'}:${port}`);
   if (nodeEnv !== 'production') {
-    logger.log(`📚 Swagger docs: http://localhost:${port}/${apiPrefix}/docs`);
+    logger.log(`Swagger docs: http://localhost:${port}/${apiPrefix}/docs`);
   }
 }
 

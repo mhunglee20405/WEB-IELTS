@@ -10,6 +10,7 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  ForbiddenException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -43,6 +44,51 @@ export class AuthController {
   private isProductionEnv(): boolean {
     const env = this.configService?.get<string>('nodeEnv') || process.env.NODE_ENV;
     return env === 'production';
+  }
+
+  private assertTrustedCookieOrigin(req?: Request): void {
+    if (!this.isProductionEnv() || !req) {
+      return;
+    }
+
+    const secFetchSite = String(req.headers?.['sec-fetch-site'] || '')
+      .trim()
+      .toLowerCase();
+    if (secFetchSite === 'cross-site') {
+      throw new ForbiddenException('Cross-site cookie authentication is not permitted');
+    }
+
+    const rawOrigin = String(req.headers?.origin || '').trim();
+    if (!rawOrigin) {
+      return;
+    }
+
+    const normalizeOrigin = (val: string) => val.trim().replace(/\/+$/, '').toLowerCase();
+    const candidate = normalizeOrigin(rawOrigin);
+
+    const trusted = new Set<string>();
+    const configuredCors = this.configService?.get<string[]>('cors.allowedOrigins', []) || [];
+    for (const item of configuredCors) {
+      if (item) trusted.add(normalizeOrigin(item));
+    }
+    const frontendUrl = this.configService?.get<string>('frontendUrl');
+    if (frontendUrl) trusted.add(normalizeOrigin(frontendUrl));
+    const publicApiUrl = this.configService?.get<string>('publicApiUrl');
+    if (publicApiUrl) trusted.add(normalizeOrigin(publicApiUrl));
+
+    const forwardedHost = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '')
+      .split(',')[0]
+      .trim();
+    const forwardedProto = String(req.headers?.['x-forwarded-proto'] || 'https')
+      .split(',')[0]
+      .trim();
+    if (forwardedHost) {
+      trusted.add(normalizeOrigin(`${forwardedProto}://${forwardedHost}`));
+    }
+
+    if (!trusted.has(candidate)) {
+      throw new ForbiddenException('Untrusted Origin header on cookie authentication');
+    }
   }
 
   private parseRefreshMaxAgeMs(): number {
@@ -165,7 +211,12 @@ export class AuthController {
     @Req() req?: Request,
     @Res({ passthrough: true }) res?: Response,
   ) {
-    const rawToken = refreshDto?.refreshToken || req?.cookies?.[JWT_COOKIE_NAME];
+    const bodyToken = refreshDto?.refreshToken;
+    const cookieToken = req?.cookies?.[JWT_COOKIE_NAME];
+    if (!bodyToken && cookieToken) {
+      this.assertTrustedCookieOrigin(req);
+    }
+    const rawToken = bodyToken || cookieToken;
     if (!rawToken) {
       this.clearAuthCookies(res);
       throw new UnauthorizedException('Refresh token is required');
@@ -192,7 +243,12 @@ export class AuthController {
     @Req() req?: Request,
     @Res({ passthrough: true }) res?: Response,
   ) {
-    const rawToken = body?.refreshToken || req?.cookies?.[JWT_COOKIE_NAME];
+    const bodyToken = body?.refreshToken;
+    const cookieToken = req?.cookies?.[JWT_COOKIE_NAME];
+    if (!bodyToken && cookieToken) {
+      this.assertTrustedCookieOrigin(req);
+    }
+    const rawToken = bodyToken || cookieToken;
     await this.authService.logout(rawToken);
     this.clearAuthCookies(res);
     return { message: 'Logged out successfully' };

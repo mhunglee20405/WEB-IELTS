@@ -1,17 +1,30 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
+import { Logger, OnApplicationBootstrap, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Job } from 'bullmq';
+import { SystemService } from 'src/modules/system/system.service';
 import { AssignmentReminderService } from '../assignment-reminder.service';
 import { JOB_CHECK_TEACHER_SCHEDULE, QUEUE_REMINDERS } from '../jobs.constants';
 
 @Processor(QUEUE_REMINDERS, {
   concurrency: 1,
 })
-export class AssignmentReminderProcessor extends WorkerHost {
+export class AssignmentReminderProcessor extends WorkerHost implements OnApplicationBootstrap {
   private readonly logger = new Logger(AssignmentReminderProcessor.name);
 
-  constructor(private readonly assignmentReminderService: AssignmentReminderService) {
+  constructor(
+    private readonly assignmentReminderService: AssignmentReminderService,
+    @Optional() private readonly systemService?: SystemService,
+    @Optional() private readonly configService?: ConfigService,
+  ) {
     super();
+  }
+
+  async onApplicationBootstrap(): Promise<void> {
+    const role = (this.configService?.get<string>('appRole', 'all') || 'all').toLowerCase();
+    if (role === 'api') {
+      await (this as any).worker?.close?.();
+    }
   }
 
   async process(job: Job<any, any, string>): Promise<any> {
@@ -23,6 +36,7 @@ export class AssignmentReminderProcessor extends WorkerHost {
     this.logger.log(`[JOB ${job.id}] Executing teacher assignment schedule reminder check...`);
 
     try {
+      await this.systemService?.getAcademicSettings().catch(() => undefined);
       const result = await this.assignmentReminderService.checkAndRemindTeachers();
 
       this.logger.log(

@@ -977,11 +977,9 @@ html.dark .lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"] {
 
 @keyframes rise-section-stagger {
   from {
-    opacity: 0;
-    transform: translateY(14px);
+    transform: translateY(10px);
   }
   to {
-    opacity: 1;
     transform: translateY(0);
   }
 }
@@ -1026,11 +1024,9 @@ html.dark .lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"] {
 
 @keyframes rise-hero-enter {
   from {
-    opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
   to {
-    opacity: 1;
     transform: translateY(0);
   }
 }

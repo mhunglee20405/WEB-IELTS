@@ -2,32 +2,42 @@ export {};
 
 const API_URL = 'http://localhost:3001/api/v1';
 
-async function login(email: string, password: string = 'Password123!') {
-  // Try Student@123456 / Teacher@123456 / Admin@123456 if Password123! fails
+const loginCache = new Map<string, { token: string; user: any }>();
+
+async function login(email: string, password?: string) {
+  const cacheKey = `${email}:${password ?? 'default'}`;
+  const cached = loginCache.get(cacheKey);
+  if (cached) return cached;
+
+  const primaryPassword =
+    password ??
+    (email.startsWith('admin')
+      ? 'Admin@123456'
+      : email.startsWith('teacher')
+        ? 'Teacher@123456'
+        : 'Student@123456');
+
   let res = await fetch(`${API_URL}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password: primaryPassword }),
   });
-  if (!res.ok) {
-    const fallbackPassword = email.startsWith('admin')
-      ? 'Admin@123456'
-      : email.startsWith('teacher')
-      ? 'Teacher@123456'
-      : 'Student@123456';
+  if (!res.ok && primaryPassword !== 'Password123!') {
     res = await fetch(`${API_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password: fallbackPassword }),
+      body: JSON.stringify({ email, password: 'Password123!' }),
     });
   }
   if (!res.ok) throw new Error(`Login failed for ${email}: ${res.status}`);
   const json = await res.json();
   const data = json.data || json;
-  return {
+  const session = {
     token: data.tokens?.accessToken,
     user: data.user,
   };
+  loginCache.set(cacheKey, session);
+  return session;
 }
 
 async function run() {

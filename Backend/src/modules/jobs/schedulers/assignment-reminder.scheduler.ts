@@ -16,9 +16,10 @@ export class AssignmentReminderScheduler implements OnModuleInit {
 
   async onModuleInit() {
     const isTest = this.configService.get<string>('nodeEnv') === 'test';
+    const appRole = (this.configService.get<string>('appRole', 'all') || 'all').toLowerCase();
 
-    // In non-test environments, register daily check at 08:00 Asia/Ho_Chi_Minh
-    if (!isTest) {
+    // In non-test worker/all environments, register daily check at 08:00 Asia/Ho_Chi_Minh
+    if (!isTest && appRole !== 'api') {
       let timer: NodeJS.Timeout | undefined;
       try {
         await Promise.race([

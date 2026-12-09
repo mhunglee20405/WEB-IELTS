@@ -72,6 +72,54 @@ describe('Boot Configuration & Redis Connection Helper (Group 1)', () => {
       expect(error).toBeUndefined();
       expect(value.FRONTEND_URL).toBe('http://localhost:3000');
       expect(value.HEALTH_HEAP_THRESHOLD_MB).toBe(320);
+      expect(value.APP_ROLE).toBe('all');
+    });
+
+    it('validates APP_ROLE enum and enforces S3 credentials when STORAGE_TYPE=s3', () => {
+      const badRole = validationSchema.validate(
+        { ...baseValidEnv, APP_ROLE: 'unknown-role' },
+        { allowUnknown: true },
+      );
+      expect(badRole.error).toBeDefined();
+
+      const workerRole = validationSchema.validate(
+        { ...baseValidEnv, APP_ROLE: 'worker' },
+        { allowUnknown: true },
+      );
+      expect(workerRole.error).toBeUndefined();
+
+      const missingS3Creds = validationSchema.validate(
+        { ...baseValidEnv, STORAGE_TYPE: 's3' },
+        { allowUnknown: true },
+      );
+      expect(missingS3Creds.error).toBeDefined();
+
+      const missingR2Endpoint = validationSchema.validate(
+        {
+          ...baseValidEnv,
+          STORAGE_TYPE: 's3',
+          S3_REGION: 'auto',
+          S3_BUCKET: 'rise-ielts-prod-media',
+          S3_ACCESS_KEY_ID: 'key123',
+          S3_SECRET_ACCESS_KEY: 'secret456',
+          S3_ENDPOINT: '',
+        },
+        { allowUnknown: true },
+      );
+      expect(missingR2Endpoint.error).toBeDefined();
+
+      const validR2 = validationSchema.validate(
+        {
+          ...baseValidEnv,
+          STORAGE_TYPE: 's3',
+          S3_ENDPOINT: 'https://acc.r2.cloudflarestorage.com',
+          S3_BUCKET: 'rise-ielts-prod-media',
+          S3_ACCESS_KEY_ID: 'key123',
+          S3_SECRET_ACCESS_KEY: 'secret456',
+        },
+        { allowUnknown: true },
+      );
+      expect(validR2.error).toBeUndefined();
     });
   });
 
@@ -153,6 +201,32 @@ describe('Boot Configuration & Redis Connection Helper (Group 1)', () => {
         username: 'default',
         password: 'cloud:pass',
         tls: {},
+      });
+    });
+
+    it('sets family: 0 (IPv4/IPv6 dual-stack) for Railway private network hosts (*.railway.internal)', () => {
+      const cfg = makeConfig({
+        'redis.url': 'redis://default:rwpass@redis.railway.internal:6379',
+      });
+      expect(buildRedisConnectionOptions(cfg)).toEqual({
+        host: 'redis.railway.internal',
+        port: 6379,
+        username: 'default',
+        password: 'rwpass',
+        family: 0,
+      });
+
+      const discreteCfg = makeConfig({
+        'redis.url': '',
+        'redis.host': 'cache.railway.internal',
+        'redis.port': 6379,
+        'redis.password': 'pw',
+      });
+      expect(buildRedisConnectionOptions(discreteCfg)).toEqual({
+        host: 'cache.railway.internal',
+        port: 6379,
+        password: 'pw',
+        family: 0,
       });
     });
   });

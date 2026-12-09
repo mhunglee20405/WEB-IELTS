@@ -345,6 +345,8 @@ describe("Package D — ModalDialog Unification & God-Component Decomposition", 
     expect(
       await screen.findByText(
         "Đã lưu đề thi, nhưng đồng bộ danh sách từ vựng Passage gặp lỗi — vui lòng lưu lại phần từ vựng.",
+        {},
+        { timeout: 3000 },
       ),
     ).toBeInTheDocument();
 

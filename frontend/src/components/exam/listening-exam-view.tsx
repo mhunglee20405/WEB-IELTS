@@ -161,6 +161,7 @@ export function ListeningExamView({
               <button
                 type="button"
                 role="switch"
+                aria-label="Highlight nội dung"
                 aria-checked={highlightEnabled}
                 onClick={() => setHighlightEnabled((v) => !v)}
                 className={cn(

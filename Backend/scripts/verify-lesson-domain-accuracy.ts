@@ -28,7 +28,11 @@ async function runDomainVerification() {
   const teacher = await login('teacher@ielts-lms.local', 'Teacher@123456');
 
   // Connect to DB directly to verify persistence
-  await mongoose.connect('mongodb://localhost:27018/ielts_lms?replicaSet=rs0&directConnection=true');
+  const targetMongoUri =
+    process.env.TEST_MONGODB_URI ||
+    process.env.MONGODB_URI ||
+    'mongodb://localhost:27018/ielts_lms_test?replicaSet=rs0&directConnection=true';
+  await mongoose.connect(targetMongoUri);
   const LessonDb = mongoose.connection.db!.collection('lessons');
 
   // Find course owned by teacher

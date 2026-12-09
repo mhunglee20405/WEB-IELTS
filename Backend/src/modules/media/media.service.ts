@@ -27,8 +27,10 @@ import {
 import {
   AudioUploadCompleteDto,
   AudioUploadIntentDto,
+  ImageUploadCompleteDto,
   ImageUploadIntentDto,
 } from './dto/media.dto';
+import { S3StorageService } from './s3-storage.service';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { UserRole } from 'src/database/schemas/enums';
 import * as fs from 'fs';
@@ -161,6 +163,8 @@ export class MediaService {
     private readonly imageAssetModel?: Model<ImageAssetDocument>,
     @Optional()
     private readonly configService?: ConfigService,
+    @Optional()
+    private readonly s3StorageService?: S3StorageService,
   ) {}
 
   private getApiPrefix(): string {
@@ -233,6 +237,49 @@ export class MediaService {
       !crypto.timingSafeEqual(providedBuf, expectedBuf)
     ) {
       throw new ForbiddenException('Invalid upload signature');
+    }
+  }
+
+  private signPlaybackStream(
+    resource: 'audio' | 'images',
+    objectKey: string,
+    expires: number | string,
+  ): string {
+    return crypto
+      .createHmac('sha256', this.getSigningSecret())
+      .update(`stream:${resource}:${objectKey}:${expires}`)
+      .digest('hex');
+  }
+
+  private verifyPlaybackSignature(
+    resource: 'audio' | 'images',
+    objectKey: string,
+    req: any,
+  ): void {
+    const rawExpires = req?.query?.expires;
+    const rawSig = req?.query?.sig;
+    if (
+      (typeof rawExpires !== 'string' && typeof rawExpires !== 'number') ||
+      typeof rawSig !== 'string' ||
+      !String(rawExpires).trim() ||
+      !rawSig.trim()
+    ) {
+      throw new ForbiddenException('Missing playback signature');
+    }
+
+    const expiresNum = Number(rawExpires);
+    if (!Number.isFinite(expiresNum) || expiresNum < Date.now()) {
+      throw new ForbiddenException('Playback signature has expired');
+    }
+
+    const expectedSig = this.signPlaybackStream(resource, objectKey, String(rawExpires));
+    const providedBuf = Buffer.from(rawSig, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      throw new ForbiddenException('Invalid playback signature');
     }
   }
 
@@ -469,10 +516,32 @@ export class MediaService {
       if (asset.status !== AudioAssetStatus.READY) {
         throw new BadRequestException('Audio upload has not completed yet.');
       }
+      const resolvedMime = asset.mimeType || getMimeFromFilename(asset.filename);
+      if (asset.storageDriver === AudioStorageDriver.S3 && this.s3StorageService?.isEnabled()) {
+        const signedGetUrl = await this.s3StorageService.createPresignedGetUrl({
+          key: `audio/${asset.objectKey}`,
+          expiresInSeconds: 3600,
+          responseContentType: resolvedMime,
+        });
+        return {
+          assetId: asset._id.toHexString(),
+          streamUrl: signedGetUrl,
+          mimeType: resolvedMime,
+          durationSeconds: asset.durationSeconds ?? 0,
+          expiresAt,
+        };
+      }
+      const expiresMs = new Date(expiresAt).getTime();
+      const sig = this.signPlaybackStream('audio', asset.objectKey, expiresMs);
+      const baseStreamUrl = this.buildApiMediaUrl(
+        'audio',
+        `/stream/${encodeURIComponent(asset.objectKey)}`,
+        requestOrigin,
+      );
       return {
         assetId: asset._id.toHexString(),
-        streamUrl: this.buildApiMediaUrl('audio', `/stream/${encodeURIComponent(asset.objectKey)}`, requestOrigin),
-        mimeType: asset.mimeType || getMimeFromFilename(asset.filename),
+        streamUrl: `${baseStreamUrl}?expires=${expiresMs}&sig=${sig}`,
+        mimeType: resolvedMime,
         durationSeconds: asset.durationSeconds ?? 0,
         expiresAt,
       };
@@ -516,6 +585,7 @@ export class MediaService {
     const cleanName = dto.filename.replace(/[^a-zA-Z0-9._-]/g, '_') || 'audio.mp3';
     const objectKey = `${assetId}-${cleanName}`;
     const expiresAtDate = new Date(Date.now() + 1800 * 1000);
+    const useS3 = Boolean(this.s3StorageService?.isEnabled());
 
     await this.audioAssetModel.create({
       _id: assetObjectId,
@@ -524,12 +594,28 @@ export class MediaService {
       mimeType: dto.mimeType,
       fileSize: dto.fileSize,
       status: AudioAssetStatus.PENDING,
-      storageDriver: this.getGridFsBucket('audio_files')
-        ? AudioStorageDriver.GRIDFS
-        : AudioStorageDriver.DISK,
+      storageDriver: useS3
+        ? AudioStorageDriver.S3
+        : this.getGridFsBucket('audio_files')
+          ? AudioStorageDriver.GRIDFS
+          : AudioStorageDriver.DISK,
       expiresAt: expiresAtDate,
       uploadedBy: actor._id,
     });
+
+    if (useS3) {
+      const uploadUrl = await this.s3StorageService!.createPresignedPutUrl({
+        key: `staging/audio/${objectKey}`,
+        contentType: dto.mimeType,
+        expiresInSeconds: 300,
+      });
+      return {
+        assetId,
+        objectKey,
+        uploadUrl,
+        expiresAt: new Date(Date.now() + 300 * 1000).toISOString(),
+      };
+    }
 
     const expires = expiresAtDate.getTime();
     const sig = this.signUploadIntent('audio', assetId, objectKey, expires);
@@ -621,6 +707,48 @@ export class MediaService {
       throw new ForbiddenException('You do not have permission to complete this upload');
     }
 
+    if (
+      asset.storageDriver === AudioStorageDriver.S3 &&
+      asset.status !== AudioAssetStatus.READY &&
+      this.s3StorageService?.isEnabled()
+    ) {
+      const stagingKey = `staging/audio/${asset.objectKey}`;
+      const finalKey = `audio/${asset.objectKey}`;
+      let inspection;
+      try {
+        inspection = await this.s3StorageService.inspectObjectHeader(stagingKey, 16);
+      } catch {
+        throw new BadRequestException('Audio upload has not completed in object storage');
+      }
+
+      if (inspection.contentLength <= 0) {
+        await this.s3StorageService.deleteObject(stagingKey).catch(() => undefined);
+        throw new BadRequestException('Uploaded payload is empty');
+      }
+      if (inspection.contentLength > MAX_AUDIO_BYTES) {
+        await this.s3StorageService.deleteObject(stagingKey).catch(() => undefined);
+        throw new PayloadTooLargeException('Uploaded file exceeds maximum size limit of 50MB');
+      }
+      if (!hasValidAudioMagicBytes(inspection.headerBuffer)) {
+        await this.s3StorageService.deleteObject(stagingKey).catch(() => undefined);
+        throw new BadRequestException('Invalid audio file signature');
+      }
+
+      await this.s3StorageService.promoteObject(stagingKey, finalKey);
+      asset.status = AudioAssetStatus.READY;
+      asset.actualSize = inspection.contentLength;
+      if (dto.durationSeconds !== undefined) {
+        asset.durationSeconds = dto.durationSeconds;
+      }
+      await asset.save();
+
+      return {
+        ok: true,
+        assetId: asset._id.toHexString(),
+        status: asset.status,
+      };
+    }
+
     if (dto.durationSeconds !== undefined) {
       asset.durationSeconds = dto.durationSeconds;
       await asset.save();
@@ -642,6 +770,20 @@ export class MediaService {
           : { objectKey: cleanKey },
       )
       .exec();
+
+    if (asset) {
+      this.verifyPlaybackSignature('audio', asset.objectKey, req);
+
+      if (asset.storageDriver === AudioStorageDriver.S3 && this.s3StorageService?.isEnabled()) {
+        const signedGetUrl = await this.s3StorageService.createPresignedGetUrl({
+          key: `audio/${asset.objectKey}`,
+          expiresInSeconds: 3600,
+          responseContentType: asset.mimeType || getMimeFromFilename(asset.filename),
+        });
+        res.redirect(302, signedGetUrl);
+        return;
+      }
+    }
 
     const bucket = this.getGridFsBucket('audio_files');
 
@@ -795,6 +937,7 @@ export class MediaService {
     const cleanName = dto.filename.replace(/[^a-zA-Z0-9._-]/g, '_') || 'image.png';
     const objectKey = `${assetId}-${cleanName}`;
     const expiresAtDate = new Date(Date.now() + 1800 * 1000);
+    const useS3 = Boolean(this.s3StorageService?.isEnabled());
 
     await this.imageAssetModel.create({
       _id: assetObjectId,
@@ -803,12 +946,39 @@ export class MediaService {
       mimeType: dto.mimeType,
       fileSize: dto.fileSize,
       status: ImageAssetStatus.PENDING,
-      storageDriver: this.getGridFsBucket('image_files')
-        ? ImageStorageDriver.GRIDFS
-        : ImageStorageDriver.DISK,
+      storageDriver: useS3
+        ? ImageStorageDriver.S3
+        : this.getGridFsBucket('image_files')
+          ? ImageStorageDriver.GRIDFS
+          : ImageStorageDriver.DISK,
       expiresAt: expiresAtDate,
       uploadedBy: actor._id,
     });
+
+    if (useS3) {
+      const stagingKey = `staging/images/${objectKey}`;
+      const finalKey = `images/${objectKey}`;
+      const publicUrl = this.s3StorageService!.buildPublicObjectUrl(finalKey);
+      const streamUrl =
+        publicUrl ||
+        this.buildApiMediaUrl(
+          'images',
+          `/stream/${encodeURIComponent(objectKey)}`,
+          requestOrigin,
+        );
+      const uploadUrl = await this.s3StorageService!.createPresignedPutUrl({
+        key: stagingKey,
+        contentType: dto.mimeType,
+        expiresInSeconds: 300,
+      });
+      return {
+        assetId,
+        objectKey,
+        uploadUrl,
+        streamUrl,
+        expiresAt: new Date(Date.now() + 300 * 1000).toISOString(),
+      };
+    }
 
     const streamUrl = this.buildApiMediaUrl(
       'images',
@@ -901,6 +1071,66 @@ export class MediaService {
     };
   }
 
+  async completeImageUpload(dto: ImageUploadCompleteDto, actor: UserDocument) {
+    if (!this.imageAssetModel) {
+      throw new BadRequestException('Image asset storage is not configured');
+    }
+    if (!Types.ObjectId.isValid(dto.assetId)) {
+      return { ok: true };
+    }
+
+    const asset = await this.imageAssetModel.findById(dto.assetId).exec();
+    if (!asset) {
+      throw new NotFoundException('Image asset not found');
+    }
+
+    if (
+      actor.role !== UserRole.ADMIN &&
+      String(asset.uploadedBy) !== String(actor._id)
+    ) {
+      throw new ForbiddenException('You do not have permission to complete this upload');
+    }
+
+    if (
+      asset.storageDriver === ImageStorageDriver.S3 &&
+      asset.status !== ImageAssetStatus.READY &&
+      this.s3StorageService?.isEnabled()
+    ) {
+      const stagingKey = `staging/images/${asset.objectKey}`;
+      const finalKey = `images/${asset.objectKey}`;
+      let inspection;
+      try {
+        inspection = await this.s3StorageService.inspectObjectHeader(stagingKey, 16);
+      } catch {
+        throw new BadRequestException('Image upload has not completed in object storage');
+      }
+
+      if (inspection.contentLength <= 0) {
+        await this.s3StorageService.deleteObject(stagingKey).catch(() => undefined);
+        throw new BadRequestException('Uploaded payload is empty');
+      }
+      if (inspection.contentLength > MAX_IMAGE_BYTES) {
+        await this.s3StorageService.deleteObject(stagingKey).catch(() => undefined);
+        throw new PayloadTooLargeException('Uploaded file exceeds maximum size limit of 10MB');
+      }
+      if (!hasValidImageMagicBytes(inspection.headerBuffer)) {
+        await this.s3StorageService.deleteObject(stagingKey).catch(() => undefined);
+        throw new BadRequestException('Invalid image file signature');
+      }
+
+      await this.s3StorageService.promoteObject(stagingKey, finalKey);
+      asset.status = ImageAssetStatus.READY;
+      asset.actualSize = inspection.contentLength;
+      await asset.save();
+    }
+
+    return {
+      ok: asset.status === ImageAssetStatus.READY,
+      assetId: asset._id.toHexString(),
+      status: asset.status,
+    };
+  }
+
   async streamImage(filenameOrKey: string, res: any) {
     const cleanKey = decodeURIComponent(filenameOrKey).replace(/[^a-zA-Z0-9._-]/g, '_');
     const asset = this.imageAssetModel
@@ -912,6 +1142,30 @@ export class MediaService {
           )
           .exec()
       : null;
+
+    if (asset?.storageDriver === ImageStorageDriver.S3 && this.s3StorageService?.isEnabled()) {
+      if (asset.status !== ImageAssetStatus.READY) {
+        throw new NotFoundException('Image file not found');
+      }
+      const s3Key = `images/${asset.objectKey}`;
+      const publicUrl = this.s3StorageService.buildPublicObjectUrl(s3Key);
+      const targetUrl =
+        publicUrl ||
+        (await this.s3StorageService.createPresignedGetUrl({
+          key: s3Key,
+          expiresInSeconds: 300,
+          responseContentType: asset.mimeType || getMimeFromFilename(asset.filename),
+        }));
+      if (typeof res.set === 'function') {
+        res.set({
+          'Cache-Control': publicUrl
+            ? 'public, max-age=31536000, immutable'
+            : 'private, max-age=240',
+        });
+      }
+      res.redirect(302, targetUrl);
+      return;
+    }
 
     const bucket = this.getGridFsBucket('image_files');
     if (asset?.gridFsFileId && bucket) {

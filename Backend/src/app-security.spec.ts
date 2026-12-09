@@ -5,7 +5,7 @@ import { SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import { ThrottlerException, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppModule, THROTTLER_CONFIG } from './app.module';
-import { buildCorsOriginValidator, configureApp } from './main';
+import { buildCorsOriginValidator, configureApp, resolveListenHost } from './main';
 import { AuthController } from './modules/auth/auth.controller';
 
 describe('Global Rate Limiting, Swagger & CORS Hardening (Group 3)', () => {
@@ -145,7 +145,7 @@ describe('Global Rate Limiting, Swagger & CORS Hardening (Group 3)', () => {
       return { app, expressInstance, middlewares, configService };
     };
 
-    it('sets trust proxy = 1, registers 2mb json/urlencoded parsers, and disables Swagger in production', () => {
+    it('sets trust proxy = 2 in production (Cloudflare + Edge proxy hops), registers 2mb parsers, and disables Swagger', () => {
       const createDocSpy = jest
         .spyOn(SwaggerModule, 'createDocument')
         .mockReturnValue({} as any);
@@ -154,11 +154,16 @@ describe('Global Rate Limiting, Swagger & CORS Hardening (Group 3)', () => {
       const { app, expressInstance, middlewares } = createMockApp('production');
       configureApp(app);
 
-      expect(expressInstance.set).toHaveBeenCalledWith('trust proxy', 1);
+      expect(expressInstance.set).toHaveBeenCalledWith('trust proxy', 2);
       const middlewareNames = middlewares.map((fn) => fn.name);
       expect(middlewareNames).toEqual(expect.arrayContaining(['jsonParser', 'urlencodedParser']));
       expect(createDocSpy).not.toHaveBeenCalled();
       expect(setupSpy).not.toHaveBeenCalled();
+
+      // Dual-stack IPv6 + IPv4 listen host resolution for Railway *.railway.internal
+      expect(resolveListenHost(undefined)).toBeUndefined();
+      expect(resolveListenHost('  ')).toBeUndefined();
+      expect(resolveListenHost('127.0.0.1')).toBe('127.0.0.1');
     });
 
     it('enables Swagger docs when nodeEnv is not production', () => {

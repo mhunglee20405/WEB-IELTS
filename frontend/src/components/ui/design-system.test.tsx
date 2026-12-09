@@ -54,6 +54,7 @@ describe("LMS Design System UI Primitives", () => {
         <MetaTag variant="code">C01-IELTS</MetaTag>
         <Badge variant="format">Lớp nhóm</Badge>
         <StatusBadge status="active" />
+        <StatusBadge status="not_started" />
         <Button variant="primary">Tạo mới</Button>
         <Button variant="soft">Quản lý học viên</Button>
         <Button variant="ghost">Chỉnh sửa</Button>
@@ -65,6 +66,9 @@ describe("LMS Design System UI Primitives", () => {
     const statusBadge = screen.getByText("Đang hoạt động").parentElement;
     expect(statusBadge?.className).toContain("bg-[#E3F3EC]");
     expect(statusBadge?.className).toContain("text-[#0B6E4F]");
+    const mutedBadge = screen.getByText("Chưa mở").parentElement;
+    expect(mutedBadge?.className).toContain("bg-[#E2E0E8]");
+    expect(mutedBadge?.className).toContain("text-[#47454F]");
     const primaryBtn = screen.getByRole("button", { name: "Tạo mới" });
     expect(primaryBtn.className).toContain("rise-chamfer-btn--primary");
     expect(primaryBtn.className).toContain("min-h-[44px]");

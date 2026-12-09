@@ -333,6 +333,12 @@ describe('Phase 10: Daily Assignment Scheduling & Teacher-Configurable IELTS Ass
   // ==========================================
   describe('Fixed Daily Window & Advance Scheduling', () => {
     let scheduledAssignmentId: string;
+    const futureOpenVnDate = new Date(Date.now() + 3 * 86_400_000 + 7 * 3_600_000)
+      .toISOString()
+      .slice(0, 10);
+    const futureDueVnDate = new Date(Date.now() + 4 * 86_400_000 + 7 * 3_600_000)
+      .toISOString()
+      .slice(0, 10);
 
     it('AC-01: Teacher creates a daily assignment with assignedDate 06:00 VN bounds', async () => {
       const res = await request(app.getHttpServer())
@@ -341,8 +347,8 @@ describe('Phase 10: Daily Assignment Scheduling & Teacher-Configurable IELTS Ass
         .send({
           courseId,
           exerciseId: readingTestId,
-          title: `Daily Reading Practice 2026-11-28 ${runSuffix}`,
-          assignedDate: '2026-11-28',
+          title: `Daily Reading Practice ${futureOpenVnDate} ${runSuffix}`,
+          assignedDate: futureOpenVnDate,
           action: 'publish',
           targetScorePercent: 70,
         })
@@ -350,12 +356,12 @@ describe('Phase 10: Daily Assignment Scheduling & Teacher-Configurable IELTS Ass
 
       scheduledAssignmentId = res.body.data.id || res.body.data._id;
       expect(scheduledAssignmentId).toBeDefined();
-      expect(res.body.data.assignedDate).toBe('2026-11-28');
-      expect(res.body.data.openAtVn).toContain('2026-11-28T06:00:00+07:00');
-      expect(res.body.data.deadlineAtVn).toContain('2026-11-29T06:00:00+07:00');
-      expect(res.body.data.availableAtVn).toContain('2026-11-28T06:00:00+07:00');
-      expect(res.body.data.dueAtVn).toContain('2026-11-29T06:00:00+07:00');
-      // Because 2026-11-28 is in the future, scheduleStatus is SCHEDULED
+      expect(res.body.data.assignedDate).toBe(futureOpenVnDate);
+      expect(res.body.data.openAtVn).toContain(`${futureOpenVnDate}T06:00:00+07:00`);
+      expect(res.body.data.deadlineAtVn).toContain(`${futureDueVnDate}T06:00:00+07:00`);
+      expect(res.body.data.availableAtVn).toContain(`${futureOpenVnDate}T06:00:00+07:00`);
+      expect(res.body.data.dueAtVn).toContain(`${futureDueVnDate}T06:00:00+07:00`);
+      // Because futureOpenVnDate is 3 days in the future, scheduleStatus is SCHEDULED
       expect(res.body.data.scheduleStatus).toBe('SCHEDULED');
     });
 

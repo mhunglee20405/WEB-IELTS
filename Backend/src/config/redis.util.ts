@@ -6,7 +6,12 @@ export interface RedisConnectionOptions {
   username?: string;
   password?: string;
   db?: number;
+  family?: number;
   tls?: Record<string, unknown>;
+}
+
+function isRailwayInternalHost(host: string): boolean {
+  return host.trim().toLowerCase().endsWith('.railway.internal');
 }
 
 /**
@@ -45,6 +50,9 @@ export function buildRedisConnectionOptions(
         if (parsed.protocol === 'rediss:') {
           result.tls = {};
         }
+        if (isRailwayInternalHost(host)) {
+          result.family = 0;
+        }
 
         return result;
       }
@@ -64,5 +72,6 @@ export function buildRedisConnectionOptions(
     host,
     port,
     ...(password ? { password } : {}),
+    ...(isRailwayInternalHost(host) ? { family: 0 } : {}),
   };
 }
