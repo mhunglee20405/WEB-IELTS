@@ -15,10 +15,7 @@ import { formatStudyDuration } from "@/hooks/use-study-time-heartbeat";
 import { assignmentsApi, penaltiesApi, studySessionsApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
 import type { PenaltyRecord, StudentAssignmentSummary } from "@/lib/api/types";
-import {
-  fetchAllTeacherAssignments,
-  fetchTeacherStudentDirectory,
-} from "@/lib/teacher/data-helpers";
+import { fetchTeacherStudentDirectory } from "@/lib/teacher/data-helpers";
 import { formatDateKeyVi, formatVnDateTime } from "@/lib/time/vn-time";
 
 export default function TeacherStudentDetailPage() {
@@ -28,26 +25,15 @@ export default function TeacherStudentDetailPage() {
   const profileQuery = useQuery({
     queryKey: teacherKeys.studentDetail(studentId),
     queryFn: async () => {
-      const directory = await fetchTeacherStudentDirectory();
+      const [directory, progressRes] = await Promise.all([
+        fetchTeacherStudentDirectory(),
+        assignmentsApi.listByStudentForTeacher(studentId, { limit: 100 }),
+      ]);
       const matched = directory.find((s) => s.studentId === studentId) ?? null;
-
-      const assignments = await fetchAllTeacherAssignments();
-      const progressLists = await Promise.all(
-        assignments.map(async (asg) => {
-          try {
-            const res = await assignmentsApi.listStudents(asg.id, { limit: 100 });
-            return res.items.filter(
-              (item) => !item.studentId || item.studentId === studentId,
-            );
-          } catch {
-            return [] as StudentAssignmentSummary[];
-          }
-        }),
-      );
 
       return {
         student: matched,
-        assignments: progressLists.flat(),
+        assignments: progressRes.items,
       };
     },
   });

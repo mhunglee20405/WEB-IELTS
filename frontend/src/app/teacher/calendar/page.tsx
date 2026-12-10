@@ -34,7 +34,7 @@ import {
 } from "@/components/ui";
 import { coursesApi, lessonsApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
-import type { Assignment, Lesson } from "@/lib/api/types";
+import { getExerciseTypeLabel, type Assignment, type Lesson } from "@/lib/api/types";
 import { fetchAllTeacherAssignments } from "@/lib/teacher/data-helpers";
 import { computeLiveLessonStatus, isPastLesson } from "@/lib/time/lesson-status";
 import {
@@ -190,7 +190,7 @@ function CompactAssignmentRow({ assignment }: { assignment: Assignment }) {
             </span>
           ) : null}
           <MetaTag variant={assignment.exerciseType === "listening" ? "info" : "accent"}>
-            {assignment.exerciseType === "listening" ? "Listening" : "Reading"}
+            {getExerciseTypeLabel(assignment.exerciseType)}
           </MetaTag>
           <StatusBadge status={badge.status} labelOverride={badge.label} />
         </div>
@@ -667,7 +667,7 @@ export default function TeacherCalendarPage() {
                                   aria-hidden={true}
                                 />
                                 <span>
-                                  {asg.exerciseType === "listening" ? "BT Listening" : "BT Reading"}
+                                  {`BT ${getExerciseTypeLabel(asg.exerciseType)}`}
                                 </span>
                               </p>
                               <p className="mt-0.5 line-clamp-2 font-medium text-[#17161C] dark:text-[#F5F5F5]">

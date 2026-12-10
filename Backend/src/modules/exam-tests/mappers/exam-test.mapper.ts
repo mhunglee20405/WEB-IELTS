@@ -162,7 +162,8 @@ export class ExamTestMapper {
           options: q.options || [],
           maxSelections: computedMaxSelections,
           maxWords: q.grading?.maxWords || g.maxWords || undefined,
-          // Zero Leakage: NEVER leak grading, acceptedKeys, etc.
+          ...(q.blankLabel ? { blankLabel: q.blankLabel } : {}),
+          // Zero Leakage: NEVER leak grading, acceptedKeys, referenceParagraph, etc.
         };
       });
 
@@ -267,6 +268,9 @@ export class ExamTestMapper {
               points: q.points,
               options: q.options,
               maxSelections: q.maxSelections,
+              maxWords: q.grading?.maxWords ?? g.maxWords ?? undefined,
+              ...(q.blankLabel ? { blankLabel: q.blankLabel } : {}),
+              ...(q.referenceParagraph ? { referenceParagraph: q.referenceParagraph } : {}),
               grading: q.grading,
               correctAnswer: acceptedKeys[0] || '',
               acceptedAnswers: acceptedKeys,

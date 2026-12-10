@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import * as NextNavigation from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, BookOpenCheck, CheckCircle2, Lock, Save, Send } from "lucide-react";
+import { useAuth } from "@/components/auth/auth-provider";
 import {
   ReadingVocabToolbarButton,
   ReadingVocabWorkspace,
@@ -14,15 +16,63 @@ import { Badge, Button, Card, PageHeader, QueryState, SafeHtml } from "@/compone
 import { readingTranslationsApi } from "@/lib/api/endpoints";
 import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
+import { tokenStore } from "@/lib/api/token-store";
 import { countWords } from "@/lib/exam/question-meta";
 import { cn } from "@/lib/utils/cn";
 
+function resolveCurrentUserId(
+  readAuth: () => { user: { id: string } | null },
+): string {
+  try {
+    const id = readAuth()?.user?.id;
+    if (id) return id;
+  } catch {
+    // Outside <AuthProvider> in standalone unit tests
+  }
+  return tokenStore.getSession()?.user.id ?? "anon";
+}
+
+function SearchParamsBridge({
+  children,
+}: {
+  children: (sp: ReturnType<typeof useSearchParams>) => ReactNode;
+}) {
+  const sp = useSearchParams();
+  return <>{children(sp)}</>;
+}
+
 export default function StudentReadingTranslationWorkspacePage() {
+  const hasSearchParamsHook = "useSearchParams" in NextNavigation;
+  return (
+    <Suspense
+      fallback={
+        <div className="p-6 text-sm text-slate-600" role="status">
+          Đang tải không gian dịch bài đọc...
+        </div>
+      }
+    >
+      {hasSearchParamsHook ? (
+        <SearchParamsBridge>
+          {(sp) => <StudentReadingTranslationWorkspaceInner searchParams={sp} />}
+        </SearchParamsBridge>
+      ) : (
+        <StudentReadingTranslationWorkspaceInner searchParams={null} />
+      )}
+    </Suspense>
+  );
+}
+
+function StudentReadingTranslationWorkspaceInner({
+  searchParams,
+}: {
+  searchParams: { get(name: string): string | null } | null;
+}) {
   const params = useParams<{ testId: string; passageId: string }>();
   const queryClient = useQueryClient();
+  const userId = resolveCurrentUserId(useAuth);
   const testId = decodeURIComponent(params.testId);
   const passageId = decodeURIComponent(params.passageId);
-  const localDraftKey = `ielts-reading-translation-draft:${testId}:${passageId}`;
+  const localDraftKey = `ielts-reading-translation-draft:${userId}:${testId}:${passageId}`;
 
   const [draftByKey, setDraftByKey] = useState<Record<string, string>>(() => {
     if (typeof window === "undefined") return {};
@@ -44,9 +94,10 @@ export default function StudentReadingTranslationWorkspacePage() {
   } = usePassageSelectionCapture(passageRef, true);
 
   const studentAssignmentId =
-    typeof window !== "undefined"
+    searchParams?.get("studentAssignmentId") ??
+    (typeof window !== "undefined"
       ? (new URLSearchParams(window.location.search).get("studentAssignmentId") ?? undefined)
-      : undefined;
+      : undefined);
 
   const eligibilityQuery = useQuery({
     queryKey: examKeys.translationEligibility(testId, studentAssignmentId),

@@ -13,14 +13,26 @@ const SANITIZE_CONFIGS: Record<
       "i",
       "em",
       "u",
+      "s",
+      "del",
+      "sub",
+      "sup",
+      "a",
+      "hr",
+      "pre",
       "ul",
       "ol",
       "li",
+      "h1",
       "h2",
       "h3",
       "h4",
+      "h5",
+      "h6",
       "blockquote",
       "table",
+      "colgroup",
+      "col",
       "thead",
       "tbody",
       "tr",
@@ -32,13 +44,50 @@ const SANITIZE_CONFIGS: Record<
       "figure",
       "figcaption",
     ],
-    attributes: ["class", "style", "src", "alt", "width", "height", "title"],
+    attributes: [
+      "class",
+      "style",
+      "src",
+      "alt",
+      "width",
+      "height",
+      "title",
+      "colspan",
+      "rowspan",
+      "href",
+      "target",
+      "rel",
+    ],
   },
   inline: {
-    elements: ["b", "strong", "i", "em", "u", "br", "span"],
+    elements: ["b", "strong", "i", "em", "u", "s", "del", "sub", "sup", "br", "span"],
     attributes: ["class"],
   },
 };
+
+const FORBIDDEN_TAGS = [
+  "script",
+  "style",
+  "iframe",
+  "object",
+  "embed",
+  "svg",
+  "math",
+  "form",
+  "input",
+  "button",
+  "textarea",
+  "select",
+];
+
+const FORBIDDEN_CONTENT_TAGS = [
+  ...FORBIDDEN_TAGS,
+  "noscript",
+  "noembed",
+  "noframes",
+  "plaintext",
+  "xmp",
+];
 
 type DOMPurifyInstance = typeof import("dompurify").default;
 
@@ -62,7 +111,8 @@ type ElementWithSanitizer = Element & {
 };
 
 const SAFE_IMAGE_SRC_RE = /^(?:https?:\/\/|\/(?![/\\]))/i;
-const DANGEROUS_STYLE_DECL_RE = /(?:\bposition\s*:\s*fixed\b|url\s*\(|expression\s*\()/i;
+const DANGEROUS_STYLE_DECL_RE =
+  /(?:\bposition\s*:\s*(?:fixed|sticky|absolute)\b|url\s*\(|expression\s*\()/i;
 
 function splitCssDeclarations(rawStyle: string): string[] {
   const withoutComments = rawStyle.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -139,9 +189,43 @@ function stripDangerousInlineStyles(root: ParentNode): void {
   });
 }
 
+function isAllowedAnchorHref(rawHref: string): boolean {
+  const trimmed = rawHref.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("#")) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      parsed.protocol === "https:" ||
+      parsed.protocol === "http:" ||
+      parsed.protocol === "mailto:"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeAnchors(root: ParentNode): void {
+  const anchors = root.querySelectorAll("a");
+  anchors.forEach((anchor) => {
+    const rawHref = anchor.getAttribute("href");
+    if (rawHref !== null && !isAllowedAnchorHref(rawHref)) {
+      anchor.removeAttribute("href");
+    }
+    const target = (anchor.getAttribute("target") ?? "").trim().toLowerCase();
+    if (target === "_blank") {
+      anchor.setAttribute("target", "_blank");
+      anchor.setAttribute("rel", "noopener noreferrer");
+    } else if (target && target !== "_self") {
+      anchor.removeAttribute("target");
+    }
+  });
+}
+
 function postProcessDetachedTree(root: ParentNode): void {
   stripDisallowedImageSources(root);
   stripDangerousInlineStyles(root);
+  sanitizeAnchors(root);
 }
 
 /**
@@ -164,18 +248,22 @@ export async function safeSetHtml(
   const { elements, attributes } = SANITIZE_CONFIGS[preset];
 
   if (typeof Element !== "undefined" && "setHTML" in Element.prototype) {
-    const template = document.createElement("template");
-    const detachedHost = template.content.ownerDocument.createElement("div");
-    (detachedHost as unknown as ElementWithSanitizer).setHTML(html, {
-      sanitizer: { elements, attributes },
-    });
-    postProcessDetachedTree(detachedHost);
-    template.content.append(...Array.from(detachedHost.childNodes));
-    if (shouldAbort?.()) {
+    try {
+      const template = document.createElement("template");
+      const detachedHost = template.content.ownerDocument.createElement("div");
+      (detachedHost as unknown as ElementWithSanitizer).setHTML(html, {
+        sanitizer: { elements, attributes },
+      });
+      postProcessDetachedTree(detachedHost);
+      template.content.append(...Array.from(detachedHost.childNodes));
+      if (shouldAbort?.()) {
+        return;
+      }
+      element.replaceChildren(template.content);
       return;
+    } catch {
+      // Fallback to DOMPurify when browser native setHTML rejects SanitizerConfig
     }
-    element.replaceChildren(template.content);
-    return;
   }
 
   const DOMPurify = await loadDOMPurify();
@@ -186,9 +274,11 @@ export async function safeSetHtml(
   const clean = DOMPurify.sanitize(html, {
     ALLOWED_TAGS: [...elements, "#text"],
     ALLOWED_ATTR: attributes,
+    FORBID_TAGS: FORBIDDEN_TAGS,
+    FORBID_CONTENTS: FORBIDDEN_CONTENT_TAGS,
     ALLOW_ARIA_ATTR: false,
     ALLOW_DATA_ATTR: false,
-    KEEP_CONTENT: false,
+    KEEP_CONTENT: true,
   });
 
   const template = document.createElement("template");
@@ -216,22 +306,28 @@ export async function sanitizeHtml(
   const { elements, attributes } = SANITIZE_CONFIGS[preset];
 
   if ("setHTML" in Element.prototype) {
-    const template = document.createElement("template");
-    const detachedHost = template.content.ownerDocument.createElement("div");
-    (detachedHost as unknown as ElementWithSanitizer).setHTML(html, {
-      sanitizer: { elements, attributes },
-    });
-    postProcessDetachedTree(detachedHost);
-    return detachedHost.innerHTML;
+    try {
+      const template = document.createElement("template");
+      const detachedHost = template.content.ownerDocument.createElement("div");
+      (detachedHost as unknown as ElementWithSanitizer).setHTML(html, {
+        sanitizer: { elements, attributes },
+      });
+      postProcessDetachedTree(detachedHost);
+      return detachedHost.innerHTML;
+    } catch {
+      // Fallback to DOMPurify when browser native setHTML rejects SanitizerConfig
+    }
   }
 
   const DOMPurify = await loadDOMPurify();
   const clean = DOMPurify.sanitize(html, {
     ALLOWED_TAGS: [...elements, "#text"],
     ALLOWED_ATTR: attributes,
+    FORBID_TAGS: FORBIDDEN_TAGS,
+    FORBID_CONTENTS: FORBIDDEN_CONTENT_TAGS,
     ALLOW_ARIA_ATTR: false,
     ALLOW_DATA_ATTR: false,
-    KEEP_CONTENT: false,
+    KEEP_CONTENT: true,
   });
   const template = document.createElement("template");
   template.innerHTML = clean;

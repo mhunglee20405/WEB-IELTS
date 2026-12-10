@@ -20,6 +20,11 @@ import {
   type MouseEvent,
 } from "react";
 import { useTheme } from "@/components/theme/theme-provider";
+import {
+  isTopOpenDialog,
+  pushOpenDialog,
+  removeOpenDialog,
+} from "@/components/ui/modal-dialog";
 import type { NavItem } from "./sidebar";
 import { cn } from "@/lib/utils/cn";
 
@@ -82,17 +87,43 @@ export function CommandPalette({
     if (!dialog) return;
 
     if (open) {
+      dialog.returnValue = "";
       if (!dialog.open) {
         dialog.showModal();
       }
+      pushOpenDialog(dialog);
       const focusTimer = window.setTimeout(() => {
         inputRef.current?.focus();
       }, 20);
-      return () => window.clearTimeout(focusTimer);
-    } else if (dialog.open) {
-      dialog.close();
+      return () => {
+        window.clearTimeout(focusTimer);
+        removeOpenDialog(dialog);
+      };
+    }
+
+    removeOpenDialog(dialog);
+    if (dialog.open) {
+      dialog.close("programmatic");
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      const dialog = dialogRef.current;
+      if (!dialog || !dialog.open || !isTopOpenDialog(dialog)) {
+        return;
+      }
+      event.preventDefault();
+      removeOpenDialog(dialog);
+      onClose();
+    };
+    window.addEventListener("keydown", handleWindowKeyDown);
+    return () => window.removeEventListener("keydown", handleWindowKeyDown);
+  }, [open, onClose]);
 
   const entries = useMemo<PaletteEntry[]>(() => {
     const cleanPath = pathname.replace(/\/+$/, "") || "/";
@@ -190,7 +221,17 @@ export function CommandPalette({
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
-      onClose={onClose}
+      onClose={() => {
+        const dialog = dialogRef.current;
+        const reason = dialog?.returnValue ?? "";
+        if (dialog) {
+          removeOpenDialog(dialog);
+          dialog.returnValue = "";
+        }
+        if (reason !== "programmatic") {
+          onClose();
+        }
+      }}
       onClick={handleBackdropClick}
       className="lms-dialog max-w-lg overflow-hidden rounded-[2px] border border-[#E2E0E8] p-0 shadow-2xl dark:border-[#2B2936]"
     >

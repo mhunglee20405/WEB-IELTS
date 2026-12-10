@@ -10,9 +10,9 @@ import {
   StatusBadge,
   type DataTableColumn,
 } from "@/components/ui";
-import { extensionsApi } from "@/lib/api/endpoints";
-import { teacherKeys } from "@/lib/api/query-keys";
-import type { ExtensionRequestItem } from "@/lib/api/types";
+import { extensionsApi, systemApi } from "@/lib/api/endpoints";
+import { systemKeys, teacherKeys } from "@/lib/api/query-keys";
+import { MAX_EXTENSIONS_PER_MONTH, type ExtensionRequestItem } from "@/lib/api/types";
 import { formatVnDateTime } from "@/lib/time/vn-time";
 
 export default function TeacherExtensionsPage() {
@@ -23,6 +23,13 @@ export default function TeacherExtensionsPage() {
     queryFn: () => extensionsApi.listAll({ page, limit: 20 }),
     placeholderData: keepPreviousData,
   });
+
+  const academicSettingsQuery = useQuery({
+    queryKey: systemKeys.settings,
+    queryFn: () => systemApi.getSettings(),
+  });
+  const maxExtensionsPerMonth =
+    academicSettingsQuery.data?.maxExtensionsPerMonth ?? MAX_EXTENSIONS_PER_MONTH;
 
   const rows = query.data?.items ?? [];
 
@@ -89,8 +96,11 @@ export default function TeacherExtensionsPage() {
       <PageHeader
         lead="Lịch sử"
         title="học viên gia hạn"
-        subtitle="Hệ thống tự động duyệt tối đa 3 lượt gia hạn/tháng cho mỗi học viên và gửi thông báo về cho giảng viên."
+        subtitle={`Hệ thống tự động duyệt tối đa ${maxExtensionsPerMonth} lượt gia hạn/tháng cho mỗi học viên và gửi thông báo về cho giảng viên.`}
       />
+      <p className="text-xs text-[#47454F] dark:text-[#C9C7D1]">
+        Hệ thống tự động duyệt tối đa {maxExtensionsPerMonth} lượt gia hạn/tháng cho mỗi học viên và gửi thông báo về cho giảng viên.
+      </p>
 
       <QueryState
         isLoading={query.isLoading}
@@ -105,7 +115,7 @@ export default function TeacherExtensionsPage() {
           rows={rows}
           getRowKey={(row) => row.id}
           emptyTitle="Chưa có lượt xin gia hạn nào"
-          emptyDescription="Khi học viên sử dụng lượt xin gia hạn tự động (tối đa 3 lượt/tháng), bản ghi sẽ hiển thị tại đây."
+          emptyDescription={`Khi học viên sử dụng lượt xin gia hạn tự động (tối đa ${maxExtensionsPerMonth} lượt/tháng), bản ghi sẽ hiển thị tại đây.`}
         />
 
         {query.data && query.data.totalPages > 1 ? (

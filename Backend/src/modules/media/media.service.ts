@@ -32,7 +32,7 @@ import {
 } from './dto/media.dto';
 import { S3StorageService } from './s3-storage.service';
 import { UserDocument } from 'src/database/schemas/user.schema';
-import { UserRole } from 'src/database/schemas/enums';
+import { isAdminActor } from 'src/common/utils/role.util';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -304,6 +304,20 @@ export class MediaService {
     return rel;
   }
 
+  private buildSignedAudioStreamUrl(
+    objectKey: string,
+    requestOrigin?: string,
+    expiresMs = Date.now() + 3600 * 1000,
+  ): string {
+    const sig = this.signPlaybackStream('audio', objectKey, expiresMs);
+    const baseStreamUrl = this.buildApiMediaUrl(
+      'audio',
+      `/stream/${encodeURIComponent(objectKey)}`,
+      requestOrigin,
+    );
+    return `${baseStreamUrl}?expires=${expiresMs}&sig=${sig}`;
+  }
+
   /**
    * Shared streaming upload helper writing binary request stream directly to MongoDB GridFS
    * (or local disk fallback) without buffering large files into Node.js RAM.
@@ -532,15 +546,9 @@ export class MediaService {
         };
       }
       const expiresMs = new Date(expiresAt).getTime();
-      const sig = this.signPlaybackStream('audio', asset.objectKey, expiresMs);
-      const baseStreamUrl = this.buildApiMediaUrl(
-        'audio',
-        `/stream/${encodeURIComponent(asset.objectKey)}`,
-        requestOrigin,
-      );
       return {
         assetId: asset._id.toHexString(),
-        streamUrl: `${baseStreamUrl}?expires=${expiresMs}&sig=${sig}`,
+        streamUrl: this.buildSignedAudioStreamUrl(asset.objectKey, requestOrigin, expiresMs),
         mimeType: resolvedMime,
         durationSeconds: asset.durationSeconds ?? 0,
         expiresAt,
@@ -549,12 +557,13 @@ export class MediaService {
 
     const uploadsDir = this.getUploadDir('audio');
     if (fs.existsSync(uploadsDir)) {
+      const expiresMs = new Date(expiresAt).getTime();
       const exactPath = path.join(uploadsDir, trimmed.replace(/[^a-zA-Z0-9._-]/g, '_'));
       if (fs.existsSync(exactPath)) {
         const fname = path.basename(exactPath);
         return {
           assetId: trimmed,
-          streamUrl: this.buildApiMediaUrl('audio', `/stream/${encodeURIComponent(fname)}`, requestOrigin),
+          streamUrl: this.buildSignedAudioStreamUrl(fname, requestOrigin, expiresMs),
           mimeType: getMimeFromFilename(fname),
           durationSeconds: 0,
           expiresAt,
@@ -564,7 +573,7 @@ export class MediaService {
       if (prefixMatch) {
         return {
           assetId: trimmed,
-          streamUrl: this.buildApiMediaUrl('audio', `/stream/${encodeURIComponent(prefixMatch)}`, requestOrigin),
+          streamUrl: this.buildSignedAudioStreamUrl(prefixMatch, requestOrigin, expiresMs),
           mimeType: getMimeFromFilename(prefixMatch),
           durationSeconds: 0,
           expiresAt,
@@ -686,7 +695,7 @@ export class MediaService {
       assetId: asset._id.toHexString(),
       objectKey: asset.objectKey,
       sizeBytes: stored.receivedBytes,
-      streamUrl: this.buildApiMediaUrl('audio', `/stream/${encodeURIComponent(asset.objectKey)}`, requestOrigin),
+      streamUrl: this.buildSignedAudioStreamUrl(asset.objectKey, requestOrigin),
     };
   }
 
@@ -701,7 +710,7 @@ export class MediaService {
     }
 
     if (
-      actor.role !== UserRole.ADMIN &&
+      !isAdminActor(actor) &&
       String(asset.uploadedBy) !== String(actor._id)
     ) {
       throw new ForbiddenException('You do not have permission to complete this upload');
@@ -771,9 +780,10 @@ export class MediaService {
       )
       .exec();
 
-    if (asset) {
-      this.verifyPlaybackSignature('audio', asset.objectKey, req);
+    const signedObjectKey = asset?.objectKey || cleanKey;
+    this.verifyPlaybackSignature('audio', signedObjectKey, req);
 
+    if (asset) {
       if (asset.storageDriver === AudioStorageDriver.S3 && this.s3StorageService?.isEnabled()) {
         const signedGetUrl = await this.s3StorageService.createPresignedGetUrl({
           key: `audio/${asset.objectKey}`,
@@ -1085,7 +1095,7 @@ export class MediaService {
     }
 
     if (
-      actor.role !== UserRole.ADMIN &&
+      !isAdminActor(actor) &&
       String(asset.uploadedBy) !== String(actor._id)
     ) {
       throw new ForbiddenException('You do not have permission to complete this upload');

@@ -164,18 +164,20 @@ export default function AdminFeedbacksPage() {
   const [selectedItem, setSelectedItem] = useState<FeedbackItem | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const trimmedSearch = searchTerm.trim();
+
   const query = useQuery({
     queryKey: adminKeys.feedbacks(
       statusFilter === "all" ? undefined : statusFilter,
       categoryFilter === "all" ? undefined : categoryFilter,
-      searchTerm,
+      trimmedSearch,
       page,
     ),
     queryFn: () =>
       feedbacksApi.list({
         status: statusFilter === "all" ? undefined : statusFilter,
         category: categoryFilter === "all" ? undefined : categoryFilter,
-        search: searchTerm || undefined,
+        search: trimmedSearch || undefined,
         page,
         limit: 20,
       }),
@@ -249,7 +251,7 @@ export default function AdminFeedbacksPage() {
           placeholder="Tìm kiếm trong nội dung góp ý..."
           value={searchTerm}
           onChange={(next) => {
-            setSearchTerm(next.trim());
+            setSearchTerm(next);
             setPage(1);
           }}
         />

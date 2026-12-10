@@ -41,7 +41,6 @@ export const PASSWORD_ARGON2_OPTIONS: argon2.Options = {
 
 const FALLBACK_STORE_EVICT_THRESHOLD = 500;
 const FALLBACK_STORE_MAX_ENTRIES = 5000;
-const USED_TOKEN_MARKER_MAX_TTL_SECONDS = 24 * 60 * 60;
 
 export interface TokenPair {
   accessToken: string;
@@ -253,6 +252,11 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  private redactTokenId(tokenId: string): string {
+    if (!tokenId) return '***';
+    return tokenId.length > 8 ? `${tokenId.slice(0, 4)}***` : '***';
+  }
+
   /**
    * Refreshes token pair with atomic rotation and token-family replay detection.
    * Replaying an already-rotated tokenId revokes the entire session family immediately.
@@ -282,7 +286,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       if (compromisedFamily) {
         await this.revokeTokenFamily(compromisedFamily);
         this.logger.warn(
-          `Refresh token replay detected for tokenId=${tokenId}; revoked session family=${compromisedFamily}`,
+          `Refresh token replay detected for tokenId=${this.redactTokenId(tokenId)}; revoked session family=${compromisedFamily}`,
         );
       }
       throw new UnauthorizedException('Invalid or expired refresh token');
@@ -317,7 +321,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
 
     const refreshExpiresIn = this.configService.get<string>('jwt.refreshExpiresIn', '7d');
     const ttlSeconds = Math.max(1, Math.floor(this.parseDuration(refreshExpiresIn) / 1000));
-    const usedTtlSeconds = Math.min(ttlSeconds, USED_TOKEN_MARKER_MAX_TTL_SECONDS);
+    const usedTtlSeconds = ttlSeconds;
 
     if (record.family) {
       await this.setStoreKey(`auth:used:${tokenId}`, record.family, usedTtlSeconds);
@@ -336,27 +340,48 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Revokes refresh token on logout (idempotent).
+   * Revokes refresh token on logout after verifying token secret (idempotent).
    */
   async logout(refreshToken?: string): Promise<void> {
-    if (!refreshToken || typeof refreshToken !== 'string') {
+    if (!refreshToken || typeof refreshToken !== 'string' || !refreshToken.includes('.')) {
       return;
     }
 
-    const tokenId = refreshToken.includes('.') ? refreshToken.split('.')[0] : refreshToken;
+    const parts = refreshToken.split('.');
+    const tokenId = parts[0];
+    const rawSecret = parts.slice(1).join('.');
+    if (!tokenId || !rawSecret) {
+      return;
+    }
+
     const key = `auth:refresh:${tokenId}`;
-    const rawPayload = await this.atomicGetAndDel(key);
-    if (rawPayload) {
-      try {
-        const parsed = JSON.parse(rawPayload) as Partial<StoredRefreshToken>;
-        if (parsed.family) {
-          await this.deleteStoreKey(`auth:family:${parsed.family}`);
-        }
-      } catch {
-        // ignore malformed record
-      }
-    } else {
-      await this.deleteStoreKey(key);
+    const rawPayload = await this.getStoreKey(key);
+    if (!rawPayload) {
+      return;
+    }
+
+    let parsed: Partial<StoredRefreshToken>;
+    try {
+      parsed = JSON.parse(rawPayload) as Partial<StoredRefreshToken>;
+    } catch {
+      return;
+    }
+
+    if (!parsed.tokenHash) {
+      return;
+    }
+
+    const isMatch = await this.verifyTokenSecret(parsed.tokenHash, rawSecret);
+    if (!isMatch) {
+      this.logger.warn(
+        `Rejected logout with mismatched refresh token secret for tokenId=${this.redactTokenId(tokenId)}`,
+      );
+      return;
+    }
+
+    await this.deleteStoreKey(key);
+    if (parsed.family) {
+      await this.deleteStoreKey(`auth:family:${parsed.family}`);
     }
   }
 
@@ -408,6 +433,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
                     const parsed = JSON.parse(val);
                     if (parsed.userId === userId) {
                       await this.redisClient?.del(key);
+                      if (parsed.family) {
+                        await this.redisClient?.del(`auth:family:${parsed.family}`);
+                      }
                     }
                   }
                 } catch {

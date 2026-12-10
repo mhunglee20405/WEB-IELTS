@@ -298,8 +298,15 @@ function PassageTranslationReviewPane({
               </MetaTag>
             )}
             <StatusBadge
-              status={item.status === "REVIEWED" ? "approved" : "submitted"}
-              labelOverride={item.status}
+              status={
+                item.status === "REVIEWED"
+                  ? "approved"
+                  : item.status === "NEEDS_REVISION"
+                    ? "needs_revision"
+                    : item.status === "DRAFT"
+                      ? "draft"
+                      : "submitted"
+              }
             />
           </div>
         </div>
@@ -412,7 +419,9 @@ function PassageTranslationReviewPane({
 
 export default function TeacherTranslationsPage() {
   const tabsPrefix = useId();
-  const [sourceMode, setSourceMode] = useState<"course" | "passage">("course");
+  const [manualSourceMode, setManualSourceMode] = useState<"course" | "passage" | null>(
+    null,
+  );
   const [filter, setFilter] = useState<QueueFilter>("pending");
   const [selectedSaId, setSelectedSaId] = useState<string | null>(null);
   const [selectedPassageTransId, setSelectedPassageTransId] = useState<string | null>(null);
@@ -458,6 +467,17 @@ export default function TeacherTranslationsPage() {
     visibleItems[0] ??
     null;
 
+  const sourceMode: "course" | "passage" =
+    manualSourceMode ??
+    (!query.isLoading &&
+    !query.isError &&
+    visibleItems.length === 0 &&
+    passageItems.length > 0
+      ? "passage"
+      : "course");
+  const activeQueueCount =
+    sourceMode === "passage" ? passageItems.length : visibleItems.length;
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -468,7 +488,7 @@ export default function TeacherTranslationsPage() {
           <div className="inline-flex h-11 items-center rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] p-1 text-xs font-semibold dark:border-[#2B2936] dark:bg-[#22202B]">
             <button
               type="button"
-              onClick={() => setSourceMode("course")}
+              onClick={() => setManualSourceMode("course")}
               className={cn(
                 "h-9 rounded-[2px] px-3 transition-colors",
                 sourceMode === "course"
@@ -481,7 +501,7 @@ export default function TeacherTranslationsPage() {
             <button
               type="button"
               data-testid="switch-v2-passage-translations"
-              onClick={() => setSourceMode("passage")}
+              onClick={() => setManualSourceMode("passage")}
               className={cn(
                 "h-9 rounded-[2px] px-3 transition-colors",
                 sourceMode === "passage"
@@ -506,9 +526,9 @@ export default function TeacherTranslationsPage() {
           />
         }
       >
-        {visibleItems.length > 0 ? (
+        {activeQueueCount > 0 ? (
           <MetaTag variant="neutral">
-            Hàng chờ: {visibleItems.length} bài dịch
+            Hàng chờ: {activeQueueCount} bài dịch
           </MetaTag>
         ) : null}
       </Toolbar>
@@ -562,8 +582,15 @@ export default function TeacherTranslationsPage() {
                               {entry.studentName || "Học viên"}
                             </span>
                             <StatusBadge
-                              status={entry.status === "REVIEWED" ? "approved" : "submitted"}
-                              labelOverride={entry.status}
+                              status={
+                                entry.status === "REVIEWED"
+                                  ? "approved"
+                                  : entry.status === "NEEDS_REVISION"
+                                    ? "needs_revision"
+                                    : entry.status === "DRAFT"
+                                      ? "draft"
+                                      : "submitted"
+                              }
                             />
                           </div>
                           <p className="text-xs font-medium text-[#47454F] dark:text-[#C9C7D1]">

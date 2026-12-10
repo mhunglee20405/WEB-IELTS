@@ -11,7 +11,7 @@ export enum VocabReviewStatus {
 
 @Schema({ timestamps: true, collection: 'user_vocab_notebooks' })
 export class UserVocabNotebook {
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  @Prop({ type: Types.ObjectId, ref: 'User', required: true })
   userId: Types.ObjectId;
 
   /** Optional Reading ExamPart._id (hex string) indicating source passage */

@@ -23,6 +23,7 @@ import {
   ConfirmDialog,
   FilterToolbar,
   PageHeader,
+  Pagination,
   QueryState,
   SearchInput,
   Tabs,
@@ -87,6 +88,7 @@ export default function TeacherQuestionBankPage() {
   const [skillTab, setSkillTab] = useState<BankSkillTab>("ALL");
   const [statusFilter, setStatusFilter] = useState<"" | ExamTestStatus>("");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     text: string;
@@ -98,13 +100,14 @@ export default function TeacherQuestionBankPage() {
   const searchParam = search.trim() || undefined;
 
   const listQuery = useQuery({
-    queryKey: examKeys.teacherBankList(skillParam, statusParam, searchParam),
+    queryKey: examKeys.teacherBankList(skillParam, statusParam, searchParam, page),
     queryFn: () =>
       teacherExamTestsApi.list({
         skill: skillParam,
         status: statusParam,
         search: searchParam,
-        limit: 50,
+        page,
+        limit: 20,
       }),
   });
 
@@ -197,20 +200,29 @@ export default function TeacherQuestionBankPage() {
             ]}
             value={skillTab}
             hasPanels={false}
-            onChange={(id) => setSkillTab(id as BankSkillTab)}
+            onChange={(id) => {
+              setSkillTab(id as BankSkillTab);
+              setPage(1);
+            }}
           />
         }
       >
         <SearchInput
           value={search}
-          onChange={setSearch}
+          onChange={(next) => {
+            setSearch(next);
+            setPage(1);
+          }}
           placeholder="Tìm tên đề, chủ đề..."
           className="sm:w-64"
         />
         <select
           aria-label="Lọc trạng thái xuất bản"
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as "" | ExamTestStatus)}
+          onChange={(e) => {
+            setStatusFilter(e.target.value as "" | ExamTestStatus);
+            setPage(1);
+          }}
           className="lms-input h-11 w-full text-sm sm:w-44"
         >
           <option value="">Tất cả trạng thái</option>
@@ -380,6 +392,13 @@ export default function TeacherQuestionBankPage() {
             })}
           </ul>
         </div>
+
+        <Pagination
+          page={listQuery.data?.page ?? page}
+          totalPages={listQuery.data?.totalPages ?? 1}
+          totalItems={listQuery.data?.total ?? items.length}
+          onPageChange={setPage}
+        />
       </QueryState>
 
       <ConfirmDialog

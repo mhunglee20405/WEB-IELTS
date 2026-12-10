@@ -336,6 +336,72 @@ describe('AuthController — Package B HttpOnly Refresh & Role Cookies', () => {
         mockRes,
       );
       expect(ok.refreshToken).toBe('rt-ok');
+
+      // X-Forwarded-Host poisoning MUST NOT bypass Origin check (AUTH-03)
+      await expect(
+        controller.refresh(
+          {},
+          {
+            cookies: { [JWT_COOKIE_NAME]: 'rt-cookie' },
+            headers: {
+              origin: 'https://evil.attacker.com',
+              'x-forwarded-host': 'evil.attacker.com',
+              'x-forwarded-proto': 'https',
+            },
+          } as any,
+          mockRes,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Untrusted Referer when Origin is absent -> 403
+      await expect(
+        controller.refresh(
+          {},
+          {
+            cookies: { [JWT_COOKIE_NAME]: 'rt-cookie' },
+            headers: {
+              referer: 'https://evil.attacker.com/csrf-form.html',
+            },
+          } as any,
+          mockRes,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Trusted Referer when Origin is absent -> succeeds
+      const okReferer = await controller.refresh(
+        {},
+        {
+          cookies: { [JWT_COOKIE_NAME]: 'rt-cookie' },
+          headers: {
+            referer: 'https://rise-ielts.edu.vn/student/dashboard',
+          },
+        } as any,
+        mockRes,
+      );
+      expect(okReferer.refreshToken).toBe('rt-ok');
+
+      // Development environment allows localhost/127.0.0.1 but rejects untrusted external origin
+      const devController = new AuthController(authService as AuthService);
+      await expect(
+        devController.refresh(
+          {},
+          {
+            cookies: { [JWT_COOKIE_NAME]: 'rt-cookie' },
+            headers: { origin: 'https://evil.attacker.com' },
+          } as any,
+          mockRes,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      const devLocalOk = await devController.refresh(
+        {},
+        {
+          cookies: { [JWT_COOKIE_NAME]: 'rt-cookie' },
+          headers: { origin: 'http://localhost:5173' },
+        } as any,
+        mockRes,
+      );
+      expect(devLocalOk.refreshToken).toBe('rt-ok');
     });
   });
 });

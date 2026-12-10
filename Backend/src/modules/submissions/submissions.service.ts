@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   BadRequestException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel, InjectConnection } from '@nestjs/mongoose';
 import { Model, Connection, Types } from 'mongoose';
@@ -14,9 +15,11 @@ import {
   StudentAssignment,
   StudentAssignmentDocument,
 } from 'src/database/schemas/student-assignment.schema';
+import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   AssignmentStatus,
+  EnrollmentStatus,
   QuestionType,
   StudentAssignmentStatus,
   UserRole,
@@ -24,6 +27,8 @@ import {
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { leanIfAvailable } from 'src/common/utils/mongoose.util';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
+import { gradeObjectiveAnswer } from 'src/common/utils/exam-grading.util';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
 import { SubmissionQueryDto } from './dto/submission-query.dto';
 
@@ -254,10 +259,36 @@ export class SubmissionsService {
     @InjectModel(StudentAssignment.name)
     private studentAssignmentModel: Model<StudentAssignmentDocument>,
     @InjectConnection() private connection: Connection,
+    @Optional()
+    @InjectModel(Enrollment.name)
+    private enrollmentModel?: Model<EnrollmentDocument>,
   ) {}
 
+  private async assertActiveEnrollment(
+    courseId: unknown,
+    studentId: unknown,
+  ): Promise<void> {
+    if (
+      !courseId ||
+      !this.enrollmentModel ||
+      typeof this.enrollmentModel.findOne !== 'function'
+    ) {
+      return;
+    }
+    const q = this.enrollmentModel.findOne({
+      courseId,
+      studentId,
+    });
+    const enrollment = q
+      ? await (typeof (q as any).exec === 'function' ? (q as any).exec() : q)
+      : undefined;
+    if (enrollment !== undefined && (!enrollment || enrollment.status !== EnrollmentStatus.ACTIVE)) {
+      throw new ForbiddenException('Active course enrollment is required');
+    }
+  }
+
   async submit(assignmentId: string, dto: CreateSubmissionDto, student: UserDocument) {
-    if (student.role !== UserRole.STUDENT) {
+    if (!hasRole(student, UserRole.STUDENT)) {
       throw new ForbiddenException('Only students can submit assignments');
     }
 
@@ -295,6 +326,12 @@ export class SubmissionsService {
     if (!studentAssignment) {
       throw new ForbiddenException('You are not assigned to this assignment');
     }
+
+    if (studentAssignment.status === StudentAssignmentStatus.EXCUSED) {
+      throw new ForbiddenException('You have been excused from this assignment');
+    }
+
+    await this.assertActiveEnrollment(assignment.courseId, student._id);
 
     const nowMs = Date.now();
     if (assignment.openAt && nowMs < new Date(assignment.openAt).getTime()) {
@@ -353,86 +390,29 @@ export class SubmissionsService {
     let totalPossiblePoints = 0;
     let correctCount = 0;
 
-    const submissionAnswers: { questionId: string; value: string; awardedPoints: number }[] = [];
+    const submissionAnswers: {
+      questionId: string;
+      value: string;
+      awardedPoints: number;
+      isCorrect: boolean;
+    }[] = [];
 
     for (const rawQ of snapshot.questions) {
       const q = rawQ as any;
-      const qPoints = q.points !== undefined && q.points > 0 ? q.points : 1;
-      totalPossiblePoints += qPoints;
-
       const qId = String(
-        q.questionId || (q.number !== undefined ? String(q.number) : undefined) || q.id || ''
+        q.questionId || (q.number !== undefined ? String(q.number) : undefined) || q.id || '',
       );
       const rawVal =
         studentAnswerMap.get(qId) ??
         (q.questionId ? studentAnswerMap.get(q.questionId) : undefined) ??
         '';
-      const spec = q.answerSpecification;
-      const grading = q.grading;
-      let isCorrect = false;
 
-      // 1. If ExamTest v2 grading specification with acceptedKeys exists:
-      if (grading && grading.acceptedKeys && grading.acceptedKeys.length > 0) {
-        const gradeRes = gradeExamQuestion(q.type, rawVal, grading, qPoints);
-        isCorrect = gradeRes.isCorrect;
-      }
-      // 2. Otherwise legacy answerSpecification:
-      else if (spec) {
-        const correctKey = spec.correctKey;
-        const acceptedAnswers = spec.acceptedAnswers || [];
-        if (isMultiSelectQuestionType(q.type)) {
-          const keys =
-            acceptedAnswers.length > 0
-              ? acceptedAnswers
-              : correctKey
-                ? String(correctKey)
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(Boolean)
-                : [];
-          if (keys.length > 0) {
-            isCorrect = gradeExamQuestion(q.type, rawVal, { acceptedKeys: keys }, qPoints).isCorrect;
-          }
-        } else {
-          const normType = normalizeQuestionType(q.type);
+      const gradeRes = gradeObjectiveAnswer(q, rawVal);
+      const qPoints = gradeRes.points;
+      totalPossiblePoints += qPoints;
 
-          switch (normType) {
-            case 'mcq':
-            case 'matching':
-              if (correctKey) {
-                isCorrect =
-                  normalizeText(String(rawVal ?? ''), false) === normalizeText(correctKey, false);
-              }
-              break;
-
-            case 'tfng':
-            case 'ynng':
-              if (correctKey) {
-                isCorrect = normalizeTFNG(String(rawVal ?? '')) === normalizeTFNG(correctKey);
-              }
-              break;
-
-            case 'fill_blank':
-            case 'short_answer':
-              if (acceptedAnswers && acceptedAnswers.length > 0) {
-                const caseSensitive = Boolean(spec.caseSensitive);
-                const normalizedInput = normalizeText(String(rawVal ?? ''), caseSensitive);
-                isCorrect = acceptedAnswers.some(
-                  (acc: string) => normalizeText(acc, caseSensitive) === normalizedInput,
-                );
-              } else if (correctKey) {
-                isCorrect =
-                  normalizeText(String(rawVal ?? ''), false) === normalizeText(correctKey, false);
-              }
-              break;
-
-            default:
-              break;
-          }
-        }
-      }
-
-      const awardedPoints = isCorrect ? qPoints : 0;
+      const isCorrect = gradeRes.isCorrect;
+      const awardedPoints = gradeRes.awardedPoints;
       if (isCorrect) {
         correctCount++;
         earnedPoints += awardedPoints;
@@ -445,6 +425,7 @@ export class SubmissionsService {
             ? JSON.stringify(rawVal)
             : String(rawVal ?? ''),
         awardedPoints,
+        isCorrect,
       });
     }
 
@@ -541,7 +522,22 @@ export class SubmissionsService {
       throw new NotFoundException('Assignment not found');
     }
 
-    if (actor.role === UserRole.STUDENT) {
+    if (isAdminActor(actor)) {
+      return this.formatSubmissionResult(submission, assignment.exerciseSnapshot, true);
+    }
+
+    if (hasRole(actor, UserRole.TEACHER)) {
+      const course = await leanIfAvailable(this.courseModel.findById(assignment.courseId)).exec();
+      const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
+      if (isTeacher) {
+        return this.formatSubmissionResult(submission, assignment.exerciseSnapshot, true);
+      }
+      if (!hasRole(actor, UserRole.STUDENT)) {
+        throw new ForbiddenException('You do not teach this course');
+      }
+    }
+
+    if (hasRole(actor, UserRole.STUDENT)) {
       if (extractObjectId(submission.studentId) !== extractObjectId(actor._id)) {
         throw new ForbiddenException('You can only view your own submissions');
       }
@@ -549,17 +545,7 @@ export class SubmissionsService {
       return this.formatSubmissionResult(submission, assignment.exerciseSnapshot);
     }
 
-    // Teacher / Admin: verify course ownership
-    const course = await leanIfAvailable(this.courseModel.findById(assignment.courseId)).exec();
-    if (actor.role === UserRole.TEACHER) {
-      const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
-      if (!isTeacher) {
-        throw new ForbiddenException('You do not teach this course');
-      }
-    }
-
-    // Teacher/Admin can see answers
-    return this.formatSubmissionResult(submission, assignment.exerciseSnapshot, true);
+    throw new ForbiddenException('Access denied');
   }
 
   async getAnswerKeys(assignmentId: string, actor: UserDocument) {
@@ -580,7 +566,18 @@ export class SubmissionsService {
       throw new NotFoundException('Exercise questions not found');
     }
 
-    if (actor.role === UserRole.STUDENT) {
+    let requireStudentPassLock = !isAdminActor(actor);
+    if (requireStudentPassLock && hasRole(actor, UserRole.TEACHER)) {
+      const course = await leanIfAvailable(this.courseModel.findById(assignment.courseId)).exec();
+      const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
+      if (isTeacher) {
+        requireStudentPassLock = false;
+      } else if (!hasRole(actor, UserRole.STUDENT)) {
+        throw new ForbiddenException('You do not teach this course');
+      }
+    }
+
+    if (requireStudentPassLock) {
       const studentAssignment = await leanIfAvailable(
         this.studentAssignmentModel.findOne({
           assignmentId: assignment._id,
@@ -610,12 +607,6 @@ export class SubmissionsService {
           `Answer keys and explanations are locked until you achieve a PASS score (>= ${targetScore}%)`,
         );
       }
-    } else if (actor.role === UserRole.TEACHER) {
-      const course = await leanIfAvailable(this.courseModel.findById(assignment.courseId)).exec();
-      const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
-      if (!isTeacher) {
-        throw new ForbiddenException('You do not teach this course');
-      }
     }
 
     // Return unlocked answer keys
@@ -625,11 +616,16 @@ export class SubmissionsService {
       exerciseType: snapshot.type,
       passScore: snapshot.passScore,
       questions: snapshot.questions.map((q: any) => ({
-        questionId: q.questionId,
+        questionId:
+          q.questionId || (q.number !== undefined ? String(q.number) : undefined) || q.id,
+        ...(q.number !== undefined ? { number: q.number } : {}),
         type: q.type,
         prompt: q.prompt,
         options: q.options,
-        points: q.points,
+        points: q.points ?? 1,
+        ...(q.blankLabel ? { blankLabel: q.blankLabel } : {}),
+        ...(q.referenceParagraph ? { referenceParagraph: q.referenceParagraph } : {}),
+        ...(q.grading ? { grading: q.grading } : {}),
         answerSpecification: q.answerSpecification,
         explanation: q.explanation,
       })),
@@ -652,6 +648,10 @@ export class SubmissionsService {
       throw new ForbiddenException('You are not assigned to this assignment');
     }
 
+    if (studentAssignment.status === StudentAssignmentStatus.EXCUSED) {
+      throw new ForbiddenException('You have been excused from this assignment');
+    }
+
     const [assignment, submissions] = await Promise.all([
       leanIfAvailable(
         this.assignmentModel.findById(assignmentId).select('+exerciseSnapshot'),
@@ -662,6 +662,8 @@ export class SubmissionsService {
           .sort({ attemptNo: 1 }),
       ).exec(),
     ]);
+
+    await this.assertActiveEnrollment(assignment?.courseId, student._id);
 
     return submissions.map((s) =>
       this.formatSubmissionResult(s, assignment?.exerciseSnapshot, false),
@@ -687,13 +689,14 @@ export class SubmissionsService {
 
     const course = await leanIfAvailable(this.courseModel.findById(assignment.courseId)).exec();
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot view all assignment submissions');
+      }
       const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
       if (!isTeacher) {
         throw new ForbiddenException('You do not teach this course');
       }
-    } else if (actor.role === UserRole.STUDENT) {
-      throw new ForbiddenException('Students cannot view all assignment submissions');
     }
 
     const page = Math.max(1, query.page || 1);
@@ -736,13 +739,23 @@ export class SubmissionsService {
     const questionMap = new Map<string, any>();
     if (snapshot && snapshot.questions) {
       for (const q of snapshot.questions) {
-        questionMap.set(q.questionId, q);
+        const qKey = String(
+          q.questionId || (q.number !== undefined ? String(q.number) : undefined) || q.id || '',
+        );
+        if (qKey) {
+          questionMap.set(qKey, q);
+        }
       }
     }
 
     const questionsFeedback = submission.answers.map((ans) => {
       const q = questionMap.get(ans.questionId);
-      const isCorrect = (ans.awardedPoints || 0) > 0;
+      const isCorrect =
+        typeof (ans as any).isCorrect === 'boolean'
+          ? (ans as any).isCorrect
+          : q
+            ? gradeObjectiveAnswer(q, ans.value).isCorrect
+            : (ans.awardedPoints || 0) > 0;
 
       const item: any = {
         questionId: ans.questionId,
@@ -754,11 +767,16 @@ export class SubmissionsService {
       if (q) {
         item.prompt = q.prompt;
         item.type = q.type;
-        item.points = q.points;
+        item.points = q.points ?? 1;
+        if (q.blankLabel) {
+          item.blankLabel = q.blankLabel;
+        }
       }
 
       if (includeAnswers && q) {
         item.answerSpecification = q.answerSpecification;
+        if (q.grading) item.grading = q.grading;
+        if (q.referenceParagraph) item.referenceParagraph = q.referenceParagraph;
         item.explanation = q.explanation;
       }
 

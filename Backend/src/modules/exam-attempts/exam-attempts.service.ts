@@ -40,6 +40,7 @@ import {
   StudentAssignmentStatus,
   EnrollmentStatus,
   ExamQuestionType,
+  AssignmentStatus,
 } from 'src/database/schemas/enums';
 import {
   CreateExamAttemptDto,
@@ -50,6 +51,7 @@ import { extractObjectId } from 'src/modules/exam-tests/mappers/exam-test.mapper
 import { gradeQuestion } from 'src/common/utils/exam-grading.util';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 
 @Injectable()
 export class ExamAttemptsService {
@@ -106,26 +108,19 @@ export class ExamAttemptsService {
     test: ExamTestDocument | null,
     actor: UserDocument,
     studentForbiddenMessage: string,
-  ): Promise<void> {
-    if (actor.role === UserRole.ADMIN) {
-      return;
+  ): Promise<UserRole> {
+    if (isAdminActor(actor)) {
+      return UserRole.ADMIN;
     }
 
-    if (actor.role === UserRole.STUDENT) {
-      if (extractObjectId(attempt.studentId) !== extractObjectId(actor._id)) {
-        throw new ForbiddenException(studentForbiddenMessage);
-      }
-      return;
-    }
-
-    if (actor.role === UserRole.TEACHER) {
+    if (hasRole(actor, UserRole.TEACHER)) {
       const resolvedTest =
         test ?? (await this.examTestModel.findById(attempt.testId).exec());
       if (
         resolvedTest?.createdBy &&
         extractObjectId(resolvedTest.createdBy) === extractObjectId(actor._id)
       ) {
-        return;
+        return UserRole.TEACHER;
       }
 
       if (attempt.assignmentId && this.courseModel) {
@@ -133,7 +128,7 @@ export class ExamAttemptsService {
         if (assignment?.courseId) {
           const course = await this.courseModel.findById(assignment.courseId).exec();
           if (course && extractObjectId(course.teacherId) === extractObjectId(actor._id)) {
-            return;
+            return UserRole.TEACHER;
           }
         }
       }
@@ -149,13 +144,25 @@ export class ExamAttemptsService {
               status: EnrollmentStatus.ACTIVE,
             })
             .exec();
-          if (activeEnrollment) {
-            return;
+          if (
+            activeEnrollment &&
+            extractObjectId(attempt.studentId) !== extractObjectId(actor._id)
+          ) {
+            return UserRole.TEACHER;
           }
         }
       }
 
-      throw new ForbiddenException('You do not have permission to access this exam attempt');
+      if (!hasRole(actor, UserRole.STUDENT)) {
+        throw new ForbiddenException('You do not have permission to access this exam attempt');
+      }
+    }
+
+    if (hasRole(actor, UserRole.STUDENT)) {
+      if (extractObjectId(attempt.studentId) !== extractObjectId(actor._id)) {
+        throw new ForbiddenException(studentForbiddenMessage);
+      }
+      return UserRole.STUDENT;
     }
 
     throw new ForbiddenException('Access denied');
@@ -184,6 +191,242 @@ export class ExamAttemptsService {
       }
     }
     return null;
+  }
+
+  private async assertStandalonePracticeNotLocked(
+    test: ExamTestDocument,
+    student: UserDocument,
+  ): Promise<void> {
+    if (
+      isAdminActor(student) ||
+      (hasRole(student, UserRole.TEACHER) &&
+        test.createdBy &&
+        extractObjectId(test.createdBy) === extractObjectId(student._id))
+    ) {
+      return;
+    }
+    if (
+      !student?._id ||
+      typeof this.assignmentModel?.find !== 'function' ||
+      typeof this.studentAssignmentModel?.find !== 'function'
+    ) {
+      return;
+    }
+
+    const asgDocs: any[] =
+      (await this.execWithOptionalSession<any[]>(
+        this.assignmentModel.find({
+          $or: [{ examTestId: test._id }, { exerciseId: test._id }],
+        }),
+      )) || [];
+    if (asgDocs.length === 0) {
+      return;
+    }
+
+    const nowMs = Date.now();
+    const candidateAsgMap = new Map<string, any>();
+    const candidateAsgIds: Types.ObjectId[] = [];
+    for (const a of asgDocs) {
+      if (!a) continue;
+      const st = String(a.status || '').toLowerCase();
+      if (st === AssignmentStatus.DRAFT) continue;
+      const isUnopened =
+        st === AssignmentStatus.SCHEDULED ||
+        (Boolean(a.openAt) && nowMs < new Date(a.openAt).getTime());
+      const isStrictActive =
+        (st === AssignmentStatus.PUBLISHED || st === AssignmentStatus.AVAILABLE) &&
+        Boolean(a.strictExamMode);
+      if (isUnopened || isStrictActive) {
+        const aid = extractObjectId(a._id);
+        candidateAsgMap.set(aid, a);
+        if (Types.ObjectId.isValid(aid)) {
+          candidateAsgIds.push(new Types.ObjectId(aid));
+        }
+      }
+    }
+
+    if (candidateAsgIds.length === 0) {
+      return;
+    }
+
+    const saDocs: any[] =
+      (await this.execWithOptionalSession<any[]>(
+        this.studentAssignmentModel.find({
+          studentId: student._id,
+          assignmentId: { $in: candidateAsgIds },
+          status: { $ne: StudentAssignmentStatus.EXCUSED },
+        }),
+      )) || [];
+    const defaultPass = test.passScore ?? getRuntimeAcademicSettings().passScorePercent;
+
+    for (const sa of saDocs) {
+      if (!sa || sa.status === StudentAssignmentStatus.EXCUSED) continue;
+      const a = candidateAsgMap.get(extractObjectId(sa.assignmentId));
+      if (!a) continue;
+      const st = String(a.status || '').toLowerCase();
+      const isUnopened =
+        st === AssignmentStatus.SCHEDULED ||
+        (Boolean(a.openAt) && nowMs < new Date(a.openAt).getTime());
+      if (isUnopened) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          error: 'Forbidden',
+          code: 'EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT',
+          message: 'Đề thi này đang thuộc một bài tập đã lên lịch chưa đến giờ mở.',
+        });
+      }
+      const threshold = a.targetScorePercent ?? defaultPass;
+      const passed = Boolean(
+        sa.isTargetAchieved ||
+          sa.status === StudentAssignmentStatus.PASSED ||
+          (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= threshold),
+      );
+      if (Boolean(a.strictExamMode) && !passed) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          error: 'Forbidden',
+          code: 'EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT',
+          message:
+            'Đề thi này đang thuộc bài tập chế độ thi nghiêm ngặt chưa hoàn thành.',
+        });
+      }
+    }
+  }
+
+  public buildPlayableStructure(
+    test: ExamTestDocument | any | null | undefined,
+    mode: ExamMode | string,
+    partId?: string | null,
+    linkedAssignment?: AssignmentDocument | any | null,
+  ): any[] {
+    if (!test || !Array.isArray(test.parts)) {
+      return [];
+    }
+
+    const targetPartId = partId ? extractObjectId(partId) : null;
+    const filteredParts = test.parts.filter((p: any) => {
+      if (mode === ExamMode.PART && targetPartId) {
+        return extractObjectId(p._id) === targetPartId;
+      }
+      return true;
+    });
+
+    const customGroups =
+      Array.isArray(linkedAssignment?.customQuestionGroups) &&
+      linkedAssignment.customQuestionGroups.length > 0
+        ? linkedAssignment.customQuestionGroups
+        : null;
+    const selectedGroupSet =
+      !customGroups &&
+      Array.isArray(linkedAssignment?.selectedQuestionGroupIds) &&
+      linkedAssignment.selectedQuestionGroupIds.length > 0
+        ? new Set(
+            linkedAssignment.selectedQuestionGroupIds.map((id: any) => extractObjectId(id)),
+          )
+        : null;
+
+    return filteredParts.map((part: any, pIdx: number) => {
+      const rawPart = typeof part?.toObject === 'function' ? part.toObject() : part;
+      let questionGroups = rawPart?.questionGroups || [];
+
+      if (customGroups) {
+        if (mode === ExamMode.PART || pIdx === 0) {
+          questionGroups = customGroups.map((g: any, gIdx: number) => ({
+            ...g,
+            _id: g._id || `custom-grp-${gIdx + 1}`,
+          }));
+        } else {
+          questionGroups = [];
+        }
+      } else if (selectedGroupSet) {
+        questionGroups = questionGroups.filter((g: any) =>
+          selectedGroupSet.has(extractObjectId(g._id)),
+        );
+      }
+
+      return {
+        ...rawPart,
+        questionGroups,
+      };
+    });
+  }
+
+  public collectTargetQuestions(
+    test: ExamTestDocument | any | null | undefined,
+    mode: ExamMode | string,
+    partId?: string | null,
+    linkedAssignment?: AssignmentDocument | any | null,
+  ): {
+    scopeQuestionIds: string[];
+    questionMap: Map<string, any>;
+    partOrdinalMap: Map<string, number>;
+    playableParts: any[];
+  } {
+    const playableParts = this.buildPlayableStructure(test, mode, partId, linkedAssignment);
+    const scopeQuestionIds: string[] = [];
+    const questionMap = new Map<string, any>();
+    const partOrdinalMap = new Map<string, number>();
+
+    for (const part of playableParts) {
+      const pid = extractObjectId(part._id);
+      partOrdinalMap.set(pid, part.ordinal ?? 1);
+      for (const group of part.questionGroups || []) {
+        for (const q of group.questions || []) {
+          const qKey = q.number.toString();
+          scopeQuestionIds.push(qKey);
+          questionMap.set(qKey, {
+            ...q,
+            number: q.number,
+            prompt: q.prompt,
+            type: q.type || group.type,
+            groupType: group.type,
+            points: q.points ?? 1,
+            options: q.options,
+            grading: q.grading,
+            explanation: q.explanation,
+            blankLabel: q.blankLabel,
+            referenceParagraph: q.referenceParagraph,
+            partId: pid,
+          });
+        }
+      }
+    }
+
+    return { scopeQuestionIds, questionMap, partOrdinalMap, playableParts };
+  }
+
+  private resolveConfiguredDurationSeconds(
+    test?: ExamTestDocument | any | null,
+    mode?: ExamMode | string,
+    partId?: string | null,
+    linkedAssignment?: AssignmentDocument | any | null,
+  ): number | undefined {
+    if (
+      linkedAssignment?.durationSecondsOverride !== undefined &&
+      linkedAssignment?.durationSecondsOverride !== null
+    ) {
+      return linkedAssignment.durationSecondsOverride;
+    }
+    if (mode === ExamMode.PART && test?.parts && partId) {
+      const targetPartId = extractObjectId(partId);
+      const selectedPart = test.parts.find(
+        (p: any) => extractObjectId(p._id) === targetPartId,
+      );
+      if (
+        selectedPart?.durationSeconds !== undefined &&
+        selectedPart?.durationSeconds !== null
+      ) {
+        return selectedPart.durationSeconds;
+      }
+    }
+    if (test?.fullDurationSeconds !== undefined && test?.fullDurationSeconds !== null) {
+      return test.fullDurationSeconds;
+    }
+    return undefined;
+  }
+
+  async startAttempt(dto: CreateExamAttemptDto, student: UserDocument) {
+    return this.createAttempt(dto, student);
   }
 
   async createAttempt(dto: CreateExamAttemptDto, student: UserDocument) {
@@ -238,15 +481,26 @@ export class ExamAttemptsService {
         }
       }
 
-      if (this.enrollmentModel && linkedAssignment?.courseId) {
-        const enrollment = await this.enrollmentModel
-          .findOne({
-            courseId: linkedAssignment.courseId,
-            studentId: student._id,
-          })
-          .exec();
-        if (enrollment && enrollment.status === EnrollmentStatus.DROPPED) {
-          throw new ForbiddenException('Your enrollment in this course has been dropped');
+      if (linkedStudentAssignment?.status === StudentAssignmentStatus.EXCUSED) {
+        throw new ForbiddenException('You have been excused from this assignment');
+      }
+
+      if (
+        this.enrollmentModel &&
+        typeof this.enrollmentModel.findOne === 'function' &&
+        linkedAssignment?.courseId
+      ) {
+        const enrQuery = this.enrollmentModel.findOne({
+          courseId: linkedAssignment.courseId,
+          studentId: student._id,
+        });
+        const enrollment = enrQuery
+          ? await (typeof (enrQuery as any).exec === 'function'
+              ? (enrQuery as any).exec()
+              : enrQuery)
+          : undefined;
+        if (enrollment !== undefined && (!enrollment || enrollment.status !== EnrollmentStatus.ACTIVE)) {
+          throw new ForbiddenException('Your enrollment in this course is not active');
         }
       }
 
@@ -287,8 +541,20 @@ export class ExamAttemptsService {
       throw new NotFoundException('Exam test not found');
     }
 
-    if (test.status !== ExamTestStatus.PUBLISHED && student.role === UserRole.STUDENT) {
+    if (
+      test.status !== ExamTestStatus.PUBLISHED &&
+      !isAdminActor(student) &&
+      !(
+        hasRole(student, UserRole.TEACHER) &&
+        test.createdBy &&
+        extractObjectId(test.createdBy) === extractObjectId(student._id)
+      )
+    ) {
       throw new ForbiddenException('This exam test is not available for practice');
+    }
+
+    if (!linkedAssignment) {
+      await this.assertStandalonePracticeNotLocked(test, student);
     }
 
     // Verify mode
@@ -433,37 +699,38 @@ export class ExamAttemptsService {
       }
     }
 
-    // Determine scope question numbers
-    const scopeQuestionIds: string[] = [];
-    if (dto.mode === ExamMode.PART && selectedPart) {
-      for (const group of selectedPart.questionGroups || []) {
-        for (const q of group.questions || []) {
-          scopeQuestionIds.push(q.number.toString());
-        }
-      }
-    } else {
-      // FULL: all questions across all parts
-      for (const part of test.parts || []) {
-        for (const group of part.questionGroups || []) {
-          for (const q of group.questions || []) {
-            scopeQuestionIds.push(q.number.toString());
-          }
-        }
-      }
-    }
+    // Determine scope question numbers applying assignment group filters/overrides
+    const { scopeQuestionIds } = this.collectTargetQuestions(
+      test,
+      dto.mode,
+      dto.partId,
+      linkedAssignment,
+    );
 
     // Calculate duration (0 = unlimited / untimed quiz)
+    const configuredDuration = this.resolveConfiguredDurationSeconds(
+      test,
+      dto.mode,
+      dto.partId,
+      linkedAssignment,
+    );
     let durationSeconds = 3600;
-    if (linkedAssignment?.durationSecondsOverride) {
-      durationSeconds = linkedAssignment.durationSecondsOverride;
-    } else if (dto.mode === ExamMode.PART && selectedPart?.durationSeconds !== undefined) {
-      durationSeconds = selectedPart.durationSeconds;
-    } else if (test.fullDurationSeconds !== undefined && test.fullDurationSeconds !== null) {
-      durationSeconds = test.fullDurationSeconds;
+    if (configuredDuration !== undefined) {
+      durationSeconds = configuredDuration;
     } else if (dto.mode === ExamMode.PART) {
-      durationSeconds = test.skill === ExamSkill.READING ? 1200 : test.skill === ExamSkill.LISTENING ? 600 : 900;
+      durationSeconds =
+        test.skill === ExamSkill.READING
+          ? 1200
+          : test.skill === ExamSkill.LISTENING
+            ? 600
+            : 900;
     } else {
-      durationSeconds = test.skill === ExamSkill.READING ? 3600 : test.skill === ExamSkill.LISTENING ? 1800 : 900;
+      durationSeconds =
+        test.skill === ExamSkill.READING
+          ? 3600
+          : test.skill === ExamSkill.LISTENING
+            ? 1800
+            : 900;
     }
 
     const startedAt = new Date();
@@ -741,19 +1008,15 @@ export class ExamAttemptsService {
       }
     }
 
-    // Collect questions in attempt scope
-    const questionMap = new Map<string, any>();
-    for (const part of test.parts || []) {
-      for (const group of part.questionGroups || []) {
-        for (const q of group.questions || []) {
-          questionMap.set(q.number.toString(), {
-            ...q,
-            groupType: group.type,
-            grading: q.grading,
-          });
-        }
-      }
-    }
+    const linkedAsn = await this.resolveLinkedAssignment(attempt);
+
+    // Collect questions in attempt scope (respecting assignment customQuestionGroups / selectedQuestionGroupIds)
+    const { questionMap } = this.collectTargetQuestions(
+      test,
+      attempt.mode,
+      attempt.partId ? extractObjectId(attempt.partId) : null,
+      linkedAsn,
+    );
 
     let earnedPoints = 0;
     let totalPoints = 0;
@@ -785,7 +1048,6 @@ export class ExamAttemptsService {
       });
     }
 
-    const linkedAsn = await this.resolveLinkedAssignment(attempt);
     const rawScore = totalPoints > 0 ? (earnedPoints / totalPoints) * 100 : 0;
     const passScore =
       linkedAsn?.targetScorePercent ??
@@ -1013,7 +1275,7 @@ export class ExamAttemptsService {
     }
 
     const test = await this.examTestModel.findById(attempt.testId).exec();
-    await this.assertActorCanAccessAttempt(
+    const accessRole = await this.assertActorCanAccessAttempt(
       attempt,
       test,
       actor,
@@ -1038,7 +1300,7 @@ export class ExamAttemptsService {
       }
     }
 
-    return this.buildResultPayload(attempt, test, existingSubmissionId, undefined, actor.role);
+    return this.buildResultPayload(attempt, test, existingSubmissionId, undefined, accessRole);
   }
 
   async getReview(attemptId: string, actor: UserDocument) {
@@ -1051,7 +1313,7 @@ export class ExamAttemptsService {
     }
 
     const test = await this.examTestModel.findById(attempt.testId).exec();
-    await this.assertActorCanAccessAttempt(
+    const accessRole = await this.assertActorCanAccessAttempt(
       attempt,
       test,
       actor,
@@ -1063,7 +1325,7 @@ export class ExamAttemptsService {
     }
 
     // Prevent viewing review if attempt is still in progress
-    if (actor.role === UserRole.STUDENT && attempt.status === AttemptStatus.IN_PROGRESS) {
+    if (accessRole === UserRole.STUDENT && attempt.status === AttemptStatus.IN_PROGRESS) {
       throw new ForbiddenException({
         statusCode: 403,
         error: 'Forbidden',
@@ -1073,8 +1335,8 @@ export class ExamAttemptsService {
     }
 
     // Grade and check PASS status
-    const result = await this.buildResultPayload(attempt, test, undefined, undefined, actor.role);
-    if (actor.role === UserRole.STUDENT && !result.passed) {
+    const result = await this.buildResultPayload(attempt, test, undefined, undefined, accessRole);
+    if (accessRole === UserRole.STUDENT && !result.passed) {
       throw new ForbiddenException({
         statusCode: 403,
         error: 'Forbidden',
@@ -1083,27 +1345,14 @@ export class ExamAttemptsService {
       });
     }
 
-    // Assemble review questions
-    const questionMap = new Map<string, any>();
-    const partOrdinalMap = new Map<string, number>();
-    for (const part of test.parts || []) {
-      const pid = extractObjectId((part as any)._id);
-      partOrdinalMap.set(pid, part.ordinal ?? 1);
-      for (const group of part.questionGroups || []) {
-        for (const q of group.questions || []) {
-          questionMap.set(q.number.toString(), {
-            number: q.number,
-            prompt: q.prompt,
-            type: q.type || group.type,
-            points: q.points ?? 1,
-            options: q.options,
-            grading: q.grading,
-            explanation: q.explanation,
-            partId: pid,
-          });
-        }
-      }
-    }
+    // Assemble review questions scoped strictly to attempt mode/partId & linked assignment
+    const linkedAsn = await this.resolveLinkedAssignment(attempt);
+    const { questionMap, partOrdinalMap, playableParts } = this.collectTargetQuestions(
+      test,
+      attempt.mode,
+      attempt.partId ? extractObjectId(attempt.partId) : null,
+      linkedAsn,
+    );
 
     const studentAnswers = attempt.savedAnswers instanceof Map
       ? attempt.savedAnswers
@@ -1124,6 +1373,8 @@ export class ExamAttemptsService {
         type: q?.type,
         questionType: q?.type,
         options: q?.options,
+        ...(q?.blankLabel ? { blankLabel: q.blankLabel } : {}),
+        ...(q?.referenceParagraph ? { referenceParagraph: q.referenceParagraph } : {}),
         partId: q?.partId,
         partNumber: partOrdinalMap.get(q?.partId) ?? 1,
         studentAnswer: studentVal ?? null,
@@ -1152,7 +1403,7 @@ export class ExamAttemptsService {
       answerReviewAvailable: true,
       questions: reviewQuestions,
       items: reviewQuestions,
-      parts: (test.parts || []).map((p: any) => ({
+      parts: playableParts.map((p: any) => ({
         id: extractObjectId(p._id),
         partNumber: p.ordinal,
         title: p.title,
@@ -1190,21 +1441,14 @@ export class ExamAttemptsService {
         getRuntimeAcademicSettings().passScorePercent;
     }
 
-    if (earnedPoints === undefined) {
-      // Calculate
-      const questionMap = new Map<string, any>();
-      for (const part of test.parts || []) {
-        for (const group of part.questionGroups || []) {
-          for (const q of group.questions || []) {
-            questionMap.set(q.number.toString(), {
-              type: q.type || group.type,
-              points: q.points ?? 1,
-              grading: q.grading,
-            });
-          }
-        }
-      }
+    const { questionMap, playableParts } = this.collectTargetQuestions(
+      test,
+      attempt.mode,
+      attempt.partId ? extractObjectId(attempt.partId) : null,
+      linkedAsn,
+    );
 
+    if (earnedPoints === undefined) {
       const studentAnswers = attempt.savedAnswers instanceof Map
         ? attempt.savedAnswers
         : new Map(Object.entries(attempt.savedAnswers || {}));
@@ -1247,11 +1491,8 @@ export class ExamAttemptsService {
     const partStatsMap = new Map<string, { partId: string; partNumber: number; title: string; correctCount: number; totalCount: number }>();
     const typeStatsMap = new Map<string, { correctCount: number; totalCount: number }>();
 
-    for (const part of test.parts || []) {
+    for (const part of playableParts) {
       const partId = extractObjectId((part as any)._id);
-      if (attempt.mode === ExamMode.PART && attempt.partId && partId !== attempt.partId) {
-        continue;
-      }
       partStatsMap.set(partId, {
         partId,
         partNumber: part.ordinal || 1,
@@ -1265,7 +1506,7 @@ export class ExamAttemptsService {
       ? attempt.savedAnswers
       : new Map(Object.entries(attempt.savedAnswers || {}));
 
-    for (const part of test.parts || []) {
+    for (const part of playableParts) {
       const partId = extractObjectId((part as any)._id);
       const partEntry = partStatsMap.get(partId);
       for (const group of part.questionGroups || []) {
@@ -1453,6 +1694,7 @@ export class ExamAttemptsService {
           prompt: q.prompt,
           questionType: q.type || g.type,
           options: q.options || [],
+          ...(q.blankLabel ? { blankLabel: q.blankLabel } : {}),
           maxSelections: computedMaxSelections,
           maxWords: q.grading?.maxWords || g.maxWords || undefined,
         };
@@ -1531,12 +1773,12 @@ export class ExamAttemptsService {
     let publicParts: any[] = [];
 
     if (test && test.parts) {
-      const filteredParts = test.parts.filter((p: any) => {
-        if (attempt.mode === ExamMode.PART && attempt.partId) {
-          return extractObjectId(p._id) === attempt.partId;
-        }
-        return true;
-      });
+      const filteredParts = this.buildPlayableStructure(
+        test,
+        attempt.mode,
+        attempt.partId ? extractObjectId(attempt.partId) : null,
+        linkedAssignment,
+      );
 
       partsSummary = filteredParts.map((p: any) => {
         let partQCount = 0;
@@ -1568,8 +1810,13 @@ export class ExamAttemptsService {
       Array.isArray(v) ? v.length > 0 : String(v ?? '').trim().length > 0,
     ).length;
 
-    const isUntimed =
-      test?.fullDurationSeconds === 0 && raw.mode === ExamMode.FULL;
+    const configuredDuration = this.resolveConfiguredDurationSeconds(
+      test,
+      raw.mode,
+      raw.partId ? extractObjectId(raw.partId) : null,
+      linkedAssignment,
+    );
+    const isUntimed = configuredDuration === 0;
     const durationSeconds = isUntimed
       ? 0
       : raw.expiresAt && raw.startedAt

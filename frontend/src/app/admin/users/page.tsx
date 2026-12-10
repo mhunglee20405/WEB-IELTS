@@ -573,13 +573,15 @@ export default function AdminUsersPage() {
   const [resettingUser, setResettingUser] = useState<AuthUser | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const trimmedSearch = searchTerm.trim();
+
   const query = useQuery({
-    queryKey: adminKeys.users(roleFilter, statusFilter, searchTerm, page),
+    queryKey: adminKeys.users(roleFilter, statusFilter, trimmedSearch, page),
     queryFn: () =>
       usersApi.list({
         role: roleFilter === "all" ? undefined : roleFilter,
         status: statusFilter === "all" ? undefined : statusFilter,
-        search: searchTerm || undefined,
+        search: trimmedSearch || undefined,
         page,
         limit: 15,
       }),
@@ -729,7 +731,7 @@ export default function AdminUsersPage() {
           placeholder="Tìm theo tên hoặc email..."
           value={searchTerm}
           onChange={(next) => {
-            setSearchTerm(next.trim());
+            setSearchTerm(next);
             setPage(1);
           }}
         />

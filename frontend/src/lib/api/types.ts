@@ -171,9 +171,9 @@ export interface CreateCourseRequest {
   status?: CourseStatus;
   teacherId: string;
   timezone?: string;
-  startDate?: string;
-  endDate?: string;
-  defaultMeetUrl?: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  defaultMeetUrl?: string | null;
   weeklySchedule?: CourseWeeklySlot[];
 }
 
@@ -186,9 +186,9 @@ export interface UpdateCourseRequest {
   teacherId?: string;
   status?: CourseStatus;
   timezone?: string;
-  startDate?: string;
-  endDate?: string;
-  defaultMeetUrl?: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  defaultMeetUrl?: string | null;
   weeklySchedule?: CourseWeeklySlot[];
 }
 
@@ -1209,7 +1209,7 @@ export interface TeacherReadingTranslationItem {
   passageTitle: string;
   passageHtml: string;
   paragraphs?: ExamPassageParagraph[];
-  status: "SUBMITTED" | "REVIEWED" | "DRAFT";
+  status: "SUBMITTED" | "REVIEWED" | "NEEDS_REVISION" | "DRAFT";
   textVi: string;
   teacherFeedback?: string | null;
   reviewedBy?: string | null;

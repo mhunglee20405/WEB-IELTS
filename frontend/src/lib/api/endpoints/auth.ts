@@ -1,3 +1,4 @@
+import { isMockApiMode } from "@/lib/env";
 import { apiRequest } from "../client";
 import { AuthUserSchema, LoginResponseSchema } from "../schemas";
 import { tokenStore } from "../token-store";
@@ -36,6 +37,14 @@ export const authApi = {
   },
 
   refresh(payload?: RefreshTokenRequest): Promise<AuthTokens> {
+    if (!isMockApiMode()) {
+      return apiRequest<AuthTokens, Record<string, never>>({
+        method: "POST",
+        path: "/auth/refresh",
+        body: {},
+        skipAuth: true,
+      });
+    }
     const refreshToken = payload?.refreshToken ?? tokenStore.getRefreshToken() ?? undefined;
     return apiRequest<AuthTokens, RefreshTokenRequest>({
       method: "POST",
@@ -46,6 +55,13 @@ export const authApi = {
   },
 
   logout(): Promise<{ ok?: boolean; message?: string }> {
+    if (!isMockApiMode()) {
+      return apiRequest<{ ok?: boolean; message?: string }, Record<string, never>>({
+        method: "POST",
+        path: "/auth/logout",
+        body: {},
+      });
+    }
     const refreshToken = tokenStore.getRefreshToken();
     return apiRequest<{ ok?: boolean; message?: string }, { refreshToken?: string }>({
       method: "POST",

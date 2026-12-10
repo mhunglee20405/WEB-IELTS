@@ -25,22 +25,12 @@ import {
   PartType,
   AttemptStatus,
 } from '../schemas/enums';
-import { ExamTestSchema } from '../schemas/exam-test.schema';
-import { ExamAttemptSchema } from '../schemas/exam-attempt.schema';
-import { UserSchema } from '../schemas/user.schema';
-import { CourseSchema } from '../schemas/course.schema';
-import { EnrollmentSchema } from '../schemas/enrollment.schema';
-import { LessonSchema } from '../schemas/lesson.schema';
-import { ExerciseSchema } from '../schemas/exercise.schema';
-import { AssignmentSchema } from '../schemas/assignment.schema';
-import { StudentAssignmentSchema } from '../schemas/student-assignment.schema';
-import { SubmissionSchema } from '../schemas/submission.schema';
-import { ExtensionRequestSchema } from '../schemas/extension-request.schema';
-import { PenaltyTransactionSchema } from '../schemas/penalty-transaction.schema';
-import { TranslationSubmissionSchema } from '../schemas/translation-submission.schema';
-import { NotificationSchema } from '../schemas/notification.schema';
-import { StudentProfileSchema } from '../schemas/student-profile.schema';
-import { TeacherProfileSchema } from '../schemas/teacher-profile.schema';
+import { applyDnsServersOverride } from '../dns-resolver';
+import {
+  dropGridFsCollections,
+  redactMongoCredentials,
+  registerAllScriptModels,
+} from '../scripts/script-models.util';
 
 dotenv.config();
 
@@ -49,33 +39,36 @@ const MONGODB_URI =
 
 async function seed() {
   console.log('🌱 Starting comprehensive database seed for IELTS LMS...');
+  applyDnsServersOverride();
   await mongoose.connect(MONGODB_URI);
-  console.log('✅ Connected to MongoDB at', MONGODB_URI);
+  console.log('✅ Connected to MongoDB at', redactMongoCredentials(MONGODB_URI));
 
-  const connectedDbName = (mongoose.connection.name || '').toLowerCase();
+  const connectedDbName = (mongoose.connection.db?.databaseName || mongoose.connection.name || '').toLowerCase();
   if (connectedDbName === 'ielts_lms_customer' || connectedDbName.includes('customer') || connectedDbName.includes('prod')) {
     console.error(`⛔ FATAL SAFETY GUARD: Seeding demo data into customer or production database "${connectedDbName}" is strictly prohibited! Aborting.`);
     await mongoose.disconnect();
     process.exit(1);
   }
 
-  // Models
-  const UserModel = mongoose.model('User', UserSchema, 'users');
-  const StudentProfileModel = mongoose.model('StudentProfile', StudentProfileSchema, 'student_profiles');
-  const TeacherProfileModel = mongoose.model('TeacherProfile', TeacherProfileSchema, 'teacher_profiles');
-  const CourseModel = mongoose.model('Course', CourseSchema, 'courses');
-  const EnrollmentModel = mongoose.model('Enrollment', EnrollmentSchema, 'enrollments');
-  const LessonModel = mongoose.model('Lesson', LessonSchema, 'lessons');
-  const ExerciseModel = mongoose.model('Exercise', ExerciseSchema, 'exercises');
-  const AssignmentModel = mongoose.model('Assignment', AssignmentSchema, 'assignments');
-  const StudentAssignmentModel = mongoose.model('StudentAssignment', StudentAssignmentSchema, 'student_assignments');
-  const SubmissionModel = mongoose.model('Submission', SubmissionSchema, 'submissions');
-  const ExamTestModel = mongoose.model('ExamTest', ExamTestSchema, 'exam_tests');
-  const ExamAttemptModel = mongoose.model('ExamAttempt', ExamAttemptSchema, 'exam_attempts');
-  const TranslationModel = mongoose.model('TranslationSubmission', TranslationSubmissionSchema, 'translation_submissions');
-  const ExtensionModel = mongoose.model('ExtensionRequest', ExtensionRequestSchema, 'extension_requests');
-  const PenaltyModel = mongoose.model('PenaltyTransaction', PenaltyTransactionSchema, 'penalty_transactions');
-  const NotificationModel = mongoose.model('Notification', NotificationSchema, 'notifications');
+  // Register all 25 Mongoose models (including AudioAsset, ImageAsset, PassageVocab,
+  // UserVocabNotebook, SystemSettings, Feedback, StudentStudyDaily, AuditLog, EmailDelivery)
+  const allModels = registerAllScriptModels(mongoose as unknown as typeof import('mongoose'));
+  const UserModel = allModels.users;
+  const StudentProfileModel = allModels.student_profiles;
+  const TeacherProfileModel = allModels.teacher_profiles;
+  const CourseModel = allModels.courses;
+  const EnrollmentModel = allModels.enrollments;
+  const LessonModel = allModels.lessons;
+  const ExerciseModel = allModels.exercises;
+  const AssignmentModel = allModels.assignments;
+  const StudentAssignmentModel = allModels.student_assignments;
+  const SubmissionModel = allModels.submissions;
+  const ExamTestModel = allModels.exam_tests;
+  const ExamAttemptModel = allModels.exam_attempts;
+  const TranslationModel = allModels.translation_submissions;
+  const ExtensionModel = allModels.extension_requests;
+  const PenaltyModel = allModels.penalty_transactions;
+  const NotificationModel = allModels.notifications;
 
   // Password hashes cache
   const adminHash = await argon2.hash('Admin@123456', { type: argon2.argon2id });
@@ -126,26 +119,12 @@ async function seed() {
       process.exit(1);
     }
 
-    console.log(`🧹 --fresh flag verified on allowlisted development database "${dbName}" (${host}): Wiping development collections...`);
-    await Promise.all([
-      UserModel.deleteMany({}),
-      StudentProfileModel.deleteMany({}),
-      TeacherProfileModel.deleteMany({}),
-      CourseModel.deleteMany({}),
-      EnrollmentModel.deleteMany({}),
-      LessonModel.deleteMany({}),
-      ExerciseModel.deleteMany({}),
-      AssignmentModel.deleteMany({}),
-      StudentAssignmentModel.deleteMany({}),
-      SubmissionModel.deleteMany({}),
-      ExamTestModel.deleteMany({}),
-      ExamAttemptModel.deleteMany({}),
-      TranslationModel.deleteMany({}),
-      ExtensionModel.deleteMany({}),
-      PenaltyModel.deleteMany({}),
-      NotificationModel.deleteMany({}),
-    ]);
-    console.log('✨ Development collections wiped clean for deterministic seed.');
+    console.log(
+      `🧹 --fresh flag verified on allowlisted development database "${dbName}" (${host}): Wiping all ${Object.keys(allModels).length} collections + GridFS buckets...`,
+    );
+    await Promise.all(Object.values(allModels).map((model) => model.deleteMany({})));
+    await dropGridFsCollections(mongoose.connection.db);
+    console.log('✨ All development collections & GridFS buckets wiped clean for deterministic seed.');
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -165,6 +144,7 @@ async function seed() {
         email: ad.email,
         passwordHash: adminHash,
         role: UserRole.ADMIN,
+        roles: [UserRole.ADMIN],
         status: UserStatus.ACTIVE,
         phone: ad.phone,
       });
@@ -219,6 +199,7 @@ async function seed() {
         email: td.email,
         passwordHash: teacherHash,
         role: UserRole.TEACHER,
+        roles: [UserRole.TEACHER],
         status: UserStatus.ACTIVE,
         phone: td.phone,
       });
@@ -268,6 +249,7 @@ async function seed() {
         email: sd.email,
         passwordHash: studentHash,
         role: UserRole.STUDENT,
+        roles: [UserRole.STUDENT],
         status: UserStatus.ACTIVE,
         phone: sd.phone,
       });
@@ -410,7 +392,7 @@ async function seed() {
           courseId: item.course._id,
           studentId: stu._id,
           status: EnrollmentStatus.ACTIVE,
-          enrolledAt: new Date(Date.now() - 30 * 86400000),
+          joinedAt: new Date(Date.now() - 30 * 86400000),
         });
         totalEnrollments++;
       }
@@ -669,9 +651,14 @@ async function seed() {
     {
       title: 'Listening 01: Campus Library Orientation',
       type: ExerciseType.LISTENING,
-      instructions: 'Listen to the conversation between a new student and the university librarian.',
-      audioAssetId: 'audio-campus-library-orientation.mp3',
-      durationMinutes: 10,
+      description: 'Listen to the conversation between a new student and the university librarian.',
+      audioAssets: [
+        {
+          objectKey: 'audio/audio-campus-library-orientation.mp3',
+          url: '/audio/audio-campus-library-orientation.mp3',
+          durationSeconds: 600,
+        },
+      ],
       questions: [
         {
           questionId: 'q-lib1',
@@ -706,9 +693,14 @@ async function seed() {
     {
       title: 'Listening 02: City Walking Tour Information',
       type: ExerciseType.LISTENING,
-      instructions: 'Listen to the tour guide describing historical landmarks in the old quarter.',
-      audioAssetId: 'audio-city-walking-tour.mp3',
-      durationMinutes: 8,
+      description: 'Listen to the tour guide describing historical landmarks in the old quarter.',
+      audioAssets: [
+        {
+          objectKey: 'audio/audio-city-walking-tour.mp3',
+          url: '/audio/audio-city-walking-tour.mp3',
+          durationSeconds: 480,
+        },
+      ],
       questions: [
         {
           questionId: 'q-tour1',
@@ -880,8 +872,10 @@ async function seed() {
         exerciseVersion: 1,
         exerciseSnapshot: {
           title: ac.exercise.title,
+          description: ac.exercise.description,
           type: ac.exercise.type,
           passage: ac.exercise.passage,
+          audioAssets: ac.exercise.audioAssets,
           questions: ac.exercise.questions,
           passScore: ac.exercise.passScore,
           version: ac.exercise.version,
@@ -1145,7 +1139,6 @@ async function seed() {
           ordinal: 1,
           type: PartType.PASSAGE,
           title: 'Passage 1: The Secret Life of Bees',
-          passageId: 'passage-bees-1',
           contentHtml: `<p>Bees are winged insects closely related to wasps and ants, known for their role in pollination and, in the case of the best-known bee species, the western honey bee, for producing honey and beeswax.</p><p>Bees are found on every continent except Antarctica, in every habitat on the planet that contains insect-pollinated flowering plants.</p>`,
           durationSeconds: 1200,
           questionGroups: [
@@ -1765,64 +1758,81 @@ To foster ecological resilience, scientists are trialing artificial reefs [Q39] 
     console.log(`  + CBT Exam Test created: ${listeningTest.title} (4 Sections, 40 Questions)`);
   }
 
-  // Translation 1: Student 0 Draft
-  const passageId = 'passage-bees-1';
-  const sa0 = await StudentAssignmentModel.findOne({ studentId: studentB._id }).exec();
-  let trans0 = await TranslationModel.findOne({
-    studentId: studentB._id,
-    passageId,
-  }).exec();
-  if (!trans0) {
-    await TranslationModel.create({
-      testId: examTest._id,
-      passageId,
-      studentAssignmentId: sa0?._id,
-      studentId: studentB._id,
-      translatedText: 'Ong là loài côn trùng có cánh có họ hàng gần với ong bắp cày và kiến, nổi tiếng với vai trò thụ phấn...',
-      status: TranslationSubmissionStatus.DRAFT,
-    });
-    console.log(`  + Seeded Translation Draft for Student B`);
-  }
+  // Resolve actual ExamPart._id for Reading Passage 1 so TranslationSubmissions have valid foreign keys
+  const passageId = examTest.parts?.[0]?._id ? String(examTest.parts[0]._id) : undefined;
 
-  // Translation 2: Student 12 Submitted (Awaiting teacher review)
-  const sa12 = await StudentAssignmentModel.findOne({ studentId: students[12]._id }).exec();
-  let trans12 = await TranslationModel.findOne({
-    studentId: students[12]._id,
-    passageId,
-  }).exec();
-  if (!trans12) {
-    await TranslationModel.create({
-      testId: examTest._id,
-      passageId,
-      studentAssignmentId: sa12?._id || new mongoose.Types.ObjectId(),
-      studentId: students[12]._id,
-      translatedText: 'Loài ong là côn trùng có cánh thuộc bộ Cánh màng. Chúng đóng vai trò tối quan trọng đối với thụ phấn nông nghiệp toàn cầu...',
-      status: TranslationSubmissionStatus.SUBMITTED,
-      submittedAt: new Date(Date.now() - 7200000),
-    });
-    console.log(`  + Seeded Submitted Translation for Student 12`);
-  }
+  if (passageId) {
+    // Translation 1: Student 0 Draft
+    const sa0 = await StudentAssignmentModel.findOne({ studentId: studentB._id }).exec();
+    if (sa0) {
+      const trans0 = await TranslationModel.findOne({
+        studentId: studentB._id,
+        passageId,
+      }).exec();
+      if (!trans0) {
+        await TranslationModel.create({
+          testId: examTest._id,
+          passageId,
+          studentAssignmentId: sa0._id,
+          assignmentId: sa0.assignmentId,
+          studentId: studentB._id,
+          translatedText:
+            'Ong là loài côn trùng có cánh có họ hàng gần với ong bắp cày và kiến, nổi tiếng với vai trò thụ phấn...',
+          status: TranslationSubmissionStatus.DRAFT,
+        });
+        console.log(`  + Seeded Translation Draft for Student B`);
+      }
+    }
 
-  // Translation 3: Student 13 Reviewed (With teacher feedback)
-  const sa13 = await StudentAssignmentModel.findOne({ studentId: students[13]._id }).exec();
-  let trans13 = await TranslationModel.findOne({
-    studentId: students[13]._id,
-    passageId,
-  }).exec();
-  if (!trans13) {
-    await TranslationModel.create({
-      testId: examTest._id,
-      passageId,
-      studentAssignmentId: sa13?._id || new mongoose.Types.ObjectId(),
-      studentId: students[13]._id,
-      translatedText: 'Ong là một nhánh côn trùng có cánh có quan hệ mật thiết với ong vò vẽ và kiến. Loài ong mật phương Tây sản xuất mật ong và sáp ong...',
-      status: TranslationSubmissionStatus.REVIEWED,
-      submittedAt: new Date(Date.now() - 86400000),
-      reviewedBy: teacherA._id,
-      teacherComment: 'Bản dịch học thuật xuất sắc! Cách lựa chọn thuật ngữ chuẩn xác và câu từ rất tự nhiên.',
-      reviewedAt: new Date(),
-    });
-    console.log(`  + Seeded Reviewed Translation for Student 13`);
+    // Translation 2: Student 12 Submitted (Awaiting teacher review)
+    const sa12 = await StudentAssignmentModel.findOne({ studentId: students[12]._id }).exec();
+    if (sa12) {
+      const trans12 = await TranslationModel.findOne({
+        studentId: students[12]._id,
+        passageId,
+      }).exec();
+      if (!trans12) {
+        await TranslationModel.create({
+          testId: examTest._id,
+          passageId,
+          studentAssignmentId: sa12._id,
+          assignmentId: sa12.assignmentId,
+          studentId: students[12]._id,
+          translatedText:
+            'Loài ong là côn trùng có cánh thuộc bộ Cánh màng. Chúng đóng vai trò tối quan trọng đối với thụ phấn nông nghiệp toàn cầu...',
+          status: TranslationSubmissionStatus.SUBMITTED,
+          submittedAt: new Date(Date.now() - 7200000),
+        });
+        console.log(`  + Seeded Submitted Translation for Student 12`);
+      }
+    }
+
+    // Translation 3: Student 13 Reviewed (With teacher feedback)
+    const sa13 = await StudentAssignmentModel.findOne({ studentId: students[13]._id }).exec();
+    if (sa13) {
+      const trans13 = await TranslationModel.findOne({
+        studentId: students[13]._id,
+        passageId,
+      }).exec();
+      if (!trans13) {
+        await TranslationModel.create({
+          testId: examTest._id,
+          passageId,
+          studentAssignmentId: sa13._id,
+          assignmentId: sa13.assignmentId,
+          studentId: students[13]._id,
+          translatedText:
+            'Ong là một nhánh côn trùng có cánh có quan hệ mật thiết với ong vò vẽ và kiến. Loài ong mật phương Tây sản xuất mật ong và sáp ong...',
+          status: TranslationSubmissionStatus.REVIEWED,
+          submittedAt: new Date(Date.now() - 86400000),
+          reviewedBy: teacherA._id,
+          teacherComment:
+            'Bản dịch học thuật xuất sắc! Cách lựa chọn thuật ngữ chuẩn xác và câu từ rất tự nhiên.',
+          reviewedAt: new Date(),
+        });
+        console.log(`  + Seeded Reviewed Translation for Student 13`);
+      }
+    }
   }
 
   // ─────────────────────────────────────────────────────────────────────────────

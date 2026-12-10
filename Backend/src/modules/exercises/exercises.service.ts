@@ -28,6 +28,7 @@ import { ExerciseQueryDto } from './dto/exercise-query.dto';
 import { QuestionDto } from './dto/question.dto';
 import { ExerciseMapper, FullExercise, SanitizedExercise } from './mappers/exercise.mapper';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 
 export function validateQuestionSpecs(questions: QuestionDto[]): void {
   if (!questions || questions.length === 0) {
@@ -121,7 +122,7 @@ export class ExercisesService {
   ) {}
 
   async create(dto: CreateExerciseDto, actor: UserDocument): Promise<FullExercise> {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot create exercises');
     }
 
@@ -154,7 +155,7 @@ export class ExercisesService {
     actor: UserDocument,
     query: ExerciseQueryDto,
   ): Promise<{ items: FullExercise[]; total: number; page: number; limit: number }> {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot access exercise bank');
     }
 
@@ -162,7 +163,7 @@ export class ExercisesService {
     const limit = query.limit ?? 20;
     const filter: Record<string, unknown> = {};
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
       filter['$or'] = [
         { createdBy: actor._id },
         { status: ExerciseStatus.PUBLISHED },
@@ -211,11 +212,11 @@ export class ExercisesService {
 
     if (!exercise) throw new NotFoundException('Exercise not found');
 
-    if (actor.role === UserRole.ADMIN) {
+    if (isAdminActor(actor)) {
       return ExerciseMapper.forTeacher(exercise);
     }
 
-    if (actor.role === UserRole.TEACHER) {
+    if (hasRole(actor, UserRole.TEACHER)) {
       const isOwner = (exercise.createdBy as Types.ObjectId).toHexString() === (actor._id as Types.ObjectId).toHexString();
       const isPublished = exercise.status === ExerciseStatus.PUBLISHED;
 
@@ -279,7 +280,10 @@ export class ExercisesService {
 
     if (!exercise) throw new NotFoundException('Exercise not found');
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot manage exercises');
+      }
       this.assertTeacherOwns(exercise, actor._id as Types.ObjectId);
     }
 
@@ -331,7 +335,10 @@ export class ExercisesService {
 
     if (!exercise) throw new NotFoundException('Exercise not found');
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot manage exercises');
+      }
       this.assertTeacherOwns(exercise, actor._id as Types.ObjectId);
     }
 
@@ -363,7 +370,10 @@ export class ExercisesService {
 
     if (!exercise) throw new NotFoundException('Exercise not found');
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot manage exercises');
+      }
       this.assertTeacherOwns(exercise, actor._id as Types.ObjectId);
     }
 
@@ -394,7 +404,10 @@ export class ExercisesService {
     const exercise = await this.exerciseModel.findById(id).exec();
     if (!exercise) throw new NotFoundException('Exercise not found');
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot manage exercises');
+      }
       this.assertTeacherOwns(exercise, actor._id as Types.ObjectId);
     }
 

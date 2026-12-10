@@ -1,263 +1,251 @@
-# CẨM NANG TRIỂN KHAI PRODUCTION (PHƯƠNG ÁN B — MANAGED CLOUD PAAS ~500K/THÁNG)
+# CẨM NANG TRIỂN KHAI PRODUCTION TRÊN VPS VIỆT NAM (`VN-4` — ~200K/THÁNG)
 
-> **Kiến trúc:** Railway Singapore (`frontend` + `backend-api` + `backend-worker` + `redis`) + MongoDB Atlas `Flex` (Singapore) + Cloudflare (Free DNS/WAF/CDN + R2 Object Storage `0đ` băng thông) + Resend SMTP  
-> **Tổng chi phí vận hành thực tế:** `~460.000đ – 535.000đ / tháng` (`~$18 – $21 / tháng`) — Không ngủ đông 24/7, hợp pháp 100% thương mại, tự động Zero-Downtime Deploy sau khi GitHub CI xanh.
+> **Kiến trúc chốt:** 1 VPS SSD Việt Nam `VN-4` (`2 vCPU`, `4 GB RAM`, `30 GB SSD`, Ubuntu 24.04 LTS) chạy trọn bộ Docker Compose (`caddy` + `frontend` + `backend-api` + `backend-worker` + `redis` + `mongodb` Replica Set `rs0` + `db-backup`) + **Cloudflare** (Free DNS/WAF/SSL + R2 Object Storage `0đ` băng thông) + **Resend SMTP** + **GitHub Actions CI/CD Zero-Build**  
+> **Tổng chi phí vận hành thực tế:** `~200.000đ – 235.000đ / tháng` (tính cả tên miền chia theo tháng) — Ping nội địa `5–15ms`, truy vấn API <-> MongoDB `< 0.3ms`, miễn nhiễm đứt cáp quang biển, tự động sao lưu Database lên Cloudflare R2 lúc `03:00` sáng hằng ngày.
 
 ---
 
-## I. TỔNG QUAN SƠ ĐỒ KẾT NỐI & DỰ TOÁN CHI PHÍ
+## I. SƠ ĐỒ KIẾN TRÚC TỔNG THỂ & DỰ TOÁN NGÂN SÁCH
 
 ```text
-[Học viên / Giáo viên / Admin tại Việt Nam]
+[Học viên / Giáo viên / Admin tại Việt Nam (Ping ~5-15ms)]
                  │
                  ▼ (HTTPS - Tên miền riêng, VD: riseielts.com)
-┌─────────────────────────────────────────────────────────────────────┐
-│  CLOUDFLARE EDGE (0đ DNS + WAF + Anti-DDoS + Cache /_next/static/*) │
-└────────────────┬───────────────────────────────────┬────────────────┘
-                 │                                   │ (Presigned PUT / GET trực tiếp)
-                 ▼                                   ▼
-┌──────────────────────────────────────┐  ┌─────────────────────────────────────┐
-│  RAILWAY.COM (Region: Singapore)     │  │  CLOUDFLARE R2 (APAC)               │
-│  Gói Hobby $5 + Pay-per-use (~$9-$11)│  │  - Bucket: rise-ielts-prod-media    │
-│  Mạng nội bộ IPv6 *.railway.internal │  │  - Audio Listening 50MB & Ảnh 10MB  │
-│                                      │  │  - Miễn phí 10GB đầu, 0đ băng thông │
-│  1. frontend (Next.js 16 Standalone) │  └─────────────────────────────────────┘
-│     └── Rewrite /api/v1/* (<1ms)     │
-│         ▼                            │  ┌─────────────────────────────────────┐
-│  2. backend-api (NestJS, APP_ROLE=api)──►  MONGODB ATLAS FLEX ($8/tháng)      │
-│  3. backend-worker (APP_ROLE=worker) ───►  - Region: AWS Singapore            │
-│  4. redis (Managed Redis Private)    │  │  - 3-Node Replica Set + Daily Backup│
-└──────────────────┬───────────────────┘  └─────────────────────────────────────┘
-                   │ (SMTP TLS 465)
-                   ▼
-┌──────────────────────────────────────┐
-│  RESEND.COM (0đ cho 3.000 mail/tháng)│
-│  - DKIM / SPF / DMARC tên miền riêng │
-└──────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│  CLOUDFLARE EDGE (0đ DNS + WAF + Anti-DDoS + SSL Full Strict)           │
+└────────────────┬───────────────────────────────────────┬────────────────┘
+                 │ (Port 80/443 duy nhất mở ra ngoài)     │ (Presigned PUT / GET trực tiếp)
+                 ▼                                       ▼
+┌───────────────────────────────────────────┐  ┌─────────────────────────────────────────┐
+│  VPS VIỆT NAM VN-4 (2 vCPU | 4GB | 30GB)  │  │  CLOUDFLARE R2 (APAC - Free 10GB đầu)   │
+│  Mạng kín nội bộ Docker: ielts-prod-net   │  │  - Bucket: rise-ielts-prod-media        │
+│                                           │  │  - Audio Listening (~300 bộ Full Test)  │
+│  1. caddy (Reverse Proxy + Nén zstd/gzip) │  │  - Ảnh đề Reading/Listening             │
+│     ├── /api/v1/* ──► backend-api:3000    │  │  - backups/mongodb/*.archive.gz (14d)   │
+│     └── /*        ──► frontend:3000       │  └────────────────────▲────────────────────┘
+│  2. frontend (Next.js 16 Standalone)      │                       │
+│  3. backend-api (NestJS, APP_ROLE=api)    │                       │ (03:00 sáng hằng ngày:
+│  4. backend-worker (APP_ROLE=worker)      │                       │  mongodump --gzip -> R2)
+│  5. redis (Redis 7.4 AOF, max 256MB)      │                       │
+│  6. mongodb (Mongo 7 rs0, cache 0.75GB)   │◄── 7. db-backup (APP_ROLE=backup)
+└───────────────────┬───────────────────────┘
+                    │ (SMTP TLS 465)
+                    ▼
+┌───────────────────────────────────────────┐
+│  RESEND.COM (0đ cho 3.000 email/tháng)    │
+└───────────────────────────────────────────┘
 ```
 
-### Bảng kiểm soát ngân sách hàng tháng:
-1. **Railway (`ap-southeast-1` Singapore):** `~$9 – $11 / tháng` (`~230k – 280k VNĐ`). *Khuyến nghị đặt Hard Usage Limit = `$12` trong Railway Billing để khóa trần chi phí.*
-2. **MongoDB Atlas `Flex` (`ap-southeast-1` Singapore):** `$8 / tháng` cố định (`~204k VNĐ`).
-3. **Cloudflare DNS/WAF (Free) + Cloudflare R2 (Pay-as-you-go):** `0đ – 15k VNĐ / tháng` (miễn phí `10 GB` đầu + `0đ` băng thông nghe đề).
-4. **Resend SMTP (`3.000 mail/tháng`) + Better Stack Uptime:** `0đ`.
-5. **Tên miền riêng (`.com` / `.edu.vn` chia trung bình năm):** `~25k – 35k VNĐ / tháng`.
+### Phân bổ tài nguyên thực tế trên gói `VN-4` (`4 GB RAM` / `30 GB SSD`):
+- **RAM (`~2.2 – 2.4 GB / 4 GB` + `2 GB Swap` dự phòng):** Ubuntu + Docker + Caddy (`~450 MB`), MongoDB 7 khóa trần WiredTiger `0.75 GB` (`~900 MB`), Backend API + Worker + Backup (`~550 MB`), Frontend Next.js (`~250 MB`), Redis (`~80–256 MB`).
+- **Ổ cứng (`~10 GB / 30 GB`):** Toàn bộ Docker images được build trên GitHub Actions (không để lại rác build trên VPS), toàn bộ Docker logs bị khóa trần `10MB × 3 file`, và toàn bộ MP3/Ảnh đề thi nằm trên Cloudflare R2 nên `20 GB` trống còn lại đủ lưu dữ liệu chữ MongoDB trong nhiều năm.
 
 ---
 
-## II. BƯỚC 1 — CẤU HÌNH TÊN MIỀN & CLOUDFLARE R2 (LƯU ĐỀ NGHE / ẢNH)
+## II. BƯỚC 1 — CẤU HÌNH CLOUDFLARE (DNS, SSL & R2 OBJECT STORAGE)
 
-1. **Đưa tên miền lên Cloudflare (Gói Free):**
-   - Đăng ký/đăng nhập [dash.cloudflare.com](https://dash.cloudflare.com), thêm tên miền của trung tâm (ví dụ `riseielts.com`) và đổi Nameserver tại nhà đăng ký tên miền về Cloudflare.
-   - Vào mục **SSL/TLS** -> Chọn chế độ **`Full (Strict)`**.
+> **Lưu ý nếu bạn đã từng cấu hình Cloudflare & R2 trước đó:**
+> - **GIỮ NGUYÊN 100%:** Bucket R2 (`rise-ielts-prod-media`), CORS Policy, Rule dọn `staging/` sau 1 ngày, và bộ khóa R2 S3 API (`S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`).
+> - **CHỈ CẦN LÀM 2 VIỆC MỚI:** (1) Đổi bản ghi DNS trỏ về IP của VPS `VN-4` ở mục `1.1`, và (2) Thêm 1 Lifecycle Rule tự xóa bản backup DB cũ sau 14 ngày ở mục `1.2` (bước 3).
 
-2. **Tạo Bucket Cloudflare R2:**
-   - Trên thanh bên trái Cloudflare, chọn **R2 Object Storage** (kích hoạt Pay-as-you-go, không mất phí khi dưới 10GB).
-   - Bấm **Create bucket**:
-     - **Bucket name:** `rise-ielts-prod-media`
-     - **Location:** Chọn **Asia-Pacific (APAC)**
-   - Vào tab **Settings** của bucket `rise-ielts-prod-media` -> cuộn xuống mục **CORS Policy** -> bấm **Add CORS policy** và dán chính xác đoạn JSON sau (thay `https://riseielts.com` bằng tên miền thật của bạn):
-     ```json
-     [
-       {
-         "AllowedOrigins": [
-           "https://riseielts.com",
-           "https://www.riseielts.com"
-         ],
-         "AllowedMethods": [
-           "GET",
-           "PUT",
-           "HEAD"
-         ],
-         "AllowedHeaders": [
-           "Content-Type",
-           "Range"
-         ],
-         "ExposeHeaders": [
-           "ETag",
-           "Content-Length",
-           "Content-Range"
-         ],
-         "MaxAgeSeconds": 3600
-       }
-     ]
-     ```
-   - Cũng trong tab **Settings** của bucket `rise-ielts-prod-media` -> mục **Object lifecycle rules** -> bấm **Add rule**:
-     - **Rule name:** `cleanup-abandoned-staging-uploads`
-     - **Rule scope:** Apply to objects with prefix `staging/`
-     - **Lifecycle action:** Delete uploaded objects after **`1` day** *(tự động dọn sạch mọi file đang tải dở mà giáo viên đóng trình duyệt giữa chừng, không tốn dung lượng R2)*.
+### 1.1. Trỏ tên miền về IP VPS `VN-4`
+1. Đăng nhập [dash.cloudflare.com](https://dash.cloudflare.com) -> Chọn tên miền của bạn (ví dụ `riseielts.com`).
+2. Vào **DNS -> Records** (xóa các bản ghi `CNAME` cũ trỏ đi nơi khác nếu có) và tạo 2 bản ghi `A` trỏ vào **địa chỉ IPv4 của VPS**:
+   - Bản ghi 1: Type **`A`** | Name: **`@`** | IPv4 address: **`<IP_VPS_VN4>`** | Proxy status: **DNS only (Đám mây xám)** *(tạm tắt 30 giây ở lần bật đầu tiên để Caddy lấy chứng chỉ SSL nhanh gọn, xong bật sang Đám mây cam ngay ở Bước 5)*.
+   - Bản ghi 2: Type **`A`** | Name: **`www`** | IPv4 address: **`<IP_VPS_VN4>`** | Proxy status: **DNS only (Đám mây xám)**.
+3. Vào **SSL/TLS -> Overview**: Chọn chế độ **`Full (Strict)`**.
+   > **Lưu ý về gia hạn chứng chỉ SSL khi bật Đám mây cam (Orange Cloud):** Caddy tự động gia hạn chứng chỉ qua giao thức ACME `HTTP-01` (`/.well-known/acme-challenge/*` trên cổng `80`). Ở chế độ `Full (Strict)`, Cloudflare cho phép luồng xác thực ACME `HTTP-01` đi qua bình thường miễn là bạn không tạo Custom WAF Rule chặn đường dẫn `/.well-known/acme-challenge/*`. Nếu muốn khóa chặt cả cổng `80` chỉ cho Cloudflare trong nhiều năm, bạn cũng có thể dùng chứng chỉ **Cloudflare Origin CA (15 năm)** gắn vào Caddy.
 
-3. **Tạo khóa truy cập R2 S3 API:**
-   - Quay ra trang chính **R2** -> bấm **Manage R2 API Tokens** -> **Create API token**:
-     - **Permissions:** `Object Read & Write`
-     - **Specify bucket(s):** Chỉ định riêng bucket `rise-ielts-prod-media`
-   - Lưu lại 3 thông số hiển thị trên màn hình:
-     - `S3_ENDPOINT`: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` *(chỉ lấy tới `.com`, không kèm tên bucket ở đuôi)*
-     - `S3_ACCESS_KEY_ID`: `<Access Key ID>`
-     - `S3_SECRET_ACCESS_KEY`: `<Secret Access Key>`
-
----
-
-## III. BƯỚC 2 — CẤU HÌNH EMAIL GIAO DỊCH TRÊN RESEND (0Đ / 3.000 MAIL)
-
-1. Đăng nhập [resend.com](https://resend.com) -> Vào **Domains** -> **Add Domain**.
-2. Nhập tên miền phụ gửi thư: `notify.riseielts.com` (Region: `Singapore / ap-northeast-1`).
-3. Bấm xác thực tự động với Cloudflare (hoặc copy 3 bản ghi TXT/MX `DKIM`, `SPF`, `DMARC` dán vào DNS Cloudflare) cho tới khi trạng thái chuyển sang **`Verified`**.
-4. Vào mục **API Keys** -> **Create API Key** -> Copy chuỗi khóa dạng `re_xxxxxxxxxxxxxxxxx` (dùng làm `SMTP_PASS`).
-
----
-
-## IV. BƯỚC 3 — KHỞI TẠO DATABASE MONGODB ATLAS FLEX ($8/THÁNG)
-
-1. Đăng nhập [cloud.mongodb.com](https://cloud.mongodb.com) -> **Create Deployment**:
-   - Chọn gói **`Flex`** (`$8/month` cap, có sẵn 3-Node Replica Set và Daily Backup).
-   - **Cloud Provider & Region:** Chọn **AWS — Singapore (`ap-southeast-1`)**.
-   - **Cluster Name:** `rise-ielts-prod`.
-2. Vào **Database Access** -> Tạo Database User (ví dụ `ielts_prod_app`) với mật khẩu ngẫu nhiên mạnh (chỉ gồm chữ và số để khỏi phải URL-encode ký tự đặc biệt), quyền **`Read and write to any database`**.
-3. Vào **Network Access**:
-   - Thêm `0.0.0.0/0` (hoặc nếu sau này nâng gói Railway Pro có Static Outbound IP thì thay bằng IP tĩnh của Railway Singapore).
-4. Bấm **Connect** -> **Drivers** -> Copy chuỗi kết nối và thêm tên database `ielts_lms_prod` vào trước dấu `?`:
-   ```text
-   mongodb+srv://ielts_prod_app:<MAT_KHAU_DB>@rise-ielts-prod.xxxxx.mongodb.net/ielts_lms_prod?retryWrites=true&w=majority
+### 1.2. Cấu hình Bucket Cloudflare R2 (Bao gồm Rule xoay vòng Backup DB)
+1. Nếu chưa tạo bucket: Vào **R2 Object Storage -> Create bucket** -> đặt tên `rise-ielts-prod-media`, Location: **Asia-Pacific (APAC)**.
+2. Trong tab **Settings -> CORS Policy** của bucket, đảm bảo có đoạn JSON sau (thay `https://riseielts.com` bằng tên miền thật của bạn, không có dấu `/` ở cuối):
+   ```json
+   [
+     {
+       "AllowedOrigins": [
+         "https://riseielts.com",
+         "https://www.riseielts.com"
+       ],
+       "AllowedMethods": ["GET", "PUT", "HEAD"],
+       "AllowedHeaders": ["Content-Type", "Range"],
+       "ExposeHeaders": ["ETag", "Content-Length", "Content-Range"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
    ```
+3. Trong tab **Settings -> Object lifecycle rules**, đảm bảo có đủ **2 quy tắc tự dọn rác**:
+   - **Rule 1 (`cleanup-abandoned-staging-uploads`):** Prefix `staging/` -> Delete objects after **`1` day**.
+   - **Rule 2 (`rotate-mongodb-nightly-backups`):** Prefix `backups/mongodb/` -> Delete objects after **`14` days** *(giữ 14 bản sao lưu Database gần nhất trên R2, tổng chỉ chiếm ~200–400MB)*.
+4. Nếu chưa có khóa API: Vào **R2 -> Manage R2 API Tokens -> Create API token** (`Object Read & Write`, chỉ định bucket `rise-ielts-prod-media`) và lưu lại `S3_ENDPOINT` (`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`), `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`.
 
 ---
 
-## V. BƯỚC 4 — TRIỂN KHAI 4 SERVICES TRÊN RAILWAY SINGAPORE
+## III. BƯỚC 2 — CẤU HÌNH EMAIL GIAO DỊCH TRÊN RESEND (`0Đ / 3.000 MAIL`)
 
-1. Đăng nhập [railway.com](https://railway.com), nâng cấp tài khoản lên gói **Hobby (`$5/month`)**.
-   - Vào **Workspace Settings -> Usage** -> Bật **Usage Limit = `$12`** để bảo vệ ngân sách luôn quanh mốc ~500k/tháng.
-2. Bấm **New Project** -> **Empty Project** -> Đặt tên `rise-ielts-production`.
-   - Vào **Project Settings -> Environments / Default Region** -> Chọn **`Asia-Southeast (Singapore)`**.
+1. Đăng nhập [resend.com](https://resend.com) -> **Domains -> Add Domain** -> nhập `notify.riseielts.com` (Region: `Singapore / ap-northeast-1`).
+2. Xác thực các bản ghi DNS (`DKIM`, `SPF`, `DMARC`) với Cloudflare cho tới khi báo **`Verified`**.
+3. Vào **API Keys -> Create API Key** -> Lưu chuỗi `re_xxxxxxxxx` làm `SMTP_PASS`.
 
-### 4.1. Khai báo Shared Variables (Dùng chung cho cả API & Worker, chỉ cần nhập 1 lần)
-Vào **Project Settings -> Shared Variables**, thêm các biến dùng chung sau:
+---
 
-| Tên biến (Shared Variable) | Giá trị chuẩn |
+## IV. BƯỚC 3 — KHỞI TẠO VPS `VN-4` (UBUNTU 24.04 LTS) CHỈ VỚI 1 SCRIPT
+
+Khi đặt mua VPS `VN-4` (`2 vCPU / 4GB RAM / 30GB SSD`), chọn hệ điều hành **Ubuntu 24.04 LTS (64-bit)**.
+
+### 3.1. Chạy script tự động cài đặt VPS (Swap 2GB + Docker + Tường lửa UFW + Sinh khóa bảo mật)
+Mở Terminal (PowerShell trên Windows) và SSH vào VPS:
+
+```bash
+ssh root@<IP_VPS_VN4>
+```
+
+Trên VPS, tải và chạy script `bootstrap-vps.sh` (hoặc copy nội dung `docker/scripts/bootstrap-vps.sh` trong dự án lên chạy):
+
+```bash
+mkdir -p /opt/web-ielts/docker/scripts
+nano /opt/web-ielts/docker/scripts/bootstrap-vps.sh
+# Dán nội dung file docker/scripts/bootstrap-vps.sh vào, bấm Ctrl+O -> Enter -> Ctrl+X
+bash /opt/web-ielts/docker/scripts/bootstrap-vps.sh
+```
+
+Script này sẽ tự động làm trọn gói 5 việc:
+1. Chuyển múi giờ VPS về `Asia/Ho_Chi_Minh` & cập nhật bản vá bảo mật Ubuntu không gián đoạn (`--force-confdef` / `--force-confold`).
+2. Tạo **`2 GB` Swapfile** (`vm.swappiness=10`) làm đệm chống tràn RAM.
+3. Cài đặt **Docker Engine & Docker Compose v2** chính chủ.
+4. Bật tường lửa **UFW** (chỉ mở cổng SSH, `80`, `443` — khóa chết mọi cổng nội bộ) và cấu hình **Fail2ban** (`jail.d/sshd.local`) theo đúng cổng `SSH_PORT`.
+5. **In sẵn ra màn hình 6 chuỗi mật khẩu/khóa ngẫu nhiên chuẩn bảo mật** (`MONGO_ROOT_PASSWORD`, `MONGO_APP_PASSWORD`, `MONGO_REPLICA_SET_KEY`, `REDIS_PASSWORD`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`).
+
+### 3.2. Tạo file biến môi trường `/opt/web-ielts/.env.production` trên VPS
+```bash
+nano /opt/web-ielts/.env.production
+```
+Copy mẫu từ file `.env.production.example` ở thư mục gốc dự án, điền:
+- `GHCR_OWNER`: tên tài khoản GitHub của bạn **viết thường toàn bộ** (ví dụ `mhunglee20405`).
+- `APP_DOMAIN` & `ACME_EMAIL`: tên miền thật của bạn (ví dụ `riseielts.com` và `admin@riseielts.com`).
+- 6 khóa bảo mật vừa được script `bootstrap-vps.sh` sinh ra ở trên.
+- Bộ thông số `S3_*` của Cloudflare R2 và `SMTP_PASS` của Resend.
+
+Sau khi lưu file, khóa quyền đọc chỉ cho `root`:
+```bash
+chmod 600 /opt/web-ielts/.env.production
+```
+
+---
+
+## V. BƯỚC 4 — KẾT NỐI GITHUB ACTIONS TỰ ĐỘNG BUILD & DEPLOY QUA SSH
+
+### 4.1. Tạo cặp khóa SSH chuyên dụng cho GitHub Actions trên VPS
+Chạy ngay trên VPS:
+```bash
+ssh-keygen -t ed25519 -C "github-actions-deploy" -f ~/.ssh/github_deploy -N ""
+cat ~/.ssh/github_deploy.pub >> ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+
+# Hiển thị Private Key để copy sang GitHub Secrets:
+cat ~/.ssh/github_deploy
+```
+*(Copy toàn bộ từ dòng `-----BEGIN OPENSSH PRIVATE KEY-----` đến hết `-----END OPENSSH PRIVATE KEY-----`)*.
+
+### 4.2. Khai báo 4 Secrets trên GitHub Repository
+Trên trang GitHub repo của dự án, vào **Settings -> Secrets and variables -> Actions -> New repository secret**:
+
+| Tên GitHub Secret | Giá trị cần điền |
 | :--- | :--- |
-| `NODE_ENV` | `production` |
-| `API_PREFIX` | `api/v1` |
-| `MONGODB_URI` | `mongodb+srv://ielts_prod_app:<PASS>@<CLUSTER>/ielts_lms_prod?retryWrites=true&w=majority` |
-| `MONGODB_DNS_SERVERS` | `8.8.8.8,1.1.1.1` |
-| `JWT_ACCESS_SECRET` | `<Sinh chuỗi ngẫu nhiên 64 ký tự riêng cho Production>` |
-| `JWT_ACCESS_EXPIRES_IN` | `15m` |
-| `JWT_REFRESH_SECRET` | `<Sinh chuỗi ngẫu nhiên 64 ký tự KHÁC Access Secret>` |
-| `JWT_REFRESH_EXPIRES_IN` | `7d` |
-| `STORAGE_TYPE` | `s3` |
-| `S3_ENDPOINT` | `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` |
-| `S3_REGION` | `auto` |
-| `S3_BUCKET` | `rise-ielts-prod-media` |
-| `S3_ACCESS_KEY_ID` | `<R2_ACCESS_KEY_ID>` |
-| `S3_SECRET_ACCESS_KEY` | `<R2_SECRET_ACCESS_KEY>` |
-| `S3_PRESIGN_EXPIRES_SECONDS` | `3600` |
-| `SMTP_HOST` | `smtp.resend.com` |
-| `SMTP_PORT` | `465` |
-| `SMTP_SECURE` | `true` |
-| `SMTP_USER` | `resend` |
-| `SMTP_PASS` | `re_xxxxxxxxxxxxxxxxx` |
-| `MAIL_FROM_NAME` | `RISE IELTS Academy` |
-| `MAIL_FROM_ADDRESS` | `no-reply@notify.riseielts.com` |
-| `FRONTEND_URL` | `https://riseielts.com` |
-| `CORS_ALLOWED_ORIGINS` | `https://riseielts.com,https://www.riseielts.com` |
+| `VPS_HOST` | Địa chỉ IPv4 của VPS `VN-4` (ví dụ `103.xxx.xxx.xxx`) |
+| `VPS_USER` | `root` (hoặc user sudo đã tạo trước và cấp quyền group `docker`) |
+| `VPS_SSH_PORT` | `22` (hoặc cổng SSH riêng nếu nhà cung cấp VPS đổi cổng) |
+| `VPS_SSH_PRIVATE_KEY` | Toàn bộ nội dung file `~/.ssh/github_deploy` vừa copy ở mục 4.1 |
 
----
+> *(Tùy chọn cho Repo Private nếu bạn muốn gõ `docker compose pull` thủ công trên VPS về sau: Tạo thêm 1 GitHub Classic Personal Access Token chỉ tích quyền `read:packages` và đặt tên secret là `GHCR_READ_TOKEN`. Nếu không tạo, GitHub Actions vẫn tự dùng `GITHUB_TOKEN` sẵn có để đăng nhập, kéo image lên VPS rồi tự động `docker logout ghcr.io` ngay sau khi kéo xong để không lưu token hết hạn trên VPS).*
 
-### 4.2. Tạo Service 1 — `redis` (Managed Redis nội bộ)
-1. Trong giao diện Railway Project, bấm **+ Create** -> **Database** -> **Add Redis**.
-2. Vào **Settings** của service `Redis`:
-   - Đảm bảo Region là **Singapore**.
-   - Trong mục **Networking -> Public Networking**: Giữ trạng thái **TẮT** (chỉ dùng mạng riêng `redis.railway.internal` bảo mật tuyệt đối).
-
----
-
-### 4.3. Tạo Service 2 — `backend-api` (HTTP API)
-1. Bấm **+ Create** -> **GitHub Repo** -> Chọn repo `WEB-IELTS` -> Đặt tên service là **`backend-api`**.
-2. Vào tab **Settings** của `backend-api`:
-   - **Source -> Root Directory:** `/Backend`
-   - **Source -> Wait for CI:** Bật **`ON`** *(Railway sẽ chờ GitHub Actions chạy pass toàn bộ Unit + E2E rồi mới deploy)*.
-   - **Deploy -> Healthcheck Path:** `/api/v1/health/ready`
-   - **Networking -> Public Networking:** Bấm **Generate Domain** (hoặc gắn custom domain `api.riseielts.com` nếu muốn giám sát trực tiếp từ Better Stack).
-3. Vào tab **Variables** của `backend-api`:
-   - Bấm **Add Shared Variables** -> chọn toàn bộ các biến Shared đã tạo ở mục 4.1.
-   - Thêm các biến riêng của `backend-api`:
-     ```env
-     APP_ROLE=api
-     PORT=3000
-     REDIS_URL=${{Redis.REDIS_URL}}
-     NODE_OPTIONS=--max-old-space-size=1024
-     HEALTH_HEAP_THRESHOLD_MB=850
-     ```
-   *(Lưu ý: Viết đúng tên service Redis của bạn trong `${{Redis.REDIS_URL}}` — Railway sẽ tự gợi ý biến tham chiếu khi gõ `${{`)*.
-
----
-
-### 4.4. Tạo Service 3 — `backend-worker` (BullMQ Worker độc lập)
-1. Bấm **+ Create** -> **GitHub Repo** -> Chọn lại repo `WEB-IELTS` -> Đặt tên service là **`backend-worker`**.
-2. Vào tab **Settings** của `backend-worker`:
-   - **Source -> Root Directory:** `/Backend`
-   - **Source -> Wait for CI:** Bật **`ON`**.
-   - **Deploy -> Custom Start Command:** `node dist/workers/worker.main`
-   - **Deploy -> Healthcheck Path:** **Để trống** *(Worker chạy ngầm qua Redis, không mở cổng HTTP)*.
-   - **Networking -> Public Networking:** Giữ trạng thái **TẮT**.
-3. Vào tab **Variables** của `backend-worker`:
-   - Bấm **Add Shared Variables** -> chọn toàn bộ biến Shared ở mục 4.1.
-   - Thêm các biến riêng của `backend-worker`:
-     ```env
-     APP_ROLE=worker
-     REDIS_URL=${{Redis.REDIS_URL}}
-     NODE_OPTIONS=--max-old-space-size=384
-     ```
-
----
-
-### 4.5. Tạo Service 4 — `frontend` (Next.js 16 Standalone)
-1. Bấm **+ Create** -> **GitHub Repo** -> Chọn repo `WEB-IELTS` -> Đặt tên service là **`frontend`**.
-2. Vào tab **Settings** của `frontend`:
-   - **Source -> Root Directory:** `/frontend` *(tự động nhận `frontend/railway.json` và `frontend/Dockerfile` với Healthcheck `/login`)*.
-   - **Source -> Wait for CI:** Bật **`ON`**.
-   - **Networking -> Custom Domain:** Nhập `riseielts.com` (và `www.riseielts.com`). Copy giá trị `CNAME` mà Railway cấp sang bảng DNS trên Cloudflare (bật đám mây cam **Proxied**).
-3. Vào tab **Variables** của `frontend`, thêm đúng 5 biến sau:
-   ```env
-   PORT=3000
-   NEXT_PUBLIC_API_MODE=live
-   NEXT_PUBLIC_API_BASE_URL=/api/v1
-   NEXT_PUBLIC_DEFAULT_TIMEZONE=Asia/Ho_Chi_Minh
-   BACKEND_INTERNAL_URL=http://${{backend-api.RAILWAY_PRIVATE_DOMAIN}}:3000
-   ```
-   *(Cơ chế này định tuyến toàn bộ `/api/v1/*` đi xuyên qua mạng riêng IPv6 Singapore của Railway với độ trễ `< 1ms`, miễn phí băng thông nội bộ và giữ Cookie đăng nhập là First-Party 100% trên mọi trình duyệt Safari/iOS. Lưu ý: `BACKEND_INTERNAL_URL` được Next.js nhúng vào lúc build nên hãy tạo `backend-api` ở mục 4.3 trước khi deploy `frontend`)*.
-
----
-
-## VI. BƯỚC 5 — KHỞI TẠO INDEXES & TÀI KHOẢN QUẢN TRỊ VIÊN (CHẠY 1 LẦN)
-
-Sau khi `backend-api` trên Railway báo **Active (Healthy)**, chạy 2 lệnh khởi tạo một lần từ máy local trỏ vào `MONGODB_URI` của Atlas Flex (hoặc chạy qua `railway run` bằng Railway CLI):
-
+### 4.3. Đẩy code để kích hoạt tự động Build & Deploy lần đầu
+Từ máy tính cá nhân của bạn, luôn kiểm tra `git status` trước khi stage để đảm bảo không đưa nhầm tệp nhạy cảm cục bộ lên Git:
 ```powershell
-Set-Location Backend
+git status
+git add .
+git status -s
+git commit -m "chore(deploy): switch production deployment to Vietnam VPS + R2 + GHCR"
+git push origin main
+```
+1. GitHub Actions sẽ tự chạy **`CI Quality Gate`** (kiểm tra Typecheck, Lint, Unit Tests, 11 bộ Jest E2E, Playwright & kiểm thử `docker build` cho cả Backend và Frontend).
+2. Ngay khi CI trên nhánh `main` báo xanh (hoặc bạn bấm **Run workflow** trên nhánh `main` trong tab **Actions -> Build GHCR & Deploy to Production VPS**), GitHub sẽ build cả 2 image `backend` & `frontend`, đẩy lên `ghcr.io`, đồng bộ `docker-compose.prod.yml` + `docker/Caddyfile` sang `/opt/web-ielts`, bật toàn bộ container, kiểm tra cả `/api/v1/health/ready` và `/login` (tự động rollback về `IMAGE_TAG` cũ nếu lỗi), ghi nhận `IMAGE_TAG` mới vào `.env.production` và dọn ảnh cũ quá 48h.
 
-# Tạm truyền MONGODB_URI Production chỉ cho phiên PowerShell hiện tại (không lưu vào file Git)
-$env:MONGODB_URI = "mongodb+srv://ielts_prod_app:<PASS>@<CLUSTER>/ielts_lms_prod?retryWrites=true&w=majority"
-$env:JWT_ACCESS_SECRET = "<CHUOI_64_KY_TU_TREN_RAILWAY>"
-$env:JWT_REFRESH_SECRET = "<CHUOI_64_KY_TU_KHAC_TREN_RAILWAY>"
+---
 
-# 1. Tạo toàn bộ Unique & Compound Indexes trên MongoDB Atlas
-npm run init:indexes
+## VI. BƯỚC 5 — BẬT ĐÁM MÂY CAM CLOUDFLARE & TẠO TÀI KHOẢN ADMIN GỐC (CHẠY 1 LẦN)
 
-# 2. Tạo tài khoản Admin gốc đầu tiên
-npm run bootstrap:admin -- --email admin@riseielts.com --password "<MAT_KHAU_ADMIN_MANH>" --fullname "RISE System Admin"
+1. **Kiểm tra HTTPS & Bật Đám mây cam Cloudflare:**
+   - Mở trình duyệt truy cập `https://riseielts.com/api/v1/health/ready` -> Khi thấy `"status": "ok"`, `"mongodb": { "status": "up" }`, `"redis": { "status": "up" }` nghĩa là Caddy đã lấy xong chứng chỉ SSL chuẩn!
+   - Quay lại **Cloudflare -> DNS -> Records**: Bật công tắc cả 2 bản ghi `A` (`@` và `www`) từ *DNS only* sang **Proxied (Đám mây cam)** để kích hoạt chống DDoS, WAF và CDN toàn diện.
+
+2. **Khởi tạo Indexes MongoDB & Tạo tài khoản Quản trị viên đầu tiên:**
+   SSH vào VPS và chạy 2 lệnh sau thông qua container `ielts-prod-backend-api` (giới hạn `NODE_OPTIONS="--max-old-space-size=256"` cho tiến trình CLI phụ để tiết kiệm RAM trên VPS 4GB):
+   ```bash
+   # 1. Đồng bộ toàn bộ Unique & Compound Indexes chuẩn trên 25 collections MongoDB Production
+   docker exec -e NODE_OPTIONS="--max-old-space-size=256" ielts-prod-backend-api \
+     node dist/database/scripts/init-indexes.js
+
+   # 2. Tạo tài khoản Admin gốc ở chế độ tương tác ẩn mật khẩu (khuyên dùng để không lưu mật khẩu vào bash history)
+   docker exec -it -e NODE_OPTIONS="--max-old-space-size=256" ielts-prod-backend-api \
+     node dist/database/scripts/bootstrap-admin.js
+   ```
+   > *(Mẹo: Nếu muốn truyền tham số trực tiếp không tương tác, bắt buộc bọc mật khẩu trong **dấu nháy đơn** `'...'` — ví dụ `--password 'MatKhau$Manh!2026'` — để Bash không nuốt ký tự `$` hoặc `!`).*
+
+   Sau bước này, đăng nhập ngay tại `https://riseielts.com/login`!
+
+---
+
+## VII. SỔ TAY VẬN HÀNH, XEM DB QUA COMPASS & KHÔI PHỤC BACKUP TỪ CLOUDFLARE R2
+
+### 7.1. Các lệnh kiểm tra nhanh trên VPS (`/opt/web-ielts`)
+```bash
+cd /opt/web-ielts
+
+# Xem trạng thái sức khỏe & mức ăn RAM/CPU thực tế của từng container
+docker compose -f docker-compose.prod.yml --env-file .env.production ps
+docker stats --no-stream
+
+# Xem log trực tiếp của Backend API, Worker hoặc R2 Backup Daemon
+docker logs -f --tail 100 ielts-prod-backend-api
+docker logs -f --tail 100 ielts-prod-backend-worker
+docker logs -f --tail 100 ielts-prod-db-backup
 ```
 
----
+### 7.2. Xem Database Production bằng MongoDB Compass an toàn qua SSH Tunnel
+Vì cổng `27017` đã được khóa kín khỏi Internet để chống tấn công, hãy nối cổng nội bộ `127.0.0.1:27019` trên máy cá nhân vào container Mongo qua SSH Tunnel:
+1. Mở 1 cửa sổ **PowerShell** trên máy tính cá nhân và giữ cửa sổ này chạy trong lúc xem DB:
+   ```powershell
+   $MONGO_IP = (ssh root@<IP_VPS_VN4> "docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' ielts-prod-mongo").Trim()
+   ssh -N -L 127.0.0.1:27019:${MONGO_IP}:27017 root@<IP_VPS_VN4>
+   ```
+2. Mở **MongoDB Compass** -> **New Connection** và dán chuỗi kết nối trỏ vào cổng cục bộ `127.0.0.1:27019`:
+   ```text
+   mongodb://ielts_prod_app:<MONGO_APP_PASSWORD>@127.0.0.1:27019/ielts_lms_prod?authSource=ielts_lms_prod&directConnection=true
+   ```
+3. Sau khi kiểm tra xong, bấm `Ctrl+C` ở cửa sổ PowerShell để đóng SSH Tunnel.
 
-## VII. GIÁM SÁT VẬN HÀNH & XỬ LÝ SỰ CỐ NHANH
+### 7.3. Sao lưu thủ công & Khôi phục Database từ Cloudflare R2 (1 lệnh)
+Hệ thống tự động sao lưu toàn bộ MongoDB lúc **`03:00` sáng hằng ngày** lên R2 (`backups/mongodb/`). Ngoài ra bạn luôn chủ động được bất cứ lúc nào trên VPS:
 
-1. **Kiểm tra sức khỏe toàn diện:**
-   - Truy cập `https://riseielts.com/api/v1/health/ready` -> Nếu trả về `"status": "ok"` cùng `"database": { "status": "up" }` và `"redis": { "status": "up" }` nghĩa là toàn bộ Frontend -> Private Network -> API -> MongoDB Atlas -> Redis đã thông suốt 100%.
-2. **Thiết lập cảnh báo tự động (0đ):**
-   - Tạo tài khoản miễn phí tại [betterstack.com](https://betterstack.com/uptime), thêm monitor kiểm tra URL `https://riseielts.com/api/v1/health/ready` mỗi **3 phút** từ khu vực **Asia (Singapore)** -> bật thông báo qua Email hoặc Telegram.
-3. **Lỗi tải Audio / Ảnh lên Cloudflare R2 bị chặn CORS:**
-   - Mở F12 -> tab Network khi giáo viên upload file. Nếu request `PUT` tới `*.r2.cloudflarestorage.com` báo lỗi CORS, kiểm tra lại mảng `"AllowedOrigins"` trong mục II.2 trên Cloudflare R2 đã khớp chính xác domain `https://...` (không có dấu `/` ở cuối) hay chưa.
-4. **Quy trình cập nhật tính năng về sau:**
-   - Chỉ cần commit và `git push origin main`.
-   - GitHub Actions (`.github/workflows/ci.yml`) sẽ tự động chạy toàn bộ Typecheck, Lint, Unit Tests, 11 bộ Backend Jest E2E và Playwright E2E.
-   - Ngay khi CI báo xanh, Railway Singapore tự động build bản mới và chuyển lưu lượng sang container mới mượt mà (Zero-Downtime Rolling Deploy). Nếu cần quay lại bản cũ, chỉ cần bấm **Rollback** 1 cú click trong tab **Deployments** của Railway.
+```bash
+# 1. Chụp ngay 1 bản Backup mới đẩy lên Cloudflare R2 trước khi bảo trì lớn
+docker exec ielts-prod-db-backup node dist/database/scripts/r2-backup.js backup
+
+# 2. Xem danh sách toàn bộ các bản Backup đang lưu trên Cloudflare R2 (mới nhất xếp đầu)
+docker exec ielts-prod-db-backup node dist/database/scripts/r2-backup.js list
+
+# 3. Khôi phục toàn bộ Database từ một bản Backup trên R2 (tạm dừng API & Worker khi ghi đè DB để an toàn dữ liệu)
+cd /opt/web-ielts
+docker compose -f docker-compose.prod.yml --env-file .env.production stop backend-api backend-worker
+
+docker exec ielts-prod-db-backup node dist/database/scripts/r2-backup.js restore \
+  --key=backups/mongodb/ielts-lms-YYYY-MM-DDTHH-mm-ss-sssZ.archive.gz \
+  --confirm-restore
+
+docker compose -f docker-compose.prod.yml --env-file .env.production start backend-api backend-worker
+
+# Đợi vài giây cho backend-api khởi động xong (đạt healthy), sau đó đồng bộ lại indexes với trần RAM 256MB:
+until docker exec ielts-prod-backend-api wget -qO- http://127.0.0.1:3000/api/v1/health/ready 2>/dev/null | grep -q '"status":"ok"'; do sleep 2; done
+docker exec -e NODE_OPTIONS="--max-old-space-size=256" ielts-prod-backend-api \
+  node dist/database/scripts/init-indexes.js
+```

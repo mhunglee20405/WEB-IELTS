@@ -554,5 +554,94 @@ describe('SubmissionsService', () => {
       expect(res.questions[0].explanation).toBe('Paragraph 1');
     });
   });
+
+  describe('EXCUSED guard, v2 question fields, and points === 0 parity (DOM-05, F-22)', () => {
+    it('rejects submit when studentAssignment status is EXCUSED', async () => {
+      assignmentModel.findById.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(sampleAssignment),
+        }),
+      });
+      studentAssignmentModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleStudentAssignment,
+          status: StudentAssignmentStatus.EXCUSED,
+        }),
+      });
+
+      await expect(
+        service.submit(
+          assignmentId.toHexString(),
+          { answers: [{ questionId: 'q-mcq', value: 'A' }] },
+          studentActor,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('preserves points === 0 on practice questions and grades v2 number + grading.acceptedKeys questions', async () => {
+      const v2Snapshot = {
+        title: 'V2 Zero-Point & AcceptedKeys Snapshot',
+        type: ExerciseType.READING,
+        passScore: 70,
+        version: 2,
+        questions: [
+          {
+            number: 1,
+            type: 'SHORT_ANSWER',
+            prompt: 'Example ungraded question (0 points)',
+            points: 0,
+            grading: { acceptedKeys: ['example'] },
+          },
+          {
+            number: 2,
+            type: 'SHORT_ANSWER',
+            prompt: 'Real graded question (2 points)',
+            points: 2,
+            grading: { acceptedKeys: ['climate change'], maxWords: 2 },
+          },
+        ],
+      };
+
+      assignmentModel.findById.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            ...sampleAssignment,
+            exerciseSnapshot: v2Snapshot,
+          }),
+        }),
+      });
+      studentAssignmentModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleStudentAssignment,
+          status: StudentAssignmentStatus.NOT_STARTED,
+          save: jest.fn().mockResolvedValue(true),
+        }),
+      });
+      submissionModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([]),
+        }),
+      });
+
+      // Answer Q1 wrong (0 pts) and Q2 right (2 pts) -> earned 2 / totalPossible 2 = 100% PASS!
+      const res: any = await service.submit(
+        assignmentId.toHexString(),
+        {
+          answers: [
+            { questionId: '1', value: 'wrong' },
+            { questionId: '2', value: 'climate change' },
+          ],
+        },
+        studentActor,
+      );
+
+      expect(res.scorePercent).toBe(100);
+      expect(res.isPassed).toBe(true);
+      expect(res.feedback[0].points).toBe(0);
+      expect(res.feedback[0].isCorrect).toBe(false);
+      expect(res.feedback[1].points).toBe(2);
+      expect(res.feedback[1].isCorrect).toBe(true);
+    });
+  });
 });
 

@@ -786,6 +786,104 @@ describe('CoursesService', () => {
       const rosterPage: any = await service.getStudents(courseId.toHexString(), adminActor, 1, 10);
       expect(rosterPage.totalPages).toBe(3);
     });
+
+    it('blocks dual-role { role: student, roles: [student, teacher] } from bypassing teacher ownership and grants full visibility to { role: teacher, roles: [teacher, admin] } (AUTH-01 & F-11)', async () => {
+      const otherTeacherCourse = {
+        ...sampleCourse,
+        teacherId: new Types.ObjectId(),
+      };
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(otherTeacherCourse),
+      });
+
+      const dualStudentTeacher: any = {
+        _id: new Types.ObjectId(),
+        role: UserRole.STUDENT,
+        roles: [UserRole.STUDENT, UserRole.TEACHER],
+      };
+
+      await expect(
+        service.update(courseId.toHexString(), { title: 'Escalation Attempt' }, dualStudentTeacher),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.getStudents(courseId.toHexString(), dualStudentTeacher, 1, 10),
+      ).rejects.toThrow(ForbiddenException);
+
+      const dualTeacherAdmin: any = {
+        _id: new Types.ObjectId(),
+        role: UserRole.TEACHER,
+        roles: [UserRole.TEACHER, UserRole.ADMIN],
+      };
+      courseModel.find.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          skip: jest.fn().mockReturnValue({
+            limit: jest.fn().mockReturnValue({
+              sort: jest.fn().mockReturnValue({
+                exec: jest.fn().mockResolvedValue([sampleCourse]),
+              }),
+            }),
+          }),
+        }),
+      });
+      courseModel.countDocuments.mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(1) });
+      (enrollmentModel as any).aggregate = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue([]),
+      });
+
+      await service.findAll(dualTeacherAdmin, { page: 1, limit: 10 });
+      expect(courseModel.find).toHaveBeenLastCalledWith({});
+    });
+
+    it('supports clearing startDate, endDate, and defaultMeetUrl by passing null in UpdateCourseDto and CoursesService.update (F-12)', async () => {
+      const { plainToInstance } = await import('class-transformer');
+      const { validate } = await import('class-validator');
+      const { UpdateCourseDto } = await import('./dto/update-course.dto');
+
+      const dtoInstance = plainToInstance(UpdateCourseDto, {
+        startDate: null,
+        endDate: null,
+        defaultMeetUrl: null,
+      });
+      const validationErrors = await validate(dtoInstance);
+      expect(validationErrors).toHaveLength(0);
+
+      courseModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleCourse,
+          startAt: new Date('2026-10-01T00:00:00Z'),
+          endAt: new Date('2026-12-31T00:00:00Z'),
+          defaultMeetUrl: 'https://meet.google.com/abc-defg-hij',
+          weeklySchedule: [],
+        }),
+      });
+      courseModel.findByIdAndUpdate.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            ...sampleCourse,
+            weeklySchedule: [],
+          }),
+        }),
+      });
+
+      await service.update(
+        courseId.toHexString(),
+        { startDate: null, endDate: null, defaultMeetUrl: null } as any,
+        adminActor,
+      );
+
+      expect(courseModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        courseId.toHexString(),
+        expect.objectContaining({
+          $unset: {
+            startAt: '',
+            endAt: '',
+            defaultMeetUrl: '',
+          },
+        }),
+        expect.objectContaining({ new: true }),
+      );
+    });
   });
 });
 

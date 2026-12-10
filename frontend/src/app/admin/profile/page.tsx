@@ -436,10 +436,15 @@ export default function AdminProfilePage() {
                 />
                 <button
                   type="button"
+                  aria-label={showEmailCurrentPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
                   onClick={() => setShowEmailCurrentPassword((prev) => !prev)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-[#66636F] hover:text-[#17161C] dark:hover:text-[#F5F5F5]"
                 >
-                  {showEmailCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {showEmailCurrentPassword ? (
+                    <EyeOff className="h-4 w-4" aria-hidden={true} />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden={true} />
+                  )}
                 </button>
               </div>
             </div>
@@ -507,10 +512,15 @@ export default function AdminProfilePage() {
                   />
                   <button
                     type="button"
+                    aria-label={showCurrentPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
                     onClick={() => setShowCurrentPassword((prev) => !prev)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-[#66636F] hover:text-[#17161C] dark:hover:text-[#F5F5F5]"
                   >
-                    {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    {showCurrentPassword ? (
+                      <EyeOff className="h-4 w-4" aria-hidden={true} />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden={true} />
+                    )}
                   </button>
                 </div>
               </div>
@@ -533,10 +543,15 @@ export default function AdminProfilePage() {
                   />
                   <button
                     type="button"
+                    aria-label={showNewPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
                     onClick={() => setShowNewPassword((prev) => !prev)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-[#66636F] hover:text-[#17161C] dark:hover:text-[#F5F5F5]"
                   >
-                    {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    {showNewPassword ? (
+                      <EyeOff className="h-4 w-4" aria-hidden={true} />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden={true} />
+                    )}
                   </button>
                 </div>
               </div>
@@ -559,10 +574,15 @@ export default function AdminProfilePage() {
                   />
                   <button
                     type="button"
+                    aria-label={showConfirmPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
                     onClick={() => setShowConfirmPassword((prev) => !prev)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-[#66636F] hover:text-[#17161C] dark:hover:text-[#F5F5F5]"
                   >
-                    {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    {showConfirmPassword ? (
+                      <EyeOff className="h-4 w-4" aria-hidden={true} />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden={true} />
+                    )}
                   </button>
                 </div>
               </div>
@@ -575,7 +595,7 @@ export default function AdminProfilePage() {
                   <span>Tiêu chuẩn bảo mật mật khẩu:</span>
                 </div>
                 <ul className="mt-1 list-inside list-disc space-y-0.5 text-[11px] text-[#66636F] dark:text-[#A39FB0]">
-                  <li>Tối thiểu 8 ký tự, tối đa 64 ký tự.</li>
+                  <li>Tối thiểu 8 ký tự, tối đa 128 ký tự.</li>
                   <li>Bao gồm ít nhất: 1 chữ hoa, 1 chữ thường, 1 chữ số, 1 ký tự đặc biệt (@$!%*?&#^_-).</li>
                   <li>Không được sử dụng lại mật khẩu hiện tại.</li>
                 </ul>

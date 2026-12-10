@@ -2,6 +2,7 @@ import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@
 import { Reflector } from '@nestjs/core';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 import { UserRole } from 'src/database/schemas/enums';
+import { getEffectiveRoles } from '../utils/role.util';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -23,12 +24,7 @@ export class RolesGuard implements CanActivate {
       throw new ForbiddenException('Authentication required');
     }
 
-    const effectiveRoles: UserRole[] =
-      Array.isArray(user.roles) && user.roles.length > 0
-        ? user.roles
-        : user.role
-          ? [user.role]
-          : [];
+    const effectiveRoles = getEffectiveRoles(user);
 
     if (!requiredRoles.some((role) => effectiveRoles.includes(role))) {
       throw new ForbiddenException('Insufficient permissions');

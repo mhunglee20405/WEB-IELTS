@@ -22,8 +22,11 @@ export class AssignmentReminderProcessor extends WorkerHost implements OnApplica
 
   async onApplicationBootstrap(): Promise<void> {
     const role = (this.configService?.get<string>('appRole', 'all') || 'all').toLowerCase();
-    if (role === 'api') {
-      await (this as any).worker?.close?.();
+    if (role === 'api' || role === 'backup') {
+      const workerInstance =
+        (this as any)._worker ??
+        (Object.prototype.hasOwnProperty.call(this, 'worker') ? (this as any).worker : undefined);
+      await workerInstance?.close?.();
     }
   }
 

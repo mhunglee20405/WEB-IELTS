@@ -67,9 +67,9 @@ export interface CourseFormSubmitPayload {
   status: CourseStatus;
   teacherId: string;
   timezone: string;
-  startDate?: string;
-  endDate?: string;
-  defaultMeetUrl?: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  defaultMeetUrl?: string | null;
   weeklySchedule?: CourseWeeklySlot[];
 }
 
@@ -291,6 +291,15 @@ export function CourseForm({
     }
 
     setFieldErrors({});
+    if (mode === "edit") {
+      await onSubmit({
+        ...parsed.data,
+        startDate: parsed.data.startDate ?? null,
+        endDate: parsed.data.endDate ?? null,
+        defaultMeetUrl: parsed.data.defaultMeetUrl ?? null,
+      });
+      return;
+    }
     await onSubmit(parsed.data);
   };
 

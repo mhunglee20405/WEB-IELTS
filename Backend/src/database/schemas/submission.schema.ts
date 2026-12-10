@@ -11,6 +11,9 @@ export class SubmissionAnswer {
 
   @Prop({ min: 0 })
   awardedPoints?: number;
+
+  @Prop()
+  isCorrect?: boolean;
 }
 
 export type SubmissionDocument = Submission & Document;
@@ -29,7 +32,10 @@ export class Submission {
   @Prop({ required: true, min: 1 })
   attemptNo: number;
 
-  @Prop({ type: [{ questionId: String, value: String, awardedPoints: Number }], default: [] })
+  @Prop({
+    type: [{ questionId: String, value: String, awardedPoints: Number, isCorrect: Boolean }],
+    default: [],
+  })
   answers: SubmissionAnswer[];
 
   @Prop({ required: true, min: 0, max: 100 })

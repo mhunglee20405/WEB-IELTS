@@ -301,22 +301,36 @@ export function QuestionNavigator({
 
     // Allow React frame render when switching parts before awaiting scroll completion
     await new Promise<void>((resolve) => {
-      window.requestAnimationFrame(() => resolve());
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 0);
+      }
     });
     if (seq !== jumpSeqRef.current) return;
 
     const target = document.getElementById(`exam-question-${questionId}`);
     if (!target) return;
 
-    const result = target.scrollIntoView({
-      behavior: "smooth",
-      block: "center",
-    }) as unknown;
-    if (result && typeof (result as Promise<void>).then === "function") {
-      await result;
+    if (!target.hasAttribute("tabindex") && target.tabIndex < 0) {
+      target.setAttribute("tabindex", "-1");
+    }
+
+    if (typeof target.scrollIntoView === "function") {
+      const result = target.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      }) as unknown;
+      if (result && typeof (result as Promise<void>).then === "function") {
+        await result;
+      }
     }
     if (seq !== jumpSeqRef.current) return;
     target.focus({ preventScroll: true });
+    const interactiveInput = target.querySelector<HTMLElement>(
+      'input:not([disabled]):not([type="hidden"]):not(.sr-only), select:not([disabled]), textarea:not([disabled])',
+    );
+    interactiveInput?.focus({ preventScroll: true });
   };
 
   return (

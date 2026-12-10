@@ -19,8 +19,20 @@ import {
   VocabReviewStatus,
 } from 'src/database/schemas/user-vocab-notebook.schema';
 import { ExamTest, ExamTestDocument } from 'src/database/schemas/exam-test.schema';
-import { ExamTestStatus, UserRole } from 'src/database/schemas/enums';
+import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.schema';
+import {
+  StudentAssignment,
+  StudentAssignmentDocument,
+} from 'src/database/schemas/student-assignment.schema';
+import {
+  AssignmentStatus,
+  ExamTestStatus,
+  StudentAssignmentStatus,
+  UserRole,
+} from 'src/database/schemas/enums';
+import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { UserDocument } from 'src/database/schemas/user.schema';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { extractObjectId } from 'src/modules/exam-tests/mappers/exam-test.mapper';
 import {
   BulkSaveUserVocabDto,
@@ -61,7 +73,139 @@ export class VocabularyService {
     @Optional()
     @InjectModel(ExamTest.name)
     private readonly examTestModel?: Model<ExamTestDocument>,
+    @Optional()
+    @InjectModel(Assignment.name)
+    private readonly assignmentModel?: Model<AssignmentDocument>,
+    @Optional()
+    @InjectModel(StudentAssignment.name)
+    private readonly studentAssignmentModel?: Model<StudentAssignmentDocument>,
   ) {}
+
+  private async execOptionalQuery<T>(query: any): Promise<T> {
+    if (!query) return query;
+    return typeof query.exec === 'function' ? await query.exec() : await query;
+  }
+
+  private async assertStudentPassageVocabAccessible(
+    meta: ResolvedPassageInfo,
+    docs: any[],
+    actor?: UserDocument,
+    fallbackTestId?: string,
+  ): Promise<void> {
+    const isPrivileged =
+      Boolean(actor) &&
+      (isAdminActor(actor) ||
+        (hasRole(actor, UserRole.TEACHER) &&
+          Boolean(meta.createdBy) &&
+          meta.createdBy === extractObjectId(actor!._id)));
+
+    if (isPrivileged) {
+      return;
+    }
+
+    if (meta.testStatus && meta.testStatus !== ExamTestStatus.PUBLISHED) {
+      throw new ForbiddenException('This exam test is not published');
+    }
+
+    const candidateTestId =
+      meta.testId ||
+      (docs[0]?.testId ? extractObjectId(docs[0].testId) : undefined) ||
+      fallbackTestId;
+
+    if (
+      !meta.testStatus &&
+      candidateTestId &&
+      Types.ObjectId.isValid(candidateTestId) &&
+      this.examTestModel &&
+      typeof this.examTestModel.findById === 'function'
+    ) {
+      const q = this.examTestModel.findById(candidateTestId);
+      const sel = typeof (q as any)?.select === 'function' ? (q as any).select('status') : q;
+      const ln = typeof (sel as any)?.lean === 'function' ? (sel as any).lean() : sel;
+      const parentTest: any = await this.execOptionalQuery(ln);
+      if (parentTest && parentTest.status !== ExamTestStatus.PUBLISHED) {
+        throw new ForbiddenException('This exam test is not published');
+      }
+    }
+
+    if (
+      actor?._id &&
+      candidateTestId &&
+      Types.ObjectId.isValid(candidateTestId) &&
+      this.assignmentModel &&
+      this.studentAssignmentModel &&
+      typeof this.assignmentModel.find === 'function' &&
+      typeof this.studentAssignmentModel.find === 'function'
+    ) {
+      const testObjId = new Types.ObjectId(candidateTestId);
+      const asgQuery = this.assignmentModel.find({
+        $or: [{ examTestId: testObjId }, { exerciseId: testObjId }],
+      });
+      const asgDocs: any[] = (await this.execOptionalQuery(asgQuery)) || [];
+      const nowMs = Date.now();
+      const lockingAsgMap = new Map<string, any>();
+      const lockingAsgIds: Types.ObjectId[] = [];
+      for (const a of asgDocs) {
+        if (!a) continue;
+        const st = String(a.status || '').toLowerCase();
+        if (st === AssignmentStatus.DRAFT) continue;
+        const isUnopened =
+          st === AssignmentStatus.SCHEDULED ||
+          (Boolean(a.openAt) && nowMs < new Date(a.openAt).getTime());
+        const isStrictActive =
+          (st === AssignmentStatus.PUBLISHED || st === AssignmentStatus.AVAILABLE) &&
+          Boolean(a.strictExamMode);
+        if (isUnopened || isStrictActive) {
+          const aid = extractObjectId(a._id);
+          lockingAsgMap.set(aid, a);
+          if (Types.ObjectId.isValid(aid)) {
+            lockingAsgIds.push(new Types.ObjectId(aid));
+          }
+        }
+      }
+
+      if (lockingAsgIds.length > 0) {
+        const saQuery = this.studentAssignmentModel.find({
+          studentId: actor._id,
+          assignmentId: { $in: lockingAsgIds },
+          status: { $ne: StudentAssignmentStatus.EXCUSED },
+        });
+        const saDocs: any[] = (await this.execOptionalQuery(saQuery)) || [];
+        const defaultPass = getRuntimeAcademicSettings().passScorePercent;
+        for (const sa of saDocs) {
+          if (!sa || sa.status === StudentAssignmentStatus.EXCUSED) continue;
+          const a = lockingAsgMap.get(extractObjectId(sa.assignmentId));
+          if (!a) continue;
+          const st = String(a.status || '').toLowerCase();
+          const isUnopened =
+            st === AssignmentStatus.SCHEDULED ||
+            (Boolean(a.openAt) && nowMs < new Date(a.openAt).getTime());
+          if (isUnopened) {
+            throw new ForbiddenException({
+              statusCode: 403,
+              error: 'Forbidden',
+              code: 'EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT',
+              message: 'Vocabulary for this passage is locked until the assignment opens.',
+            });
+          }
+          const threshold = a.targetScorePercent ?? defaultPass;
+          const passed = Boolean(
+            sa.isTargetAchieved ||
+              sa.status === StudentAssignmentStatus.PASSED ||
+              (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= threshold),
+          );
+          if (Boolean(a.strictExamMode) && !passed) {
+            throw new ForbiddenException({
+              statusCode: 403,
+              error: 'Forbidden',
+              code: 'EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT',
+              message: 'Vocabulary for this passage is locked during strict exam mode until you pass.',
+            });
+          }
+        }
+      }
+    }
+  }
 
   private mapPassageVocab(doc: any) {
     return {
@@ -140,10 +284,10 @@ export class VocabularyService {
     actor?: UserDocument,
     explicitTestId?: string,
   ): Promise<void> {
-    if (actor?.role === UserRole.ADMIN) {
+    if (isAdminActor(actor)) {
       return;
     }
-    if (!actor || actor.role !== UserRole.TEACHER) {
+    if (!actor || !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Only teachers or admins can manage passage vocabulary');
     }
     if (!this.examTestModel) {
@@ -478,20 +622,7 @@ export class VocabularyService {
       this.resolvePassageMetadata(cleanPassageId),
     ]);
 
-    if (!actor || actor.role === UserRole.STUDENT) {
-      if (meta.testStatus && meta.testStatus !== ExamTestStatus.PUBLISHED) {
-        throw new ForbiddenException('This exam test is not published');
-      }
-      if (!meta.testStatus && docs[0]?.testId && this.examTestModel && typeof this.examTestModel.findById === 'function') {
-        const q = this.examTestModel.findById(docs[0].testId);
-        const sel = typeof (q as any)?.select === 'function' ? (q as any).select('status') : q;
-        const ln = typeof (sel as any)?.lean === 'function' ? (sel as any).lean() : sel;
-        const parentTest = typeof (ln as any)?.exec === 'function' ? await (ln as any).exec() : await ln;
-        if (parentTest && parentTest.status !== ExamTestStatus.PUBLISHED) {
-          throw new ForbiddenException('This exam test is not published');
-        }
-      }
-    }
+    await this.assertStudentPassageVocabAccessible(meta, docs, actor);
 
     return {
       passageId: cleanPassageId,
@@ -679,6 +810,8 @@ export class VocabularyService {
         .lean()
         .exec(),
     ]);
+
+    await this.assertStudentPassageVocabAccessible(meta, teacherVocabs, actor, dto.testId);
 
     const sourceList: Array<{
       id?: Types.ObjectId;

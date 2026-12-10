@@ -1,7 +1,9 @@
-import { Schema } from 'mongoose';
+import { model, Schema, Types } from 'mongoose';
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DatabaseModule } from '../database.module';
 import { AssignmentSchema } from './assignment.schema';
+import { CourseSchema } from './course.schema';
 import { AuditLogSchema } from './audit-log.schema';
 import { EmailDeliverySchema } from './email-delivery.schema';
 import { FeedbackCategory, FeedbackStatus, NotificationType } from './enums';
@@ -115,7 +117,7 @@ describe('MongoDB Schema & Index Integrity', () => {
   });
 
   describe('AssignmentSchema', () => {
-    it('defines optional examTestId referencing ExamTest while keeping required exerciseId', () => {
+    it('defines optional examTestId referencing ExamTest, makes exerciseId optional when examTestId is present, and scopes idempotencyKey index to assignedBy (DB-03, F-15)', () => {
       const examTestIdPath = AssignmentSchema.path('examTestId');
       expect(examTestIdPath).toBeDefined();
       expect(examTestIdPath.options.ref).toBe('ExamTest');
@@ -124,7 +126,31 @@ describe('MongoDB Schema & Index Integrity', () => {
       const exerciseIdPath = AssignmentSchema.path('exerciseId');
       expect(exerciseIdPath).toBeDefined();
       expect(exerciseIdPath.options.ref).toBe('Exercise');
-      expect(exerciseIdPath.isRequired).toBe(true);
+
+      const TempAssignment = model('TempAssignmentValidationCheck', AssignmentSchema);
+      const withExamTestOnly = new TempAssignment({
+        courseId: new Types.ObjectId(),
+        examTestId: new Types.ObjectId(),
+        exerciseVersion: 1,
+        assignedBy: new Types.ObjectId(),
+        openAt: new Date(),
+        deadlineAt: new Date(Date.now() + 3600_000),
+      });
+      expect(withExamTestOnly.validateSync()).toBeUndefined();
+
+      const withNeither = new TempAssignment({
+        courseId: new Types.ObjectId(),
+        exerciseVersion: 1,
+        assignedBy: new Types.ObjectId(),
+        openAt: new Date(),
+        deadlineAt: new Date(Date.now() + 3600_000),
+      });
+      const err = withNeither.validateSync();
+      expect(err?.errors?.exerciseId).toBeDefined();
+
+      const scopedIdemIdx = findIndex(AssignmentSchema, { assignedBy: 1, idempotencyKey: 1 });
+      expect(scopedIdemIdx).toBeDefined();
+      expect(scopedIdemIdx![1]).toMatchObject({ unique: true });
     });
   });
 
@@ -197,7 +223,11 @@ describe('MongoDB Schema & Index Integrity', () => {
       expect(idempotencyIdx![1]).toMatchObject({ unique: true });
     });
 
-    it('PassageVocabSchema and UserVocabNotebookSchema enforce MongoDB-valid unique deduplication', () => {
+    it('PassageVocabSchema and UserVocabNotebookSchema enforce MongoDB-valid unique deduplication and drop redundant single-field prefix indexes (DB-03)', () => {
+      expect(PassageVocabSchema.path('passageId').options.index).toBeUndefined();
+      expect(PassageVocabSchema.path('testId').options.index).toBeUndefined();
+      expect(UserVocabNotebookSchema.path('userId').options.index).toBeUndefined();
+
       const passageUniqueIdx = findIndex(PassageVocabSchema, {
         passageId: 1,
         normalizedWord: 1,
@@ -425,7 +455,13 @@ describe('MongoDB Schema & Index Integrity', () => {
       } as unknown as ConfigService;
 
       const dbModule = new DatabaseModule(mockConnection, mockConfig);
-      await expect(dbModule.onApplicationBootstrap()).resolves.toBeUndefined();
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      try {
+        await expect(dbModule.onApplicationBootstrap()).resolves.toBeUndefined();
+        expect(warnSpy).toHaveBeenCalled();
+      } finally {
+        warnSpy.mockRestore();
+      }
 
       expect(modelA.createIndexes).toHaveBeenCalledTimes(1);
       expect(modelB.createIndexes).toHaveBeenCalledTimes(1);
@@ -443,6 +479,35 @@ describe('MongoDB Schema & Index Integrity', () => {
       const dbModule = new DatabaseModule(mockConnection, testConfig);
       await expect(dbModule.onApplicationBootstrap()).resolves.toBeUndefined();
       expect(createIndexes).not.toHaveBeenCalled();
+    });
+
+    it('enforces 0.5 IELTS band increments on StudentProfileSchema and CourseSchema (DB-03)', () => {
+      const TempStudentProfile = model('TempStudentProfileBandCheck', StudentProfileSchema);
+      const badProfile = new TempStudentProfile({
+        userId: new Types.ObjectId(),
+        currentBand: 6.3,
+        targetBand: 7.5,
+      });
+      expect(badProfile.validateSync()?.errors?.currentBand).toBeDefined();
+
+      const goodProfile = new TempStudentProfile({
+        userId: new Types.ObjectId(),
+        currentBand: 6.5,
+        targetBand: 7.5,
+      });
+      expect(goodProfile.validateSync()).toBeUndefined();
+
+      const TempCourse = model('TempCourseBandCheck', CourseSchema);
+      const badCourse = new TempCourse({
+        code: 'C-01',
+        title: 'Course 1',
+        startBand: 5.0,
+        targetBand: 6.7,
+        type: 'group',
+        teacherId: new Types.ObjectId(),
+        createdBy: new Types.ObjectId(),
+      });
+      expect(badCourse.validateSync()?.errors?.targetBand).toBeDefined();
     });
   });
 });

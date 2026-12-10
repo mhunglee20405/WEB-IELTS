@@ -30,7 +30,10 @@ import {
 } from "@/components/ui";
 import { examAttemptsApi, readingTranslationsApi } from "@/lib/api/endpoints";
 import { examKeys } from "@/lib/api/query-keys";
-import { formatExamDurationSeconds } from "@/lib/exam/question-meta";
+import {
+  COMPLETION_QUESTION_TYPES,
+  formatExamDurationSeconds,
+} from "@/lib/exam/question-meta";
 import { cn } from "@/lib/utils/cn";
 
 export default function StudentExamResultPage() {
@@ -74,7 +77,11 @@ export default function StudentExamResultPage() {
   });
 
   const reviewItems = reviewQuery.data?.items ?? [];
-  const reviewParts = reviewQuery.data?.parts ?? [];
+  const rawReviewParts = reviewQuery.data?.parts ?? [];
+  const reviewParts =
+    result?.mode === "PART" && result.partId
+      ? rawReviewParts.filter((p) => p.id === result.partId)
+      : rawReviewParts;
   const activeTranscriptPart =
     reviewParts.find((p) => p.id === selectedTranscriptPartId) ?? reviewParts[0];
   const activeReadingPart =
@@ -602,12 +609,44 @@ export default function StudentExamResultPage() {
                 >
                   <div className="space-y-3" data-testid="answer-review-list">
                     {filteredReviewItems.map((item) => {
+                      const formatAns = (val: string) =>
+                        val === "NOT_GIVEN" ? "NOT GIVEN" : val;
+                      const isSingleAnswerCompletion =
+                        (Boolean(item.questionType) &&
+                          COMPLETION_QUESTION_TYPES.has(item.questionType!)) ||
+                        item.questionType === "SHORT_ANSWER";
+
                       const stuText = Array.isArray(item.studentAnswer)
-                        ? item.studentAnswer.join(", ")
-                        : (item.studentAnswer ?? "— (Bỏ trống)");
-                      const corrText = Array.isArray(item.correctAnswer)
-                        ? item.correctAnswer.join(", ")
-                        : (item.correctAnswer ?? "—");
+                        ? item.studentAnswer.map((v) => formatAns(String(v))).join(", ")
+                        : item.studentAnswer !== null &&
+                            item.studentAnswer !== undefined &&
+                            String(item.studentAnswer) !== ""
+                          ? formatAns(String(item.studentAnswer))
+                          : "— (Bỏ trống)";
+
+                      const corrText = (() => {
+                        if (
+                          isSingleAnswerCompletion &&
+                          item.acceptedAnswers &&
+                          item.acceptedAnswers.length > 0
+                        ) {
+                          return formatAns(item.acceptedAnswers[0]!);
+                        }
+                        if (Array.isArray(item.correctAnswer)) {
+                          if (item.questionType !== "MULTIPLE_CHOICE_MULTIPLE") {
+                            return item.correctAnswer[0]
+                              ? formatAns(String(item.correctAnswer[0]))
+                              : "—";
+                          }
+                          return item.correctAnswer.map((v) => formatAns(String(v))).join(", ");
+                        }
+                        return item.correctAnswer !== null &&
+                          item.correctAnswer !== undefined &&
+                          String(item.correctAnswer) !== ""
+                          ? formatAns(String(item.correctAnswer))
+                          : "—";
+                      })();
+                      const formattedAccepted = item.acceptedAnswers?.map(formatAns);
                       return (
                         <div
                           key={item.questionId}
@@ -657,9 +696,9 @@ export default function StudentExamResultPage() {
                             <div className="rounded-lg bg-white px-3 py-2 ring-1 ring-emerald-200">
                               <span className="text-slate-500">Đáp án chuẩn: </span>
                               <strong className="text-emerald-800">{corrText}</strong>
-                              {item.acceptedAnswers && item.acceptedAnswers.length > 1 && (
+                              {formattedAccepted && formattedAccepted.length > 1 && (
                                 <span className="ml-1.5 text-slate-500">
-                                  (Chấp nhận: {item.acceptedAnswers.join(" / ")})
+                                  (Chấp nhận: {formattedAccepted.join(" / ")})
                                 </span>
                               )}
                             </div>

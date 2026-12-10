@@ -20,6 +20,7 @@ import {
 } from 'src/database/schemas/enums';
 import { TIMEZONE_VN } from 'src/common/constants';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { CoursesService, extractObjectId } from '../courses/courses.service';
 import { CreateLessonDto } from './dto/create-lesson.dto';
 import { UpdateLessonDto } from './dto/update-lesson.dto';
@@ -104,8 +105,11 @@ export class LessonsService {
     const course = await this.courseModel.findById(courseId).exec();
     if (!course) throw new NotFoundException('Course not found');
 
-    if (actor.role === UserRole.TEACHER) {
-      this.coursesService.assertTeacherOwns(course, (actor._id as Types.ObjectId).toHexString());
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot manage lessons');
+      }
+      this.coursesService.assertTeacherOwns(course, extractObjectId(actor._id));
     }
 
     if (course.status === CourseStatus.ARCHIVED) {
@@ -171,18 +175,29 @@ export class LessonsService {
 
     let allowedCourseIds: Types.ObjectId[] | null = null;
 
-    if (actor.role === UserRole.STUDENT) {
-      const enrollments = await this.enrollmentModel
-        .find({ studentId: actor._id, status: EnrollmentStatus.ACTIVE })
-        .select('courseId')
-        .exec();
-      allowedCourseIds = enrollments.map((e) => e.courseId as Types.ObjectId);
-    } else if (actor.role === UserRole.TEACHER) {
-      const courses = await this.courseModel
-        .find({ teacherId: actor._id })
-        .select('_id')
-        .exec();
-      allowedCourseIds = courses.map((c) => c._id as Types.ObjectId);
+    if (!isAdminActor(actor)) {
+      const courseIdMap = new Map<string, Types.ObjectId>();
+      if (hasRole(actor, UserRole.TEACHER)) {
+        const courses = await this.courseModel
+          .find({ teacherId: actor._id })
+          .select('_id')
+          .exec();
+        for (const c of courses) {
+          const cid = c._id as Types.ObjectId;
+          courseIdMap.set(cid.toHexString(), cid);
+        }
+      }
+      if (hasRole(actor, UserRole.STUDENT)) {
+        const enrollments = await this.enrollmentModel
+          .find({ studentId: actor._id, status: EnrollmentStatus.ACTIVE })
+          .select('courseId')
+          .exec();
+        for (const e of enrollments) {
+          const cid = e.courseId as Types.ObjectId;
+          courseIdMap.set(cid.toHexString(), cid);
+        }
+      }
+      allowedCourseIds = Array.from(courseIdMap.values());
     }
 
     if (allowedCourseIds !== null && query.courseId) {
@@ -246,8 +261,11 @@ export class LessonsService {
     const course = await this.courseModel.findById(lesson.courseId).exec();
     if (!course) throw new NotFoundException('Course not found');
 
-    if (actor.role === UserRole.TEACHER) {
-      this.coursesService.assertTeacherOwns(course, (actor._id as Types.ObjectId).toHexString());
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot manage lessons');
+      }
+      this.coursesService.assertTeacherOwns(course, extractObjectId(actor._id));
     }
 
     const rawStart = dto.startAt || dto.startTime;
@@ -284,8 +302,11 @@ export class LessonsService {
     const course = await this.courseModel.findById(lesson.courseId).exec();
     if (!course) throw new NotFoundException('Course not found');
 
-    if (actor.role === UserRole.TEACHER) {
-      this.coursesService.assertTeacherOwns(course, (actor._id as Types.ObjectId).toHexString());
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot manage lessons');
+      }
+      this.coursesService.assertTeacherOwns(course, extractObjectId(actor._id));
     }
 
     if (lesson.status === LessonStatus.COMPLETED) {
@@ -308,8 +329,11 @@ export class LessonsService {
     const course = await this.courseModel.findById(lesson.courseId).exec();
     if (!course) throw new NotFoundException('Course not found');
 
-    if (actor.role === UserRole.TEACHER) {
-      this.coursesService.assertTeacherOwns(course, (actor._id as Types.ObjectId).toHexString());
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot manage lessons');
+      }
+      this.coursesService.assertTeacherOwns(course, extractObjectId(actor._id));
     }
 
     const slotKey = (lesson as any).scheduleSlotKey;

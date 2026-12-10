@@ -112,5 +112,28 @@ export const assignmentsApi = {
       path: `/assignments/${encodeURIComponent(assignmentId)}/students${qs}`,
     });
   },
+
+  async listByStudentForTeacher(
+    studentId: string,
+    query: { page?: number; limit?: number } = {},
+  ): Promise<PaginatedResponse<StudentAssignmentSummary>> {
+    const qs = buildQueryString({ ...query });
+    const res = await apiRequest<
+      PaginatedResponse<StudentAssignmentSummary> | StudentAssignmentSummary[]
+    >({
+      method: "GET",
+      path: `/assignments/student-progress/${encodeURIComponent(studentId)}${qs}`,
+    });
+    if (Array.isArray(res)) {
+      return {
+        items: res,
+        page: query.page ?? 1,
+        limit: query.limit ?? (res.length || 20),
+        total: res.length,
+        totalPages: 1,
+      };
+    }
+    return res;
+  },
 };
 

@@ -29,9 +29,12 @@ function normalizeInMemoryTokens(tokens: AuthTokens | null): AuthTokens | null {
   if (!tokens) {
     return null;
   }
+  const keepRefreshInMemory = isMockApiMode();
   return {
     accessToken: tokens.accessToken,
-    ...(tokens.refreshToken !== undefined ? { refreshToken: tokens.refreshToken } : {}),
+    ...(keepRefreshInMemory && tokens.refreshToken !== undefined
+      ? { refreshToken: tokens.refreshToken }
+      : {}),
     ...(tokens.expiresIn !== undefined ? { expiresIn: tokens.expiresIn } : {}),
   };
 }
@@ -230,6 +233,9 @@ export const tokenStore = {
   },
 
   getRefreshToken(): string | null {
+    if (!isMockApiMode()) {
+      return null;
+    }
     return memoryTokens?.refreshToken ?? this.getSession()?.tokens.refreshToken ?? null;
   },
 

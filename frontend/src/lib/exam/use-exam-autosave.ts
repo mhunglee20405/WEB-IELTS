@@ -13,6 +13,7 @@ export interface UseExamAutosaveOptions {
   initialAnswers: Record<string, ExamAnswerValue>;
   initialFlaggedIds?: string[];
   initialRevision: number;
+  remainingSeconds?: number | null;
   disabled?: boolean;
   onServerSync?: (info: { serverTime: string; remainingSeconds: number }) => void;
   onAttemptLocked?: (reason: "EXPIRED" | "SUBMITTED") => void;
@@ -80,6 +81,7 @@ export function useExamAutosave({
   initialAnswers,
   initialFlaggedIds = [],
   initialRevision,
+  remainingSeconds,
   disabled = false,
   onServerSync,
   onAttemptLocked,
@@ -129,9 +131,16 @@ export function useExamAutosave({
   const inFlightPromiseRef = useRef<Promise<number> | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const saveSeqRef = useRef(0);
+  const remainingSecondsRef = useRef<number | null | undefined>(remainingSeconds);
+  const flushed5sRef = useRef(false);
+  const flushed2sRef = useRef(false);
 
   const onServerSyncRef = useRef(onServerSync);
   const onAttemptLockedRef = useRef(onAttemptLocked);
+
+  useEffect(() => {
+    remainingSecondsRef.current = remainingSeconds;
+  }, [remainingSeconds]);
 
   useEffect(() => {
     answersRef.current = answers;
@@ -290,18 +299,67 @@ export function useExamAutosave({
     }
   }, [attemptId, disabled]);
 
+  const flush = useCallback(async (): Promise<number> => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    return persistDraftToServer().catch(() => revisionRef.current);
+  }, [persistDraftToServer]);
+
   const scheduleAutosave = useCallback(() => {
     if (disabled) return;
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
     }
+    const rem = remainingSecondsRef.current;
+    const debounceMs = typeof rem === "number" && rem <= 15 ? 200 : 1100;
     debounceTimerRef.current = window.setTimeout(() => {
       debounceTimerRef.current = null;
       void persistDraftToServer().catch(() => {
         // Error state already exposed via syncStatus/errorMessage
       });
-    }, 1100);
+    }, debounceMs);
   }, [disabled, persistDraftToServer]);
+
+  useEffect(() => {
+    flushed5sRef.current = false;
+    flushed2sRef.current = false;
+  }, [attemptId]);
+
+  useEffect(() => {
+    if (disabled || typeof remainingSeconds !== "number") {
+      return;
+    }
+    if (remainingSeconds > 5) {
+      flushed5sRef.current = false;
+    }
+    if (remainingSeconds > 2) {
+      flushed2sRef.current = false;
+    }
+    if (remainingSeconds <= 0) {
+      return;
+    }
+    const hasDirty = dirtyQuestionIdsRef.current.size > 0 || dirtyFlaggedRef.current;
+    if (remainingSeconds <= 2 && !flushed2sRef.current) {
+      flushed2sRef.current = true;
+      flushed5sRef.current = true;
+      if (hasDirty) {
+        void flush();
+      }
+      return;
+    }
+    if (remainingSeconds <= 5 && !flushed5sRef.current) {
+      flushed5sRef.current = true;
+      if (hasDirty) {
+        void flush();
+      }
+      return;
+    }
+    if (remainingSeconds <= 15 && hasDirty && debounceTimerRef.current !== null) {
+      scheduleAutosave();
+    }
+  }, [disabled, flush, remainingSeconds, scheduleAutosave]);
 
   useEffect(() => {
     if (!disabled && (dirtyQuestionIdsRef.current.size > 0 || dirtyFlaggedRef.current)) {
@@ -399,6 +457,7 @@ export function useExamAutosave({
     errorMessage,
     setAnswer,
     toggleFlag,
+    flush,
     retrySave: persistDraftToServer,
     flushBeforeSubmit,
   };

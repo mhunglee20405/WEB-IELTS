@@ -16,7 +16,12 @@ import {
 import { getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys, systemKeys, teacherKeys } from "@/lib/api/query-keys";
 import { CreateAssignmentFormSchema } from "@/lib/api/schemas";
-import type { ExamMode, ExamPartAuthoring, ExamPartSummary } from "@/lib/api/types";
+import {
+  PASS_SCORE_THRESHOLD,
+  type ExamMode,
+  type ExamPartAuthoring,
+  type ExamPartSummary,
+} from "@/lib/api/types";
 import {
   DEFAULT_TIMEZONE,
   formatDateKeyVi,
@@ -75,6 +80,8 @@ export default function TeacherNewAssignmentPage() {
 
   const openTimeHm = academicSettingsQuery.data?.dailyOpenTimeHm ?? "06:00";
   const windowHours = academicSettingsQuery.data?.dailyWindowHours ?? 24;
+  const passScorePercent =
+    academicSettingsQuery.data?.passScorePercent ?? PASS_SCORE_THRESHOLD;
 
   const vnWindowPreview = useMemo(() => {
     try {
@@ -274,7 +281,7 @@ export default function TeacherNewAssignmentPage() {
       <PageHeader
         lead="Giao bài tập"
         title="hằng ngày"
-        subtitle="Chọn khóa học, đề đã xuất bản và ngày giao. Hệ thống tự động mở lúc 06:00 sáng và kết thúc lúc 06:00 sáng hôm sau (24 giờ) GMT+7."
+        subtitle={`Chọn khóa học, đề đã xuất bản và ngày giao. Hệ thống tự động mở lúc ${openTimeHm} và kết thúc lúc ${vnWindowPreview?.displayEndTime ?? openTimeHm} (${windowHours} giờ) GMT+7.`}
         actions={
           <Link
             href="/teacher/assignments"
@@ -287,12 +294,17 @@ export default function TeacherNewAssignmentPage() {
       />
 
       <QueryState
-        isLoading={coursesQuery.isLoading || exercisesQuery.isLoading}
-        isError={coursesQuery.isError || exercisesQuery.isError}
-        error={coursesQuery.error ?? exercisesQuery.error}
+        isLoading={
+          coursesQuery.isLoading || exercisesQuery.isLoading || examTestsQuery.isLoading
+        }
+        isError={
+          coursesQuery.isError || exercisesQuery.isError || examTestsQuery.isError
+        }
+        error={coursesQuery.error ?? exercisesQuery.error ?? examTestsQuery.error}
         onRetry={() => {
           void coursesQuery.refetch();
           void exercisesQuery.refetch();
+          void examTestsQuery.refetch();
         }}
         loadingLabel="Đang tải khóa học và ngân hàng đề..."
       >
@@ -647,7 +659,7 @@ export default function TeacherNewAssignmentPage() {
                       <span>Cho phép học viên làm lại bài (Retake)</span>
                     </label>
                     <p className="mt-0.5 text-[11px] text-slate-500">
-                      Khi bật, học viên có thể làm lại bài nhiều lần (hoặc theo số lượt tối đa) để cải thiện điểm số &ge; 70%.
+                      Khi bật, học viên có thể làm lại bài nhiều lần (hoặc theo số lượt tối đa) để cải thiện điểm số &ge; {passScorePercent}%.
                     </p>
                   </div>
 

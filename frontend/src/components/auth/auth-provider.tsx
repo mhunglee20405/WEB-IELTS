@@ -11,8 +11,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { setUnauthorizedHandler } from "@/lib/api/client";
+import { attemptTokenRefresh, setUnauthorizedHandler } from "@/lib/api/client";
 import { authApi } from "@/lib/api/endpoints";
+import { ApiError } from "@/lib/api/error";
 import { tokenStore } from "@/lib/api/token-store";
 import type { AuthUser, LoginRequest } from "@/lib/api/types";
 import { isMockApiMode } from "@/lib/env";
@@ -29,7 +30,7 @@ export interface AuthContextValue {
   updateUser?: (patch: Partial<AuthUser>) => void;
 }
 
-const AuthContext = createContext<AuthContextValue | null>(null);
+export const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -82,19 +83,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         if (!existingToken && !isMockApiMode()) {
-          try {
-            const refreshed = await authApi.refresh();
-            if (cancelled) return;
-            tokenStore.setTokens(refreshed);
-            existingToken = refreshed.accessToken;
-            existingRefreshToken = refreshed.refreshToken ?? null;
-          } catch {
-            if (cancelled) return;
-            tokenStore.clear();
+          const refreshedAccess = await attemptTokenRefresh(null);
+          if (cancelled) return;
+          if (!refreshedAccess) {
             setUser(null);
             setStatus("unauthenticated");
             return;
           }
+          existingToken = refreshedAccess;
+          existingRefreshToken = tokenStore.getRefreshToken();
         }
       }
 
@@ -138,9 +135,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         setUser(verifiedUser);
         setStatus("authenticated");
-      } catch {
+      } catch (error) {
         if (cancelled) return;
-        tokenStore.clear();
+        if (
+          isMockApiMode() ||
+          (error instanceof ApiError && (error.statusCode === 401 || error.statusCode === 403))
+        ) {
+          tokenStore.clear();
+        }
         setUser(null);
         setStatus("unauthenticated");
       }
@@ -202,10 +204,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(verifiedUser);
       setStatus("authenticated");
       return verifiedUser;
-    } catch {
-      tokenStore.clear();
-      setUser(null);
-      setStatus("unauthenticated");
+    } catch (error) {
+      if (
+        isMockApiMode() ||
+        (error instanceof ApiError && (error.statusCode === 401 || error.statusCode === 403))
+      ) {
+        tokenStore.clear();
+        setUser(null);
+        setStatus("unauthenticated");
+      }
       return null;
     }
   }, []);

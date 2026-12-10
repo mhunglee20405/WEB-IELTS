@@ -27,8 +27,10 @@ import {
   StudentProfile,
   StudentProfileDocument,
 } from 'src/database/schemas/student-profile.schema';
-import { UserDocument } from 'src/database/schemas/user.schema';
+import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
+import { User, UserDocument } from 'src/database/schemas/user.schema';
 import {
+  EnrollmentStatus,
   ExtensionRequestStatus,
   NotificationType,
   StudentAssignmentStatus,
@@ -43,6 +45,7 @@ import {
   createVnMonthBounds,
 } from 'src/common/utils/timezone.util';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { AuditService } from 'src/modules/audit/audit.service';
 
 export function extractObjectId(ref: unknown): string {
@@ -74,6 +77,12 @@ export class ExtensionsService {
     @InjectConnection() private connection: Connection,
     @Optional() private notificationsService?: NotificationsService,
     @Optional() private auditService?: AuditService,
+    @Optional()
+    @InjectModel(Enrollment.name)
+    private enrollmentModel?: Model<EnrollmentDocument>,
+    @Optional()
+    @InjectModel(User.name)
+    private userModel?: Model<UserDocument>,
   ) {}
 
   private async decrementAndClampPenaltyCache(
@@ -120,7 +129,7 @@ export class ExtensionsService {
   }
 
   async create(dto: CreateExtensionRequestDto, student: UserDocument) {
-    if (student.role !== UserRole.STUDENT) {
+    if (!hasRole(student, UserRole.STUDENT)) {
       throw new ForbiddenException('Only students can submit extension requests');
     }
 
@@ -138,6 +147,10 @@ export class ExtensionsService {
 
     if (extractObjectId(studentAssignment.studentId) !== extractObjectId(student._id)) {
       throw new ForbiddenException('You can only request extensions for your own assignments');
+    }
+
+    if (studentAssignment.status === StudentAssignmentStatus.EXCUSED) {
+      throw new ForbiddenException('Cannot request extension for an excused assignment');
     }
 
     if (studentAssignment.status === StudentAssignmentStatus.PASSED) {
@@ -168,6 +181,23 @@ export class ExtensionsService {
     const assignment = await this.assignmentModel.findById(studentAssignment.assignmentId).exec();
     if (!assignment) {
       throw new NotFoundException('Associated assignment not found');
+    }
+
+    if (
+      assignment.courseId &&
+      this.enrollmentModel &&
+      typeof this.enrollmentModel.findOne === 'function'
+    ) {
+      const enrQuery = this.enrollmentModel.findOne({
+        courseId: assignment.courseId,
+        studentId: student._id,
+      });
+      const enrollment = enrQuery
+        ? await (typeof (enrQuery as any).exec === 'function' ? (enrQuery as any).exec() : enrQuery)
+        : undefined;
+      if (enrollment !== undefined && (!enrollment || enrollment.status !== EnrollmentStatus.ACTIVE)) {
+        throw new ForbiddenException('Active course enrollment is required to request an extension');
+      }
     }
 
     const courseQuery = this.courseModel.findById(assignment.courseId);
@@ -205,6 +235,9 @@ export class ExtensionsService {
         if (extractObjectId(txSa.studentId) !== extractObjectId(student._id)) {
           throw new ForbiddenException('You can only request extensions for your own assignments');
         }
+        if (txSa.status === StudentAssignmentStatus.EXCUSED) {
+          throw new ForbiddenException('Cannot request extension for an excused assignment');
+        }
         if (txSa.status === StudentAssignmentStatus.PASSED) {
           throw new BadRequestException('Cannot request extension for an already passed assignment');
         }
@@ -221,12 +254,25 @@ export class ExtensionsService {
         }
         finalStudentAssignment = txSa;
 
-        // Document-level write lock on student profile to serialize concurrent quota checks for same student
-        await this.studentProfileModel.updateOne(
-          { userId: student._id },
-          { $set: { 'metadata.lastExtensionQuotaCheckAt': now } },
-          { session },
-        );
+        // Document-level write lock on guaranteed-existing User document (fallback to StudentProfile) to serialize concurrent quota checks
+        if (this.userModel && typeof this.userModel.updateOne === 'function') {
+          const userLockQuery = this.userModel.updateOne(
+            { _id: student._id },
+            { $set: { updatedAt: now } },
+            { session },
+          );
+          if (typeof (userLockQuery as any)?.exec === 'function') {
+            await (userLockQuery as any).exec();
+          } else {
+            await userLockQuery;
+          }
+        } else {
+          await this.studentProfileModel.updateOne(
+            { userId: student._id },
+            { $set: { 'metadata.lastExtensionQuotaCheckAt': now } },
+            { session },
+          );
+        }
 
         // Check monthly quota inside transaction
         const usedCount = await this.extensionModel
@@ -311,6 +357,10 @@ export class ExtensionsService {
           );
         }
 
+        if (activePenalties.length > 0) {
+          txSa.penaltyAppliedAt = undefined;
+        }
+
         if (typeof (txSa as any).save === 'function') {
           await txSa.save({ session });
         }
@@ -381,7 +431,7 @@ export class ExtensionsService {
   }
 
   async getQuota(student: UserDocument) {
-    if (student.role !== UserRole.STUDENT) {
+    if (!hasRole(student, UserRole.STUDENT)) {
       throw new ForbiddenException('Only students have extension request quotas');
     }
 
@@ -406,7 +456,7 @@ export class ExtensionsService {
   }
 
   async findMine(student: UserDocument, query: ExtensionQueryDto) {
-    if (student.role !== UserRole.STUDENT) {
+    if (!hasRole(student, UserRole.STUDENT)) {
       throw new ForbiddenException('Only students can view their personal extension requests');
     }
 
@@ -474,7 +524,14 @@ export class ExtensionsService {
 
     const filter: Record<string, any> = {};
 
-    if (actor.role === UserRole.TEACHER) {
+    if (isAdminActor(actor)) {
+      if (query.courseId) {
+        if (!Types.ObjectId.isValid(query.courseId)) {
+          throw new BadRequestException('Invalid courseId');
+        }
+        filter.courseId = new Types.ObjectId(query.courseId);
+      }
+    } else if (hasRole(actor, UserRole.TEACHER)) {
       const teacherCourses = await this.courseModel
         .find({ teacherId: actor._id })
         .select('_id')
@@ -491,13 +548,6 @@ export class ExtensionsService {
         filter.courseId = new Types.ObjectId(query.courseId);
       } else {
         filter.courseId = { $in: teacherCourseIds };
-      }
-    } else if (actor.role === UserRole.ADMIN) {
-      if (query.courseId) {
-        if (!Types.ObjectId.isValid(query.courseId)) {
-          throw new BadRequestException('Invalid courseId');
-        }
-        filter.courseId = new Types.ObjectId(query.courseId);
       }
     } else {
       throw new ForbiddenException('Students must view their extension requests via /extension-requests/mine');
@@ -558,15 +608,25 @@ export class ExtensionsService {
       throw new NotFoundException('Extension request not found');
     }
 
-    if (actor.role === UserRole.STUDENT) {
-      if (extractObjectId(requestDoc.studentId) !== extractObjectId(actor._id)) {
-        throw new ForbiddenException('You can only view your own extension requests');
-      }
-    } else if (actor.role === UserRole.TEACHER) {
-      const course: any = requestDoc.courseId;
-      const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
-      if (!isTeacher) {
-        throw new ForbiddenException('You do not teach this course');
+    if (!isAdminActor(actor)) {
+      if (hasRole(actor, UserRole.TEACHER)) {
+        const course: any = requestDoc.courseId;
+        const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
+        if (!isTeacher) {
+          if (
+            hasRole(actor, UserRole.STUDENT) &&
+            extractObjectId(requestDoc.studentId) === extractObjectId(actor._id)
+          ) {
+            return this.formatRequest(requestDoc);
+          }
+          throw new ForbiddenException('You do not teach this course');
+        }
+      } else if (hasRole(actor, UserRole.STUDENT)) {
+        if (extractObjectId(requestDoc.studentId) !== extractObjectId(actor._id)) {
+          throw new ForbiddenException('You can only view your own extension requests');
+        }
+      } else {
+        throw new ForbiddenException('Access denied');
       }
     }
 
@@ -574,7 +634,7 @@ export class ExtensionsService {
   }
 
   async review(id: string, dto: ReviewExtensionRequestDto, actor: UserDocument) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot review extension requests');
     }
 
@@ -588,7 +648,7 @@ export class ExtensionsService {
     }
 
     const course = await this.courseModel.findById(requestDoc.courseId).exec();
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
       const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
       if (!isTeacher) {
         throw new ForbiddenException('You do not teach this course');

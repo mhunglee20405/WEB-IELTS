@@ -32,7 +32,7 @@ import { RolesGuard } from 'src/common/guards/roles.guard';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { UserRole, EnrollmentStatus } from 'src/database/schemas/enums';
-import { Types } from 'mongoose';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 
 @ApiTags('Courses')
 @Controller('courses')
@@ -68,7 +68,7 @@ export class CoursesController {
   @Get('mine')
   @ApiOperation({ summary: 'List my courses (enrolled for student, assigned for teacher)' })
   findMine(@CurrentUser() actor: UserDocument, @Query() query: CourseQueryDto) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       return this.coursesService.findMine(actor, query);
     }
     return this.coursesService.findAll(actor, query);
@@ -79,7 +79,7 @@ export class CoursesController {
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT)
   @ApiOperation({ summary: 'List all courses (Admin: all; Teacher: assigned only; Student: enrolled only)' })
   findAll(@CurrentUser() actor: UserDocument, @Query() query: CourseQueryDto) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       return this.coursesService.findMine(actor, query);
     }
     return this.coursesService.findAll(actor, query);

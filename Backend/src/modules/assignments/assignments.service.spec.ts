@@ -1142,6 +1142,271 @@ describe('AssignmentsService', () => {
       );
       expect(studentRes).toEqual({ items: [], total: 0, page: 1, limit: 20, totalPages: 0 });
     });
+
+    it('enforces course ownership for dual-role { role: student, roles: [student, teacher] } and grants admin visibility to { role: teacher, roles: [teacher, admin] } (AUTH-01 & F-11)', async () => {
+      const dualStudentTeacher: any = {
+        _id: new Types.ObjectId(),
+        role: UserRole.STUDENT,
+        roles: [UserRole.STUDENT, UserRole.TEACHER],
+      };
+
+      fullAssignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: assignmentId,
+          courseId: sampleCourse._id,
+          title: 'Homework',
+          status: AssignmentStatus.PUBLISHED,
+        }),
+      });
+      fullCourseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(sampleCourse),
+      });
+
+      await expect(
+        fullService.update(assignmentId.toHexString(), { title: 'Tamper' }, dualStudentTeacher),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        fullService.getStudents(assignmentId.toHexString(), dualStudentTeacher),
+      ).rejects.toThrow(ForbiddenException);
+
+      const dualTeacherAdmin: any = {
+        _id: new Types.ObjectId(),
+        role: UserRole.TEACHER,
+        roles: [UserRole.TEACHER, UserRole.ADMIN],
+      };
+      fullAssignmentModel.find.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          skip: jest.fn().mockReturnValue({
+            limit: jest.fn().mockReturnValue({
+              sort: jest.fn().mockReturnValue({
+                exec: jest.fn().mockResolvedValue([]),
+              }),
+            }),
+          }),
+        }),
+      });
+      fullAssignmentModel.countDocuments.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(0),
+      });
+
+      await fullService.findAll(dualTeacherAdmin, { page: 1, limit: 10 });
+      expect(fullAssignmentModel.find).toHaveBeenLastCalledWith({});
+    });
+
+    it('redacts examTestId, exerciseId, requiredPartId, and selectedQuestionGroupIds in findMine when SCHEDULED or before openAt (DOM-02)', async () => {
+      const futureOpen = new Date(Date.now() + 3600_000);
+      const futureDue = new Date(Date.now() + 86400_000);
+      const unopenedSa = {
+        _id: new Types.ObjectId(),
+        studentId: student1Id,
+        effectiveDeadlineAt: futureDue,
+        status: StudentAssignmentStatus.NOT_STARTED,
+        assignmentId: {
+          _id: new Types.ObjectId(),
+          courseId: sampleCourse,
+          examTestId,
+          exerciseId: examTestId,
+          requiredScope: 'PART',
+          requiredPartId: '507f1f77bcf86cd799439099',
+          selectedQuestionGroupIds: ['507f1f77bcf86cd799439098'],
+          title: 'Scheduled Reading Exam',
+          openAt: futureOpen,
+          deadlineAt: futureDue,
+          status: AssignmentStatus.SCHEDULED,
+          allowRetake: false,
+        },
+      };
+      fullStudentAssignmentModel.find.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([unopenedSa]),
+          }),
+        }),
+      });
+
+      const res: any = await fullService.findMine(student1Actor, { page: 1, limit: 10 });
+      expect(res.items).toHaveLength(1);
+      expect(res.items[0].examTestId).toBeUndefined();
+      expect(res.items[0].exerciseId).toBeUndefined();
+      expect(res.items[0].requiredPartId).toBeUndefined();
+      expect(res.items[0].selectedQuestionGroupIds).toBeUndefined();
+    });
+
+    it('hides EXCUSED assignments in findMine, blocks EXCUSED/non-ACTIVE enrollment in findById, scopes idempotencyKey to assignedBy, and supports listByStudentForTeacher (DOM-05, F-15, F-23)', async () => {
+      const openDate = new Date(Date.now() - 3600_000);
+      const dueDate = new Date(Date.now() + 86400_000);
+      const excusedSa = {
+        _id: new Types.ObjectId(),
+        studentId: student1Id,
+        effectiveDeadlineAt: dueDate,
+        status: StudentAssignmentStatus.EXCUSED,
+        assignmentId: {
+          _id: new Types.ObjectId(),
+          courseId: sampleCourse,
+          title: 'Excused Homework',
+          openAt: openDate,
+          deadlineAt: dueDate,
+          status: AssignmentStatus.PUBLISHED,
+        },
+      };
+      const activeSa = {
+        _id: new Types.ObjectId(),
+        studentId: student1Id,
+        effectiveDeadlineAt: dueDate,
+        status: StudentAssignmentStatus.NOT_STARTED,
+        assignmentId: {
+          _id: new Types.ObjectId(),
+          courseId: sampleCourse,
+          title: 'Active Homework',
+          openAt: openDate,
+          deadlineAt: dueDate,
+          status: AssignmentStatus.PUBLISHED,
+        },
+      };
+      fullStudentAssignmentModel.find.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([excusedSa, activeSa]),
+          }),
+        }),
+      });
+
+      const mineRes: any = await fullService.findMine(student1Actor, { page: 1, limit: 10 });
+      expect(mineRes.items).toHaveLength(1);
+      expect(mineRes.items[0].title).toBe('Active Homework');
+
+      // findById blocks EXCUSED studentAssignment
+      fullAssignmentModel.findById.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            populate: jest.fn().mockReturnValue({
+              exec: jest.fn().mockResolvedValue({
+                _id: assignmentId,
+                courseId: sampleCourse,
+                title: 'Excused Homework',
+                openAt: openDate,
+                deadlineAt: dueDate,
+                status: AssignmentStatus.PUBLISHED,
+              }),
+            }),
+          }),
+        }),
+      });
+      fullStudentAssignmentModel.findOne = jest.fn().mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: new Types.ObjectId(),
+          assignmentId,
+          studentId: student1Id,
+          status: StudentAssignmentStatus.EXCUSED,
+        }),
+      });
+
+      await expect(
+        fullService.findById(assignmentId.toHexString(), student1Actor),
+      ).rejects.toThrow(ForbiddenException);
+
+      // F-15: idempotencyKey lookup scoped to { assignedBy: actor._id, idempotencyKey }
+      fullCourseModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(sampleCourse),
+      });
+      fullExerciseModel.findById.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(sampleExercise),
+        }),
+      });
+      const existingByTeacher: any = {
+        _id: assignmentId,
+        courseId: sampleCourse,
+        exerciseId,
+        assignedBy: teacherAId,
+        title: 'Idempotent Homework',
+        openAt: openDate,
+        deadlineAt: dueDate,
+        status: AssignmentStatus.PUBLISHED,
+      };
+      fullAssignmentModel.findOne.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue(existingByTeacher),
+          }),
+        }),
+      });
+
+      await fullService.create(
+        {
+          courseId: courseId.toHexString(),
+          exerciseId: exerciseId.toHexString(),
+          idempotencyKey: 'shared-idem-key',
+        },
+        teacherAActor,
+      );
+      expect(fullAssignmentModel.findOne).toHaveBeenCalledWith({
+        assignedBy: teacherAId,
+        idempotencyKey: 'shared-idem-key',
+      });
+
+      // F-23: listByStudentForTeacher & AssignmentsController.listStudentProgress
+      const otherCourse = {
+        _id: new Types.ObjectId(),
+        code: 'OTHER',
+        title: 'Other Teacher Course',
+        teacherId: teacherBId,
+      };
+      const ownProgressSa = {
+        _id: new Types.ObjectId(),
+        studentId: student1Id,
+        status: StudentAssignmentStatus.PASSED,
+        bestScore: 95,
+        isTargetAchieved: true,
+        effectiveDeadlineAt: dueDate,
+        assignmentId: {
+          _id: new Types.ObjectId(),
+          courseId: sampleCourse,
+          title: 'Teacher A Task',
+          openAt: openDate,
+          deadlineAt: dueDate,
+          status: AssignmentStatus.PUBLISHED,
+          targetScorePercent: 70,
+        },
+      };
+      const otherProgressSa = {
+        _id: new Types.ObjectId(),
+        studentId: student1Id,
+        status: StudentAssignmentStatus.NOT_STARTED,
+        effectiveDeadlineAt: dueDate,
+        assignmentId: {
+          _id: new Types.ObjectId(),
+          courseId: otherCourse,
+          title: 'Teacher B Task',
+          openAt: openDate,
+          deadlineAt: dueDate,
+          status: AssignmentStatus.PUBLISHED,
+          targetScorePercent: 70,
+        },
+      };
+      fullStudentAssignmentModel.find.mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([ownProgressSa, otherProgressSa]),
+          }),
+        }),
+      });
+
+      const controller = new AssignmentsController(fullService);
+      const teacherProgress: any = await (controller as any).getStudentProgress(
+        student1Id.toHexString(),
+        teacherAActor,
+      );
+      expect(teacherProgress.items).toHaveLength(1);
+      expect(teacherProgress.items[0].title).toBe('Teacher A Task');
+
+      const adminProgress: any = await (fullService as any).listByStudentForTeacher(
+        student1Id.toHexString(),
+        adminActor,
+      );
+      expect(adminProgress.items).toHaveLength(2);
+    });
   });
 });
 

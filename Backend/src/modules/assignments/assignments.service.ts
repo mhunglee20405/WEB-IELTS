@@ -42,6 +42,7 @@ import {
   StudentAssignmentQueryDto,
 } from './dto/assignment-query.dto';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { formatVnDateTime, createVnDailyBounds, createVnDailyAssignmentBounds } from 'src/common/utils/timezone.util';
 import { ExerciseMapper } from 'src/modules/exercises/mappers/exercise.mapper';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
@@ -400,7 +401,7 @@ export class AssignmentsService implements OnModuleInit {
   async validateAssignment(dto: CreateAssignmentDto, actor: UserDocument): Promise<{ valid: boolean; errors: string[] }> {
     const errors: string[] = [];
 
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       errors.push('Students are not authorized to create or validate assignments');
       return { valid: false, errors };
     }
@@ -416,7 +417,7 @@ export class AssignmentsService implements OnModuleInit {
         if (course.status === CourseStatus.ARCHIVED) {
           errors.push('Cannot assign exercises to an archived course');
         }
-        if (actor.role === UserRole.TEACHER) {
+        if (!isAdminActor(actor)) {
           const isTeacher = extractObjectId(course.teacherId) === extractObjectId(actor._id);
           if (!isTeacher) {
             errors.push('You can only create assignments for courses you teach');
@@ -547,8 +548,8 @@ export class AssignmentsService implements OnModuleInit {
       }
     }
 
-    if (dto.durationSecondsOverride !== undefined && dto.durationSecondsOverride <= 0) {
-      errors.push('durationSecondsOverride must be greater than 0');
+    if (dto.durationSecondsOverride !== undefined && dto.durationSecondsOverride < 0) {
+      errors.push('durationSecondsOverride must be greater than or equal to 0');
     }
 
     if (dto.targetScorePercent !== undefined) {
@@ -672,7 +673,7 @@ export class AssignmentsService implements OnModuleInit {
       }
     }
 
-    const totalPoints = questionsPreview.reduce((sum, q) => sum + (q.points || 1), 0);
+    const totalPoints = questionsPreview.reduce((sum, q) => sum + (q.points ?? 1), 0);
 
     return {
       course: course ? { id: extractObjectId(course._id), code: course.code, title: course.title } : undefined,
@@ -714,7 +715,10 @@ export class AssignmentsService implements OnModuleInit {
       throw new NotFoundException('Assignment not found');
     }
     const course: any = assignment.courseId;
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot preview assignments');
+      }
       const isTeacher = extractObjectId(course.teacherId) === extractObjectId(actor._id);
       if (!isTeacher) {
         throw new ForbiddenException('You do not teach this course');
@@ -731,7 +735,7 @@ export class AssignmentsService implements OnModuleInit {
     );
     const snapshot: any = assignment.exerciseSnapshot || {};
     const questions = snapshot.questions || [];
-    const totalPoints = questions.reduce((sum: number, q: any) => sum + (q.points || 1), 0);
+    const totalPoints = questions.reduce((sum: number, q: any) => sum + (q.points ?? 1), 0);
 
     return {
       id: extractObjectId(assignment._id),
@@ -759,7 +763,7 @@ export class AssignmentsService implements OnModuleInit {
   }
 
   async create(dto: CreateAssignmentDto, actor: UserDocument) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot create assignments');
     }
 
@@ -779,7 +783,7 @@ export class AssignmentsService implements OnModuleInit {
       throw new BadRequestException('Cannot assign exercises to an archived course');
     }
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
       const isTeacher = extractObjectId(course.teacherId) === extractObjectId(actor._id);
       if (!isTeacher) {
         throw new ForbiddenException('You can only create assignments for courses you teach');
@@ -798,9 +802,12 @@ export class AssignmentsService implements OnModuleInit {
       });
     }
 
-    // 2. Client Idempotency check
+    // 2. Client Idempotency check (scoped per assigning teacher/admin)
     if (dto.idempotencyKey && typeof this.assignmentModel.findOne === 'function') {
-      const q = this.assignmentModel.findOne({ idempotencyKey: dto.idempotencyKey });
+      const q = this.assignmentModel.findOne({
+        assignedBy: actor._id,
+        idempotencyKey: dto.idempotencyKey,
+      });
       const existing = q?.populate
         ? await q
             .populate('courseId', 'code title')
@@ -985,6 +992,9 @@ export class AssignmentsService implements OnModuleInit {
       deadlineAt,
       assignedDate,
       selectedQuestionGroupIds: dto.selectedQuestionGroupIds || [],
+      ...(dto.customQuestionGroups && dto.customQuestionGroups.length > 0
+        ? { customQuestionGroups: dto.customQuestionGroups }
+        : {}),
       targetScorePercent:
         dto.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent,
       idempotencyKey: dto.idempotencyKey,
@@ -1015,7 +1025,10 @@ export class AssignmentsService implements OnModuleInit {
       });
     } catch (err: any) {
       if (err?.code === 11000 && dto.idempotencyKey && typeof this.assignmentModel.findOne === 'function') {
-        const q = this.assignmentModel.findOne({ idempotencyKey: dto.idempotencyKey });
+        const q = this.assignmentModel.findOne({
+          assignedBy: actor._id,
+          idempotencyKey: dto.idempotencyKey,
+        });
         const existing = q?.populate
           ? await q
               .populate('courseId', 'code title')
@@ -1064,7 +1077,14 @@ export class AssignmentsService implements OnModuleInit {
 
     const filter: Record<string, any> = {};
 
-    if (actor.role === UserRole.TEACHER) {
+    if (isAdminActor(actor)) {
+      if (query.courseId) {
+        if (!Types.ObjectId.isValid(query.courseId)) {
+          throw new BadRequestException('Invalid courseId');
+        }
+        filter.courseId = new Types.ObjectId(query.courseId);
+      }
+    } else if (hasRole(actor, UserRole.TEACHER)) {
       const teacherCourses = await this.courseModel
         .find({ teacherId: actor._id })
         .select('_id')
@@ -1077,20 +1097,16 @@ export class AssignmentsService implements OnModuleInit {
         }
         const hasAccess = teacherCourseIds.some((id) => id.toHexString() === query.courseId);
         if (!hasAccess) {
+          if (hasRole(actor, UserRole.STUDENT)) {
+            return this.findMine(actor, query);
+          }
           throw new ForbiddenException('You do not teach this course');
         }
         filter.courseId = new Types.ObjectId(query.courseId);
       } else {
         filter.courseId = { $in: teacherCourseIds };
       }
-    } else if (actor.role === UserRole.ADMIN) {
-      if (query.courseId) {
-        if (!Types.ObjectId.isValid(query.courseId)) {
-          throw new BadRequestException('Invalid courseId');
-        }
-        filter.courseId = new Types.ObjectId(query.courseId);
-      }
-    } else if (actor.role === UserRole.STUDENT) {
+    } else if (hasRole(actor, UserRole.STUDENT)) {
       return this.findMine(actor, query);
     } else {
       throw new ForbiddenException('Students must view their assignments via /assignments/mine');
@@ -1148,7 +1164,7 @@ export class AssignmentsService implements OnModuleInit {
   }
 
   async findMine(student: UserDocument, query: AssignmentQueryDto | StudentAssignmentQueryDto) {
-    if (student.role !== UserRole.STUDENT) {
+    if (!hasRole(student, UserRole.STUDENT)) {
       throw new ForbiddenException('Only students can view their personal assignments list');
     }
 
@@ -1172,10 +1188,37 @@ export class AssignmentsService implements OnModuleInit {
       .sort({ createdAt: -1 })
       .exec();
 
-    // Filter out drafts or nulls
+    const requestedStatus = String(query.status || '').toLowerCase();
+    const includeExcused = requestedStatus === StudentAssignmentStatus.EXCUSED;
+
+    // Filter out drafts, nulls, and EXCUSED records (unless explicitly querying excused)
     let filtered = studentAssignments.filter(
-      (sa) => sa.assignmentId != null && (sa.assignmentId as any).status !== AssignmentStatus.DRAFT,
+      (sa) =>
+        sa.assignmentId != null &&
+        (sa.assignmentId as any).status !== AssignmentStatus.DRAFT &&
+        (includeExcused || sa.status !== StudentAssignmentStatus.EXCUSED),
     );
+
+    if (
+      filtered.length > 0 &&
+      this.enrollmentModel &&
+      typeof (this.enrollmentModel as any).distinct === 'function'
+    ) {
+      const activeCourseIds = await this.execQuery<any[]>(
+        (this.enrollmentModel as any).distinct('courseId', {
+          studentId: student._id,
+          status: EnrollmentStatus.ACTIVE,
+        }),
+      );
+      if (Array.isArray(activeCourseIds)) {
+        const activeCourseSet = new Set(activeCourseIds.map((id) => extractObjectId(id)));
+        filtered = filtered.filter((sa: any) =>
+          activeCourseSet.has(
+            extractObjectId(sa.assignmentId.courseId?._id || sa.assignmentId.courseId),
+          ),
+        );
+      }
+    }
 
     if (query.courseId) {
       filtered = filtered.filter(
@@ -1256,16 +1299,27 @@ export class AssignmentsService implements OnModuleInit {
       );
       const exType = meta.exerciseType;
       const isReadingEx = String(exType).toLowerCase() === 'reading';
+      const isUnopened =
+        assignment.status === AssignmentStatus.SCHEDULED ||
+        String(assignment.status || '').toLowerCase() === 'scheduled' ||
+        (Boolean(assignment.openAt) && now.getTime() < new Date(assignment.openAt).getTime());
+      const redactedExercise =
+        isUnopened && meta.exercise
+          ? { ...meta.exercise, id: undefined }
+          : meta.exercise;
 
       return {
         id: asgIdStr,
         _id: asgIdStr,
         studentAssignmentId: saIdStr,
         assignmentId: asgIdStr,
-        examTestId: meta.examTestId,
-        exerciseId: meta.exerciseId,
+        examTestId: isUnopened ? undefined : meta.examTestId,
+        exerciseId: isUnopened ? undefined : meta.exerciseId,
         requiredScope: assignment.requiredScope,
-        requiredPartId: assignment.requiredPartId,
+        requiredPartId: isUnopened ? undefined : assignment.requiredPartId,
+        ...(isUnopened || !assignment.selectedQuestionGroupIds
+          ? {}
+          : { selectedQuestionGroupIds: assignment.selectedQuestionGroupIds }),
         durationSecondsOverride: assignment.durationSecondsOverride,
         title: assignment.title,
         course: assignment.courseId
@@ -1275,7 +1329,7 @@ export class AssignmentsService implements OnModuleInit {
               title: assignment.courseId.title,
             }
           : undefined,
-        exercise: meta.exercise,
+        exercise: redactedExercise,
         assignedDate: assignment.assignedDate || formatVnDateTime(assignment.openAt).slice(0, 10),
         targetScorePercent: targetScore,
         passThreshold: targetScore,
@@ -1340,18 +1394,20 @@ export class AssignmentsService implements OnModuleInit {
 
     const course: any = assignment.courseId;
 
-    if (actor.role === UserRole.ADMIN) {
+    if (isAdminActor(actor)) {
       const refs = await this.hydrateAssignmentRefs([assignment]);
       return this.formatAssignment(assignment, true, refs);
     }
 
-    if (actor.role === UserRole.TEACHER) {
-      const isTeacher = extractObjectId(course.teacherId) === extractObjectId(actor._id);
-      if (!isTeacher) {
+    if (hasRole(actor, UserRole.TEACHER)) {
+      const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
+      if (isTeacher) {
+        const refs = await this.hydrateAssignmentRefs([assignment]);
+        return this.formatAssignment(assignment, true, refs);
+      }
+      if (!hasRole(actor, UserRole.STUDENT)) {
         throw new ForbiddenException('You do not teach this course');
       }
-      const refs = await this.hydrateAssignmentRefs([assignment]);
-      return this.formatAssignment(assignment, true, refs);
     }
 
     // Role is STUDENT:
@@ -1370,12 +1426,230 @@ export class AssignmentsService implements OnModuleInit {
       throw new ForbiddenException('You are not assigned to this assignment');
     }
 
+    if (studentAssignment.status === StudentAssignmentStatus.EXCUSED) {
+      throw new ForbiddenException('You have been excused from this assignment');
+    }
+
+    const rawCourseId = course?._id || assignment.courseId;
+    if (
+      rawCourseId &&
+      this.enrollmentModel &&
+      typeof (this.enrollmentModel as any).findOne === 'function'
+    ) {
+      const enrQuery = (this.enrollmentModel as any).findOne({
+        courseId: rawCourseId,
+        studentId: actor._id,
+      });
+      const enrollment = enrQuery ? await this.execQuery<any>(enrQuery) : undefined;
+      if (enrollment !== undefined && (!enrollment || enrollment.status !== EnrollmentStatus.ACTIVE)) {
+        throw new ForbiddenException('Active course enrollment is required');
+      }
+    }
+
     const refs = await this.hydrateAssignmentRefs([assignment]);
     return this.formatAssignmentForStudent(assignment, studentAssignment, refs);
   }
 
+  async listByStudentForTeacher(studentId: string, actor: UserDocument) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
+      throw new ForbiddenException(
+        'Only teachers or admins can view student assignment progress',
+      );
+    }
+    if (!Types.ObjectId.isValid(studentId)) {
+      throw new NotFoundException('Student not found');
+    }
+
+    const studentAssignments =
+      (await this.execQuery<any[]>(
+        this.studentAssignmentModel
+          .find({ studentId: new Types.ObjectId(studentId) })
+          .populate({
+            path: 'assignmentId',
+            select: '-exerciseSnapshot',
+            populate: [
+              { path: 'courseId', select: 'code title teacherId' },
+              { path: 'examTestId', select: 'title skill passScore' },
+            ],
+          })
+          .sort({ createdAt: -1 }),
+      )) || [];
+
+    let scoped = studentAssignments.filter(
+      (sa: any) =>
+        sa?.assignmentId != null && sa.assignmentId.status !== AssignmentStatus.DRAFT,
+    );
+
+    if (!isAdminActor(actor)) {
+      const actorIdStr = extractObjectId(actor._id);
+      let teacherCourseSet: Set<string> | null = null;
+      const needsCourseLookup = scoped.some(
+        (sa: any) => !sa.assignmentId.courseId?.teacherId,
+      );
+      if (needsCourseLookup && this.courseModel && typeof this.courseModel.find === 'function') {
+        const teacherCourses =
+          (await this.execQuery<any[]>(this.courseModel.find({ teacherId: actor._id }))) || [];
+        teacherCourseSet = new Set(teacherCourses.map((c: any) => extractObjectId(c._id)));
+      }
+      scoped = scoped.filter((sa: any) => {
+        const cRef = sa.assignmentId.courseId;
+        if (cRef && typeof cRef === 'object' && cRef.teacherId) {
+          return extractObjectId(cRef.teacherId) === actorIdStr;
+        }
+        return teacherCourseSet
+          ? teacherCourseSet.has(extractObjectId(cRef?._id || cRef))
+          : false;
+      });
+    }
+
+    if (scoped.length === 0) {
+      return { items: [] };
+    }
+
+    const saIds = scoped.map((sa: any) => sa._id);
+    const asgIds = scoped.map((sa: any) => sa.assignmentId._id);
+
+    const attemptsCountMap: Record<string, number> = {};
+    if (this.submissionModel && typeof this.submissionModel.aggregate === 'function') {
+      try {
+        const counts = await this.submissionModel.aggregate([
+          { $match: { studentAssignmentId: { $in: saIds } } },
+          { $group: { _id: '$studentAssignmentId', count: { $sum: 1 } } },
+        ]);
+        for (const item of counts || []) {
+          attemptsCountMap[extractObjectId(item._id)] = item.count;
+        }
+      } catch (err: any) {
+        this.logger.warn(
+          `Failed to aggregate submission counts in listByStudentForTeacher: ${err?.message}`,
+        );
+      }
+    }
+
+    const translationStatusMap: Record<string, string> = {};
+    if (this.translationModel && typeof this.translationModel.find === 'function') {
+      try {
+        const trQuery = this.translationModel.find({
+          studentId: new Types.ObjectId(studentId),
+          $or: [{ studentAssignmentId: { $in: saIds } }, { assignmentId: { $in: asgIds } }],
+        });
+        const translations =
+          (await (typeof trQuery?.select === 'function'
+            ? this.execQuery<any[]>(trQuery.select('studentAssignmentId assignmentId status'))
+            : this.execQuery<any[]>(trQuery))) || [];
+        for (const tr of translations) {
+          const saKey = tr.studentAssignmentId ? extractObjectId(tr.studentAssignmentId) : '';
+          const asgKey = tr.assignmentId ? extractObjectId(tr.assignmentId) : '';
+          const st = tr.status || 'not_started';
+          if (saKey) translationStatusMap[saKey] = st;
+          if (asgKey && !translationStatusMap[asgKey]) translationStatusMap[asgKey] = st;
+        }
+      } catch (err: any) {
+        this.logger.warn(
+          `Failed to query translations in listByStudentForTeacher: ${err?.message}`,
+        );
+      }
+    }
+
+    const refs = await this.hydrateAssignmentRefs(scoped.map((sa: any) => sa.assignmentId));
+    const now = new Date();
+
+    const items = scoped.map((sa: any) => {
+      const assignment = sa.assignmentId;
+      const asgIdStr = extractObjectId(assignment._id);
+      const saIdStr = extractObjectId(sa._id);
+      const actualAttempts =
+        attemptsCountMap[saIdStr] ?? sa.attemptsCount ?? (sa.lastSubmittedAt ? 1 : 0);
+      const rawSa = typeof sa.toObject === 'function' ? sa.toObject() : sa;
+      const lifecycle = computeStudentAssignmentLifecycleStatus(
+        assignment,
+        { ...rawSa, attemptsCount: actualAttempts },
+        now,
+      );
+      const targetScore =
+        assignment.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
+      const isPassed = Boolean(
+        sa.isTargetAchieved ||
+          sa.status === StudentAssignmentStatus.PASSED ||
+          (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= targetScore),
+      );
+      const meta = this.resolveAssignmentMediaMeta(
+        typeof assignment.toObject === 'function' ? assignment.toObject() : assignment,
+        refs,
+      );
+      const courseIdStr = assignment.courseId
+        ? extractObjectId(assignment.courseId._id || assignment.courseId)
+        : '';
+      const trStatus =
+        translationStatusMap[saIdStr] ||
+        translationStatusMap[asgIdStr] ||
+        sa.translationStatus ||
+        'not_started';
+
+      return {
+        id: saIdStr,
+        _id: saIdStr,
+        studentAssignmentId: saIdStr,
+        assignmentId: asgIdStr,
+        studentId: extractObjectId(sa.studentId?._id || sa.studentId),
+        examTestId: meta.examTestId,
+        exerciseId: meta.exerciseId,
+        courseId: courseIdStr,
+        courseTitle: assignment.courseId?.title || '',
+        course:
+          assignment.courseId && typeof assignment.courseId === 'object'
+            ? {
+                id: courseIdStr,
+                code: assignment.courseId.code,
+                title: assignment.courseId.title,
+              }
+            : undefined,
+        title: assignment.title,
+        exerciseType: meta.exerciseType,
+        assignedDate:
+          assignment.assignedDate ||
+          (assignment.openAt ? formatVnDateTime(assignment.openAt).slice(0, 10) : ''),
+        openAt: assignment.openAt,
+        openAtVn: formatVnDateTime(assignment.openAt),
+        availableAt: assignment.openAt,
+        availableAtVn: formatVnDateTime(assignment.openAt),
+        deadlineAt: assignment.deadlineAt,
+        deadlineAtVn: formatVnDateTime(assignment.deadlineAt),
+        dueAt: assignment.deadlineAt,
+        dueAtVn: formatVnDateTime(assignment.deadlineAt),
+        originalDeadlineAt: sa.originalDeadlineAt,
+        effectiveDeadlineAt: sa.effectiveDeadlineAt,
+        effectiveDeadlineAtVn: formatVnDateTime(sa.effectiveDeadlineAt),
+        effectiveDueAt: sa.effectiveDeadlineAt || assignment.deadlineAt,
+        status: isPassed ? StudentAssignmentStatus.PASSED : sa.status,
+        scheduleStatus: lifecycle.scheduleStatus,
+        isAvailable: lifecycle.isAvailable,
+        remainingSeconds: lifecycle.remainingSeconds,
+        attemptsCount: actualAttempts,
+        bestScore: sa.bestScore ?? null,
+        targetScorePercent: targetScore,
+        passThreshold: targetScore,
+        passed: isPassed,
+        isTargetAchieved: isPassed,
+        answerReviewUnlocked: isPassed,
+        translationAvailable: Boolean(String(meta.exerciseType).toLowerCase() === 'reading'),
+        translationStatus: trStatus,
+        penaltyApplied: Boolean(sa.penaltyAppliedAt),
+        passedAt: sa.passedAt,
+        lastSubmittedAt: sa.lastSubmittedAt,
+        allowRetake: assignment.allowRetake,
+        strictExamMode: Boolean(assignment.strictExamMode),
+        maxAttempts: assignment.maxAttempts,
+        createdAt: sa.createdAt,
+        updatedAt: sa.updatedAt,
+      };
+    });
+
+    return { items };
+  }
+
   async update(id: string, dto: UpdateAssignmentDto, actor: UserDocument) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot update assignments');
     }
 
@@ -1393,7 +1667,7 @@ export class AssignmentsService implements OnModuleInit {
       throw new NotFoundException('Course not found');
     }
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
       const isTeacher = extractObjectId(course.teacherId) === extractObjectId(actor._id);
       if (!isTeacher) {
         throw new ForbiddenException('You do not teach this course');
@@ -1494,7 +1768,7 @@ export class AssignmentsService implements OnModuleInit {
   }
 
   async getStudents(assignmentId: string, actor: UserDocument, page = 1, limit = 20) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot view assignment rosters');
     }
 
@@ -1508,7 +1782,7 @@ export class AssignmentsService implements OnModuleInit {
     }
 
     const course = await this.courseModel.findById(assignment.courseId).exec();
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
       const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
       if (!isTeacher) {
         throw new ForbiddenException('You do not teach this course');
@@ -1659,7 +1933,7 @@ export class AssignmentsService implements OnModuleInit {
   }
 
   async backfillStudents(assignmentId: string, actor: UserDocument) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot trigger assignment backfill');
     }
 
@@ -1673,7 +1947,7 @@ export class AssignmentsService implements OnModuleInit {
     }
 
     const course = await this.courseModel.findById(assignment.courseId).exec();
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
       const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
       if (!isTeacher) {
         throw new ForbiddenException('You do not teach this course');

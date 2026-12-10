@@ -119,5 +119,28 @@ describe('MailService', () => {
     expect(res).toBeDefined();
     expect(res.messageId).toContain('mock-email-');
   });
+
+  it('escapes HTML in dynamic template fields and rejects non-http(s) URLs in resetUrl (MAIL-01)', () => {
+    const xssPublished = service.renderTemplate('assignment-published', {
+      courseTitle: '<script>alert("xss")</script>',
+      title: '<img src=x onerror=alert(1)>',
+      deadlineAtVn: '<b>tomorrow</b>',
+    });
+    expect(xssPublished.html).not.toContain('<script>');
+    expect(xssPublished.html).not.toContain('<img src=x');
+    expect(xssPublished.html).toContain('&lt;script&gt;');
+    expect(xssPublished.html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+
+    const dangerousReset = service.renderTemplate('password-reset', {
+      fullName: '<b>Bob</b>',
+      resetToken: '<svg/onload=alert(1)>',
+      resetUrl: 'javascript:alert(document.cookie)',
+      expiresInMinutes: 15,
+    });
+    expect(dangerousReset.html).not.toContain('javascript:');
+    expect(dangerousReset.html).not.toContain('<a href=');
+    expect(dangerousReset.html).toContain('&lt;b&gt;Bob&lt;/b&gt;');
+    expect(dangerousReset.html).toContain('&lt;svg/onload=alert(1)&gt;');
+  });
 });
 

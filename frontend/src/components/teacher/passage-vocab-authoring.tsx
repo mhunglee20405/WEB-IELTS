@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { BookMarked, Check, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
 import { Badge, Button } from "@/components/ui";
@@ -17,6 +17,7 @@ export interface PassageVocabAuthoringProps {
   vocabs: DraftPassageVocab[];
   disabled?: boolean;
   onChange: (nextVocabs: DraftPassageVocab[]) => void;
+  registerFlushPending?: (flushFn: (() => DraftPassageVocab[] | null) | null) => void;
 }
 
 const EMPTY_FORM: DraftPassageVocab = {
@@ -35,18 +36,64 @@ export function PassageVocabAuthoring({
   vocabs,
   disabled = false,
   onChange,
+  registerFlushPending,
 }: PassageVocabAuthoringProps) {
   const [form, setForm] = useState<DraftPassageVocab>(EMPTY_FORM);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
+  const commitPendingIfReady = useCallback((): DraftPassageVocab[] | null => {
+    const cleanWord = form.word.trim().replace(/\s+/g, " ");
+    const cleanMeaning = form.meaningVi.trim();
+    if (!cleanWord || !cleanMeaning) {
+      return vocabs;
+    }
+
+    const normalized = cleanWord.toLowerCase();
+    const isDuplicate = vocabs.some(
+      (item, idx) => idx !== editingIndex && item.word.trim().toLowerCase() === normalized,
+    );
+    if (isDuplicate) {
+      setFormError(`Từ "${cleanWord}" đã tồn tại trong danh sách bài đọc này.`);
+      return null;
+    }
+
+    const nextItem: DraftPassageVocab = {
+      id: editingIndex !== null ? vocabs[editingIndex]?.id : undefined,
+      word: cleanWord,
+      partOfSpeech: form.partOfSpeech,
+      ipa: form.ipa.trim(),
+      meaningVi: cleanMeaning,
+      paraphraseNote: form.paraphraseNote.trim(),
+      contextSentence: form.contextSentence.trim(),
+    };
+
+    const nextVocabs =
+      editingIndex !== null
+        ? vocabs.map((v, idx) => (idx === editingIndex ? nextItem : v))
+        : [...vocabs, nextItem];
+
+    onChange(nextVocabs);
+    setForm(EMPTY_FORM);
+    setEditingIndex(null);
+    setFormError(null);
+    return nextVocabs;
+  }, [editingIndex, form, onChange, vocabs]);
+
+  useEffect(() => {
+    if (!registerFlushPending) return;
+    registerFlushPending(commitPendingIfReady);
+    return () => registerFlushPending(null);
+  }, [commitPendingIfReady, registerFlushPending]);
+
   const syncMutation = useMutation({
-    mutationFn: () =>
-      vocabularyApi.syncTeacherPassageVocabs(passageId!, {
+    mutationFn: (itemsOverride?: DraftPassageVocab[]) => {
+      const sourceItems = itemsOverride ?? vocabs;
+      return vocabularyApi.syncTeacherPassageVocabs(passageId!, {
         testId,
         partNumber,
-        items: vocabs.map((v) => ({
+        items: sourceItems.map((v) => ({
           ...(v.id ? { id: v.id } : {}),
           word: v.word.trim(),
           partOfSpeech: v.partOfSpeech,
@@ -55,7 +102,8 @@ export function PassageVocabAuthoring({
           paraphraseNote: v.paraphraseNote.trim() || undefined,
           contextSentence: v.contextSentence.trim() || undefined,
         })),
-      }),
+      });
+    },
     onSuccess: (res) => {
       onChange(
         res.items.map((item) => ({
@@ -156,7 +204,11 @@ export function PassageVocabAuthoring({
             size="sm"
             variant="secondary"
             loading={syncMutation.isPending}
-            onClick={() => syncMutation.mutate()}
+            onClick={() => {
+              const committed = commitPendingIfReady();
+              if (!committed) return;
+              syncMutation.mutate(committed);
+            }}
           >
             <Save className="h-3.5 w-3.5" />
             Lưu nhanh từ vựng Passage

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +12,7 @@ import {
   Plus,
   Save,
 } from "lucide-react";
-import { Badge, Button, Card } from "@/components/ui";
+import { Badge, Button, Card, ConfirmDialog } from "@/components/ui";
 import { resolveBackendMediaUrl } from "@/lib/api/client";
 import { mediaApi } from "@/lib/api/endpoints/media";
 import { teacherExamTestsApi } from "@/lib/api/endpoints/teacher-exam-tests";
@@ -31,6 +31,7 @@ import {
   createEmptyDraftPart,
   toDraftPart,
   type DraftPart,
+  type DraftPassageVocab,
 } from "./exam-builder-types";
 import { ExamMetadataSection } from "./exam-builder/exam-metadata-section";
 import { QuestionGroupEditor } from "./exam-builder/question-group-editor";
@@ -95,6 +96,11 @@ export function ExamTestBuilder({
     text: string;
   } | null>(null);
   const [vocabSyncWarning, setVocabSyncWarning] = useState<string | null>(null);
+  const [confirmNewVersionOpen, setConfirmNewVersionOpen] = useState(false);
+  const [isCreatingNewVersion, setIsCreatingNewVersion] = useState(false);
+  const vocabFlushersRef = useRef<
+    Record<number, (() => DraftPassageVocab[] | null) | null>
+  >({});
 
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
@@ -217,7 +223,11 @@ export function ExamTestBuilder({
       if (skill === "READING") {
         for (let i = 0; i < savedDetail.parts.length; i++) {
           const savedPart = savedDetail.parts[i];
-          const draftVocabs = parts[i]?.vocabs;
+          const flushedVocabs = vocabFlushersRef.current[i]?.();
+          const draftVocabs =
+            flushedVocabs && (flushedVocabs.length > 0 || parts[i]?.vocabs !== undefined)
+              ? flushedVocabs
+              : parts[i]?.vocabs;
           if (savedPart && draftVocabs !== undefined) {
             try {
               const syncRes = await vocabularyApi.syncTeacherPassageVocabs(savedPart.id, {
@@ -352,6 +362,28 @@ export function ExamTestBuilder({
     }
   };
 
+  const runCreateNewVersion = async (saveDirtyFirst: boolean) => {
+    if (!initialTest) return;
+    setIsCreatingNewVersion(true);
+    try {
+      if (saveDirtyFirst && dirty) {
+        await saveDraftMutation.mutateAsync();
+      }
+      const cloned = await teacherExamTestsApi.newVersion(initialTest.id);
+      setConfirmNewVersionOpen(false);
+      void queryClient.invalidateQueries({ queryKey: examKeys.teacherBankRoot });
+      router.replace(`/teacher/question-bank/${encodeURIComponent(cloned.id)}/edit`);
+    } catch (err) {
+      setConfirmNewVersionOpen(false);
+      setStatusBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : getFriendlyErrorMessage(err),
+      });
+    } finally {
+      setIsCreatingNewVersion(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -393,16 +425,13 @@ export function ExamTestBuilder({
             <Button
               size="sm"
               variant="secondary"
+              loading={isCreatingNewVersion}
               onClick={() => {
-                void teacherExamTestsApi
-                  .newVersion(initialTest.id)
-                  .then((cloned) => {
-                    void queryClient.invalidateQueries({ queryKey: examKeys.teacherBankRoot });
-                    router.replace(`/teacher/question-bank/${encodeURIComponent(cloned.id)}/edit`);
-                  })
-                  .catch((err) => {
-                    setStatusBanner({ type: "error", text: getFriendlyErrorMessage(err) });
-                  });
+                if (dirty) {
+                  setConfirmNewVersionOpen(true);
+                  return;
+                }
+                void runCreateNewVersion(false);
               }}
             >
               Tạo phiên bản nháp mới (v{initialTest.version + 1})
@@ -571,6 +600,9 @@ export function ExamTestBuilder({
                 partsCount={parts.length}
                 testId={initialTest?.id}
                 isPublishedLocked={isPublishedLocked}
+                registerFlushPendingVocab={(flushFn) => {
+                  vocabFlushersRef.current[partIdx] = flushFn;
+                }}
                 onUpdatePart={(updater) => {
                   setParts((prev) =>
                     prev.map((item, i) => (i === partIdx ? updater(item) : item)),
@@ -623,6 +655,17 @@ export function ExamTestBuilder({
           {initialTest?.status === "PUBLISHED" ? "Lưu cập nhật đề thi" : "Xuất bản đề thi"}
         </Button>
       </div>
+
+      <ConfirmDialog
+        open={confirmNewVersionOpen}
+        title="Lưu thay đổi trước khi tạo phiên bản mới?"
+        description="Bạn đang có chỉnh sửa chưa lưu trên đề thi hiện tại. Hệ thống sẽ lưu các thay đổi này trước khi nhân bản sang phiên bản nháp mới."
+        confirmLabel="Lưu & tạo bản nháp mới"
+        cancelLabel="Hủy"
+        isSubmitting={isCreatingNewVersion || saveDraftMutation.isPending}
+        onClose={() => setConfirmNewVersionOpen(false)}
+        onConfirm={() => void runCreateNewVersion(true)}
+      />
     </div>
   );
 }

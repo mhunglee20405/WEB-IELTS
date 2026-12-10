@@ -6,18 +6,35 @@ import { useEffect } from "react";
 import { ArrowRight } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { RiseMonogramBadge } from "@/components/auth/monogram-login-stage";
-import { getDefaultHomeForUser } from "@/lib/auth/roles";
+import { getDefaultHomeForUser, sanitizeNextPath } from "@/lib/auth/roles";
 
 export default function HomePage() {
   const { status, user } = useAuth();
   const router = useRouter();
 
   const targetHref =
-    status === "authenticated" && user ? getDefaultHomeForUser(user.roles) : "/login";
+    status === "authenticated" && user
+      ? user.mustChangePassword
+        ? "/change-password"
+        : getDefaultHomeForUser(user.roles)
+      : "/login";
 
   useEffect(() => {
     if (status === "authenticated" && user) {
-      router.replace(getDefaultHomeForUser(user.roles));
+      const rawNext =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("next")
+          : null;
+      const safeNext = sanitizeNextPath(rawNext, user.roles);
+      if (user.mustChangePassword) {
+        const changePwHref =
+          safeNext && safeNext !== "/change-password"
+            ? `/change-password?next=${encodeURIComponent(safeNext)}`
+            : "/change-password";
+        router.replace(changePwHref);
+      } else {
+        router.replace(safeNext ?? getDefaultHomeForUser(user.roles));
+      }
     } else if (status === "unauthenticated") {
       router.replace("/login");
     }

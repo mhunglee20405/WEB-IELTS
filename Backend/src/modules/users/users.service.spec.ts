@@ -316,12 +316,17 @@ describe('UsersService', () => {
   });
 
   describe('generateTemporaryPassword', () => {
-    it('generates IELTS- prefixed 12-char password with unambiguous characters', () => {
+    it('generates IELTS- prefixed 20-char complex password (14 random chars) with >70 bits entropy and upper+lower+digit+special', () => {
       for (let i = 0; i < 20; i++) {
         const pw = service.generateTemporaryPassword();
-        expect(pw).toMatch(/^IELTS-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/);
-        expect(pw).toHaveLength(12);
-        expect(pw.slice('IELTS-'.length)).not.toMatch(/[O0I1l]/);
+        expect(pw).toMatch(/^IELTS-[A-Za-z0-9!@#$%&*+=]{14}$/);
+        expect(pw).toHaveLength(20);
+        const randomPart = pw.slice('IELTS-'.length);
+        expect(randomPart).toMatch(/[A-Z]/);
+        expect(randomPart).toMatch(/[a-z]/);
+        expect(randomPart).toMatch(/\d/);
+        expect(randomPart).toMatch(/[!@#$%&*+=]/);
+        expect(randomPart).not.toMatch(/[O0I1l]/);
       }
     });
   });
@@ -391,7 +396,7 @@ describe('UsersService', () => {
 
       expect(result.userId).toBe(studentId);
       expect(result.email).toBe('student@example.com');
-      expect(result.temporaryPassword).toMatch(/^IELTS-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/);
+      expect(result.temporaryPassword).toMatch(/^IELTS-[A-Za-z0-9!@#$%&*+=]{14}$/);
       expect(result.mustChangePassword).toBe(true);
       expect(result.revokedAllSessions).toBe(true);
 
@@ -692,7 +697,7 @@ describe('UsersService', () => {
       });
       expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
         '507f1f77bcf86cd799439011',
-        { $set: { status: UserStatus.INACTIVE } },
+        { $set: { status: UserStatus.INACTIVE }, $inc: { tokenVersion: 1 } },
         { new: true, runValidators: true },
       );
       expect(statusRes.passwordHash).toBeUndefined();
@@ -861,6 +866,314 @@ describe('UsersService', () => {
 
       const teachers = await service.listActiveTeachers('Admin');
       expect((teachers.items[0] as any).roles).toEqual([UserRole.ADMIN, UserRole.TEACHER]);
+    });
+
+    it('enforces multi-role RBAC in UsersController.findAll, findOne, and adminResetStudentPassword (AUTH-01 & F-11)', async () => {
+      const findAllSpy = jest.fn().mockResolvedValue({
+        items: [],
+        total: 0,
+        page: 1,
+        limit: 20,
+        totalPages: 0,
+      });
+      const targetTeacherDoc: any = {
+        _id: new Types.ObjectId('507f1f77bcf86cd799439055'),
+        fullName: 'Target Teacher',
+        email: 'target-teacher@example.com',
+        role: UserRole.TEACHER,
+        roles: [UserRole.TEACHER],
+        status: UserStatus.ACTIVE,
+        toObject() {
+          return { ...this };
+        },
+      };
+      const controller = new UsersController({
+        findAll: findAllSpy,
+        findById: jest.fn().mockResolvedValue(targetTeacherDoc),
+        sanitize: (u: any) => service.sanitize(u),
+      } as any);
+
+      // F-11: dual-role { role: 'teacher', roles: ['teacher', 'admin'] } must NOT be forced to STUDENT
+      const dualTeacherAdmin: any = {
+        _id: new Types.ObjectId('507f1f77bcf86cd799439088'),
+        role: UserRole.TEACHER,
+        roles: [UserRole.TEACHER, UserRole.ADMIN],
+      };
+      await controller.findAll(dualTeacherAdmin, 1, 20, UserRole.TEACHER);
+      expect(findAllSpy).toHaveBeenLastCalledWith(
+        1,
+        20,
+        UserRole.TEACHER,
+        undefined,
+        undefined,
+        dualTeacherAdmin,
+      );
+      await expect(
+        controller.findOne('507f1f77bcf86cd799439055', dualTeacherAdmin),
+      ).resolves.toBeDefined();
+
+      // AUTH-01: dual-role { role: 'student', roles: ['student', 'teacher'] } MUST be forced to STUDENT
+      const dualStudentTeacher: any = {
+        _id: new Types.ObjectId('507f1f77bcf86cd799439077'),
+        role: UserRole.STUDENT,
+        roles: [UserRole.STUDENT, UserRole.TEACHER],
+      };
+      await controller.findAll(dualStudentTeacher, 1, 20, UserRole.ADMIN);
+      expect(findAllSpy).toHaveBeenLastCalledWith(
+        1,
+        20,
+        UserRole.STUDENT,
+        undefined,
+        undefined,
+        dualStudentTeacher,
+      );
+      await expect(
+        controller.findOne('507f1f77bcf86cd799439055', dualStudentTeacher),
+      ).rejects.toThrow(ForbiddenException);
+
+      // AUTH-01: adminResetStudentPassword rejects dual-role student+teacher or student+admin
+      userModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: new Types.ObjectId('507f1f77bcf86cd799439066'),
+          email: 'dual@example.com',
+          role: UserRole.STUDENT,
+          roles: [UserRole.STUDENT, UserRole.TEACHER],
+          save: jest.fn(),
+        }),
+      });
+      await expect(
+        service.adminResetStudentPassword('507f1f77bcf86cd799439066', {}),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('increments tokenVersion, revokes sessions, logs audit, and upserts missing role profiles on update/updateStatus (AUTH-04)', async () => {
+      const targetId = '507f1f77bcf86cd799439031';
+      const existingStudent: any = {
+        _id: new Types.ObjectId(targetId),
+        fullName: 'Promoted User',
+        email: 'promoted@example.com',
+        role: UserRole.STUDENT,
+        roles: [UserRole.STUDENT],
+        status: UserStatus.ACTIVE,
+        tokenVersion: 1,
+      };
+      const updatedDual: any = {
+        ...existingStudent,
+        role: UserRole.TEACHER,
+        roles: [UserRole.TEACHER, UserRole.STUDENT],
+        tokenVersion: 2,
+        toObject() {
+          return { ...this };
+        },
+      };
+      const localUserModel: any = {
+        findById: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue(existingStudent),
+          }),
+          exec: jest.fn().mockResolvedValue(existingStudent),
+        }),
+        findOne: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }),
+        findByIdAndUpdate: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue(updatedDual),
+          }),
+        }),
+      };
+      const studentUpsertSpy = jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({}) });
+      const teacherUpsertSpy = jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({}) });
+      const revokeSpy = jest.fn().mockResolvedValue(undefined);
+      const auditSpy = jest.fn().mockResolvedValue({});
+
+      const mod = await Test.createTestingModule({
+        providers: [
+          UsersService,
+          { provide: getModelToken(User.name), useValue: localUserModel },
+          {
+            provide: getModelToken(StudentProfile.name),
+            useValue: { updateOne: studentUpsertSpy },
+          },
+          {
+            provide: getModelToken(TeacherProfile.name),
+            useValue: { updateOne: teacherUpsertSpy },
+          },
+          { provide: AuthService, useValue: { revokeAllUserSessions: revokeSpy } },
+          { provide: AuditService, useValue: { log: auditSpy } },
+        ],
+      }).compile();
+      const lifecycleService = mod.get<UsersService>(UsersService);
+
+      await lifecycleService.update(targetId, {
+        role: UserRole.TEACHER,
+        roles: [UserRole.TEACHER, UserRole.STUDENT],
+      });
+
+      expect(localUserModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        targetId,
+        expect.objectContaining({
+          $inc: { tokenVersion: 1 },
+        }),
+        { new: true, runValidators: true },
+      );
+      expect(teacherUpsertSpy).toHaveBeenCalledWith(
+        { userId: existingStudent._id },
+        { $setOnInsert: { userId: existingStudent._id } },
+        { upsert: true },
+      );
+      expect(studentUpsertSpy).toHaveBeenCalledWith(
+        { userId: existingStudent._id },
+        { $setOnInsert: { userId: existingStudent._id } },
+        { upsert: true },
+      );
+      expect(revokeSpy).toHaveBeenCalledWith(targetId);
+      expect(auditSpy).toHaveBeenCalled();
+
+      revokeSpy.mockClear();
+      auditSpy.mockClear();
+      await lifecycleService.updateStatus(targetId, { status: UserStatus.SUSPENDED });
+      expect(revokeSpy).toHaveBeenCalledWith(targetId);
+      expect(auditSpy).toHaveBeenCalled();
+    });
+
+    it('enforces password complexity on CreateUserDto and AdminResetPasswordDto and redacts phone for non-enrolled students queried by TEACHER (MAIL-01)', async () => {
+      const { plainToInstance } = await import('class-transformer');
+      const { validate } = await import('class-validator');
+      const { CreateUserDto } = await import('./dto/create-user.dto');
+      const { AdminResetPasswordDto } = await import('./dto/admin-reset-password.dto');
+      const { Course } = await import('src/database/schemas/course.schema');
+      const { Enrollment } = await import('src/database/schemas/enrollment.schema');
+      const { EnrollmentStatus } = await import('src/database/schemas/enums');
+
+      const weakCreate = plainToInstance(CreateUserDto, {
+        fullName: 'Weak Pass User',
+        email: 'weak@example.com',
+        password: 'alllowercase123',
+      });
+      expect((await validate(weakCreate)).map((e) => e.property)).toContain('password');
+
+      const strongCreate = plainToInstance(CreateUserDto, {
+        fullName: 'Strong Pass User',
+        email: 'strong@example.com',
+        password: 'ValidPassword123',
+      });
+      expect(await validate(strongCreate)).toHaveLength(0);
+
+      const weakReset = plainToInstance(AdminResetPasswordDto, {
+        newPassword: 'NODIGITS_UPPERONLY',
+      });
+      expect((await validate(weakReset)).map((e) => e.property)).toContain('newPassword');
+
+      // Teacher phone redaction for students not actively enrolled in teacher's courses
+      const teacherId = new Types.ObjectId();
+      const enrolledStudentId = new Types.ObjectId();
+      const strangerStudentId = new Types.ObjectId();
+      const teacherCourseId = new Types.ObjectId();
+
+      const enrolledDoc: any = {
+        _id: enrolledStudentId,
+        fullName: 'Enrolled Student',
+        email: 'enrolled@example.com',
+        phone: '+84911111111',
+        role: UserRole.STUDENT,
+        roles: [UserRole.STUDENT],
+        status: UserStatus.ACTIVE,
+        toObject() {
+          return { ...this };
+        },
+      };
+      const strangerDoc: any = {
+        _id: strangerStudentId,
+        fullName: 'Stranger Student',
+        email: 'stranger@example.com',
+        phone: '+84922222222',
+        role: UserRole.STUDENT,
+        roles: [UserRole.STUDENT],
+        status: UserStatus.ACTIVE,
+        toObject() {
+          return { ...this };
+        },
+      };
+
+      const localUserModel: any = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            skip: jest.fn().mockReturnValue({
+              limit: jest.fn().mockReturnValue({
+                sort: jest.fn().mockReturnValue({
+                  exec: jest.fn().mockResolvedValue([enrolledDoc, strangerDoc]),
+                }),
+              }),
+            }),
+          }),
+        }),
+        countDocuments: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(2) }),
+        findById: jest.fn().mockImplementation((id: string) => ({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue(
+              id === enrolledStudentId.toHexString() ? enrolledDoc : strangerDoc,
+            ),
+          }),
+        })),
+      };
+
+      const mod = await Test.createTestingModule({
+        providers: [
+          UsersService,
+          { provide: getModelToken(User.name), useValue: localUserModel },
+          { provide: getModelToken(StudentProfile.name), useValue: {} },
+          { provide: getModelToken(TeacherProfile.name), useValue: {} },
+          {
+            provide: getModelToken(Course.name),
+            useValue: {
+              find: jest.fn().mockReturnValue({
+                select: jest.fn().mockReturnValue({
+                  exec: jest.fn().mockResolvedValue([{ _id: teacherCourseId }]),
+                }),
+                exec: jest.fn().mockResolvedValue([{ _id: teacherCourseId }]),
+              }),
+            },
+          },
+          {
+            provide: getModelToken(Enrollment.name),
+            useValue: {
+              find: jest.fn().mockReturnValue({
+                select: jest.fn().mockReturnValue({
+                  exec: jest
+                    .fn()
+                    .mockResolvedValue([
+                      { studentId: enrolledStudentId, status: EnrollmentStatus.ACTIVE },
+                    ]),
+                }),
+                exec: jest
+                  .fn()
+                  .mockResolvedValue([
+                    { studentId: enrolledStudentId, status: EnrollmentStatus.ACTIVE },
+                  ]),
+              }),
+            },
+          },
+        ],
+      }).compile();
+
+      const scopedUsersService = mod.get<UsersService>(UsersService);
+      const scopedController = new UsersController(scopedUsersService);
+      const teacherActor: any = {
+        _id: teacherId,
+        role: UserRole.TEACHER,
+        roles: [UserRole.TEACHER],
+      };
+
+      const listRes: any = await scopedController.findAll(teacherActor, 1, 20);
+      const enrolledItem = listRes.items.find((u: any) => u.id === enrolledStudentId.toHexString());
+      const strangerItem = listRes.items.find((u: any) => u.id === strangerStudentId.toHexString());
+      expect(enrolledItem.phone).toBe('+84911111111');
+      expect(strangerItem.phone).toBeUndefined();
+
+      const oneStranger: any = await scopedController.findOne(
+        strangerStudentId.toHexString(),
+        teacherActor,
+      );
+      expect(oneStranger.phone).toBeUndefined();
     });
   });
 });

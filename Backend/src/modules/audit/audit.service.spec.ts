@@ -79,5 +79,40 @@ describe('AuditService', () => {
     expect(res.total).toBe(0);
     expect(res.items).toEqual([]);
   });
+
+  it('validates AuditQueryDto.search (<=200 chars) and builds safe escaped regex filter in AuditService.findAll (F-08)', async () => {
+    const { plainToInstance } = await import('class-transformer');
+    const { validate } = await import('class-validator');
+    const { AuditQueryDto } = await import('./dto/audit-query.dto');
+
+    const validDto = plainToInstance(AuditQueryDto, { search: 'USER_UPDATED (admin.*)' });
+    expect(await validate(validDto)).toHaveLength(0);
+
+    const tooLongDto = plainToInstance(AuditQueryDto, { search: 'x'.repeat(201) });
+    const errors = await validate(tooLongDto);
+    expect(errors.length).toBeGreaterThan(0);
+
+    auditModelMock.find.mockReturnValue({
+      populate: jest.fn().mockReturnValue({
+        skip: jest.fn().mockReturnValue({
+          limit: jest.fn().mockReturnValue({
+            sort: jest.fn().mockReturnValue({
+              exec: jest.fn().mockResolvedValue([]),
+            }),
+          }),
+        }),
+      }),
+    });
+    auditModelMock.countDocuments.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(0),
+    });
+
+    await service.findAll({ page: 1, limit: 10, search: 'admin+test(1)?' } as any);
+    const appliedFilter = auditModelMock.find.mock.calls[auditModelMock.find.mock.calls.length - 1][0];
+    expect(Array.isArray(appliedFilter.$or)).toBe(true);
+    const actionRegex: RegExp = appliedFilter.$or[0].action;
+    expect(actionRegex).toBeInstanceOf(RegExp);
+    expect(actionRegex.source).toContain('admin\\+test\\(1\\)\\?');
+  });
 });
 

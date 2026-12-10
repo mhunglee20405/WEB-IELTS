@@ -555,6 +555,146 @@ describe('PenaltiesService', () => {
       const allRes: any = await service.findAll(teacherActor, { page: 1, limit: 10 });
       expect(allRes.totalPages).toBe(3);
     });
+
+    it('scopes teacher penalties to assignments in teacher courses (+ teacher manual penalties) and honors query.courseId for Admin', async () => {
+      const { Assignment } = await import('src/database/schemas/assignment.schema');
+      const teacherCourseId = new Types.ObjectId();
+      const adminFilterCourseId = new Types.ObjectId();
+      const teacherAsgId = new Types.ObjectId();
+      const adminAsgId = new Types.ObjectId();
+      const teacherSaId = new Types.ObjectId();
+      const adminSaId = new Types.ObjectId();
+
+      const assignmentModelMock = {
+        find: jest.fn().mockImplementation((q: any) => ({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue(
+              String(q?.courseId) === String(adminFilterCourseId) ||
+                q?.courseId?.$in?.some((id: any) => String(id) === String(adminFilterCourseId))
+                ? [{ _id: adminAsgId }]
+                : [{ _id: teacherAsgId }],
+            ),
+          }),
+        })),
+      };
+      studentAssignmentModel.find = jest.fn().mockImplementation((q: any) => ({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(
+            q?.assignmentId?.$in?.some((id: any) => String(id) === String(adminAsgId))
+              ? [{ _id: adminSaId }]
+              : [{ _id: teacherSaId }],
+          ),
+        }),
+      }));
+
+      const scopedModule: TestingModule = await Test.createTestingModule({
+        providers: [
+          PenaltiesService,
+          { provide: getModelToken(PenaltyTransaction.name), useValue: penaltyModel },
+          { provide: getModelToken(StudentProfile.name), useValue: studentProfileModel },
+          { provide: getModelToken(StudentAssignment.name), useValue: studentAssignmentModel },
+          { provide: getModelToken(Assignment.name), useValue: assignmentModelMock },
+          { provide: getModelToken(Course.name), useValue: courseModel },
+          { provide: getModelToken(Enrollment.name), useValue: enrollmentModel },
+          { provide: getConnectionToken(), useValue: connection },
+        ],
+      }).compile();
+      const scopedService = scopedModule.get<PenaltiesService>(PenaltiesService);
+
+      const makeChain = () => {
+        const q: any = {
+          populate: jest.fn().mockImplementation(() => q),
+          skip: jest.fn().mockImplementation(() => q),
+          limit: jest.fn().mockImplementation(() => q),
+          sort: jest.fn().mockImplementation(() => q),
+          exec: jest.fn().mockResolvedValue([]),
+        };
+        return q;
+      };
+
+      // 1. Admin filtering by query.courseId scopes studentAssignmentId to that course's assignments
+      const adminActor: any = {
+        _id: new Types.ObjectId(),
+        role: UserRole.ADMIN,
+        status: UserStatus.ACTIVE,
+      };
+      penaltyModel.find.mockReturnValue(makeChain());
+      penaltyModel.countDocuments.mockReturnValue({ exec: jest.fn().mockResolvedValue(0) });
+
+      await scopedService.findAll(adminActor, {
+        courseId: adminFilterCourseId.toHexString(),
+      });
+      expect(penaltyModel.find).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          studentAssignmentId: { $in: [adminSaId] },
+        }),
+      );
+
+      // 2. Teacher findAll scopes to teacher's course assignments OR manual penalties created by that teacher
+      courseModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([{ _id: teacherCourseId }]),
+        }),
+      });
+      enrollmentModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([{ studentId }]),
+        }),
+      });
+      penaltyModel.find.mockReturnValue(makeChain());
+
+      await scopedService.findAll(teacherActor, { page: 1, limit: 10 });
+      const teacherFilter = penaltyModel.find.mock.calls[penaltyModel.find.mock.calls.length - 1][0];
+      expect(JSON.stringify(teacherFilter)).toContain(teacherSaId.toHexString());
+      expect(JSON.stringify(teacherFilter)).toContain(teacherId.toHexString());
+    });
+
+    it('clears studentAssignment.penaltyAppliedAt when reversing a penalty (JOB-02)', async () => {
+      const originalPenaltyDoc: any = {
+        _id: transactionId,
+        studentId,
+        studentAssignmentId,
+        deltaPoints: 1,
+        reason: 'Overdue assignment',
+      };
+      penaltyModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(originalPenaltyDoc),
+      });
+      penaltyModel.findOne.mockReturnValue({
+        session: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }),
+      });
+      penaltyModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ ...originalPenaltyDoc, isReversed: true }),
+      });
+      studentAssignmentModel.findById.mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            assignmentId: { courseId: new Types.ObjectId() },
+          }),
+        }),
+      });
+      studentAssignmentModel.updateOne = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+      });
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ teacherId }),
+      });
+      studentProfileModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ penaltyPointsCache: 0 }),
+      });
+
+      await service.reverse(
+        transactionId.toHexString(),
+        { reason: 'Hủy phạt trễ hạn và xóa penaltyAppliedAt' },
+        teacherActor,
+      );
+
+      expect(studentAssignmentModel.updateOne).toHaveBeenCalledWith(
+        { _id: studentAssignmentId },
+        { $unset: { penaltyAppliedAt: '' } },
+        expect.anything(),
+      );
+    });
   });
 });
 

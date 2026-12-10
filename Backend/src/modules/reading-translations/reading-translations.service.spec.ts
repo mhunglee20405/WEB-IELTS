@@ -22,6 +22,7 @@ import {
   AttemptStatus,
   PartType,
   ExamQuestionType,
+  StudentAssignmentStatus,
   TranslationSubmissionStatus,
   UserRole,
   UserStatus,
@@ -797,6 +798,223 @@ describe('ReadingTranslationsService', () => {
       expect(filterArg.$or).not.toContainEqual({
         testId: { $in: expect.arrayContaining([sharedTestId]) },
       });
+    });
+
+    it('blocks cross-student studentAssignmentId IDOR/E11000 DoS, rejects EXCUSED or mismatched assignment, persists assignmentId for teacher queue, and unlocks via passed StudentAssignment (DOM-01)', async () => {
+      const saId = new Types.ObjectId();
+      const asnId = new Types.ObjectId();
+
+      // 1. Unlock via passed StudentAssignment even with 0 ExamAttempts
+      examAttemptModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([]),
+        }),
+      });
+      studentAssignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId: asnId,
+          status: StudentAssignmentStatus.PASSED,
+          isTargetAchieved: true,
+          bestScore: 85,
+        }),
+      });
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: asnId,
+          examTestId: testId,
+          targetScorePercent: 70,
+        }),
+      });
+      translationModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+
+      // Student B attempting to hijack Student A's studentAssignmentId -> 403 ForbiddenException even with a passed practice attempt
+      examAttemptModel.find.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: new Types.ObjectId(),
+              studentId: studentBId,
+              testId,
+              mode: ExamMode.PART,
+              partId: passage1Id.toHexString(),
+              status: AttemptStatus.SUBMITTED,
+              scopeQuestionIds: ['1'],
+              savedAnswers: new Map([['1', 'TRUE']]),
+            },
+          ]),
+        }),
+      });
+      await expect(
+        service.saveDraft(
+          passage1Id.toHexString(),
+          {
+            testId: testId.toHexString(),
+            studentAssignmentId: saId.toHexString(),
+            textVi: 'Hijack attempt causing E11000 DoS on victim',
+          },
+          studentB,
+        ),
+      ).rejects.toThrow('You cannot link another student’s assignment');
+
+      // Student A with EXCUSED StudentAssignment -> 403 ForbiddenException
+      studentAssignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId: asnId,
+          status: StudentAssignmentStatus.EXCUSED,
+          isTargetAchieved: true,
+          bestScore: 90,
+        }),
+      });
+      await expect(
+        service.saveDraft(
+          passage1Id.toHexString(),
+          {
+            testId: testId.toHexString(),
+            studentAssignmentId: saId.toHexString(),
+            textVi: 'Excused homework draft',
+          },
+          studentA,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Mismatched assignment.examTestId -> rejected
+      assignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: asnId,
+          examTestId: new Types.ObjectId(),
+          targetScorePercent: 70,
+        }),
+      });
+      await expect(
+        service.saveDraft(
+          passage1Id.toHexString(),
+          {
+            testId: testId.toHexString(),
+            studentAssignmentId: saId.toHexString(),
+            textVi: 'Wrong test linked to assignment',
+          },
+          studentA,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Valid Student A saveDraft + submitTranslation unlocks via passed StudentAssignment and saves assignmentId
+      const draftRes = await service.saveDraft(
+        passage1Id.toHexString(),
+        {
+          testId: testId.toHexString(),
+          studentAssignmentId: saId.toHexString(),
+          textVi: 'Bản dịch nháp hợp lệ của học viên A',
+        },
+        studentA,
+      );
+      expect(draftRes.status).toBe('DRAFT');
+      const createdDraftArg = translationModel.mock.calls[0][0];
+      expect(createdDraftArg.assignmentId).toEqual(asnId);
+      expect(createdDraftArg.studentAssignmentId).toEqual(saId);
+
+      // Submit also persists assignmentId when upgrading an existing standalone draft
+      const existingStandaloneDraft: any = {
+        _id: new Types.ObjectId(),
+        studentId: studentAId,
+        testId,
+        passageId: passage1Id.toHexString(),
+        translatedText: 'Old standalone draft',
+        status: TranslationSubmissionStatus.DRAFT,
+        save: jest.fn().mockImplementation(function (this: any) {
+          return Promise.resolve(this);
+        }),
+      };
+      translationModel.findOne.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(existingStandaloneDraft),
+      });
+      const longText = Array(35).fill('từ').join(' ');
+      const submitRes = await service.submitTranslation(
+        passage1Id.toHexString(),
+        {
+          testId: testId.toHexString(),
+          studentAssignmentId: saId.toHexString(),
+          textVi: longText,
+        },
+        studentA,
+      );
+      expect(submitRes.status).toBe('SUBMITTED');
+      expect(existingStandaloneDraft.assignmentId).toEqual(asnId);
+      expect(existingStandaloneDraft.studentAssignmentId).toEqual(saId);
+    });
+
+    it('keeps standalone eligibility locked (< 70%) when student achieved a lower assignment targetScorePercent (50%) with bestScore=60 (AC-11)', async () => {
+      const asnId = new Types.ObjectId();
+      const saId = new Types.ObjectId();
+
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: testId,
+          skill: ExamSkill.READING,
+          status: ExamTestStatus.PUBLISHED,
+          passScore: 70,
+          parts: [
+            {
+              _id: passage1Id,
+              partNumber: 1,
+              title: 'Passage 1',
+              questionGroups: [
+                {
+                  type: 'TRUE_FALSE_NOT_GIVEN',
+                  questions: [
+                    { number: 1, points: 5, grading: { correctAnswers: ['TRUE'] } },
+                    { number: 2, points: 5, grading: { correctAnswers: ['FALSE'] } },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      });
+
+      // Attempt scored 50% (< 70%), while assignment had targetScorePercent = 50 so StudentAssignment was marked PASSED with bestScore = 60
+      examAttemptModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([]),
+        }),
+      });
+      assignmentModel.find = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue([
+          {
+            _id: asnId,
+            examTestId: testId,
+            targetScorePercent: 50,
+          },
+        ]),
+      });
+      studentAssignmentModel.find = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue([
+          {
+            _id: saId,
+            studentId: studentAId,
+            assignmentId: asnId,
+            status: StudentAssignmentStatus.PASSED,
+            isTargetAchieved: true,
+            bestScore: 60,
+          },
+        ]),
+      });
+      translationModel.find = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue([]),
+      });
+
+      const elig = await service.getEligibility(testId.toHexString(), undefined, {
+        _id: studentAId,
+        role: UserRole.STUDENT,
+      } as any);
+
+      expect(elig.passThresholdPercent).toBe(70);
+      expect(elig.passages[0].unlocked).toBe(false);
     });
   });
 });

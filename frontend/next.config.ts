@@ -14,7 +14,7 @@ export function buildSecurityHeaders(
     { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
     {
       key: "Permissions-Policy",
-      value: "camera=(), geolocation=(), microphone=(), focus-without-user-activation=()",
+      value: "camera=(), geolocation=(), microphone=()",
     },
     { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
     { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
@@ -27,9 +27,11 @@ export function buildSecurityHeaders(
         "font-src 'self' data: https://fonts.gstatic.com",
         "img-src 'self' data: blob: https: http:",
         "media-src 'self' data: blob: https: http:",
-        "connect-src 'self' https: http:",
+        "connect-src 'self' blob: data: https: http:",
+        "worker-src 'self' blob:",
+        "frame-src 'self' blob:",
         "object-src 'none'",
-        "base-uri 'none'",
+        "base-uri 'self'",
         "frame-ancestors 'none'",
         "form-action 'self'",
       ].join("; "),
@@ -44,6 +46,36 @@ export function buildSecurityHeaders(
   }
 
   return headers;
+}
+
+const DEFAULT_BACKEND_INTERNAL_URL = "http://127.0.0.1:3001";
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"]);
+
+export function resolveBackendInternalUrl(
+  rawUrl: string | undefined = process.env.BACKEND_INTERNAL_URL,
+  frontendPort: string | undefined = process.env.PORT,
+): string {
+  const trimmed = rawUrl?.trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    return DEFAULT_BACKEND_INTERNAL_URL;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const effectiveFrontendPort = (frontendPort?.trim() || "3000");
+    const targetPort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+    if (
+      LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase()) &&
+      targetPort === effectiveFrontendPort
+    ) {
+      return effectiveFrontendPort === "3001"
+        ? "http://127.0.0.1:3002"
+        : DEFAULT_BACKEND_INTERNAL_URL;
+    }
+    return trimmed;
+  } catch {
+    return DEFAULT_BACKEND_INTERNAL_URL;
+  }
 }
 
 const SECURITY_HEADERS = buildSecurityHeaders();
@@ -66,7 +98,7 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
-    const backendUrl = process.env.BACKEND_INTERNAL_URL || "http://localhost:3000";
+    const backendUrl = resolveBackendInternalUrl();
     return [
       {
         source: "/api/v1/:path*",

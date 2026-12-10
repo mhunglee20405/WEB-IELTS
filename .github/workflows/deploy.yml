@@ -1,60 +1,44 @@
-name: Build GHCR Backup Image (Manual Only)
+name: Build GHCR & Deploy to Production VPS
 
 on:
+  workflow_run:
+    workflows: ["CI Quality Gate"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: production-vps-deploy
+  cancel-in-progress: false
 
 permissions:
   contents: read
   packages: write
 
 jobs:
-  quality-gate:
-    name: Pre-Deploy Quality Gate (Backend & Frontend)
+  build-and-push:
+    name: Build & Push Backend + Frontend Images to GHCR
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout source code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: |
-            Backend/package-lock.json
-            frontend/package-lock.json
-
-      - name: Backend install, typecheck, lint & test
-        working-directory: Backend
-        run: |
-          npm ci
-          npx tsc --noEmit
-          npx eslint "{src,apps,libs,test}/**/*.ts"
-          npm test -- --ci
-
-      - name: Frontend install, typecheck, lint & test
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run typecheck
-          npm run lint
-          npm test
-
-  build-and-deploy:
-    name: Build Docker & Deploy to Render
-    runs-on: ubuntu-latest
-    needs: quality-gate
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    outputs:
+      owner: ${{ steps.meta.outputs.owner }}
+      sha: ${{ steps.meta.outputs.sha }}
 
     steps:
-      - name: Checkout source code
-        uses: actions/checkout@v4
-
-      - name: Set lowercase repository owner & image name
+      - name: Resolve target commit SHA & lowercase GHCR owner
         id: meta
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          TARGET_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/${OWNER}/web-ielts-backend" >> "$GITHUB_OUTPUT"
+          echo "sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout target commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.sha }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -66,33 +50,192 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push Docker image
+      - name: Build & Push Backend Image (API + Worker + R2 Backup)
         uses: docker/build-push-action@v5
         with:
           context: ./Backend
           file: ./Backend/Dockerfile
           push: true
           tags: |
-            ${{ steps.meta.outputs.image }}:latest
-            ${{ steps.meta.outputs.image }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            ghcr.io/${{ steps.meta.outputs.owner }}/web-ielts-backend:latest
+            ghcr.io/${{ steps.meta.outputs.owner }}/web-ielts-backend:${{ steps.meta.outputs.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
 
-      - name: Trigger Render Deploy Hook
-        if: success()
+      - name: Build & Push Frontend Image (Next.js 16 Standalone)
+        uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          push: true
+          build-args: |
+            NEXT_PUBLIC_API_MODE=live
+            NEXT_PUBLIC_API_BASE_URL=/api/v1
+            NEXT_PUBLIC_DEFAULT_TIMEZONE=Asia/Ho_Chi_Minh
+            BACKEND_INTERNAL_URL=http://backend-api:3000
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.owner }}/web-ielts-frontend:latest
+            ghcr.io/${{ steps.meta.outputs.owner }}/web-ielts-frontend:${{ steps.meta.outputs.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+  deploy-vps:
+    name: Zero-Build SSH Deploy to Production VPS
+    runs-on: ubuntu-latest
+    needs: build-and-push
+
+    steps:
+      - name: Checkout target commit (deployment manifests only)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build-and-push.outputs.sha }}
+
+      - name: Sync Compose/Caddyfile & Roll Out New Images on VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          GHCR_READ_TOKEN_SET: ${{ secrets.GHCR_READ_TOKEN != '' && 'true' || 'false' }}
+          GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN || secrets.GITHUB_TOKEN }}
+          GHCR_OWNER: ${{ needs.build-and-push.outputs.owner }}
+          TARGET_SHA: ${{ needs.build-and-push.outputs.sha }}
         run: |
-          if [ -n "${{ secrets.RENDER_DEPLOY_HOOK_URL }}" ]; then
-            echo "Render Deploy Hook secret found. Calling Render to trigger redeploy..."
-            RESPONSE=$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}")
-            HTTP_CODE=$(echo "$RESPONSE" | grep "HTTP_STATUS" | cut -d':' -f2)
-            echo "Render Deploy Hook responded with status: $HTTP_CODE"
-            if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
-              echo "Deployment hook successfully accepted by Render!"
-            else
-              echo "Warning: Render Deploy Hook returned HTTP status $HTTP_CODE"
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_SSH_PRIVATE_KEY" ]; then
+            echo "Notice: VPS_HOST or VPS_SSH_PRIVATE_KEY is not set in GitHub Secrets yet."
+            echo "Images ghcr.io/${GHCR_OWNER}/web-ielts-backend:${TARGET_SHA} and web-ielts-frontend:${TARGET_SHA} are built and ready in GHCR."
+            exit 0
+          fi
+
+          SSH_USER="${VPS_USER:-root}"
+          SSH_PORT="${VPS_SSH_PORT:-22}"
+          APP_DIR="${VPS_APP_DIR:-/opt/web-ielts}"
+          GHCR_LOGIN_USER="${GHCR_USERNAME:-$GHCR_OWNER}"
+          KEY_FILE="$HOME/.ssh/vps_deploy_key"
+
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" | tr -d '\r' > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          SSH_OPTS=(-i "$KEY_FILE" -p "${SSH_PORT}" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
+          SCP_OPTS=(-P "${SSH_PORT}" -i "$KEY_FILE" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
+
+          ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" "mkdir -p '${APP_DIR}/docker/scripts'"
+          scp "${SCP_OPTS[@]}" docker-compose.prod.yml "${SSH_USER}@${VPS_HOST}:${APP_DIR}/docker-compose.prod.yml"
+          scp "${SCP_OPTS[@]}" docker/Caddyfile "${SSH_USER}@${VPS_HOST}:${APP_DIR}/docker/Caddyfile"
+          scp "${SCP_OPTS[@]}" docker/scripts/bootstrap-vps.sh "${SSH_USER}@${VPS_HOST}:${APP_DIR}/docker/scripts/bootstrap-vps.sh"
+
+          printf '%s' "$GHCR_TOKEN" | ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" \
+            "docker login ghcr.io -u \"${GHCR_LOGIN_USER}\" --password-stdin"
+
+          ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" bash -s -- "$APP_DIR" "$GHCR_OWNER" "$TARGET_SHA" "$GHCR_READ_TOKEN_SET" << 'EOF'
+            set -euo pipefail
+            APP_DIR="$1"
+            GHCR_OWNER="$2"
+            TARGET_SHA="$3"
+            GHCR_READ_TOKEN_SET="$4"
+
+            cd "$APP_DIR"
+            if [ ! -f ".env.production" ]; then
+              echo "ERROR: ${APP_DIR}/.env.production not found on VPS! Copy .env.production.example and fill values first."
+              if [ "$GHCR_READ_TOKEN_SET" != "true" ]; then
+                docker logout ghcr.io >/dev/null 2>&1 || true
+              fi
               exit 1
             fi
-          else
-            echo "Notice: RENDER_DEPLOY_HOOK_URL is not configured in GitHub Secrets."
-            echo "Image was built and pushed to GHCR successfully."
-          fi
+
+            PREV_TAG=$(grep -E '^IMAGE_TAG=' .env.production | tail -n 1 | cut -d'=' -f2- | tr -d '\r"'\'' ' || true)
+
+            export GHCR_OWNER="$GHCR_OWNER"
+            export IMAGE_TAG="$TARGET_SHA"
+
+            echo "=== Pulling pre-built images (${IMAGE_TAG}) from GHCR ==="
+            PULL_OK=0
+            if docker compose -f docker-compose.prod.yml --env-file .env.production pull backend-api backend-worker frontend db-backup; then
+              PULL_OK=1
+            fi
+
+            if [ "$GHCR_READ_TOKEN_SET" != "true" ]; then
+              echo "=== Logging out ephemeral GITHUB_TOKEN from GHCR on VPS ==="
+              docker logout ghcr.io || true
+            fi
+
+            if [ "$PULL_OK" -ne 1 ]; then
+              echo "ERROR: Failed to pull target images (${IMAGE_TAG}) from GHCR!"
+              exit 1
+            fi
+
+            rollback_on_failure() {
+              echo "=== Diagnostic container status & recent logs ==="
+              docker compose -f docker-compose.prod.yml --env-file .env.production ps || true
+              docker logs --tail 80 ielts-prod-backend-api || true
+              docker logs --tail 80 ielts-prod-backend-worker || true
+              docker logs --tail 80 ielts-prod-frontend || true
+              docker logs --tail 80 ielts-prod-caddy || true
+
+              if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$TARGET_SHA" ]; then
+                echo "=== Rolling back containers to previous IMAGE_TAG=${PREV_TAG} ==="
+                export IMAGE_TAG="$PREV_TAG"
+                docker compose -f docker-compose.prod.yml --env-file .env.production up -d --remove-orphans || true
+              fi
+            }
+
+            echo "=== Rolling out updated containers ==="
+            if ! docker compose -f docker-compose.prod.yml --env-file .env.production up -d --remove-orphans; then
+              echo "ERROR: docker compose up failed during rollout!"
+              rollback_on_failure
+              exit 1
+            fi
+
+            echo "=== Verifying Backend readiness (/api/v1/health/ready) ==="
+            BACKEND_HEALTHY=0
+            for attempt in $(seq 1 30); do
+              if docker exec ielts-prod-backend-api wget -qO- http://127.0.0.1:3000/api/v1/health/ready 2>/dev/null | grep -q '"status":"ok"'; then
+                echo "Backend readiness PASSED on attempt ${attempt}!"
+                BACKEND_HEALTHY=1
+                break
+              fi
+              sleep 2
+            done
+
+            if [ "$BACKEND_HEALTHY" -ne 1 ]; then
+              echo "ERROR: Backend failed readiness check within 60 seconds!"
+              rollback_on_failure
+              exit 1
+            fi
+
+            echo "=== Verifying Frontend readiness (/login) ==="
+            FRONTEND_HEALTHY=0
+            for attempt in $(seq 1 30); do
+              if docker exec ielts-prod-frontend wget -qO- http://127.0.0.1:3000/login >/dev/null 2>&1; then
+                echo "Frontend readiness PASSED on attempt ${attempt}!"
+                FRONTEND_HEALTHY=1
+                break
+              fi
+              sleep 2
+            done
+
+            if [ "$FRONTEND_HEALTHY" -ne 1 ]; then
+              echo "ERROR: Frontend failed /login readiness check within 60 seconds!"
+              rollback_on_failure
+              exit 1
+            fi
+
+            echo "=== Reloading Caddy configuration zero-downtime ==="
+            docker exec ielts-prod-caddy caddy validate --config /etc/caddy/Caddyfile
+            docker exec ielts-prod-caddy caddy reload --config /etc/caddy/Caddyfile
+
+            echo "=== Persisting healthy IMAGE_TAG=${TARGET_SHA} in .env.production ==="
+            if grep -qE '^IMAGE_TAG=' .env.production; then
+              sed -i "s|^IMAGE_TAG=.*|IMAGE_TAG=${TARGET_SHA}|" .env.production
+            else
+              printf '\nIMAGE_TAG=%s\n' "$TARGET_SHA" >> .env.production
+            fi
+            chmod 600 .env.production
+
+            echo "=== Pruning unused Docker images older than 48h to protect 30GB SSD ==="
+            docker image prune -af --filter "until=48h"
+          EOF

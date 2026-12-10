@@ -295,6 +295,111 @@ describe('DeadlinesService', () => {
       expect(res.processedCount).toBe(1);
       expect(res.newPenaltiesCount).toBe(1);
     });
+
+    it('filters overdue processing to Course.status === ACTIVE and Assignment.status === PUBLISHED, and checks net sum(deltaPoints) > 0 after reversal (JOB-02)', async () => {
+      const { AssignmentStatus, CourseStatus } = await import('src/database/schemas/enums');
+      const activeCourseId = new Types.ObjectId();
+      const publishedAsgId = new Types.ObjectId();
+      const pastDeadline = new Date('2026-11-20T23:59:59.999Z');
+      const referenceDate = new Date('2026-11-21T08:00:00Z');
+
+      courseModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([{ _id: activeCourseId }]),
+        }),
+      });
+      assignmentModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([{ _id: publishedAsgId }]),
+        }),
+      });
+
+      const mockSaDoc: any = {
+        _id: studentAssignmentId,
+        studentId,
+        assignmentId: publishedAsgId,
+        effectiveDeadlineAt: pastDeadline,
+        status: StudentAssignmentStatus.NOT_STARTED,
+      };
+      studentAssignmentModel.find.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({
+          limit: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([mockSaDoc]),
+          }),
+        }),
+      });
+      studentAssignmentModel.findOneAndUpdate.mockResolvedValueOnce({
+        ...mockSaDoc,
+        status: StudentAssignmentStatus.OVERDUE,
+      });
+
+      // Previous +1 penalty was reversed via extension (-1), so netPoints === 0, chargeCount === 1, manualWaiverCount === 0
+      penaltyModel.aggregate = jest.fn().mockReturnValue({
+        session: jest
+          .fn()
+          .mockResolvedValue([{ _id: null, netPoints: 0, chargeCount: 1, manualWaiverCount: 0 }]),
+      });
+
+      const res = await service.processOverdueAssignments({}, undefined, referenceDate);
+
+      expect(courseModel.find).toHaveBeenCalledWith(
+        expect.objectContaining({ status: CourseStatus.ACTIVE }),
+      );
+      expect(assignmentModel.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          courseId: { $in: [activeCourseId] },
+          status: AssignmentStatus.PUBLISHED,
+        }),
+      );
+      expect(res.newPenaltiesCount).toBe(1);
+    });
+
+    it('does NOT re-charge overdue penalty when previous penalty was manually waived by teacher/admin (manualWaiverCount > 0)', async () => {
+      const activeCourseId = new Types.ObjectId();
+      const publishedAsgId = new Types.ObjectId();
+      const pastDeadline = new Date('2026-11-20T23:59:59.999Z');
+      const referenceDate = new Date('2026-11-21T08:00:00Z');
+
+      courseModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([{ _id: activeCourseId }]),
+        }),
+      });
+      assignmentModel.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([{ _id: publishedAsgId }]),
+        }),
+      });
+
+      const mockSaDoc: any = {
+        _id: studentAssignmentId,
+        studentId,
+        assignmentId: publishedAsgId,
+        effectiveDeadlineAt: pastDeadline,
+        status: StudentAssignmentStatus.SUBMITTED,
+      };
+      studentAssignmentModel.find.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({
+          limit: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([mockSaDoc]),
+          }),
+        }),
+      });
+      studentAssignmentModel.findOneAndUpdate.mockResolvedValueOnce({
+        ...mockSaDoc,
+        status: StudentAssignmentStatus.OVERDUE,
+      });
+
+      penaltyModel.aggregate = jest.fn().mockReturnValue({
+        session: jest
+          .fn()
+          .mockResolvedValue([{ _id: null, netPoints: 0, chargeCount: 1, manualWaiverCount: 1 }]),
+      });
+
+      const res = await service.processOverdueAssignments({}, undefined, referenceDate);
+
+      expect(res.newPenaltiesCount).toBe(0);
+    });
   });
 });
 

@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 export class AuditQueryDto {
   @ApiPropertyOptional({ default: 1, minimum: 1 })
@@ -37,5 +37,11 @@ export class AuditQueryDto {
   @IsOptional()
   @IsString()
   entityId?: string;
+
+  @ApiPropertyOptional({ description: 'Search across action, entityType, or metadata', maxLength: 200 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  search?: string;
 }
 

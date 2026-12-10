@@ -14,16 +14,16 @@ COPY . .
 RUN npm run build
 
 # ==========================================
-# STAGE 2: Production Stage (Tối ưu cho Render 512MB RAM)
+# STAGE 2: Production Container Runner (VPS Docker Compose: API / Worker / R2 Backup)
 # ==========================================
 FROM node:22-alpine AS runner
 
-# Cài đặt tini để quản lý tiến trình PID 1 và chuyển tiếp tín hiệu SIGTERM/SIGINT
-RUN apk add --no-cache tini
+# Cài đặt tini để quản lý tiến trình PID 1 và mongodb-tools (mongodump/mongorestore) cho dịch vụ sao lưu R2
+RUN apk add --no-cache tini mongodb-tools
 
 WORKDIR /app
 
-# Thiết lập môi trường production & ngưỡng bộ nhớ mặc định cho Cloud PaaS (có thể ghi đè qua biến môi trường)
+# Thiết lập môi trường production & ngưỡng bộ nhớ mặc định cho container runner (ghi đè qua docker-compose.prod.yml)
 ENV NODE_ENV=production
 ENV APP_ROLE=all
 ENV PORT=3000
@@ -47,9 +47,9 @@ USER appuser
 
 EXPOSE 3000
 
-# Healthcheck hỗ trợ cả 2 vai trò: HTTP API (/health/live) và Background Worker (tránh pgrep tự khớp sh -c)
+# Healthcheck hỗ trợ cả 3 vai trò: HTTP API (/health/live), Background Worker và R2 DB Backup Daemon
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD sh -c 'if [ "$APP_ROLE" = "worker" ]; then pgrep -f "[n]ode.*worker.main" >/dev/null || exit 1; else wget -qO- "http://127.0.0.1:${PORT:-3000}/${API_PREFIX:-api/v1}/health/live" || exit 1; fi'
+  CMD sh -c 'if [ "$APP_ROLE" = "worker" ]; then pgrep -f "[n]ode.*worker.main" >/dev/null || exit 1; elif [ "$APP_ROLE" = "backup" ]; then pgrep -f "[n]ode.*r2-backup" >/dev/null || exit 1; else wget -qO- "http://127.0.0.1:${PORT:-3000}/${API_PREFIX:-api/v1}/health/live" || exit 1; fi'
 
 # Khởi chạy thông qua tini để xử lý graceful shutdown
 ENTRYPOINT ["/sbin/tini", "--"]

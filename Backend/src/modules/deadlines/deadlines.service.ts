@@ -23,9 +23,16 @@ import {
   StudentProfileDocument,
 } from 'src/database/schemas/student-profile.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
-import { NotificationType, StudentAssignmentStatus, UserRole } from 'src/database/schemas/enums';
+import {
+  AssignmentStatus,
+  CourseStatus,
+  NotificationType,
+  StudentAssignmentStatus,
+  UserRole,
+} from 'src/database/schemas/enums';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { ProcessOverdueDto } from './dto/process-overdue.dto';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 
@@ -76,7 +83,13 @@ export class DeadlinesService {
     private studentProfileModel: Model<StudentProfileDocument>,
     @InjectConnection() private connection: Connection,
     @Optional() private notificationsService?: NotificationsService,
-  ) {}
+  ) { }
+
+  private async execOptional<T>(query: any): Promise<T | undefined> {
+    if (!query) return undefined;
+    const selected = typeof query.select === 'function' ? query.select('_id status') : query;
+    return typeof selected?.exec === 'function' ? await selected.exec() : await selected;
+  }
 
   /**
    * Idempotent batch overdue processor:
@@ -102,38 +115,91 @@ export class DeadlinesService {
       effectiveDeadlineAt: { $lt: referenceDate },
     };
 
-    if (actor && actor.role === UserRole.TEACHER) {
-      const teacherCourses = await this.courseModel
-        .find({ teacherId: actor._id })
-        .select('_id')
-        .exec();
-      const courseIds = teacherCourses.map((c) => c._id);
+    if (actor && !isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot manage overdue assignments');
+      }
+      const teacherCourses =
+        (await this.execOptional<any[]>(this.courseModel.find({ teacherId: actor._id }))) || [];
+      const allTeacherCourseIds = teacherCourses.map((c) => c._id);
+
+      let activeCourseIds = teacherCourses
+        .filter((c) => !c.status || c.status === CourseStatus.ACTIVE)
+        .map((c) => c._id);
 
       if (dto.courseId) {
-        if (!courseIds.some((id) => id.toHexString() === dto.courseId)) {
+        if (!allTeacherCourseIds.some((id) => extractObjectId(id) === dto.courseId)) {
           throw new ForbiddenException('You do not teach this course');
         }
-        const assignments = await this.assignmentModel
-          .find({ courseId: new Types.ObjectId(dto.courseId) })
-          .select('_id')
-          .exec();
-        filter.assignmentId = { $in: assignments.map((a) => a._id) };
-      } else {
-        const assignments = await this.assignmentModel
-          .find({ courseId: { $in: courseIds } })
-          .select('_id')
-          .exec();
-        filter.assignmentId = { $in: assignments.map((a) => a._id) };
+        activeCourseIds = activeCourseIds.filter((id) => extractObjectId(id) === dto.courseId);
       }
+
+      const assignments =
+        activeCourseIds.length > 0
+          ? (await this.execOptional<any[]>(
+            this.assignmentModel.find({
+              courseId: { $in: activeCourseIds },
+              status: AssignmentStatus.PUBLISHED,
+            }),
+          )) || []
+          : [];
+      filter.assignmentId = { $in: assignments.map((a) => a._id) };
     } else if (dto.courseId) {
       if (!Types.ObjectId.isValid(dto.courseId)) {
         throw new BadRequestException('Invalid courseId');
       }
-      const assignments = await this.assignmentModel
-        .find({ courseId: new Types.ObjectId(dto.courseId) })
-        .select('_id')
-        .exec();
+      const targetCourseOid = new Types.ObjectId(dto.courseId);
+      const activeCourses = await this.execOptional<any[]>(
+        this.courseModel.find({ _id: targetCourseOid, status: CourseStatus.ACTIVE }),
+      );
+      const effectiveCourseIds =
+        activeCourses !== undefined ? activeCourses.map((c) => c._id) : [targetCourseOid];
+
+      const assignments =
+        effectiveCourseIds.length > 0
+          ? (await this.execOptional<any[]>(
+            this.assignmentModel.find({
+              courseId:
+                effectiveCourseIds.length === 1
+                  ? effectiveCourseIds[0]
+                  : { $in: effectiveCourseIds },
+              status: AssignmentStatus.PUBLISHED,
+            }),
+          )) || []
+          : [];
       filter.assignmentId = { $in: assignments.map((a) => a._id) };
+    } else {
+      const activeCourses = await this.execOptional<any[]>(
+        this.courseModel?.find?.({ status: CourseStatus.ACTIVE }),
+      );
+      const activeCourseIds = activeCourses !== undefined ? activeCourses.map((c) => c._id) : null;
+      if (activeCourseIds !== null && activeCourseIds.length === 0) {
+        return {
+          message: 'Overdue deadline processing completed',
+          evaluatedCount: 0,
+          processedCount: 0,
+          newPenaltiesCount: 0,
+          referenceDateVn: formatVnDateTime(referenceDate),
+        };
+      }
+      const publishedAssignments = await this.execOptional<any[]>(
+        this.assignmentModel?.find?.({
+          ...(activeCourseIds !== null ? { courseId: { $in: activeCourseIds } } : {}),
+          status: AssignmentStatus.PUBLISHED,
+        }),
+      );
+      if (publishedAssignments !== undefined) {
+        if (publishedAssignments.length === 0) {
+          return {
+            message: 'Overdue deadline processing completed',
+            evaluatedCount: 0,
+            processedCount: 0,
+            newPenaltiesCount: 0,
+            referenceDateVn: formatVnDateTime(referenceDate),
+          };
+        }
+        filter.assignmentId = { $in: publishedAssignments.map((a) => a._id) };
+      }
     }
 
     const overdueList = await this.studentAssignmentModel
@@ -187,25 +253,81 @@ export class DeadlinesService {
 
           wasProcessed = true;
 
-          // Audit requirement: prevent second penalty for same student assignment even if effectiveDeadline changed
-          const existingPenalty = await this.penaltyModel
-            .findOne({
-              $or: [
-                { idempotencyKey },
-                { studentAssignmentId: lockedSa._id, deltaPoints: { $gt: 0 } },
-              ],
-            })
-            .session(session)
-            .exec();
+          // Check net sum(deltaPoints) > 0 or manual teacher/admin waiver so manually forgiven penalties are never re-charged,
+          // while extension-driven reversals (penalty:reversal:extension:*) still allow charging if the new extended deadline is missed.
+          let hasActiveNetPenalty = false;
+          let resolvedIdempotencyKey = idempotencyKey;
+
+          if (typeof (this.penaltyModel as any).aggregate === 'function') {
+            const aggPipeline = (this.penaltyModel as any).aggregate([
+              { $match: { studentAssignmentId: lockedSa._id } },
+              {
+                $group: {
+                  _id: null,
+                  netPoints: { $sum: '$deltaPoints' },
+                  chargeCount: {
+                    $sum: { $cond: [{ $gt: ['$deltaPoints', 0] }, 1, 0] },
+                  },
+                  manualWaiverCount: {
+                    $sum: {
+                      $cond: [
+                        {
+                          $and: [
+                            { $lt: ['$deltaPoints', 0] },
+                            {
+                              $not: [
+                                {
+                                  $regexMatch: {
+                                    input: { $ifNull: ['$idempotencyKey', ''] },
+                                    regex: '^penalty:reversal:extension:',
+                                  },
+                                },
+                              ],
+                            },
+                          ],
+                        },
+                        1,
+                        0,
+                      ],
+                    },
+                  },
+                },
+              },
+            ]);
+            const boundAgg =
+              session && typeof aggPipeline?.session === 'function'
+                ? aggPipeline.session(session)
+                : aggPipeline;
+            const aggRows: any[] =
+              (typeof boundAgg?.exec === 'function' ? await boundAgg.exec() : await boundAgg) || [];
+            const netPoints = Number(aggRows[0]?.netPoints ?? 0);
+            const chargeCount = Number(aggRows[0]?.chargeCount ?? 0);
+            const manualWaiverCount = Number(aggRows[0]?.manualWaiverCount ?? 0);
+            hasActiveNetPenalty = netPoints > 0 || manualWaiverCount > 0;
+            if (!hasActiveNetPenalty && chargeCount > 0) {
+              resolvedIdempotencyKey = `${idempotencyKey}:${chargeCount + 1}`;
+            }
+          } else {
+            const existingPenalty = await this.penaltyModel
+              .findOne({
+                $or: [
+                  { idempotencyKey },
+                  { studentAssignmentId: lockedSa._id, deltaPoints: { $gt: 0 }, isReversed: { $ne: true } },
+                ],
+              })
+              .session(session)
+              .exec();
+            hasActiveNetPenalty = Boolean(existingPenalty);
+          }
 
           const configuredPenaltyPoints = getRuntimeAcademicSettings().overduePenaltyPoints;
-          if (!existingPenalty && configuredPenaltyPoints > 0) {
+          if (!hasActiveNetPenalty && configuredPenaltyPoints > 0) {
             const penalty = new this.penaltyModel({
               studentId: lockedSa.studentId,
               studentAssignmentId: lockedSa._id,
               deltaPoints: configuredPenaltyPoints,
               reason: 'Trễ deadline',
-              idempotencyKey,
+              idempotencyKey: resolvedIdempotencyKey,
             });
             await penalty.save({ session });
 
@@ -275,7 +397,10 @@ export class DeadlinesService {
       status: StudentAssignmentStatus.OVERDUE,
     };
 
-    if (actor && actor.role === UserRole.TEACHER) {
+    if (actor && !isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot manage overdue assignments');
+      }
       const teacherCourses = await this.courseModel
         .find({ teacherId: actor._id })
         .select('_id')

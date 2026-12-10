@@ -30,6 +30,7 @@ import {
 } from 'src/database/schemas/enums';
 import { NotificationsService } from '../notifications/notifications.service';
 import { leanIfAvailable } from 'src/common/utils/mongoose.util';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { CreateCourseDto, WeeklyScheduleSlotDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 import { CourseQueryDto } from './dto/course-query.dto';
@@ -144,13 +145,16 @@ export class CoursesService {
 
     const isActorObj =
       typeof actorOrId === 'object' && actorOrId !== null && '_id' in actorOrId;
-    const actorRole = isActorObj ? actorOrId.role : UserRole.ADMIN;
+    const isAdmin = isActorObj ? isAdminActor(actorOrId) : true;
+    if (isActorObj && !isAdmin && !hasRole(actorOrId, UserRole.TEACHER)) {
+      throw new ForbiddenException('Students cannot create courses');
+    }
     const actorIdStr = isActorObj
       ? extractObjectId(actorOrId._id)
       : String(actorOrId);
 
     const effectiveTeacherId =
-      actorRole === UserRole.TEACHER
+      !isAdmin
         ? actorIdStr
         : dto.teacherId || actorIdStr;
 
@@ -162,7 +166,10 @@ export class CoursesService {
       leanIfAvailable(
         this.userModel.findOne({
           _id: new Types.ObjectId(effectiveTeacherId),
-          role: { $in: [UserRole.TEACHER, UserRole.ADMIN] },
+          $or: [
+            { role: { $in: [UserRole.TEACHER, UserRole.ADMIN] } },
+            { roles: { $in: [UserRole.TEACHER, UserRole.ADMIN] } },
+          ],
           status: UserStatus.ACTIVE,
         }),
       ).exec(),
@@ -203,7 +210,7 @@ export class CoursesService {
     }
 
     let courseStatus = dto.status;
-    if (actorRole === UserRole.TEACHER) {
+    if (!isAdmin) {
       courseStatus = CourseStatus.PENDING_APPROVAL;
     } else if (!courseStatus) {
       if (startAtDate) {
@@ -254,7 +261,7 @@ export class CoursesService {
   }
 
   async approve(id: string, actor: UserDocument): Promise<CourseDocument> {
-    if (actor.role !== UserRole.ADMIN) {
+    if (!isAdminActor(actor)) {
       throw new ForbiddenException('Only Admin can approve courses');
     }
     if (!Types.ObjectId.isValid(id)) {
@@ -419,10 +426,14 @@ export class CoursesService {
     const limit = query.limit ?? 20;
     const conditions: Record<string, unknown>[] = [];
 
-    if (actor.role === UserRole.TEACHER) {
-      conditions.push({ teacherId: actor._id });
-    } else if (actor.role === UserRole.STUDENT) {
-      return this.findMine(actor, query);
+    if (!isAdminActor(actor)) {
+      if (hasRole(actor, UserRole.TEACHER)) {
+        conditions.push({ teacherId: actor._id });
+      } else if (hasRole(actor, UserRole.STUDENT)) {
+        return this.findMine(actor, query);
+      } else {
+        throw new ForbiddenException('Insufficient permissions');
+      }
     }
 
     this.appendCourseQueryConditions(conditions, query);
@@ -504,12 +515,19 @@ export class CoursesService {
 
     if (!course) throw new NotFoundException('Course not found');
 
-    if (actor.role === UserRole.STUDENT) {
-      await this.assertStudentEnrolled(id, (actor._id as Types.ObjectId).toHexString());
-    }
-
-    if (actor.role === UserRole.TEACHER) {
-      this.assertTeacherOwns(course, (actor._id as Types.ObjectId).toHexString());
+    if (!isAdminActor(actor)) {
+      const actorHex = extractObjectId(actor._id);
+      if (hasRole(actor, UserRole.TEACHER)) {
+        if (extractObjectId(course.teacherId) !== actorHex) {
+          if (hasRole(actor, UserRole.STUDENT)) {
+            await this.assertStudentEnrolled(id, actorHex);
+          } else {
+            this.assertTeacherOwns(course, actorHex);
+          }
+        }
+      } else {
+        await this.assertStudentEnrolled(id, actorHex);
+      }
     }
 
     let studentCount = 0;
@@ -540,8 +558,11 @@ export class CoursesService {
     const course = await this.courseModel.findById(id).exec();
     if (!course) throw new NotFoundException('Course not found');
 
-    if (actor.role === UserRole.TEACHER) {
-      const actorHex = (actor._id as Types.ObjectId).toHexString();
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot update courses');
+      }
+      const actorHex = extractObjectId(actor._id);
       this.assertTeacherOwns(course, actorHex);
       if (dto.teacherId && dto.teacherId !== actorHex) {
         throw new ForbiddenException('Teachers cannot reassign course ownership');
@@ -566,7 +587,10 @@ export class CoursesService {
       const teacher = await leanIfAvailable(
         this.userModel.findOne({
           _id: new Types.ObjectId(dto.teacherId),
-          role: { $in: [UserRole.TEACHER, UserRole.ADMIN] },
+          $or: [
+            { role: { $in: [UserRole.TEACHER, UserRole.ADMIN] } },
+            { roles: { $in: [UserRole.TEACHER, UserRole.ADMIN] } },
+          ],
           status: UserStatus.ACTIVE,
         }),
       ).exec();
@@ -592,10 +616,24 @@ export class CoursesService {
     if (dto.startBand !== undefined) validateBand(dto.startBand, 'startBand');
     if (dto.targetBand !== undefined) validateBand(dto.targetBand, 'targetBand');
 
-    const rawUpdateStart = dto.startAt || dto.startDate;
-    const startAt = rawUpdateStart ? new Date(rawUpdateStart) : course.startAt;
-    const rawUpdateEnd = dto.endAt || dto.endDate;
-    const endAt = rawUpdateEnd ? new Date(rawUpdateEnd) : course.endAt;
+    const isClearingStart = dto.startAt === null || dto.startDate === null;
+    const isClearingEnd = dto.endAt === null || dto.endDate === null;
+    const isClearingMeetUrl =
+      dto.defaultMeetUrl === null ||
+      (typeof dto.defaultMeetUrl === 'string' && dto.defaultMeetUrl.trim() === '');
+
+    const rawUpdateStart = !isClearingStart ? dto.startAt || dto.startDate : undefined;
+    const startAt = isClearingStart
+      ? undefined
+      : rawUpdateStart
+        ? new Date(rawUpdateStart)
+        : course.startAt;
+    const rawUpdateEnd = !isClearingEnd ? dto.endAt || dto.endDate : undefined;
+    const endAt = isClearingEnd
+      ? undefined
+      : rawUpdateEnd
+        ? new Date(rawUpdateEnd)
+        : course.endAt;
     if (startAt && endAt && startAt > endAt) {
       throw new BadRequestException('startAt must be before or equal to endAt');
     }
@@ -609,21 +647,42 @@ export class CoursesService {
       dto.endDate !== undefined;
 
     const updatePayload: Record<string, unknown> = { ...dto };
+    const unsetPayload: Record<string, string> = {};
     if (effectiveType) updatePayload['type'] = effectiveType;
     delete updatePayload['courseType'];
+    delete updatePayload['startAt'];
     delete updatePayload['startDate'];
+    delete updatePayload['endAt'];
     delete updatePayload['endDate'];
+    delete updatePayload['defaultMeetUrl'];
     delete updatePayload['timezone'];
     if (dto.teacherId) updatePayload['teacherId'] = new Types.ObjectId(dto.teacherId);
-    if (startAt) updatePayload['startAt'] = startAt;
-    if (endAt) updatePayload['endAt'] = endAt;
+    if (isClearingStart) {
+      unsetPayload['startAt'] = '';
+    } else if (startAt) {
+      updatePayload['startAt'] = startAt;
+    }
+    if (isClearingEnd) {
+      unsetPayload['endAt'] = '';
+    } else if (endAt) {
+      updatePayload['endAt'] = endAt;
+    }
     if (dto.defaultMeetUrl !== undefined) {
-      updatePayload['defaultMeetUrl'] = dto.defaultMeetUrl.trim() || undefined;
+      if (isClearingMeetUrl) {
+        unsetPayload['defaultMeetUrl'] = '';
+      } else if (typeof dto.defaultMeetUrl === 'string') {
+        updatePayload['defaultMeetUrl'] = dto.defaultMeetUrl.trim();
+      }
+    }
+
+    const mongoUpdate: Record<string, unknown> = { $set: updatePayload };
+    if (Object.keys(unsetPayload).length > 0) {
+      mongoUpdate['$unset'] = unsetPayload;
     }
 
     if (!isSwitchingToOneToOne && !isSwitchingToGroup) {
       const updated = await this.courseModel
-        .findByIdAndUpdate(id, { $set: updatePayload }, { new: true })
+        .findByIdAndUpdate(id, mongoUpdate, { new: true })
         .populate('teacherId', 'fullName email')
         .exec();
 
@@ -689,7 +748,7 @@ export class CoursesService {
         const txUpdated = await this.courseModel
           .findByIdAndUpdate(
             id,
-            { $set: updatePayload },
+            mongoUpdate,
             session ? { new: true, session } : { new: true },
           )
           .populate('teacherId', 'fullName email')
@@ -784,8 +843,11 @@ export class CoursesService {
     const course = await leanIfAvailable(this.courseModel.findById(courseId)).exec();
     if (!course) throw new NotFoundException('Course not found');
 
-    if (actor.role === UserRole.TEACHER) {
-      this.assertTeacherOwns(course, (actor._id as Types.ObjectId).toHexString());
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot view course student roster');
+      }
+      this.assertTeacherOwns(course, extractObjectId(actor._id));
     }
 
     const filter: Record<string, unknown> = { courseId: new Types.ObjectId(courseId) };

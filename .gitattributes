@@ -1,0 +1,11 @@
+# Enforce consistent LF line endings across platforms (critical for Linux containers & VPS shell scripts)
+* text=auto eol=lf
+
+*.sh text eol=lf
+Dockerfile text eol=lf
+Dockerfile* text eol=lf
+*.dockerfile text eol=lf
+Caddyfile text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+.env* text eol=lf

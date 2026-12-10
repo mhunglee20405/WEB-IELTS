@@ -38,12 +38,14 @@ export default function TeacherCoursesPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [page, setPage] = useState(1);
 
+  const trimmedSearch = searchTerm.trim();
+
   const query = useQuery({
-    queryKey: teacherKeys.courses(statusFilter, searchTerm, page),
+    queryKey: teacherKeys.courses(statusFilter, trimmedSearch, page),
     queryFn: () =>
       coursesApi.list({
         status: statusFilter === "all" ? undefined : statusFilter,
-        search: searchTerm || undefined,
+        search: trimmedSearch || undefined,
         page,
         limit: 12,
       }),
@@ -90,7 +92,7 @@ export default function TeacherCoursesPage() {
           placeholder="Tìm theo mã hoặc tên khóa..."
           value={searchTerm}
           onChange={(next) => {
-            setSearchTerm(next.trim());
+            setSearchTerm(next);
             setPage(1);
           }}
         />

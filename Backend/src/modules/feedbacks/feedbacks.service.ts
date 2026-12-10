@@ -18,6 +18,7 @@ import Redis from 'ioredis';
 import { Model, Types } from 'mongoose';
 import { buildRedisConnectionOptions } from 'src/config/redis.util';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { hasRole } from 'src/common/utils/role.util';
 import { FeedbackCategory, FeedbackStatus, UserRole } from 'src/database/schemas/enums';
 import { Feedback, FeedbackDocument } from 'src/database/schemas/feedback.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
@@ -167,7 +168,10 @@ export class FeedbacksService implements OnModuleInit, OnModuleDestroy {
    * Enforces max 5 submissions per student per VN calendar day without storing any author PII.
    */
   async create(dto: CreateFeedbackDto, student: UserDocument) {
-    if (student?.role && student.role !== UserRole.STUDENT) {
+    if (
+      (student?.role || Array.isArray((student as { roles?: unknown })?.roles)) &&
+      !hasRole(student, UserRole.STUDENT)
+    ) {
       throw new ForbiddenException('Only students can submit feedback');
     }
 

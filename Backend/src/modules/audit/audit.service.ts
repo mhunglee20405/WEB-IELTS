@@ -114,6 +114,25 @@ export class AuditService {
     if (query.entityId && Types.ObjectId.isValid(query.entityId)) {
       filter.entityId = new Types.ObjectId(query.entityId);
     }
+    const trimmedSearch = query.search?.trim();
+    if (trimmedSearch) {
+      const escaped = trimmedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'i');
+      const orClauses: Record<string, any>[] = [
+        { action: regex },
+        { entityType: regex },
+        { 'metadata.note': regex },
+        { 'metadata.reason': regex },
+        { 'metadata.title': regex },
+        { 'metadata.email': regex },
+        { 'metadata.code': regex },
+      ];
+      if (Types.ObjectId.isValid(trimmedSearch)) {
+        const oid = new Types.ObjectId(trimmedSearch);
+        orClauses.push({ entityId: oid }, { actorId: oid });
+      }
+      filter.$or = orClauses;
+    }
 
     const [docs, total] = await Promise.all([
       this.auditLogModel

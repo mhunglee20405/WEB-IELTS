@@ -392,6 +392,11 @@ describe('StudentAssignmentsController', () => {
 
       const res = await controller.getTranslation(saId.toHexString(), teacherA);
       expect(res.passageHtml).toContain('Secret passage content');
+      expect(translationModel.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          studentId: studentAId,
+        }),
+      );
     });
   });
 
@@ -677,6 +682,94 @@ describe('StudentAssignmentsController', () => {
       expect(lockedDetail.exercise.isLocked).toBe(true);
       expect(lockedDetail.passages).toBeUndefined();
       expect(lockedDetail.passageVocabs).toBeUndefined();
+
+      // DOM-03: strictExamMode && !passed strips passageVocabs on getDetail and blocks getTranslation until passed
+      studentAssignmentModel.findById.mockReturnValue(
+        createChainableQuery({
+          _id: saId,
+          studentId: { _id: studentAId, fullName: 'Student A', email: 'a@test.com' },
+          assignmentId: {
+            ...v2Assignment,
+            strictExamMode: true,
+            courseId: { _id: courseId, code: 'C1', title: 'Course 1', teacherId: teacherAId },
+          },
+          effectiveDeadlineAt: futureDeadlineAt,
+          status: StudentAssignmentStatus.IN_PROGRESS,
+          isTargetAchieved: false,
+          bestScore: 40,
+        }),
+      );
+      assignmentModel.findById.mockReturnValue(
+        createChainableQuery({ ...v2Assignment, strictExamMode: true }),
+      );
+
+      const strictUnpassedDetail: any = await controller.getDetail(saId.toHexString(), studentA);
+      expect(strictUnpassedDetail.passed).toBe(false);
+      expect(strictUnpassedDetail.passageVocabs).toEqual([]);
+      expect(strictUnpassedDetail.passages[0].passageVocabs).toEqual([]);
+
+      await expect(controller.getTranslation(saId.toHexString(), studentA)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('rejects EXCUSED studentAssignment on getDetail and uses gradeObjectiveAnswer in getReview (DOM-05, F-22)', async () => {
+      studentAssignmentModel.findById.mockReturnValueOnce(
+        createChainableQuery({
+          _id: saId,
+          studentId: { _id: studentAId, fullName: 'Student A', email: 'a@test.com' },
+          assignmentId: {
+            ...sampleAssignment,
+            courseId: { _id: courseId, code: 'C1', title: 'Course 1', teacherId: teacherAId },
+          },
+          effectiveDeadlineAt: futureDeadlineAt,
+          status: StudentAssignmentStatus.EXCUSED,
+        }),
+      );
+      await expect(controller.getDetail(saId.toHexString(), studentA)).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      // getReview uses gradeObjectiveAnswer so TFNG shorthand 't' matches 'TRUE'
+      const tfngAssignment = {
+        ...sampleAssignment,
+        exerciseSnapshot: {
+          title: 'TFNG Review Parity',
+          type: 'reading',
+          passScore: 70,
+          questions: [
+            {
+              questionId: 'q-tf',
+              type: 'true_false_not_given',
+              prompt: 'Is water wet?',
+              points: 1,
+              answerSpecification: { correctKey: 'TRUE' },
+            },
+          ],
+        },
+      };
+      studentAssignmentModel.findById.mockReturnValueOnce(
+        createChainableQuery({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId: tfngAssignment,
+          status: StudentAssignmentStatus.PASSED,
+          isTargetAchieved: true,
+          bestScore: 100,
+        }),
+      );
+      assignmentModel.findById.mockReturnValueOnce(createChainableQuery(tfngAssignment));
+      submissionModel.findOne.mockReturnValueOnce(
+        createChainableQuery({
+          _id: new Types.ObjectId(),
+          scorePercent: 100,
+          answers: [{ questionId: 'q-tf', value: 't', awardedPoints: 1 }],
+        }),
+      );
+
+      const review: any = await controller.getReview(saId.toHexString(), studentA);
+      expect(review.items).toHaveLength(1);
+      expect(review.items[0].isCorrect).toBe(true);
     });
   });
 });

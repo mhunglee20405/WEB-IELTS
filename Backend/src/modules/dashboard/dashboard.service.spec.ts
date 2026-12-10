@@ -634,5 +634,37 @@ describe('DashboardService & DashboardController', () => {
       expect(dash.recentAssignments[0].exerciseType).toBe('listening');
       expect((dash.recentAssignments[0] as any).courseTitle).toBe('IELTS Intensive 6.5');
     });
+
+    it('scopes teacher getStudentPenalties / getPenaltySummary to assignments in teacher courses plus manual penalties by that teacher', async () => {
+      const ownAsgId = new Types.ObjectId();
+      const ownSaId = new Types.ObjectId();
+      courseModel.find.mockReturnValue(chain([{ _id: courseId }]));
+      enrollmentModel.findOne.mockReturnValue(chain({ _id: new Types.ObjectId(), studentId }));
+      assignmentModel.find.mockReturnValue(chain([{ _id: ownAsgId, courseId }]));
+      studentAssignmentModel.find.mockReturnValue(chain([{ _id: ownSaId, assignmentId: ownAsgId }]));
+      penaltyModel.find.mockReturnValue(
+        chain([
+          {
+            _id: new Types.ObjectId(),
+            studentId,
+            studentAssignmentId: ownSaId,
+            deltaPoints: 1,
+            reason: 'Own course overdue',
+            isReversed: false,
+          },
+        ]),
+      );
+
+      const summary = await (service as any).getPenaltySummary(
+        studentId.toHexString(),
+        teacherActor,
+      );
+      expect(summary.totalPoints).toBe(1);
+      const queryArg = penaltyModel.find.mock.calls[penaltyModel.find.mock.calls.length - 1][0];
+      expect(queryArg.$or).toEqual([
+        { studentAssignmentId: { $in: [ownSaId] } },
+        { actorId: teacherId },
+      ]);
+    });
   });
 });

@@ -36,8 +36,11 @@ export class DeadlineProcessor extends WorkerHost implements OnApplicationBootst
 
   async onApplicationBootstrap(): Promise<void> {
     const role = (this.configService?.get<string>('appRole', 'all') || 'all').toLowerCase();
-    if (role === 'api') {
-      await (this as any).worker?.close?.();
+    if (role === 'api' || role === 'backup') {
+      const workerInstance =
+        (this as any)._worker ??
+        (Object.prototype.hasOwnProperty.call(this, 'worker') ? (this as any).worker : undefined);
+      await workerInstance?.close?.();
     }
   }
 
@@ -76,7 +79,22 @@ export class DeadlineProcessor extends WorkerHost implements OnApplicationBootst
    */
   private async sweepOutbox(): Promise<number> {
     try {
-      const cutoff = new Date(Date.now() - 5000);
+      const OUTBOX_STALE_MS = 5 * 60 * 1000;
+      const nowMs = Date.now();
+      const cutoff = new Date(nowMs - OUTBOX_STALE_MS);
+
+      if (typeof (this.emailDeliveryModel as any).updateMany === 'function') {
+        const resetStuckQuery = (this.emailDeliveryModel as any).updateMany(
+          { status: EmailDeliveryStatus.SENDING, updatedAt: { $lt: cutoff } },
+          { $set: { status: EmailDeliveryStatus.QUEUED } },
+        );
+        if (typeof resetStuckQuery?.exec === 'function') {
+          await resetStuckQuery.exec();
+        } else {
+          await resetStuckQuery;
+        }
+      }
+
       const pending = await this.emailDeliveryModel
         .find({ status: EmailDeliveryStatus.QUEUED, createdAt: { $lt: cutoff } })
         .limit(50)
@@ -85,12 +103,13 @@ export class DeadlineProcessor extends WorkerHost implements OnApplicationBootst
       let count = 0;
       for (const delivery of pending) {
         try {
-          const bullJobId = delivery.idempotencyKey ? delivery.idempotencyKey.replace(/:/g, '_') : undefined;
+          const deliveryIdStr = delivery._id.toString();
+          const recoveryJobId = `outbox-recovery_${deliveryIdStr}_${nowMs}`;
           await this.emailQueue.add(
             JOB_SEND_EMAIL,
-            { deliveryId: delivery._id.toString() },
+            { deliveryId: deliveryIdStr },
             {
-              jobId: bullJobId,
+              jobId: recoveryJobId,
               attempts: 3,
               backoff: { type: 'exponential', delay: 1000 },
             },

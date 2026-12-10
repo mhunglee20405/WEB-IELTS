@@ -665,9 +665,9 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       status: (body.status ?? "active") as CourseStatus,
       timezone: body.timezone ?? "Asia/Ho_Chi_Minh",
       studentCount: 0,
-      startDate: body.startDate,
-      endDate: body.endDate,
-      defaultMeetUrl: body.defaultMeetUrl,
+      startDate: body.startDate ?? undefined,
+      endDate: body.endDate ?? undefined,
+      defaultMeetUrl: body.defaultMeetUrl ?? undefined,
       weeklySchedule: body.weeklySchedule ?? [],
       createdAt: new Date().toISOString(),
     };
@@ -707,7 +707,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
             startTime: startIso,
             endTime: endIso,
             timezone: "Asia/Ho_Chi_Minh",
-            meetUrl,
+            meetUrl: meetUrl ?? undefined,
           });
         }
       }
@@ -1157,6 +1157,14 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       });
     }
     return created as T;
+  }
+  const studentProgressMatch = /^\/assignments\/student-progress\/([^/]+)$/.exec(pathname);
+  if (studentProgressMatch && method === "GET") {
+    const targetStudentId = decodeURIComponent(studentProgressMatch[1]!);
+    const rows = mockState.studentAssignments.filter(
+      (sa) => (sa.studentId ?? "stu-01") === targetStudentId,
+    );
+    return paginate(rows, sp) as T;
   }
   const assignmentMatch = /^\/assignments\/([^/]+)(?:\/(students))?$/.exec(pathname);
   if (assignmentMatch) {

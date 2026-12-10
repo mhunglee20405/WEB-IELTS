@@ -102,6 +102,19 @@ export class ExamQuestionDto {
   @IsOptional()
   @IsString()
   diagramImageUrl?: string;
+
+  @ApiPropertyOptional({ example: '(1)', description: 'Optional blank label for completion items' })
+  @IsOptional()
+  @IsString()
+  blankLabel?: string;
+
+  @ApiPropertyOptional({
+    example: 'Paragraph B',
+    description: 'Teacher/review reference paragraph locator (hidden during active student exams)',
+  })
+  @IsOptional()
+  @IsString()
+  referenceParagraph?: string;
 }
 
 export class CreateExamTestDto {

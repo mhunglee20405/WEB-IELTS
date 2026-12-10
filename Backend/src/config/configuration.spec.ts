@@ -88,6 +88,12 @@ describe('Boot Configuration & Redis Connection Helper (Group 1)', () => {
       );
       expect(workerRole.error).toBeUndefined();
 
+      const backupRole = validationSchema.validate(
+        { ...baseValidEnv, APP_ROLE: 'backup' },
+        { allowUnknown: true },
+      );
+      expect(backupRole.error).toBeUndefined();
+
       const missingS3Creds = validationSchema.validate(
         { ...baseValidEnv, STORAGE_TYPE: 's3' },
         { allowUnknown: true },
@@ -256,6 +262,14 @@ describe('Boot Configuration & Redis Connection Helper (Group 1)', () => {
 
       await controller.memory();
       expect(checkHeap).toHaveBeenCalledWith('memory_heap', 320 * 1024 * 1024);
+    });
+
+    it('decorates HealthController with @SkipThrottle() so health probes are never rate-limited (M1)', () => {
+      const metaKeys = Reflect.getMetadataKeys(HealthController);
+      const hasSkipThrottle = metaKeys.some(
+        (k) => String(k).includes('THROTTLER:SKIP') && Boolean(Reflect.getMetadata(k, HealthController)),
+      );
+      expect(hasSkipThrottle).toBe(true);
     });
   });
 });

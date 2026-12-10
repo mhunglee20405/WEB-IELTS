@@ -30,6 +30,7 @@ import { RolesGuard } from 'src/common/guards/roles.guard';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { UserRole } from 'src/database/schemas/enums';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 
 @ApiTags('Assignments')
 @Controller('assignments')
@@ -85,7 +86,7 @@ export class AssignmentsController {
     @Query() query: AssignmentQueryDto,
   ) {
     const scopedQuery = { ...query, courseId } as AssignmentQueryDto;
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       return this.assignmentsService.findMine(actor, scopedQuery);
     }
     return this.assignmentsService.findAll(actor, scopedQuery);
@@ -96,6 +97,19 @@ export class AssignmentsController {
   @ApiOperation({ summary: 'Get assigned tasks and progress for authenticated student' })
   findMine(@CurrentUser() actor: UserDocument, @Query() query: StudentAssignmentQueryDto) {
     return this.assignmentsService.findMine(actor, query);
+  }
+
+  @Get('student-progress/:studentId')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({
+    summary: 'List a student’s assignment progress scoped to teacher courses (or all for Admin)',
+  })
+  @ApiParam({ name: 'studentId', description: 'Student User ObjectId' })
+  getStudentProgress(
+    @Param('studentId') studentId: string,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.assignmentsService.listByStudentForTeacher(studentId, actor);
   }
 
   @Get(':id')

@@ -1,4 +1,4 @@
-import { IsString, IsNumber, Min, Max, IsIn, IsOptional } from 'class-validator';
+import { IsString, IsNumber, Min, Max, MaxLength, IsIn, IsOptional } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -17,8 +17,9 @@ function normalizeImageMime(value: unknown): unknown {
 }
 
 export class AudioUploadIntentDto {
-  @ApiProperty({ example: 'section1_recording.mp3' })
+  @ApiProperty({ example: 'section1_recording.mp3', maxLength: 255 })
   @IsString()
+  @MaxLength(255)
   filename: string;
 
   @ApiProperty({ example: 'audio/mpeg' })
@@ -44,12 +45,14 @@ export class AudioUploadIntentDto {
   @ApiProperty({ example: 10485760, description: 'File size in bytes (max 50MB)' })
   @IsNumber()
   @Min(1)
+  @Max(50 * 1024 * 1024)
   fileSize: number;
 }
 
 export class AudioUploadCompleteDto {
-  @ApiProperty({ example: '6745abc123def45678901234' })
+  @ApiProperty({ example: '6745abc123def45678901234', maxLength: 255 })
   @IsString()
+  @MaxLength(255)
   assetId: string;
 
   @ApiPropertyOptional({ example: 185 })
@@ -60,8 +63,9 @@ export class AudioUploadCompleteDto {
 }
 
 export class ImageUploadIntentDto {
-  @ApiProperty({ example: 'listening_map_floor1.png' })
+  @ApiProperty({ example: 'listening_map_floor1.png', maxLength: 255 })
   @IsString()
+  @MaxLength(255)
   filename: string;
 
   @ApiProperty({ example: 'image/png' })
@@ -78,7 +82,8 @@ export class ImageUploadIntentDto {
 }
 
 export class ImageUploadCompleteDto {
-  @ApiProperty({ example: '6745abc123def45678901234' })
+  @ApiProperty({ example: '6745abc123def45678901234', maxLength: 255 })
   @IsString()
+  @MaxLength(255)
   assetId: string;
 }

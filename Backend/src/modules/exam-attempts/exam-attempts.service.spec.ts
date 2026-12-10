@@ -1536,6 +1536,254 @@ describe('ExamAttemptsService', () => {
       expect(grp.diagramImageUrl).toBe('/api/v1/media/images/stream/map.png');
       expect(grp.questions[0].maxSelections).toBe(3);
     });
+
+    it('blocks standalone startAttempt on active scheduled/strict assignment, scopes PART getReview, supports durationSeconds===0, applies selectedQuestionGroupIds/customQuestionGroups, and decorates ExamAttemptsController write routes with @Roles(STUDENT) (DOM-02, DOM-03, F-10, F-22)', async () => {
+      const { ExamAttemptsController } = await import('./exam-attempts.controller');
+      const { ROLES_KEY } = await import('src/common/decorators/roles.decorator');
+      expect(Reflect.getMetadata(ROLES_KEY, ExamAttemptsController.prototype.createAttempt)).toEqual([
+        UserRole.STUDENT,
+      ]);
+      expect(Reflect.getMetadata(ROLES_KEY, ExamAttemptsController.prototype.saveAnswers)).toEqual([
+        UserRole.STUDENT,
+      ]);
+      expect(Reflect.getMetadata(ROLES_KEY, ExamAttemptsController.prototype.submitAttempt)).toEqual([
+        UserRole.STUDENT,
+      ]);
+
+      // 1. Standalone startAttempt blocked by active scheduled/strict assignment
+      const strictAsgId = new Types.ObjectId();
+      assignmentModel.find = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue([
+          {
+            _id: strictAsgId,
+            examTestId: testId,
+            status: 'scheduled',
+            openAt: new Date(Date.now() + 3600_000),
+          },
+        ]),
+      });
+      studentAssignmentModel.find = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue([
+          {
+            _id: new Types.ObjectId(),
+            studentId,
+            assignmentId: strictAsgId,
+            status: StudentAssignmentStatus.NOT_STARTED,
+          },
+        ]),
+      });
+
+      await expect(
+        service.createAttempt({ testId: testId.toHexString(), mode: ExamMode.FULL }, student),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT' }),
+      });
+
+      // Reset standalone lock mocks
+      assignmentModel.find.mockReturnValue({ exec: jest.fn().mockResolvedValue([]) });
+      studentAssignmentModel.find.mockReturnValue({ exec: jest.fn().mockResolvedValue([]) });
+
+      // 2. PART getReview filters parts to [selectedPart] and exposes referenceParagraph & blankLabel only in review
+      const twoPartTestId = new Types.ObjectId();
+      const p1Id = new Types.ObjectId();
+      const p2Id = new Types.ObjectId();
+      const g1Id = new Types.ObjectId();
+      const g2Id = new Types.ObjectId();
+      const twoPartTest: any = {
+        _id: twoPartTestId,
+        title: 'Two Part Test',
+        skill: ExamSkill.READING,
+        status: ExamTestStatus.PUBLISHED,
+        allowedModes: [ExamMode.PART, ExamMode.FULL],
+        passScore: 70,
+        version: 1,
+        parts: [
+          {
+            _id: p1Id,
+            ordinal: 1,
+            type: PartType.PASSAGE,
+            title: 'Part 1',
+            durationSeconds: 0,
+            contentHtml: '<p>Part 1 HTML</p>',
+            questionGroups: [
+              {
+                _id: g1Id,
+                type: ExamQuestionType.SHORT_ANSWER,
+                order: 1,
+                questions: [
+                  {
+                    number: 1,
+                    prompt: 'Q1',
+                    type: ExamQuestionType.SHORT_ANSWER,
+                    points: 1,
+                    blankLabel: '(1)',
+                    referenceParagraph: 'Para A',
+                    grading: { acceptedKeys: ['alpha'] },
+                  },
+                ],
+              },
+              {
+                _id: g2Id,
+                type: ExamQuestionType.SHORT_ANSWER,
+                order: 2,
+                questions: [
+                  {
+                    number: 2,
+                    prompt: 'Q2',
+                    type: ExamQuestionType.SHORT_ANSWER,
+                    points: 1,
+                    grading: { acceptedKeys: ['beta'] },
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            _id: p2Id,
+            ordinal: 2,
+            type: PartType.PASSAGE,
+            title: 'Part 2 Secret',
+            contentHtml: '<p>Part 2 Secret HTML</p>',
+            questionGroups: [],
+          },
+        ],
+      };
+
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(twoPartTest),
+      });
+      examAttemptModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+
+      // Untimed PART attempt (selectedPart.durationSeconds === 0) + selectedQuestionGroupIds
+      const scopedAsgId = new Types.ObjectId();
+      const scopedSaId = new Types.ObjectId();
+      studentAssignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: scopedSaId,
+          studentId,
+          assignmentId: scopedAsgId,
+          status: StudentAssignmentStatus.NOT_STARTED,
+          attemptsCount: 0,
+        }),
+      });
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: scopedAsgId,
+          examTestId: twoPartTestId,
+          status: 'published',
+          openAt: new Date(Date.now() - 3600_000),
+          deadlineAt: new Date(Date.now() + 86400_000),
+          requiredScope: ExamMode.PART,
+          requiredPartId: p1Id.toHexString(),
+          selectedQuestionGroupIds: [g1Id.toHexString()],
+          durationSecondsOverride: 0,
+          allowRetake: true,
+        }),
+      });
+
+      const playable = await service.createAttempt(
+        {
+          studentAssignmentId: scopedSaId.toHexString(),
+          mode: ExamMode.PART,
+          partId: p1Id.toHexString(),
+        },
+        student,
+      );
+      expect(playable.durationSeconds).toBe(0);
+      expect(playable.remainingSeconds).toBe(0);
+      expect(playable.scopeQuestionIds).toEqual(['1']);
+      expect(playable.parts).toHaveLength(1);
+      expect(playable.parts[0].questionGroups).toHaveLength(1);
+      expect(playable.parts[0].questionGroups[0].questions[0].blankLabel).toBe('(1)');
+      expect(playable.parts[0].questionGroups[0].questions[0].referenceParagraph).toBeUndefined();
+
+      // Passed PART review only includes p1Id (never p2Id!) and includes referenceParagraph
+      const submittedPartAttempt: any = {
+        _id: new Types.ObjectId(),
+        studentId,
+        testId: twoPartTestId,
+        assignmentId: scopedAsgId,
+        studentAssignmentId: scopedSaId,
+        skill: ExamSkill.READING,
+        mode: ExamMode.PART,
+        partId: p1Id.toHexString(),
+        status: AttemptStatus.SUBMITTED,
+        scopeQuestionIds: ['1'],
+        savedAnswers: new Map([['1', 'alpha']]),
+        startedAt: new Date(Date.now() - 60_000),
+        submittedAt: new Date(),
+      };
+      examAttemptModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(submittedPartAttempt),
+      });
+      const review: any = await service.getReview(
+        submittedPartAttempt._id.toHexString(),
+        student,
+      );
+      expect(review.parts).toHaveLength(1);
+      expect(review.parts[0].id).toBe(p1Id.toHexString());
+      expect(review.questions[0].blankLabel).toBe('(1)');
+      expect(review.questions[0].referenceParagraph).toBe('Para A');
+    });
+
+    it('rejects EXCUSED studentAssignment and non-ACTIVE (COMPLETED or missing) enrollment on createAttempt (DOM-05)', async () => {
+      const asgId = new Types.ObjectId();
+      const saId = new Types.ObjectId();
+      const cId = new Types.ObjectId();
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: asgId,
+          courseId: cId,
+          examTestId: testId,
+          status: 'published',
+          openAt: new Date(Date.now() - 3600_000),
+          deadlineAt: new Date(Date.now() + 86400_000),
+        }),
+      });
+
+      // 1. EXCUSED StudentAssignment -> 403
+      studentAssignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: saId,
+          assignmentId: asgId,
+          studentId,
+          status: StudentAssignmentStatus.EXCUSED,
+        }),
+      });
+
+      await expect(
+        service.createAttempt(
+          { studentAssignmentId: saId.toHexString(), mode: ExamMode.FULL },
+          student,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 2. COMPLETED enrollment -> 403
+      studentAssignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: saId,
+          assignmentId: asgId,
+          studentId,
+          status: StudentAssignmentStatus.NOT_STARTED,
+        }),
+      });
+      enrollmentModel.findOne.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          courseId: cId,
+          studentId,
+          status: EnrollmentStatus.COMPLETED,
+        }),
+      });
+
+      await expect(
+        service.createAttempt(
+          { studentAssignmentId: saId.toHexString(), mode: ExamMode.FULL },
+          student,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
   });
 });
 

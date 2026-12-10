@@ -11,6 +11,8 @@ import {
   TeacherProfile,
   TeacherProfileSchema,
 } from 'src/database/schemas/teacher-profile.schema';
+import { Course, CourseSchema } from 'src/database/schemas/course.schema';
+import { Enrollment, EnrollmentSchema } from 'src/database/schemas/enrollment.schema';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 
@@ -20,6 +22,8 @@ import { AuthModule } from '../auth/auth.module';
       { name: User.name, schema: UserSchema },
       { name: StudentProfile.name, schema: StudentProfileSchema },
       { name: TeacherProfile.name, schema: TeacherProfileSchema },
+      { name: Course.name, schema: CourseSchema },
+      { name: Enrollment.name, schema: EnrollmentSchema },
     ]),
     AuditModule,
     forwardRef(() => AuthModule),

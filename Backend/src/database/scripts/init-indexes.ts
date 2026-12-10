@@ -3,8 +3,10 @@ import { Logger } from '@nestjs/common';
 import { getConnectionToken } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
 import { AppModule } from '../../app.module';
+import { applyDnsServersOverride } from '../dns-resolver';
 
 async function initIndexes() {
+  applyDnsServersOverride();
   const logger = new Logger('InitIndexes');
   logger.log('Starting controlled MongoDB index initialization...');
 

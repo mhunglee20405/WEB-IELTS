@@ -620,7 +620,7 @@ export function ExerciseAuthoringForm({
 
           <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
             <label htmlFor="audio-upload" className="block text-sm font-medium text-slate-900">
-              Chọn tệp âm thanh (MP3, WAV, M4A, OGG — tối đa 100 MB)
+              Chọn tệp âm thanh (MP3, WAV, M4A, OGG — tối đa 50 MB)
             </label>
             <div className="flex flex-wrap items-center gap-3">
               <label

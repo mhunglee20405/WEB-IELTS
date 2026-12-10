@@ -1,8 +1,13 @@
-import { IsString, IsOptional, MinLength, MaxLength, IsEnum, IsArray } from 'class-validator';
+import { IsString, IsOptional, MinLength, MaxLength, IsEnum, IsArray, IsEmail } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { UserRole, UserStatus } from 'src/database/schemas/enums';
 
 export class UpdateUserDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

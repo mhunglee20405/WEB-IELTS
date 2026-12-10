@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, AlertTriangle, ArrowLeft, CheckCircle2, UserMinus, UserPlus } from "lucide-react";
 import {
   ConfirmDialog,
   DataTable,
   PageHeader,
   QueryState,
+  SearchInput,
   StatusBadge,
   type DataTableColumn,
 } from "@/components/ui";
@@ -26,8 +27,11 @@ export default function TeacherCourseStudentsPage() {
   const queryClient = useQueryClient();
 
   const [selectedStudentId, setSelectedStudentId] = useState("");
+  const [studentSearch, setStudentSearch] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [removingStudent, setRemovingStudent] = useState<CourseStudent | null>(null);
+
+  const trimmedStudentSearch = studentSearch.trim();
 
   const courseQuery = useQuery({
     queryKey: teacherKeys.courseDetail(courseId),
@@ -40,15 +44,20 @@ export default function TeacherCourseStudentsPage() {
   });
 
   const availableStudentsQuery = useQuery({
-    queryKey: ["teacher", "student-picker-users"],
+    queryKey: ["teacher", "student-picker-users", trimmedStudentSearch],
     queryFn: async () => {
       try {
-        const res = await usersApi.list({ role: "student", limit: 100 });
+        const res = await usersApi.list({
+          role: "student",
+          search: trimmedStudentSearch || undefined,
+          limit: 100,
+        });
         return res.items;
       } catch {
         return null;
       }
     },
+    placeholderData: keepPreviousData,
   });
 
   const addMutation = useMutation({
@@ -84,7 +93,20 @@ export default function TeacherCourseStudentsPage() {
 
   const pickerUsers = availableStudentsQuery.data;
   const enrolledSet = new Set(roster.filter((r) => r.status === "active").map((r) => r.studentId));
-  const candidateStudents = pickerUsers?.filter((u) => !enrolledSet.has(u.id)) ?? [];
+  const normalizedStudentSearch = trimmedStudentSearch.toLowerCase();
+  const candidateStudents =
+    pickerUsers?.filter((u) => {
+      if (enrolledSet.has(u.id)) return false;
+      if (!normalizedStudentSearch) return true;
+      return `${u.fullName} ${u.email}`.toLowerCase().includes(normalizedStudentSearch);
+    }) ?? [];
+  const filteredRoster = normalizedStudentSearch
+    ? roster.filter((r) =>
+        `${r.fullName ?? ""} ${r.email ?? ""} ${r.phone ?? ""}`
+          .toLowerCase()
+          .includes(normalizedStudentSearch),
+      )
+    : roster;
 
   const handleEnrollSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -248,6 +270,17 @@ export default function TeacherCourseStudentsPage() {
           </div>
         ) : null}
 
+        {pickerUsers !== null ? (
+          <SearchInput
+            id="enroll-student-search"
+            label="Tìm kiếm học viên theo tên hoặc email"
+            placeholder="Tìm học viên theo tên hoặc email..."
+            value={studentSearch}
+            onChange={setStudentSearch}
+            className="sm:max-w-sm"
+          />
+        ) : null}
+
         <form onSubmit={handleEnrollSubmit} className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex-1">
             <label htmlFor="enroll-student" className="block text-sm font-medium text-slate-900">
@@ -300,7 +333,7 @@ export default function TeacherCourseStudentsPage() {
         <DataTable
           caption={`Danh sách học viên (${activeRosterCount} đang học / ${roster.length} tổng cộng)`}
           columns={columns}
-          rows={roster}
+          rows={filteredRoster}
           getRowKey={(row) => row.studentId || row.email}
           emptyTitle="Lớp học chưa có học viên nào"
           emptyDescription="Hãy thêm học viên đầu tiên bằng biểu mẫu phía trên."

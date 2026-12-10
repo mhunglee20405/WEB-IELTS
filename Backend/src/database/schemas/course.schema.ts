@@ -24,6 +24,12 @@ export class CourseWeeklySlot {
 
 export const CourseWeeklySlotSchema = SchemaFactory.createForClass(CourseWeeklySlot);
 
+const IELTS_HALF_BAND_VALIDATOR = {
+  validator: (v: number | null | undefined) =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 9 && Number.isInteger(v * 2),
+  message: '{PATH} must be a valid IELTS band between 0 and 9 in 0.5 increments',
+};
+
 @Schema({ timestamps: true, collection: 'courses' })
 export class Course {
   @Prop({ required: true, uppercase: true, trim: true })
@@ -35,10 +41,10 @@ export class Course {
   @Prop()
   description?: string;
 
-  @Prop({ required: true, min: 0, max: 9 })
+  @Prop({ required: true, min: 0, max: 9, validate: IELTS_HALF_BAND_VALIDATOR })
   startBand: number;
 
-  @Prop({ required: true, min: 0, max: 9 })
+  @Prop({ required: true, min: 0, max: 9, validate: IELTS_HALF_BAND_VALIDATOR })
   targetBand: number;
 
   @Prop({

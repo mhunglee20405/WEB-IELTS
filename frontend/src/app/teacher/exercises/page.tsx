@@ -45,13 +45,15 @@ export default function TeacherExercisesPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [page, setPage] = useState(1);
 
+  const trimmedSearch = searchTerm.trim();
+
   const query = useQuery({
-    queryKey: teacherKeys.exercises(typeFilter, statusFilter, searchTerm, page),
+    queryKey: teacherKeys.exercises(typeFilter, statusFilter, trimmedSearch, page),
     queryFn: () =>
       exercisesApi.list({
         type: typeFilter === "all" ? undefined : typeFilter,
         status: statusFilter === "all" ? undefined : statusFilter,
-        search: searchTerm || undefined,
+        search: trimmedSearch || undefined,
         page,
         limit: 12,
       }),
@@ -162,7 +164,7 @@ export default function TeacherExercisesPage() {
           placeholder="Tìm tiêu đề đề..."
           value={searchTerm}
           onChange={(next) => {
-            setSearchTerm(next.trim());
+            setSearchTerm(next);
             setPage(1);
           }}
         />

@@ -1,0 +1,315 @@
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend-common-env: &backend-common-env
+  NODE_ENV: production
+  API_PREFIX: api/v1
+  TRUST_PROXY_HOPS: "2"
+  MONGODB_URI: mongodb://${MONGO_APP_USER}:${MONGO_APP_PASSWORD}@mongodb:27017/${MONGO_DB_NAME:-ielts_lms_prod}?replicaSet=rs0&authSource=${MONGO_DB_NAME:-ielts_lms_prod}
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ${REDIS_PASSWORD}
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+  JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+  JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+  JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+  STORAGE_TYPE: s3
+  S3_ENDPOINT: ${S3_ENDPOINT}
+  S3_REGION: ${S3_REGION:-auto}
+  S3_BUCKET: ${S3_BUCKET}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+  S3_PRESIGN_EXPIRES_SECONDS: ${S3_PRESIGN_EXPIRES_SECONDS:-3600}
+  SMTP_HOST: ${SMTP_HOST:-smtp.resend.com}
+  SMTP_PORT: ${SMTP_PORT:-465}
+  SMTP_SECURE: ${SMTP_SECURE:-true}
+  SMTP_USER: ${SMTP_USER:-resend}
+  SMTP_PASS: ${SMTP_PASS}
+  MAIL_FROM_NAME: ${MAIL_FROM_NAME:-RISE IELTS Academy}
+  MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS}
+  FRONTEND_URL: https://${APP_DOMAIN}
+  CORS_ALLOWED_ORIGINS: https://${APP_DOMAIN},https://www.${APP_DOMAIN}
+
+services:
+  # ============================================================================
+  # 1. Caddy Reverse Proxy (Sole public ingress on ports 80 & 443)
+  # ============================================================================
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: ielts-prod-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      backend-api:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    networks:
+      - ielts-prod-net
+    logging: *default-logging
+
+  # ============================================================================
+  # 2. MongoDB 7.0 1-Node Replica Set (rs0, keyFile auth, 0.75GB cache cap)
+  # ============================================================================
+  mongodb:
+    image: mongo:7.0
+    container_name: ielts-prod-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      MONGO_REPLICA_SET_KEY: ${MONGO_REPLICA_SET_KEY}
+    entrypoint:
+      - bash
+      - -ec
+      - |
+        printf '%s' "$$MONGO_REPLICA_SET_KEY" | tr -d '\r\n ' > /tmp/mongo-keyfile
+        chmod 400 /tmp/mongo-keyfile
+        chown mongodb:mongodb /tmp/mongo-keyfile
+        exec docker-entrypoint.sh mongod --replSet rs0 --keyFile /tmp/mongo-keyfile --wiredTigerCacheSizeGB 0.75 --bind_ip_all
+    volumes:
+      - mongo_prod_data:/data/db
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - -u
+        - ${MONGO_ROOT_USER}
+        - -p
+        - ${MONGO_ROOT_PASSWORD}
+        - --authenticationDatabase
+        - admin
+        - --eval
+        - db.adminCommand('ping').ok
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+    networks:
+      - ielts-prod-net
+    logging: *default-logging
+
+  # One-shot Replica Set & least-privilege application DB user initializer
+  mongo-init:
+    image: mongo:7.0
+    container_name: ielts-prod-mongo-init
+    restart: on-failure
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    environment:
+      MONGO_ROOT_USER: ${MONGO_ROOT_USER}
+      MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      MONGO_APP_USER: ${MONGO_APP_USER}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD}
+      MONGO_DB_NAME: ${MONGO_DB_NAME:-ielts_lms_prod}
+    command:
+      - bash
+      - -ec
+      - |
+        mongosh --host mongodb:27017 -u "$$MONGO_ROOT_USER" -p "$$MONGO_ROOT_PASSWORD" --authenticationDatabase admin --quiet --eval '
+          try {
+            rs.status();
+          } catch (e) {
+            rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "mongodb:27017" }] });
+          }
+        '
+        IS_PRIMARY="false"
+        for i in $$(seq 1 30); do
+          IS_PRIMARY=$$(mongosh --host mongodb:27017 -u "$$MONGO_ROOT_USER" -p "$$MONGO_ROOT_PASSWORD" --authenticationDatabase admin --quiet --eval "db.hello().isWritablePrimary" || echo "false")
+          if [ "$$IS_PRIMARY" = "true" ]; then
+            break
+          fi
+          sleep 1
+        done
+        [ "$$IS_PRIMARY" = "true" ] || { echo "ERROR: Timed out waiting for MongoDB rs0 PRIMARY"; exit 1; }
+        mongosh --host mongodb:27017 -u "$$MONGO_ROOT_USER" -p "$$MONGO_ROOT_PASSWORD" --authenticationDatabase admin --quiet --eval "
+          const appDb = db.getSiblingDB(process.env.MONGO_DB_NAME);
+          const existing = appDb.getUser(process.env.MONGO_APP_USER);
+          if (existing) {
+            appDb.updateUser(process.env.MONGO_APP_USER, {
+              pwd: process.env.MONGO_APP_PASSWORD,
+              roles: [{ role: 'readWrite', db: process.env.MONGO_DB_NAME }]
+            });
+          } else {
+            appDb.createUser({
+              user: process.env.MONGO_APP_USER,
+              pwd: process.env.MONGO_APP_PASSWORD,
+              roles: [{ role: 'readWrite', db: process.env.MONGO_DB_NAME }]
+            });
+          }
+        "
+    networks:
+      - ielts-prod-net
+    logging: *default-logging
+
+  # ============================================================================
+  # 3. Redis 7.4 Alpine (AOF enabled, 256MB cap, password protected)
+  # ============================================================================
+  redis:
+    image: redis:7.4-alpine
+    container_name: ielts-prod-redis
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - ${REDIS_PASSWORD}
+    volumes:
+      - redis_prod_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ielts-prod-net
+    logging: *default-logging
+
+  # ============================================================================
+  # 4. NestJS Backend HTTP API (APP_ROLE=api)
+  # ============================================================================
+  backend-api:
+    image: ghcr.io/${GHCR_OWNER}/web-ielts-backend:${IMAGE_TAG:-latest}
+    container_name: ielts-prod-backend-api
+    restart: unless-stopped
+    environment:
+      <<: *backend-common-env
+      APP_ROLE: api
+      PORT: "3000"
+      NODE_OPTIONS: "--max-old-space-size=768"
+      HEALTH_HEAP_THRESHOLD_MB: "650"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/v1/health/live >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 3s
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mongo-init:
+        condition: service_completed_successfully
+    networks:
+      - ielts-prod-net
+    logging: *default-logging
+
+  # ============================================================================
+  # 5. NestJS BullMQ Background Worker (APP_ROLE=worker)
+  # ============================================================================
+  backend-worker:
+    image: ghcr.io/${GHCR_OWNER}/web-ielts-backend:${IMAGE_TAG:-latest}
+    container_name: ielts-prod-backend-worker
+    restart: unless-stopped
+    command: ["node", "dist/workers/worker.main"]
+    environment:
+      <<: *backend-common-env
+      APP_ROLE: worker
+      NODE_OPTIONS: "--max-old-space-size=384"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mongo-init:
+        condition: service_completed_successfully
+    networks:
+      - ielts-prod-net
+    logging: *default-logging
+
+  # ============================================================================
+  # 6. Next.js 16 Standalone Frontend
+  # ============================================================================
+  frontend:
+    image: ghcr.io/${GHCR_OWNER}/web-ielts-frontend:${IMAGE_TAG:-latest}
+    container_name: ielts-prod-frontend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+      NODE_OPTIONS: "--max-old-space-size=384"
+      BACKEND_INTERNAL_URL: http://backend-api:3000
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/login >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+      start_interval: 3s
+    depends_on:
+      backend-api:
+        condition: service_healthy
+    networks:
+      - ielts-prod-net
+    logging: *default-logging
+
+  # ============================================================================
+  # 7. Automated Nightly MongoDB -> Cloudflare R2 Backup Daemon (03:00 VN)
+  # ============================================================================
+  db-backup:
+    image: ghcr.io/${GHCR_OWNER}/web-ielts-backend:${IMAGE_TAG:-latest}
+    container_name: ielts-prod-db-backup
+    restart: unless-stopped
+    stop_grace_period: 300s
+    command: ["node", "dist/database/scripts/r2-backup.js", "daemon"]
+    environment:
+      NODE_ENV: production
+      APP_ROLE: backup
+      NODE_OPTIONS: "--max-old-space-size=256"
+      MONGODB_URI: mongodb://${MONGO_APP_USER}:${MONGO_APP_PASSWORD}@mongodb:27017/${MONGO_DB_NAME:-ielts_lms_prod}?replicaSet=rs0&authSource=${MONGO_DB_NAME:-ielts_lms_prod}
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_REGION: ${S3_REGION:-auto}
+      S3_BUCKET: ${S3_BUCKET}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+      BACKUP_PREFIX: ${BACKUP_PREFIX:-backups/mongodb/}
+      BACKUP_DAILY_TIME_VN: ${BACKUP_DAILY_TIME_VN:-03:00}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      mongo-init:
+        condition: service_completed_successfully
+    networks:
+      - ielts-prod-net
+    logging: *default-logging
+
+volumes:
+  caddy_data:
+  caddy_config:
+  mongo_prod_data:
+  redis_prod_data:
+
+networks:
+  ielts-prod-net:
+    driver: bridge

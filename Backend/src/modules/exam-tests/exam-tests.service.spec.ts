@@ -845,6 +845,196 @@ describe('ExamTestsService', () => {
       const archived = await (service as any).archiveTest(draftDoc._id.toHexString(), teacherA);
       expect(archived.status).toBe(ExamTestStatus.ARCHIVED);
     });
+
+    it('enforces EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT on student practice, clones/deletes PassageVocab, blocks deleteTest/replaceStructure with references, and maps blankLabel/referenceParagraph/maxWords (DOM-02, F-10, F-20, F-22)', async () => {
+      const part1Id = new Types.ObjectId();
+      const lockedTestId = new Types.ObjectId();
+      const publishedTest: any = {
+        _id: lockedTestId,
+        title: 'Strict Homework Test',
+        skill: ExamSkill.READING,
+        status: ExamTestStatus.PUBLISHED,
+        passScore: 70,
+        version: 1,
+        createdBy: teacherAId,
+        parts: [
+          {
+            _id: part1Id,
+            ordinal: 1,
+            type: PartType.PASSAGE,
+            title: 'Passage 1',
+            contentHtml: '<p>Confidential exam passage</p>',
+            questionGroups: [
+              {
+                _id: new Types.ObjectId(),
+                type: ExamQuestionType.SUMMARY_COMPLETION,
+                order: 1,
+                questions: [
+                  {
+                    number: 1,
+                    prompt: 'Blank 1',
+                    type: ExamQuestionType.SUMMARY_COMPLETION,
+                    points: 1,
+                    blankLabel: '(1)',
+                    referenceParagraph: 'Paragraph C',
+                    grading: { acceptedKeys: ['glass'], maxWords: 2 },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        toObject() {
+          return this;
+        },
+      };
+
+      const assignmentModelMock: any = {
+        find: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: new Types.ObjectId('507f1f77bcf86cd7994390a1'),
+              examTestId: lockedTestId,
+              status: 'published',
+              strictExamMode: true,
+              openAt: new Date(Date.now() - 3600_000),
+              targetScorePercent: 70,
+            },
+          ]),
+        }),
+        countDocuments: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(1) }),
+      };
+      const studentAssignmentModelMock: any = {
+        find: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: new Types.ObjectId(),
+              studentId: student._id,
+              assignmentId: new Types.ObjectId('507f1f77bcf86cd7994390a1'),
+              status: 'not_started',
+              isTargetAchieved: false,
+            },
+          ]),
+        }),
+      };
+      const passageVocabModelMock: any = {
+        find: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([
+              {
+                _id: new Types.ObjectId(),
+                passageId: part1Id.toHexString(),
+                testId: lockedTestId,
+                partNumber: 1,
+                word: 'molten',
+                normalizedWord: 'molten',
+                partOfSpeech: 'adj',
+                meaningVi: 'nóng chảy',
+                order: 0,
+              },
+            ]),
+          }),
+        }),
+        insertMany: jest.fn().mockResolvedValue([]),
+        deleteMany: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({ deletedCount: 1 }) }),
+      };
+      const submissionModelMock: any = {
+        countDocuments: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(1) }),
+      };
+      const attemptModelMock: any = {
+        countDocuments: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(0) }),
+      };
+
+      (service as any).assignmentModel = assignmentModelMock;
+      (service as any).studentAssignmentModel = studentAssignmentModelMock;
+      (service as any).passageVocabModel = passageVocabModelMock;
+      (service as any).submissionModel = submissionModelMock;
+      (service as any).examAttemptModel = attemptModelMock;
+
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(publishedTest),
+      });
+
+      // 1. Student blocked from practice view / part while strictExamMode assignment is unpassed
+      await expect(
+        service.findByIdStudent(lockedTestId.toHexString(), student),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT' }),
+      });
+      await expect(
+        service.findPartStudent(lockedTestId.toHexString(), part1Id.toHexString(), student),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT' }),
+      });
+
+      // 2. When no locking assignment exists, student sees blankLabel and NEVER referenceParagraph
+      studentAssignmentModelMock.find.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue([]),
+      });
+      const safePart: any = await service.findPartStudent(
+        lockedTestId.toHexString(),
+        part1Id.toHexString(),
+        student,
+      );
+      expect(safePart.questionGroups[0].questions[0].blankLabel).toBe('(1)');
+      expect(safePart.questionGroups[0].questions[0].referenceParagraph).toBeUndefined();
+
+      // Teacher detailed view exposes blankLabel, referenceParagraph, and maxWords
+      const teacherView: any = await service.findByIdTeacher(
+        lockedTestId.toHexString(),
+        teacherA,
+      );
+      expect(teacherView.parts[0].questionGroups[0].questions[0].blankLabel).toBe('(1)');
+      expect(teacherView.parts[0].questionGroups[0].questions[0].referenceParagraph).toBe(
+        'Paragraph C',
+      );
+      expect(teacherView.parts[0].questionGroups[0].questions[0].maxWords).toBe(2);
+
+      // 3. replaceStructure blocked when Submission (or ExamAttempt) exists
+      await expect(
+        service.replaceStructure(lockedTestId.toHexString(), { parts: [] }, teacherA),
+      ).rejects.toThrow(BadRequestException);
+
+      // 4. deleteTest blocked when Assignment references test
+      await expect(
+        service.deleteTest(lockedTestId.toHexString(), teacherA),
+      ).rejects.toThrow(BadRequestException);
+
+      // When 0 assignments & 0 attempts exist, deleteTest deletes PassageVocab docs too
+      assignmentModelMock.countDocuments.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(0),
+      });
+      examTestModel.findByIdAndDelete.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(publishedTest),
+      });
+      await service.deleteTest(lockedTestId.toHexString(), teacherA);
+      expect(passageVocabModelMock.deleteMany).toHaveBeenCalled();
+
+      // 5. newVersion clones PassageVocab items to the new part _id
+      const clonedTestId = new Types.ObjectId();
+      examTestModel.mockImplementationOnce((dto: any) => ({
+        ...dto,
+        _id: clonedTestId,
+        toObject() {
+          return { ...dto, _id: clonedTestId };
+        },
+        save: jest.fn().mockImplementation(async function (this: any) {
+          return this;
+        }),
+      }));
+      const clonedRes: any = await service.newVersion(lockedTestId.toHexString(), teacherA);
+      const newPartId = clonedRes.parts[0].id;
+      expect(newPartId).not.toBe(part1Id.toHexString());
+      expect(passageVocabModelMock.insertMany).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({
+            passageId: newPartId,
+            testId: clonedTestId,
+            word: 'molten',
+          }),
+        ]),
+      );
+    });
   });
 });
 

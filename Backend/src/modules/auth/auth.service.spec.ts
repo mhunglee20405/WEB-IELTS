@@ -2,12 +2,13 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import { UnauthorizedException, BadRequestException, ConflictException } from '@nestjs/common';
+import { UnauthorizedException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { EventEmitter } from 'events';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
+import { JwtStrategy } from './strategies/jwt.strategy';
 import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
@@ -373,9 +374,10 @@ describe('AuthService', () => {
       });
       expect(mockRedisClient.get).toHaveBeenCalledWith('auth:refresh:t1');
       expect(mockRedisClient.get).toHaveBeenCalledWith('auth:refresh:t2');
-      expect(mockRedisClient.del).toHaveBeenCalledTimes(1);
       expect(mockRedisClient.del).toHaveBeenCalledWith('auth:refresh:t1');
+      expect(mockRedisClient.del).toHaveBeenCalledWith('auth:family:f1');
       expect(mockRedisClient.del).not.toHaveBeenCalledWith('auth:refresh:t2');
+      expect(mockRedisClient.del).not.toHaveBeenCalledWith('auth:family:f2');
     });
 
     it('resolves cleanly when scanStream emits error', async () => {
@@ -737,6 +739,98 @@ describe('AuthService', () => {
         }),
       };
       expect(guard.canActivate(ctx)).toBe(true);
+    });
+
+    it('enforces JwtStrategy tokenVersion (including missing tv) and mustChangePassword path guard (AUTH-02)', async () => {
+      const strategyUser: any = {
+        _id: { toHexString: () => '507f1f77bcf86cd799439011' },
+        email: 'temp@example.com',
+        role: UserRole.STUDENT,
+        status: UserStatus.ACTIVE,
+        tokenVersion: 2,
+        mustChangePassword: true,
+      };
+      const strategyUserModel: any = {
+        findOne: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(strategyUser),
+        }),
+      };
+      const strategy = new JwtStrategy(configService, strategyUserModel);
+
+      // Missing tv when user.tokenVersion === 2 -> UnauthorizedException
+      await expect(
+        (strategy as any).validate(
+          { path: '/api/v1/auth/me' },
+          { sub: '507f1f77bcf86cd799439011', email: 'temp@example.com', role: UserRole.STUDENT },
+        ),
+      ).rejects.toThrow(UnauthorizedException);
+
+      // Matching tv === 2 but disallowed path when mustChangePassword === true -> ForbiddenException PASSWORD_CHANGE_REQUIRED
+      let caughtErr: any;
+      try {
+        await (strategy as any).validate(
+          { originalUrl: '/api/v1/courses?page=1' },
+          {
+            sub: '507f1f77bcf86cd799439011',
+            email: 'temp@example.com',
+            role: UserRole.STUDENT,
+            tv: 2,
+          },
+        );
+      } catch (err) {
+        caughtErr = err;
+      }
+      expect(caughtErr).toBeInstanceOf(ForbiddenException);
+      expect(caughtErr.getResponse()).toEqual({
+        message: 'Vui lòng đổi mật khẩu tạm thời trước khi tiếp tục.',
+        code: 'PASSWORD_CHANGE_REQUIRED',
+      });
+
+      // Allowed endpoints pass when mustChangePassword === true
+      for (const allowedUrl of [
+        '/api/v1/auth/change-password',
+        '/api/v1/auth/me',
+        '/api/v1/auth/logout',
+        '/api/v1/auth/refresh?foo=1',
+      ]) {
+        const validated = await (strategy as any).validate(
+          { originalUrl: allowedUrl },
+          {
+            sub: '507f1f77bcf86cd799439011',
+            email: 'temp@example.com',
+            role: UserRole.STUDENT,
+            tv: 2,
+          },
+        );
+        expect(validated).toBe(strategyUser);
+      }
+    });
+
+    it('verifies token secret before revoking on logout, redacts tokenId in warnings, and keeps full refresh TTL on auth:used marker (AUTH-04)', async () => {
+      const warnSpy = jest.spyOn((authService as any).logger, 'warn');
+      const loginRes = await authService.login({
+        email: 'test@example.com',
+        password: 'password123',
+      });
+      const [tokenId] = loginRes.refreshToken.split('.');
+
+      // Forged logout with valid tokenId but wrong secret MUST NOT delete victim session!
+      await authService.logout(`${tokenId}.forged-wrong-secret`);
+      for (const call of warnSpy.mock.calls) {
+        expect(String(call[0])).not.toContain(tokenId);
+      }
+
+      // Victim can still refresh with their genuine refreshToken
+      const setSpy = jest.spyOn(authService as any, 'setStoreKey');
+      const rotated = await authService.refresh(loginRes.refreshToken);
+      expect(rotated.refreshToken).toBeDefined();
+
+      // auth:used:${tokenId} TTL must match full 7d (604800s), not capped at 86400s
+      const usedMarkerCall = setSpy.mock.calls.find(
+        (args) => args[0] === `auth:used:${tokenId}`,
+      );
+      expect(usedMarkerCall).toBeDefined();
+      expect(usedMarkerCall![2]).toBe(7 * 24 * 60 * 60);
     });
   });
 });

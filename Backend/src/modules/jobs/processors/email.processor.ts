@@ -30,8 +30,11 @@ export class EmailProcessor extends WorkerHost implements OnApplicationBootstrap
 
   async onApplicationBootstrap(): Promise<void> {
     const role = (this.configService?.get<string>('appRole', 'all') || 'all').toLowerCase();
-    if (role === 'api') {
-      await (this as any).worker?.close?.();
+    if (role === 'api' || role === 'backup') {
+      const workerInstance =
+        (this as any)._worker ??
+        (Object.prototype.hasOwnProperty.call(this, 'worker') ? (this as any).worker : undefined);
+      await workerInstance?.close?.();
     }
   }
 
@@ -42,16 +45,49 @@ export class EmailProcessor extends WorkerHost implements OnApplicationBootstrap
     }
 
     const { deliveryId } = job.data;
-    const delivery = await this.emailDeliveryModel.findById(deliveryId).exec();
+    let delivery: EmailDeliveryDocument | null = null;
 
-    if (!delivery) {
-      this.logger.warn(`EmailDelivery record ${deliveryId} not found, job ${job.id} aborted`);
-      return { skipped: true, reason: 'Record not found' };
-    }
+    if (typeof this.emailDeliveryModel.findOneAndUpdate === 'function') {
+      const claimQuery = this.emailDeliveryModel.findOneAndUpdate(
+        { _id: deliveryId, status: EmailDeliveryStatus.QUEUED },
+        { $set: { status: EmailDeliveryStatus.SENDING } },
+        { new: true },
+      );
+      delivery =
+        typeof (claimQuery as any)?.exec === 'function'
+          ? await (claimQuery as any).exec()
+          : await (claimQuery as any);
 
-    if (delivery.status === EmailDeliveryStatus.SENT) {
-      this.logger.log(`EmailDelivery ${deliveryId} already SENT, skipping duplicate`);
-      return { skipped: true, reason: 'Already sent' };
+      if (!delivery) {
+        const existing =
+          typeof this.emailDeliveryModel.findById === 'function'
+            ? await this.emailDeliveryModel.findById(deliveryId).exec()
+            : null;
+        if (!existing) {
+          this.logger.warn(`EmailDelivery record ${deliveryId} not found, job ${job.id} aborted`);
+          return { skipped: true, reason: 'Record not found' };
+        }
+        if (existing.status === EmailDeliveryStatus.SENT) {
+          this.logger.log(`EmailDelivery ${deliveryId} already SENT, skipping duplicate`);
+          return { skipped: true, reason: 'Already sent' };
+        }
+        this.logger.log(
+          `EmailDelivery ${deliveryId} is already ${existing.status}, skipping concurrent execution`,
+        );
+        return { skipped: true, reason: `Already ${existing.status}` };
+      }
+    } else {
+      delivery = await this.emailDeliveryModel.findById(deliveryId).exec();
+
+      if (!delivery) {
+        this.logger.warn(`EmailDelivery record ${deliveryId} not found, job ${job.id} aborted`);
+        return { skipped: true, reason: 'Record not found' };
+      }
+
+      if (delivery.status === EmailDeliveryStatus.SENT) {
+        this.logger.log(`EmailDelivery ${deliveryId} already SENT, skipping duplicate`);
+        return { skipped: true, reason: 'Already sent' };
+      }
     }
 
     try {
@@ -87,6 +123,8 @@ export class EmailProcessor extends WorkerHost implements OnApplicationBootstrap
       const maxAttempts = job.opts.attempts || 3;
       if (job.attemptsMade + 1 >= maxAttempts) {
         delivery.status = EmailDeliveryStatus.FAILED;
+      } else {
+        delivery.status = EmailDeliveryStatus.QUEUED;
       }
       await delivery.save();
 

@@ -121,23 +121,36 @@ export const coursesApi = {
     if (payload.status !== undefined) body.status = payload.status;
     if (payload.timezone !== undefined) body.timezone = payload.timezone;
 
-    const startVal = payload.startDate || (rawPayload.startAt as string | undefined);
-    if (startVal) {
-      body.startAt = startVal;
-      body.startDate = payload.startDate || startVal;
+    const startRaw = payload.startDate !== undefined ? payload.startDate : rawPayload.startAt;
+    if (startRaw === null || (typeof startRaw === "string" && startRaw.trim() === "")) {
+      body.startAt = null;
+      body.startDate = null;
+    } else if (typeof startRaw === "string" && startRaw.trim()) {
+      body.startAt = startRaw.trim();
+      body.startDate =
+        (typeof payload.startDate === "string" && payload.startDate.trim()) || startRaw.trim();
     }
-    const endVal = payload.endDate || (rawPayload.endAt as string | undefined);
-    if (endVal) {
-      body.endAt = endVal;
-      body.endDate = payload.endDate || endVal;
+
+    const endRaw = payload.endDate !== undefined ? payload.endDate : rawPayload.endAt;
+    if (endRaw === null || (typeof endRaw === "string" && endRaw.trim() === "")) {
+      body.endAt = null;
+      body.endDate = null;
+    } else if (typeof endRaw === "string" && endRaw.trim()) {
+      body.endAt = endRaw.trim();
+      body.endDate =
+        (typeof payload.endDate === "string" && payload.endDate.trim()) || endRaw.trim();
     }
+
     if (rawType) {
       const type = rawType === "1:1" || rawType === "one_to_one" ? "one_to_one" : "group";
       body.type = type;
       body.courseType = rawType;
     }
     if (payload.defaultMeetUrl !== undefined) {
-      body.defaultMeetUrl = payload.defaultMeetUrl;
+      body.defaultMeetUrl =
+        payload.defaultMeetUrl === null || payload.defaultMeetUrl.trim() === ""
+          ? null
+          : payload.defaultMeetUrl.trim();
     }
     if (payload.weeklySchedule !== undefined) {
       body.weeklySchedule = payload.weeklySchedule;

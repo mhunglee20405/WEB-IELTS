@@ -199,9 +199,10 @@ describe('MediaService & MediaController Security', () => {
 
       expect(result.ok).toBe(true);
       expect(result.sizeBytes).toBe(16);
-      expect(result.streamUrl).toBe(
-        `http://localhost:3001/api/v1/media/audio/stream/${encodeURIComponent(objectKey)}`,
+      expect(result.streamUrl).toContain(
+        `http://localhost:3001/api/v1/media/audio/stream/${encodeURIComponent(objectKey)}?expires=`,
       );
+      expect(result.streamUrl).toContain('&sig=');
       expect(assetDoc.status).toBe(AudioAssetStatus.READY);
       expect(assetDoc.storageDriver).toBe(AudioStorageDriver.DISK);
       expect(assetDoc.actualSize).toBe(16);
@@ -617,6 +618,22 @@ describe('MediaService & MediaController Security', () => {
         teacher,
         'https://api.ielts-official.edu',
       );
+
+      // When publicApiUrl is unset, NEVER trust x-forwarded-host or internal container hostnames (AUTH-03)
+      configValues.publicApiUrl = '';
+      await controller.createUploadIntent(
+        { filename: 'b.mp3', mimeType: 'audio/mpeg', fileSize: 100 },
+        teacher,
+        poisonedReq,
+      );
+      expect(mediaSpy).toHaveBeenLastCalledWith(expect.anything(), teacher, '');
+
+      await controller.createUploadIntent(
+        { filename: 'c.mp3', mimeType: 'audio/mpeg', fileSize: 100 },
+        teacher,
+        { protocol: 'http', get: () => 'backend-api:3001', headers: { host: 'backend-api:3001' } },
+      );
+      expect(mediaSpy).toHaveBeenLastCalledWith(expect.anything(), teacher, '');
     });
 
     it('destroys GridFS downloadStreams when client closes connection during streamAudio and streamImage', async () => {
@@ -831,6 +848,72 @@ describe('MediaService & MediaController Security', () => {
         302,
         `https://r2.example.com/images/${imgIntent.objectKey}?X-Amz-Signature=get`,
       );
+    });
+
+    it('enforces verifyPlaybackSignature unconditionally before disk fallback in streamAudio, signs disk getPlaybackUrl, validates DTO Max/MaxLength, and matches req.path in main.ts size middleware (MED-01)', async () => {
+      // 1. streamAudio blocks unsigned request EVEN when asset is not in DB (disk fallback)
+      audioAssetModel.findOne.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+      await expect(
+        service.streamAudio('legacy-disk-file.mp3', { headers: {}, query: {} }, {}),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 2. DTO validation: @Max(50MB) and @MaxLength(255)
+      const { plainToInstance } = await import('class-transformer');
+      const { validate } = await import('class-validator');
+      const { AudioUploadIntentDto, ImageUploadIntentDto } = await import('./dto/media.dto');
+
+      const oversizeAudioDto = plainToInstance(AudioUploadIntentDto, {
+        filename: 'a'.repeat(256) + '.mp3',
+        mimeType: 'audio/mpeg',
+        fileSize: 51 * 1024 * 1024,
+      });
+      const audioErrors = await validate(oversizeAudioDto);
+      expect(audioErrors.map((e) => e.property)).toEqual(
+        expect.arrayContaining(['filename', 'fileSize']),
+      );
+
+      const longImgDto = plainToInstance(ImageUploadIntentDto, {
+        filename: 'b'.repeat(260) + '.png',
+        mimeType: 'image/png',
+        fileSize: 1024,
+      });
+      const imgErrors = await validate(longImgDto);
+      expect(imgErrors.map((e) => e.property)).toContain('filename');
+
+      // 3. main.ts configureApp size middleware checks req.path, NOT query string in req.originalUrl
+      const { configureApp } = await import('src/main');
+      const middlewares: any[] = [];
+      const fakeApp: any = {
+        get: jest.fn().mockReturnValue({
+          get: jest.fn((k: string, def?: any) => (k === 'nodeEnv' ? 'production' : def)),
+        }),
+        getHttpAdapter: () => ({ getInstance: () => ({ set: jest.fn() }) }),
+        use: jest.fn((fn: any) => middlewares.push(fn)),
+        enableCors: jest.fn(),
+        setGlobalPrefix: jest.fn(),
+        useGlobalPipes: jest.fn(),
+        useGlobalFilters: jest.fn(),
+        useGlobalInterceptors: jest.fn(),
+      };
+      configureApp(fakeApp);
+      const sizeMiddleware = middlewares[0];
+
+      const jsonSpy = jest.fn();
+      const statusSpy = jest.fn().mockReturnValue({ json: jsonSpy });
+      const nextSpy = jest.fn();
+      sizeMiddleware(
+        {
+          path: '/api/v1/auth/login',
+          originalUrl: '/api/v1/auth/login?bypass=/media/audio/upload',
+          headers: { 'content-length': String(12 * 1024 * 1024) },
+        },
+        { status: statusSpy },
+        nextSpy,
+      );
+      expect(statusSpy).toHaveBeenCalledWith(413);
+      expect(nextSpy).not.toHaveBeenCalled();
     });
   });
 });

@@ -22,6 +22,7 @@ import {
 } from "@/components/ui";
 import { dashboardApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
+import { getExerciseTypeLabel } from "@/lib/api/types";
 import { useNowMs } from "@/lib/time/use-now";
 import {
   DEFAULT_TIMEZONE,
@@ -242,9 +243,7 @@ export default function TeacherDashboardPage() {
                                   assignment.exerciseType === "listening" ? "info" : "accent"
                                 }
                               >
-                                {assignment.exerciseType === "listening"
-                                  ? "Listening"
-                                  : "Reading"}
+                                {getExerciseTypeLabel(assignment.exerciseType)}
                               </MetaTag>
                               <StatusBadge status={badgeStatus} labelOverride={label} />
                               <h3 className="truncate text-sm font-semibold text-black dark:text-white">

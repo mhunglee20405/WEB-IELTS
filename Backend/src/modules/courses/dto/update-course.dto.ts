@@ -66,29 +66,29 @@ export class UpdateCourseDto {
   @IsMongoId()
   teacherId?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ nullable: true })
   @Transform(emptyToUndefined)
   @IsOptional()
   @IsDateString()
-  startAt?: string;
+  startAt?: string | null;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ nullable: true })
   @Transform(emptyToUndefined)
   @IsOptional()
   @IsString()
-  startDate?: string;
+  startDate?: string | null;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ nullable: true })
   @Transform(emptyToUndefined)
   @IsOptional()
   @IsDateString()
-  endAt?: string;
+  endAt?: string | null;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ nullable: true })
   @Transform(emptyToUndefined)
   @IsOptional()
   @IsString()
-  endDate?: string;
+  endDate?: string | null;
 
   @ApiPropertyOptional({ example: 'Asia/Ho_Chi_Minh' })
   @Transform(emptyToUndefined)
@@ -104,12 +104,12 @@ export class UpdateCourseDto {
   @IsEnum(CourseStatus)
   status?: CourseStatus;
 
-  @ApiPropertyOptional({ example: 'https://meet.google.com/abc-defg-hij' })
+  @ApiPropertyOptional({ example: 'https://meet.google.com/abc-defg-hij', nullable: true })
   @Transform(emptyToUndefined)
   @IsOptional()
   @IsUrl({ protocols: ['https'], require_protocol: true })
   @MaxLength(500)
-  defaultMeetUrl?: string;
+  defaultMeetUrl?: string | null;
 
   @ApiPropertyOptional({ type: [WeeklyScheduleSlotDto] })
   @IsOptional()

@@ -289,7 +289,7 @@ export function normalizeStudentTestDetail(rawInput: unknown): ExamTestDetailStu
           })),
           blankLabel: q.blankLabel,
           maxSelections: q.maxSelections ?? g.maxSelections ?? 1,
-          maxWords: q.maxWords ?? g.maxWords,
+          maxWords: q.maxWords ?? q.grading?.maxWords ?? g.maxWords,
         };
       });
 
@@ -421,7 +421,7 @@ export function normalizeTeacherTestDetail(rawInput: unknown): ExamTestDetailAut
           acceptedAnswers: accepted,
           blankLabel: q.blankLabel,
           maxSelections: q.maxSelections,
-          maxWords: q.maxWords ?? g.maxWords,
+          maxWords: q.maxWords ?? q.grading?.maxWords ?? g.maxWords,
           caseSensitive: q.grading?.caseSensitive,
           referenceParagraph: q.referenceParagraph,
           explanation: q.explanation,
@@ -512,6 +512,8 @@ export function normalizeTeacherTestDetail(rawInput: unknown): ExamTestDetailAut
   };
 }
 
+export const normalizeAuthoringTestDetail = normalizeTeacherTestDetail;
+
 function buildBackendGroupDto(
   g: UpsertExamQuestionGroupInput,
   gIdx: number,
@@ -543,12 +545,14 @@ function buildBackendGroupDto(
         key: o.key || (o as OptionWithOptionalId).id || "",
         text: o.text,
       })),
+      blankLabel: q.blankLabel?.trim() || undefined,
       maxSelections: q.maxSelections,
       grading: {
         acceptedKeys: buildAcceptedKeys(q.correctAnswer, q.acceptedAnswers),
         caseSensitive: q.caseSensitive ?? false,
         maxWords: q.maxWords,
       },
+      referenceParagraph: q.referenceParagraph?.trim() || undefined,
       explanation: q.explanation?.trim() || undefined,
     })),
   };
@@ -859,12 +863,14 @@ export const teacherExamTestsApi = {
           key: o.key || (o as OptionWithOptionalId).id || "",
           text: o.text,
         })),
+        blankLabel: q.blankLabel?.trim() || undefined,
         maxSelections: q.maxSelections,
         grading: {
           acceptedKeys: buildAcceptedKeys(q.correctAnswer, q.acceptedAnswers),
           caseSensitive: q.caseSensitive ?? false,
           maxWords: q.maxWords,
         },
+        referenceParagraph: q.referenceParagraph?.trim() || undefined,
         explanation: q.explanation?.trim() || undefined,
       }));
     }

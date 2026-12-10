@@ -23,8 +23,14 @@ import { Model, Types } from 'mongoose';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { UserDocument } from 'src/database/schemas/user.schema';
-import { UserRole, StudentAssignmentStatus, TranslationSubmissionStatus } from 'src/database/schemas/enums';
+import {
+  UserRole,
+  StudentAssignmentStatus,
+  TranslationSubmissionStatus,
+  EnrollmentStatus,
+} from 'src/database/schemas/enums';
 import {
   StudentAssignment,
   StudentAssignmentDocument,
@@ -33,6 +39,7 @@ import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.
 import { Course, CourseDocument } from 'src/database/schemas/course.schema';
 import { ExamTest, ExamTestDocument } from 'src/database/schemas/exam-test.schema';
 import { PassageVocab, PassageVocabDocument } from 'src/database/schemas/passage-vocab.schema';
+import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
 import { Submission, SubmissionDocument } from 'src/database/schemas/submission.schema';
 import {
   TranslationSubmission,
@@ -54,8 +61,8 @@ import {
   extractObjectId,
   normalizeQuestionType,
   normalizeQuestionOptions,
-  gradeExamQuestion,
 } from './submissions.service';
+import { gradeObjectiveAnswer } from 'src/common/utils/exam-grading.util';
 
 @ApiTags('Student Assignments')
 @Controller('student-assignments')
@@ -82,25 +89,48 @@ export class StudentAssignmentsController {
     @Optional()
     @InjectModel(PassageVocab.name)
     private readonly passageVocabModel?: Model<PassageVocabDocument>,
+    @Optional()
+    @InjectModel(Enrollment.name)
+    private readonly enrollmentModel?: Model<EnrollmentDocument>,
   ) {}
+
+  private async assertStudentNotExcusedAndEnrolled(
+    sa: any,
+    assignment: any,
+    studentId: unknown,
+  ): Promise<void> {
+    if (sa?.status === StudentAssignmentStatus.EXCUSED) {
+      throw new ForbiddenException('You have been excused from this assignment');
+    }
+    const rawCourseId = assignment?.courseId?._id || assignment?.courseId;
+    if (
+      rawCourseId &&
+      this.enrollmentModel &&
+      typeof this.enrollmentModel.findOne === 'function'
+    ) {
+      const q = this.enrollmentModel.findOne({
+        courseId: rawCourseId,
+        studentId,
+      });
+      const enrollment = q
+        ? await (typeof (q as any).exec === 'function' ? (q as any).exec() : q)
+        : undefined;
+      if (enrollment !== undefined && (!enrollment || enrollment.status !== EnrollmentStatus.ACTIVE)) {
+        throw new ForbiddenException('Active course enrollment is required');
+      }
+    }
+  }
 
   private async assertAssignmentAccess(
     sa: StudentAssignmentDocument | any,
     assignment: AssignmentDocument | any,
     user: UserDocument,
-  ): Promise<void> {
-    if (user.role === UserRole.ADMIN) {
-      return;
+  ): Promise<'admin' | 'teacher' | 'student'> {
+    if (isAdminActor(user)) {
+      return 'admin';
     }
 
-    if (user.role === UserRole.STUDENT) {
-      if (extractObjectId(sa.studentId) !== extractObjectId(user._id)) {
-        throw new ForbiddenException('You cannot access another student’s assignment');
-      }
-      return;
-    }
-
-    if (user.role === UserRole.TEACHER) {
+    if (hasRole(user, UserRole.TEACHER)) {
       let resolvedAssignment = assignment;
       if (!resolvedAssignment || !resolvedAssignment.courseId) {
         resolvedAssignment = await this.assignmentModel
@@ -108,25 +138,40 @@ export class StudentAssignmentsController {
           .exec();
       }
       const courseId = resolvedAssignment?.courseId;
-      if (!courseId) {
+      if (courseId) {
+        let teacherId = (courseId as any)?.teacherId;
+        if (!teacherId) {
+          const course = await this.courseModel.findById(extractObjectId(courseId)).exec();
+          teacherId = course?.teacherId;
+        }
+        if (teacherId && extractObjectId(teacherId) === extractObjectId(user._id)) {
+          return 'teacher';
+        }
+      }
+      if (!hasRole(user, UserRole.STUDENT)) {
         throw new ForbiddenException('You do not teach this course');
       }
-      let teacherId = (courseId as any)?.teacherId;
-      if (!teacherId) {
-        const course = await this.courseModel.findById(extractObjectId(courseId)).exec();
-        teacherId = course?.teacherId;
+    }
+
+    if (hasRole(user, UserRole.STUDENT)) {
+      if (extractObjectId(sa.studentId) !== extractObjectId(user._id)) {
+        throw new ForbiddenException('You cannot access another student’s assignment');
       }
-      if (!teacherId || extractObjectId(teacherId) !== extractObjectId(user._id)) {
-        throw new ForbiddenException('You do not teach this course');
-      }
-      return;
+      return 'student';
     }
 
     throw new ForbiddenException('Access denied');
   }
 
-  private assertAssignmentOpenForStudent(assignment: any, user: UserDocument): void {
-    if (user.role === UserRole.STUDENT && assignment?.openAt) {
+  private assertAssignmentOpenForStudent(
+    assignment: any,
+    user: UserDocument,
+    accessMode?: 'admin' | 'teacher' | 'student',
+  ): void {
+    const isRestrictedStudent = accessMode
+      ? accessMode === 'student'
+      : !isAdminActor(user) && !hasRole(user, UserRole.TEACHER);
+    if (isRestrictedStudent && assignment?.openAt) {
       if (Date.now() < new Date(assignment.openAt).getTime()) {
         throw new ForbiddenException('Assignment is not yet open');
       }
@@ -367,8 +412,11 @@ export class StudentAssignmentsController {
     }
 
     const assignment: any = sa.assignmentId;
-    await this.assertAssignmentAccess(sa, assignment, user);
-    const isStudent = user.role === UserRole.STUDENT;
+    const accessMode = await this.assertAssignmentAccess(sa, assignment, user);
+    const isStudent = accessMode === 'student';
+    if (isStudent) {
+      await this.assertStudentNotExcusedAndEnrolled(sa, assignment, user._id);
+    }
 
     const snapshot = assignment.exerciseSnapshot;
     const exercise = assignment.exerciseId;
@@ -427,6 +475,14 @@ export class StudentAssignmentsController {
 
     const passed = this.isStudentAssignmentPassed(sa, assignment);
     const resolvedType = readingCtx.exerciseType || exerciseType;
+    const shouldStripVocabsForStrictExam =
+      isStudent && Boolean(assignment.strictExamMode) && !passed;
+    const exposedPassages = shouldStripVocabsForStrictExam
+      ? (readingCtx.passages || []).map((p) => ({ ...p, passageVocabs: [] }))
+      : readingCtx.passages;
+    const exposedPassageVocabs = shouldStripVocabsForStrictExam
+      ? []
+      : readingCtx.passageVocabs;
 
     return {
       id: extractObjectId(sa._id),
@@ -441,7 +497,7 @@ export class StudentAssignmentsController {
       allowRetake: readingCtx.allowRetake,
       strictExamMode: readingCtx.strictExamMode,
       ...(readingCtx.passageId ? { passageId: readingCtx.passageId } : {}),
-      ...(isLocked ? {} : { passages: readingCtx.passages, passageVocabs: readingCtx.passageVocabs }),
+      ...(isLocked ? {} : { passages: exposedPassages, passageVocabs: exposedPassageVocabs }),
       courseId: extractObjectId(assignment.courseId?._id || assignment.courseId),
       courseTitle: assignment.courseId?.title || '',
       studentId: extractObjectId(sa.studentId?._id || sa.studentId),
@@ -578,7 +634,7 @@ export class StudentAssignmentsController {
       throw new NotFoundException('Student assignment not found');
     }
 
-    await this.assertAssignmentAccess(sa, sa.assignmentId, user);
+    const accessMode = await this.assertAssignmentAccess(sa, sa.assignmentId, user);
 
     const assignment = await this.assignmentModel
       .findById(extractObjectId(sa.assignmentId))
@@ -590,7 +646,7 @@ export class StudentAssignmentsController {
     }
 
     const passed = this.isStudentAssignmentPassed(sa, assignment);
-    if (user.role === UserRole.STUDENT && !passed) {
+    if (accessMode === 'student' && !passed) {
       const targetScore =
         assignment.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
       throw new ForbiddenException(
@@ -620,27 +676,9 @@ export class StudentAssignmentsController {
         studentAnswersMap.get(qId) ||
         (raw.questionId ? studentAnswersMap.get(raw.questionId) : '') ||
         '';
-      let isCorrect = false;
-      let correctAnswer = '';
-
-      if (raw.grading && raw.grading.acceptedKeys && raw.grading.acceptedKeys.length > 0) {
-        const gradeRes = gradeExamQuestion(raw.type, studentAnswer, raw.grading, raw.points ?? 1);
-        isCorrect = gradeRes.isCorrect;
-        correctAnswer = raw.grading.acceptedKeys.join(' / ');
-      } else {
-        const exactMatch = raw.answerSpecification?.exactMatch;
-        const acceptedAnswers = raw.answerSpecification?.acceptedAnswers || [];
-        const correctKey = raw.answerSpecification?.correctKey;
-        correctAnswer =
-          correctKey ||
-          exactMatch ||
-          acceptedAnswers[0] ||
-          (raw.options ? raw.options.find((o: any) => o.isCorrect)?.text : '') ||
-          '';
-        isCorrect = acceptedAnswers.length > 0
-          ? acceptedAnswers.some((a: string) => a.trim().toLowerCase() === studentAnswer.trim().toLowerCase())
-          : studentAnswer.trim().toLowerCase() === correctAnswer.trim().toLowerCase();
-      }
+      const gradeRes = gradeObjectiveAnswer(raw, studentAnswer);
+      const isCorrect = gradeRes.isCorrect;
+      const correctAnswer = gradeRes.correctAnswer;
 
       return {
         questionId: qId,
@@ -699,8 +737,15 @@ export class StudentAssignmentsController {
       throw new NotFoundException('Assignment not found');
     }
 
-    await this.assertAssignmentAccess(sa, assignment, user);
-    this.assertAssignmentOpenForStudent(assignment, user);
+    const accessMode = await this.assertAssignmentAccess(sa, assignment, user);
+    this.assertAssignmentOpenForStudent(assignment, user, accessMode);
+    if (accessMode === 'student' && !this.isStudentAssignmentPassed(sa, assignment)) {
+      const targetScore =
+        assignment.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
+      throw new ForbiddenException(
+        `Translation is locked until you achieve a PASS score (>= ${targetScore}%)`,
+      );
+    }
 
     const snapshot = (assignment.exerciseSnapshot || {}) as any;
     const readingCtx = await this.resolveReadingExamContext(assignment, true);
@@ -708,8 +753,9 @@ export class StudentAssignmentsController {
 
     const existing = await this.translationModel
       .findOne({
+        studentId: sa.studentId,
         $or: [
-          { studentAssignmentId: sa._id },
+          { studentId: sa.studentId, studentAssignmentId: sa._id },
           { studentId: sa.studentId, assignmentId: assignment._id },
           ...(targetTestId ? [{ studentId: sa.studentId, testId: targetTestId }] : []),
           ...(snapshot?._id ? [{ studentId: sa.studentId, testId: snapshot._id }] : []),
@@ -746,7 +792,7 @@ export class StudentAssignmentsController {
     const isCompleted =
       trStatus === 'submitted' || trStatus === 'reviewed' || trStatus === 'approved';
     const isPassedForSample =
-      user.role === UserRole.STUDENT ? this.isStudentAssignmentPassed(sa, assignment) : true;
+      accessMode === 'student' ? this.isStudentAssignmentPassed(sa, assignment) : true;
     const unlockSample = isCompleted && isPassedForSample;
 
     return {
@@ -810,7 +856,7 @@ export class StudentAssignmentsController {
     const readingCtx = await this.resolveReadingExamContext(assignment, true);
     const translatedText = body.translatedText ?? body.textVi ?? '';
     let existing = await this.translationModel
-      .findOne({ studentAssignmentId: sa._id })
+      .findOne({ studentId: sa.studentId, studentAssignmentId: sa._id })
       .exec();
 
     if (existing) {

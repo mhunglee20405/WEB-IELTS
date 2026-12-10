@@ -30,6 +30,7 @@ import {
 } from 'src/database/schemas/enums';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { SubmitTranslationDto } from './dto/submit-translation.dto';
 import { ReviewTranslationDto } from './dto/review-translation.dto';
 import {
@@ -103,14 +104,8 @@ export class TranslationsService {
     query: TranslationTeacherQueueQueryDto = {},
     actor: UserDocument,
   ) {
-    const actorRoles: string[] =
-      Array.isArray((actor as any)?.roles) && (actor as any).roles.length > 0
-        ? (actor as any).roles
-        : [actor.role];
-    const isAdmin =
-      actorRoles.includes(UserRole.ADMIN) || actor.role === UserRole.ADMIN;
-    const isTeacher =
-      actorRoles.includes(UserRole.TEACHER) || actor.role === UserRole.TEACHER;
+    const isAdmin = isAdminActor(actor);
+    const isTeacher = hasRole(actor, UserRole.TEACHER);
 
     if (!isAdmin && !isTeacher) {
       throw new ForbiddenException('Students cannot access teacher translation queue');
@@ -567,7 +562,7 @@ export class TranslationsService {
   }
 
   async submit(assignmentId: string, dto: SubmitTranslationDto, student: UserDocument) {
-    if (student.role !== UserRole.STUDENT) {
+    if (!hasRole(student, UserRole.STUDENT)) {
       throw new ForbiddenException('Only students can submit translation exercises');
     }
 
@@ -743,13 +738,14 @@ export class TranslationsService {
 
     const course = await this.courseModel.findById(assignment.courseId).exec();
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot view all translation submissions');
+      }
       const isTeacher = extractObjectId(course?.teacherId) === extractObjectId(actor._id);
       if (!isTeacher) {
         throw new ForbiddenException('You do not teach this course');
       }
-    } else if (actor.role === UserRole.STUDENT) {
-      throw new ForbiddenException('Students cannot view all translation submissions');
     }
 
     const page = Math.max(1, query.page || 1);
@@ -781,7 +777,7 @@ export class TranslationsService {
   }
 
   async review(id: string, dto: ReviewTranslationDto, actor: UserDocument) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot review translations');
     }
 
@@ -794,7 +790,7 @@ export class TranslationsService {
       throw new NotFoundException('Translation submission not found');
     }
 
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
       let authorized = false;
 
       if (submission.assignmentId) {

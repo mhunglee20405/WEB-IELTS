@@ -14,11 +14,11 @@ export enum VocabPartOfSpeech {
 @Schema({ timestamps: true, collection: 'passage_vocabs' })
 export class PassageVocab {
   /** ExamPart._id (as hex string) linking vocabulary directly to the Reading passage */
-  @Prop({ required: true, trim: true, index: true })
+  @Prop({ required: true, trim: true })
   passageId: string;
 
   /** Parent ExamTest ObjectId when available */
-  @Prop({ type: Types.ObjectId, ref: 'ExamTest', index: true })
+  @Prop({ type: Types.ObjectId, ref: 'ExamTest' })
   testId?: Types.ObjectId;
 
   /** 1-based Passage ordinal */

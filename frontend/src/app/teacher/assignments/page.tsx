@@ -16,7 +16,7 @@ import {
 } from "@/components/ui";
 import { coursesApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
-import type { Assignment, Course } from "@/lib/api/types";
+import { getExerciseTypeLabel, type Assignment, type Course } from "@/lib/api/types";
 import { fetchAllTeacherAssignments } from "@/lib/teacher/data-helpers";
 import { formatDateKeyVi, formatVnDateTime } from "@/lib/time/vn-time";
 
@@ -71,7 +71,7 @@ export default function TeacherAssignmentsPage() {
       header: "Loại đề",
       renderCell: (row) => (
         <MetaTag variant={row.exerciseType === "listening" ? "info" : "accent"}>
-          {row.exerciseType === "listening" ? "Listening" : "Reading"}
+          {getExerciseTypeLabel(row.exerciseType)}
         </MetaTag>
       ),
     },

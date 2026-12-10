@@ -45,6 +45,14 @@ export function LoginForm() {
   useEffect(() => {
     if (status === "authenticated" && user) {
       const safeNext = sanitizeNextPath(nextParam, user.roles);
+      if (user.mustChangePassword) {
+        const changePwHref =
+          safeNext && safeNext !== "/change-password"
+            ? `/change-password?next=${encodeURIComponent(safeNext)}`
+            : "/change-password";
+        router.replace(changePwHref);
+        return;
+      }
       router.replace(safeNext ?? getDefaultHomeForUser(user.roles));
     }
   }, [status, user, nextParam, router]);
@@ -61,6 +69,14 @@ export function LoginForm() {
     try {
       const signedInUser = await login(values);
       const safeNext = sanitizeNextPath(nextParam, signedInUser.roles);
+      if (signedInUser.mustChangePassword) {
+        const changePwHref =
+          safeNext && safeNext !== "/change-password"
+            ? `/change-password?next=${encodeURIComponent(safeNext)}`
+            : "/change-password";
+        router.replace(changePwHref);
+        return;
+      }
       router.replace(safeNext ?? getDefaultHomeForUser(signedInUser.roles));
     } catch (error) {
       const apiErr = error instanceof ApiError ? error : null;

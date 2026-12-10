@@ -348,9 +348,9 @@ describe("apiRequest HTTP client invariants", () => {
     expect(cspHeader?.value).toContain("font-src 'self' data: https://fonts.gstatic.com");
     expect(cspHeader?.value).toContain("img-src 'self' data: blob: https: http:");
     expect(cspHeader?.value).toContain("media-src 'self' data: blob: https: http:");
-    expect(cspHeader?.value).toContain("connect-src 'self' https: http:");
+    expect(cspHeader?.value).toContain("connect-src 'self' blob: data: https: http:");
     expect(cspHeader?.value).toContain("object-src 'none'");
-    expect(cspHeader?.value).toContain("base-uri 'none'");
+    expect(cspHeader?.value).toContain("base-uri 'self'");
     expect(cspHeader?.value).toContain("frame-ancestors 'none'");
     expect(cspHeader?.value).toContain("form-action 'self'");
 
@@ -391,14 +391,14 @@ describe("apiRequest HTTP client invariants", () => {
       const url = String(input);
       if (url.endsWith("/auth/refresh")) {
         const body = JSON.parse(String(init?.body ?? "{}")) as { refreshToken?: string };
-        if (body.refreshToken !== "refresh-token-v1") {
-          return new Response(JSON.stringify({ statusCode: 401, code: "TOKEN_REUSE" }), {
+        if (body.refreshToken !== undefined) {
+          return new Response(JSON.stringify({ statusCode: 401, code: "UNEXPECTED_BODY_TOKEN" }), {
             status: 401,
             headers: { "Content-Type": "application/json" },
           });
         }
         return new Response(
-          JSON.stringify({ accessToken: "fresh-token-v2", refreshToken: "refresh-token-v2" }),
+          JSON.stringify({ accessToken: "fresh-token-v2" }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
@@ -532,7 +532,7 @@ describe("apiRequest HTTP client invariants", () => {
       newPassword: "NewPassword2!",
     });
     expect(tokenStore.getAccessToken()).toBe("post-pw-acc");
-    expect(tokenStore.getRefreshToken()).toBe("post-pw-ref");
+    expect(tokenStore.getRefreshToken()).toBeNull();
 
     // Verify navigator.locks serializes cross-tab token refresh and re-reads updated token inside lock
     let lockCalls = 0;
@@ -587,9 +587,9 @@ describe("apiRequest HTTP client invariants", () => {
       },
     });
 
-    // In-memory lifecycle works immediately
+    // In-memory lifecycle works immediately; refreshToken is never retained in live-mode memory
     expect(tokenStore.getAccessToken()).toBe("secret-live-access-xyz");
-    expect(tokenStore.getRefreshToken()).toBe("secret-live-refresh-xyz");
+    expect(tokenStore.getRefreshToken()).toBeNull();
     // Multi-role presence cookie supports comma-separated roles
     expect(decodeURIComponent(document.cookie)).toContain("web_ielts_role=teacher,admin");
 

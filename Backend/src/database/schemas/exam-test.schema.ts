@@ -79,6 +79,14 @@ export class ExamQuestion {
   /** Max selections allowed for MULTIPLE_CHOICE_MULTIPLE */
   @Prop()
   maxSelections?: number;
+
+  /** Optional visual label for blank completion items, e.g. "(1)" */
+  @Prop({ trim: true })
+  blankLabel?: string;
+
+  /** Teacher/post-exam review reference paragraph locator (NEVER sent during active student attempt) */
+  @Prop({ trim: true })
+  referenceParagraph?: string;
 }
 
 export const ExamQuestionSchema = SchemaFactory.createForClass(ExamQuestion);

@@ -829,5 +829,104 @@ describe('ExtensionsService', () => {
 
       expect(cachedPoints).toBe(0);
     });
+
+    it('rejects extension request when studentAssignment is EXCUSED or enrollment is not ACTIVE (DOM-05)', async () => {
+      studentAssignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleStudentAssignment,
+          status: StudentAssignmentStatus.EXCUSED,
+        }),
+      });
+
+      await expect(
+        service.create(
+          {
+            studentAssignmentId: studentAssignmentId.toHexString(),
+            requestedDeadlineAt: requestedDeadline.toISOString(),
+            reason: 'Excused assignment cannot request extension',
+          },
+          studentActor,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('acquires write lock via userModel.updateOne and clears penaltyAppliedAt when auto-reversing overdue penalty (JOB-02)', async () => {
+      const { User } = await import('src/database/schemas/user.schema');
+      const userUpdateOne = jest.fn().mockResolvedValue({ modifiedCount: 1 });
+      const activePenaltyDoc: any = {
+        _id: new Types.ObjectId(),
+        studentId,
+        studentAssignmentId,
+        deltaPoints: 1,
+        isReversed: false,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      const penaltyMock: any = jest.fn().mockImplementation((dto: any) => ({
+        ...dto,
+        save: jest.fn().mockResolvedValue(true),
+      }));
+      penaltyMock.find = jest.fn().mockReturnValue({
+        session: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([activePenaltyDoc]),
+        }),
+      });
+
+      const mod: TestingModule = await Test.createTestingModule({
+        providers: [
+          ExtensionsService,
+          { provide: getModelToken(ExtensionRequest.name), useValue: extensionModel },
+          { provide: getModelToken(StudentAssignment.name), useValue: studentAssignmentModel },
+          { provide: getModelToken(Assignment.name), useValue: assignmentModel },
+          { provide: getModelToken(Course.name), useValue: courseModel },
+          { provide: getModelToken(PenaltyTransaction.name), useValue: penaltyMock },
+          {
+            provide: getModelToken(StudentProfile.name),
+            useValue: { updateOne: jest.fn().mockResolvedValue(true) },
+          },
+          { provide: getModelToken(User.name), useValue: { updateOne: userUpdateOne } },
+          { provide: getConnectionToken(), useValue: connection },
+        ],
+      }).compile();
+
+      const lockedService = mod.get<ExtensionsService>(ExtensionsService);
+      const overdueSa: any = {
+        _id: studentAssignmentId,
+        studentId,
+        assignmentId,
+        effectiveDeadlineAt: futureEffectiveDeadline,
+        status: StudentAssignmentStatus.OVERDUE,
+        penaltyAppliedAt: new Date('2026-11-20T00:00:00Z'),
+        save: jest.fn().mockResolvedValue(true),
+      };
+      studentAssignmentModel.findById.mockReturnValue({
+        session: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(overdueSa) }),
+        exec: jest.fn().mockResolvedValue(overdueSa),
+      });
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: assignmentId, courseId, title: 'Task 1' }),
+      });
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: courseId, teacherId }),
+      });
+      extensionModel.countDocuments.mockReturnValue({
+        session: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(0) }),
+      });
+
+      await lockedService.create(
+        {
+          studentAssignmentId: studentAssignmentId.toHexString(),
+          requestedDeadlineAt: requestedDeadline.toISOString(),
+          reason: 'Gia hạn hợp lệ xóa penaltyAppliedAt.',
+        },
+        studentActor,
+      );
+
+      expect(userUpdateOne).toHaveBeenCalledWith(
+        { _id: studentId },
+        expect.anything(),
+        expect.anything(),
+      );
+      expect(overdueSa.penaltyAppliedAt).toBeUndefined();
+    });
   });
 });

@@ -60,13 +60,11 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
   }
 }
 
-async function attemptTokenRefresh(usedAccessToken?: string | null): Promise<string | null> {
+export async function attemptTokenRefresh(
+  usedAccessToken: string | null = null,
+): Promise<string | null> {
   const latestAccessToken = tokenStore.getAccessToken();
-  if (
-    usedAccessToken !== undefined &&
-    latestAccessToken &&
-    latestAccessToken !== usedAccessToken
-  ) {
+  if (latestAccessToken && latestAccessToken !== usedAccessToken) {
     return latestAccessToken;
   }
 
@@ -75,42 +73,46 @@ async function attemptTokenRefresh(usedAccessToken?: string | null): Promise<str
   }
 
   const currentRefreshToken = tokenStore.getRefreshToken();
-  if (!currentRefreshToken && !tokenStore.hasSessionPresenceCookie()) {
+  const hasRefreshCapability = Boolean(
+    currentRefreshToken ||
+      tokenStore.hasSessionPresenceCookie() ||
+      usedAccessToken ||
+      latestAccessToken,
+  );
+  if (!hasRefreshCapability) {
     return null;
   }
 
   refreshInFlight = (async () => {
-    const executeRefresh = async (): Promise<string | null> => {
-      const postLockAccessToken = tokenStore.getAccessToken();
-      if (
-        usedAccessToken !== undefined &&
-        postLockAccessToken &&
-        postLockAccessToken !== usedAccessToken
-      ) {
-        return postLockAccessToken;
+    const runLockedTokenRefresh = async (): Promise<string | null> => {
+      const currentAccess = tokenStore.getAccessToken();
+      if (currentAccess && currentAccess !== usedAccessToken) {
+        return currentAccess;
       }
 
       const activeRefreshToken = tokenStore.getRefreshToken();
       const hasPresenceCookie = tokenStore.hasSessionPresenceCookie();
-      if (!activeRefreshToken && !hasPresenceCookie) {
+      if (!activeRefreshToken && !hasPresenceCookie && !usedAccessToken && !currentAccess) {
         return null;
       }
       const existingSession = tokenStore.getSession();
       const didConcurrentPeerRotate = (): boolean => {
-        if (activeRefreshToken !== null) {
+        if (isMockApiMode() && activeRefreshToken !== null) {
           return tokenStore.getRefreshToken() !== activeRefreshToken;
         }
         const latestAcc = tokenStore.getAccessToken();
-        return Boolean(latestAcc && latestAcc !== postLockAccessToken);
+        return Boolean(latestAcc && latestAcc !== currentAccess);
       };
 
       try {
+        const refreshBody =
+          isMockApiMode() && activeRefreshToken
+            ? { refreshToken: activeRefreshToken }
+            : {};
         const response = await fetch(buildUrl("/auth/refresh"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            activeRefreshToken ? { refreshToken: activeRefreshToken } : {},
-          ),
+          body: JSON.stringify(refreshBody),
           credentials: "include",
         });
 
@@ -118,8 +120,10 @@ async function attemptTokenRefresh(usedAccessToken?: string | null): Promise<str
           if (didConcurrentPeerRotate()) {
             return tokenStore.getAccessToken();
           }
-          tokenStore.clear();
-          onUnauthorizedHandler?.();
+          if (response.status === 401 || response.status === 403) {
+            tokenStore.clear();
+            onUnauthorizedHandler?.();
+          }
           return null;
         }
 
@@ -140,8 +144,6 @@ async function attemptTokenRefresh(usedAccessToken?: string | null): Promise<str
         if (didConcurrentPeerRotate()) {
           return tokenStore.getAccessToken();
         }
-        tokenStore.clear();
-        onUnauthorizedHandler?.();
         return null;
       }
     };
@@ -155,9 +157,9 @@ async function attemptTokenRefresh(usedAccessToken?: string | null): Promise<str
           ? navigator.locks
           : null;
       if (locksApi) {
-        return await locksApi.request("web_ielts_auth_refresh", executeRefresh);
+        return await locksApi.request("web_ielts_auth_refresh", runLockedTokenRefresh);
       }
-      return await executeRefresh();
+      return await runLockedTokenRefresh();
     } finally {
       refreshInFlight = null;
     }
@@ -193,27 +195,75 @@ function buildUrl(path: string): string {
   return `${base}${normalizedPath}`;
 }
 
+const LOOPBACK_MEDIA_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"]);
+
+function isInternalOrMismatchedLoopbackMediaHost(hostname: string, apiBase: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (
+    lower.endsWith(".internal") ||
+    lower.endsWith(".local") ||
+    lower.endsWith(".svc") ||
+    lower.endsWith(".cluster.local")
+  ) {
+    return true;
+  }
+  if (!lower.includes(".") && !LOOPBACK_MEDIA_HOSTS.has(lower)) {
+    return true;
+  }
+  if (LOOPBACK_MEDIA_HOSTS.has(lower)) {
+    if (!/^https?:\/\//i.test(apiBase)) {
+      return true;
+    }
+    try {
+      const baseHost = new URL(apiBase).hostname.toLowerCase();
+      return !LOOPBACK_MEDIA_HOSTS.has(baseHost);
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+function normalizeInternalMediaPath(trimmed: string, apiBase: string): string {
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.pathname.startsWith("/api/v1/media/") || parsed.pathname.startsWith("/api/media/")) &&
+      isInternalOrMismatchedLoopbackMediaHost(parsed.hostname, apiBase)
+    ) {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+  } catch {
+    return trimmed;
+  }
+  return trimmed;
+}
+
 /**
  * Resolves relative `/api/...` media stream URLs against the Backend API origin
- * when `NEXT_PUBLIC_API_BASE_URL` is an absolute `http(s)://` URL, while keeping
- * relative proxy paths (`/api/v1/...`), static `/audio/...` assets, and full URLs safe.
+ * when `NEXT_PUBLIC_API_BASE_URL` is an absolute `http(s)://` URL, and normalizes
+ * internal container / loopback `/api/v1/media/...` URLs to the public API path.
  */
 export function resolveBackendMediaUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return "";
-  if (trimmed.startsWith("/api/")) {
-    const apiBase = getConfiguredApiBaseUrl();
+  const apiBase = getConfiguredApiBaseUrl();
+  const normalized = normalizeInternalMediaPath(trimmed, apiBase);
+  if (normalized.startsWith("/api/")) {
     if (/^https?:\/\//i.test(apiBase)) {
       try {
         const apiOrigin = new URL(apiBase).origin;
-        return `${apiOrigin}${trimmed}`;
+        return `${apiOrigin}${normalized}`;
       } catch {
-        return trimmed;
+        return normalized;
       }
     }
-    return trimmed;
+    return normalized;
   }
-  return trimmed;
+  return normalized;
 }
 
 /**

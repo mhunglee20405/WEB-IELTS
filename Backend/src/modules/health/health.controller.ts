@@ -1,4 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import {
   HealthCheck,
   HealthCheckService,
@@ -12,6 +13,7 @@ import { RedisHealthIndicator } from './indicators/redis.health';
 const APP_VERSION = process.env.npm_package_version || '0.1.0';
 
 @ApiTags('Health')
+@SkipThrottle()
 @Controller('health')
 export class HealthController {
   private readonly heapThresholdBytes: number;

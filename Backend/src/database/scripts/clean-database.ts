@@ -1,35 +1,28 @@
-import mongoose, { Model } from 'mongoose';
+import mongoose from 'mongoose';
 import * as dotenv from 'dotenv';
 import * as readline from 'readline';
 import * as fs from 'fs';
 import * as path from 'path';
 import Redis from 'ioredis';
-
-import { UserSchema } from '../schemas/user.schema';
-import { StudentProfileSchema } from '../schemas/student-profile.schema';
-import { TeacherProfileSchema } from '../schemas/teacher-profile.schema';
-import { CourseSchema } from '../schemas/course.schema';
-import { EnrollmentSchema } from '../schemas/enrollment.schema';
-import { LessonSchema } from '../schemas/lesson.schema';
-import { ExerciseSchema } from '../schemas/exercise.schema';
-import { AssignmentSchema } from '../schemas/assignment.schema';
-import { StudentAssignmentSchema } from '../schemas/student-assignment.schema';
-import { SubmissionSchema } from '../schemas/submission.schema';
-import { ExamTestSchema } from '../schemas/exam-test.schema';
-import { ExamAttemptSchema } from '../schemas/exam-attempt.schema';
-import { TranslationSubmissionSchema } from '../schemas/translation-submission.schema';
-import { ExtensionRequestSchema } from '../schemas/extension-request.schema';
-import { PenaltyTransactionSchema } from '../schemas/penalty-transaction.schema';
-import { NotificationSchema } from '../schemas/notification.schema';
-import { AuditLogSchema } from '../schemas/audit-log.schema';
-import { EmailDeliverySchema } from '../schemas/email-delivery.schema';
+import { ConfigService } from '@nestjs/config';
+import configuration from '../../config/configuration';
+import { buildRedisConnectionOptions } from '../../config/redis.util';
+import { QUEUE_NAMES } from '../../common/constants';
+import { applyDnsServersOverride } from '../dns-resolver';
+import {
+  deleteGridFsFilesByIds,
+  dropGridFsCollections,
+  parseCliKeyValues,
+  redactMongoCredentials,
+  registerAllScriptModels,
+  replaceMongoUriDbName,
+} from './script-models.util';
 
 dotenv.config();
 
 const MONGODB_URI =
-  process.env.MONGODB_URI || 'mongodb://localhost:27018/ielts_lms?replicaSet=rs0&directConnection=true';
-const REDIS_HOST = process.env.REDIS_HOST || 'localhost';
-const REDIS_PORT = parseInt(process.env.REDIS_PORT || '6379', 10);
+  process.env.MONGODB_URI ||
+  'mongodb://localhost:27018/ielts_lms?replicaSet=rs0&directConnection=true';
 
 const ALLOWED_DESTRUCTIVE_DB_NAMES = new Set([
   'ielts_lms',
@@ -60,19 +53,73 @@ function parseCliArgs(): {
   noBackup: boolean;
   targetDb?: string;
 } {
-  const args = process.argv.slice(2);
+  const parsed = parseCliKeyValues(process.argv.slice(2));
   return {
-    isForce: args.includes('--force') || args.includes('-f'),
-    isDemoOnly: args.includes('--demo-only'),
-    noBackup: args.includes('--no-backup'),
-    targetDb: args.find((a) => a.startsWith('--db='))?.replace('--db=', ''),
+    isForce: parsed.force === 'true' || parsed.f === 'true',
+    isDemoOnly: parsed['demo-only'] === 'true',
+    noBackup: parsed['no-backup'] === 'true',
+    targetDb: parsed.db?.trim() || undefined,
   };
+}
+
+async function drainPrefixedBullMqKeys(): Promise<void> {
+  const configService = new ConfigService(configuration());
+  const redisConnOpts = buildRedisConnectionOptions(configService);
+  const rawKeyPrefix = (configService.get<string>('redis.keyPrefix') || 'bull').replace(/:+$/, '');
+  const patterns = Array.from(
+    new Set([
+      `${rawKeyPrefix}:bull:*`,
+      ...Object.values(QUEUE_NAMES).map((queueName) => `${rawKeyPrefix}:${queueName}:*`),
+      'bull:*',
+    ]),
+  );
+
+  const redis = new Redis({
+    ...(redisConnOpts as any),
+    maxRetriesPerRequest: 1,
+    connectTimeout: 2000,
+    lazyConnect: true,
+  });
+
+  await redis.connect();
+  try {
+    let deletedCount = 0;
+    for (const pattern of patterns) {
+      await new Promise<void>((resolve, reject) => {
+        const stream = redis.scanStream({ match: pattern, count: 100 });
+        stream.on('data', (batch: string[]) => {
+          if (Array.isArray(batch) && batch.length > 0) {
+            stream.pause();
+            redis
+              .unlink(...batch)
+              .then((removed) => {
+                deletedCount += removed || batch.length;
+                stream.resume();
+              })
+              .catch(reject);
+          }
+        });
+        stream.on('end', () => resolve());
+        stream.on('error', (err) => reject(err));
+      });
+    }
+
+    if (deletedCount > 0) {
+      console.log(
+        `🧹 Cleared ${deletedCount} BullMQ queue keys from Redis via non-blocking scanStream (prefix="${rawKeyPrefix}").`,
+      );
+    }
+  } finally {
+    await redis.quit();
+  }
 }
 
 async function run() {
   console.log('===============================================================');
   console.log('🧹 WEB-IELTS SAFE DATABASE CLEANUP & ISOLATION UTILITY');
   console.log('===============================================================');
+
+  applyDnsServersOverride();
 
   const cli = parseCliArgs();
 
@@ -81,19 +128,31 @@ async function run() {
   // ─────────────────────────────────────────────────────────────────────────────
   const nodeEnv = (process.env.NODE_ENV || 'development').toLowerCase();
   if (nodeEnv === 'production') {
-    console.error('⛔ FATAL SAFETY GUARD: Database cleanup is strictly forbidden in production (NODE_ENV=production).');
+    console.error(
+      '⛔ FATAL SAFETY GUARD: Database cleanup is strictly forbidden in production (NODE_ENV=production).',
+    );
     process.exit(1);
   }
 
+  const targetUri = cli.targetDb ? replaceMongoUriDbName(MONGODB_URI, cli.targetDb) : MONGODB_URI;
+
   // Connect to MongoDB
-  await mongoose.connect(MONGODB_URI);
-  const dbName = (mongoose.connection.name || '').toLowerCase();
+  await mongoose.connect(targetUri);
+  const dbName = (
+    mongoose.connection.db?.databaseName ||
+    mongoose.connection.name ||
+    ''
+  ).toLowerCase();
   const host = mongoose.connection.host || '';
 
-  console.log(`📡 Connected to MongoDB: database="${dbName}", host="${host}"`);
+  console.log(
+    `📡 Connected to MongoDB: database="${dbName}", host="${host}" (${redactMongoCredentials(targetUri)})`,
+  );
 
   if (/(prod|production|live|staging|uat|release)/i.test(dbName)) {
-    console.error(`⛔ FATAL SAFETY GUARD: Database name "${dbName}" matches protected keywords (prod/staging/live/uat/release). Cleanup forbidden.`);
+    console.error(
+      `⛔ FATAL SAFETY GUARD: Database name "${dbName}" matches protected keywords (prod/staging/live/uat/release). Cleanup forbidden.`,
+    );
     await mongoose.disconnect();
     process.exit(1);
   }
@@ -101,7 +160,8 @@ async function run() {
   const customAllowed = process.env.CUSTOM_ALLOWED_DESTRUCTIVE_DB
     ? process.env.CUSTOM_ALLOWED_DESTRUCTIVE_DB.toLowerCase()
     : null;
-  const isAllowlisted = ALLOWED_DESTRUCTIVE_DB_NAMES.has(dbName) || (customAllowed && customAllowed === dbName);
+  const isAllowlisted =
+    ALLOWED_DESTRUCTIVE_DB_NAMES.has(dbName) || (customAllowed && customAllowed === dbName);
   if (!isAllowlisted) {
     console.error(
       `⛔ FATAL SAFETY GUARD: Database "${dbName}" is NOT in the allowlist of authorized development databases: [${Array.from(ALLOWED_DESTRUCTIVE_DB_NAMES).join(', ')}].`,
@@ -110,7 +170,8 @@ async function run() {
     process.exit(1);
   }
 
-  const isLocalhost = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === 'mongodb';
+  const isLocalhost =
+    host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === 'mongodb';
   if (!isLocalhost && !process.env.ALLOW_REMOTE_DESTRUCTIVE_SEED) {
     console.error(
       `⛔ FATAL SAFETY GUARD: Host "${host}" is not local loopback. Set ALLOW_REMOTE_DESTRUCTIVE_SEED=true to override.`,
@@ -120,28 +181,9 @@ async function run() {
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
-  // 2. MODEL REGISTRATIONS (Typed as Model<any> to prevent excessive union expansion)
+  // 2. MODEL REGISTRATIONS (All 25 Mongoose schemas)
   // ─────────────────────────────────────────────────────────────────────────────
-  const models: Record<string, Model<any>> = {
-    users: mongoose.model('User', UserSchema, 'users'),
-    student_profiles: mongoose.model('StudentProfile', StudentProfileSchema, 'student_profiles'),
-    teacher_profiles: mongoose.model('TeacherProfile', TeacherProfileSchema, 'teacher_profiles'),
-    courses: mongoose.model('Course', CourseSchema, 'courses'),
-    enrollments: mongoose.model('Enrollment', EnrollmentSchema, 'enrollments'),
-    lessons: mongoose.model('Lesson', LessonSchema, 'lessons'),
-    exercises: mongoose.model('Exercise', ExerciseSchema, 'exercises'),
-    assignments: mongoose.model('Assignment', AssignmentSchema, 'assignments'),
-    student_assignments: mongoose.model('StudentAssignment', StudentAssignmentSchema, 'student_assignments'),
-    submissions: mongoose.model('Submission', SubmissionSchema, 'submissions'),
-    exam_tests: mongoose.model('ExamTest', ExamTestSchema, 'exam_tests'),
-    exam_attempts: mongoose.model('ExamAttempt', ExamAttemptSchema, 'exam_attempts'),
-    translation_submissions: mongoose.model('TranslationSubmission', TranslationSubmissionSchema, 'translation_submissions'),
-    extension_requests: mongoose.model('ExtensionRequest', ExtensionRequestSchema, 'extension_requests'),
-    penalty_transactions: mongoose.model('PenaltyTransaction', PenaltyTransactionSchema, 'penalty_transactions'),
-    notifications: mongoose.model('Notification', NotificationSchema, 'notifications'),
-    audit_logs: mongoose.model('AuditLog', AuditLogSchema, 'audit_logs'),
-    email_deliveries: mongoose.model('EmailDelivery', EmailDeliverySchema, 'email_deliveries'),
-  };
+  const models = registerAllScriptModels(mongoose);
 
   // Inspect current document counts
   console.log('\n📊 Current Database Inspection:');
@@ -158,11 +200,15 @@ async function run() {
   // ─────────────────────────────────────────────────────────────────────────────
   // 3. INTERACTIVE CONFIRMATION (UNLESS --force)
   // ─────────────────────────────────────────────────────────────────────────────
-  const mode = cli.isDemoOnly ? 'DEMO-DATA-ONLY CLEANUP' : 'FULL CLEANUP (EMPTY DATABASE FOR CUSTOMER ONBOARDING)';
+  const mode = cli.isDemoOnly
+    ? 'DEMO-DATA-ONLY CLEANUP'
+    : 'FULL CLEANUP (EMPTY DATABASE FOR CUSTOMER ONBOARDING)';
   console.log(`\nMode: [${mode}]`);
 
   if (!cli.isForce) {
-    const confirmation = await ask(`⚠️ Are you sure you want to execute [${mode}] on database "${dbName}"? Type "yes" to proceed: `);
+    const confirmation = await ask(
+      `⚠️ Are you sure you want to execute [${mode}] on database "${dbName}"? Type "yes" to proceed: `,
+    );
     if (confirmation.toLowerCase() !== 'yes') {
       console.log('❌ Cleanup aborted by user.');
       await mongoose.disconnect();
@@ -218,33 +264,90 @@ async function run() {
     await models.student_profiles.deleteMany({ userId: { $in: demoUserIds } });
     await models.teacher_profiles.deleteMany({ userId: { $in: demoUserIds } });
 
-    // Courses taught by demo teachers
-    const demoCourses = await models.courses.find({ instructorId: { $in: demoUserIds } }).lean().exec();
+    // Courses taught or created by demo users (CourseSchema uses teacherId & createdBy)
+    const demoCourses = await models.courses
+      .find({
+        $or: [{ teacherId: { $in: demoUserIds } }, { createdBy: { $in: demoUserIds } }],
+      })
+      .lean()
+      .exec();
     const demoCourseIds = demoCourses.map((c: any) => c._id);
 
-    // Delete enrollments, lessons, exercises, assignments for demo courses or students
+    // CBT ExamTests created by demo teachers/admins
+    const demoExamTests = await models.exam_tests
+      .find({ createdBy: { $in: demoUserIds } })
+      .select('_id')
+      .lean()
+      .exec();
+    const demoExamTestIds = demoExamTests.map((t: any) => t._id);
+
+    // Delete enrollments (EnrollmentSchema uses studentId), lessons, exercises (ExerciseSchema uses createdBy)
     await models.enrollments.deleteMany({
-      $or: [{ userId: { $in: demoUserIds } }, { courseId: { $in: demoCourseIds } }],
+      $or: [{ studentId: { $in: demoUserIds } }, { courseId: { $in: demoCourseIds } }],
     });
     await models.lessons.deleteMany({ courseId: { $in: demoCourseIds } });
-    await models.exercises.deleteMany({ courseId: { $in: demoCourseIds } });
+    await models.exercises.deleteMany({ createdBy: { $in: demoUserIds } });
 
-    const demoAssignments = await models.assignments.find({ courseId: { $in: demoCourseIds } }).lean().exec();
+    const demoAssignments = await models.assignments
+      .find({
+        $or: [{ courseId: { $in: demoCourseIds } }, { assignedBy: { $in: demoUserIds } }],
+      })
+      .lean()
+      .exec();
     const demoAssignmentIds = demoAssignments.map((a: any) => a._id);
 
-    await models.assignments.deleteMany({ courseId: { $in: demoCourseIds } });
+    await models.assignments.deleteMany({ _id: { $in: demoAssignmentIds } });
     await models.student_assignments.deleteMany({
       $or: [{ studentId: { $in: demoUserIds } }, { assignmentId: { $in: demoAssignmentIds } }],
     });
     await models.submissions.deleteMany({
       $or: [{ studentId: { $in: demoUserIds } }, { assignmentId: { $in: demoAssignmentIds } }],
     });
+
+    // Purge CBT ExamTests, ExamAttempts, Vocab, Study Daily, Assets & Student Activities
+    await models.exam_attempts.deleteMany({
+      $or: [{ studentId: { $in: demoUserIds } }, { testId: { $in: demoExamTestIds } }],
+    });
+    await models.translation_submissions.deleteMany({
+      $or: [{ studentId: { $in: demoUserIds } }, { testId: { $in: demoExamTestIds } }],
+    });
+    await models.passage_vocabs.deleteMany({
+      $or: [{ createdBy: { $in: demoUserIds } }, { testId: { $in: demoExamTestIds } }],
+    });
+    await models.user_vocab_notebooks.deleteMany({
+      $or: [{ userId: { $in: demoUserIds } }, { testId: { $in: demoExamTestIds } }],
+    });
+    await models.student_study_daily.deleteMany({ studentId: { $in: demoUserIds } });
+    await models.feedbacks.deleteMany({ reviewedBy: { $in: demoUserIds } });
+
+    const demoAudioAssets = await models.audio_assets
+      .find({ uploadedBy: { $in: demoUserIds } })
+      .select('gridFsFileId')
+      .lean()
+      .exec();
+    const audioGridFsIds = demoAudioAssets
+      .map((a: any) => a.gridFsFileId)
+      .filter((id: any) => Boolean(id));
+    await deleteGridFsFilesByIds(mongoose.connection.db, 'audio_files', audioGridFsIds);
+    await models.audio_assets.deleteMany({ uploadedBy: { $in: demoUserIds } });
+
+    const demoImageAssets = await models.image_assets
+      .find({ uploadedBy: { $in: demoUserIds } })
+      .select('gridFsFileId')
+      .lean()
+      .exec();
+    const imageGridFsIds = demoImageAssets
+      .map((img: any) => img.gridFsFileId)
+      .filter((id: any) => Boolean(id));
+    await deleteGridFsFilesByIds(mongoose.connection.db, 'image_files', imageGridFsIds);
+    await models.image_assets.deleteMany({ uploadedBy: { $in: demoUserIds } });
+
+    await models.exam_tests.deleteMany({ createdBy: { $in: demoUserIds } });
     await models.courses.deleteMany({ _id: { $in: demoCourseIds } });
 
-    // Purge student activities
-    await models.exam_attempts.deleteMany({ studentId: { $in: demoUserIds } });
-    await models.translation_submissions.deleteMany({ studentId: { $in: demoUserIds } });
-    await models.extension_requests.deleteMany({ studentId: { $in: demoUserIds } });
+    await models.extension_requests.deleteMany({
+      $or: [{ studentId: { $in: demoUserIds } }, { courseId: { $in: demoCourseIds } }],
+    });
     await models.penalty_transactions.deleteMany({ studentId: { $in: demoUserIds } });
     await models.notifications.deleteMany({ userId: { $in: demoUserIds } });
     await models.audit_logs.deleteMany({ actorId: { $in: demoUserIds } });
@@ -255,33 +358,23 @@ async function run() {
 
     console.log('✅ Demo records successfully deleted.');
   } else {
-    // Full clean: wipe all data in registered collections
+    // Full clean: wipe all data in all 25 registered collections + GridFS buckets
     for (const [name, model] of Object.entries(models)) {
       await model.deleteMany({});
       console.log(`   ✓ Wiped collection "${name}"`);
     }
-    console.log('✅ All business collections wiped clean.');
+    const droppedGridFs = await dropGridFsCollections(mongoose.connection.db);
+    if (droppedGridFs.length > 0) {
+      console.log(`   ✓ Dropped GridFS collections: ${droppedGridFs.join(', ')}`);
+    }
+    console.log(`✅ All ${Object.keys(models).length} business collections wiped clean.`);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
-  // 6. CLEAR BULLMQ QUEUES IN REDIS (IF AVAILABLE)
+  // 6. CLEAR PREFIXED BULLMQ QUEUES IN REDIS (NON-BLOCKING SCANSTREAM)
   // ─────────────────────────────────────────────────────────────────────────────
   try {
-    const redis = new Redis({
-      host: REDIS_HOST,
-      port: REDIS_PORT,
-      maxRetriesPerRequest: 1,
-      connectTimeout: 2000,
-      lazyConnect: true,
-    });
-    await redis.connect();
-    const keys = await redis.keys('bull:*');
-    if (keys.length > 0) {
-      console.log(`🧹 Clearing ${keys.length} BullMQ queue keys from Redis...`);
-      await redis.del(...keys);
-      console.log('✅ BullMQ Redis queues drained.');
-    }
-    await redis.quit();
+    await drainPrefixedBullMqKeys();
   } catch {
     console.log('ℹ️ Redis connection bypassed or not reachable (BullMQ queues left untouched).');
   }
@@ -319,8 +412,13 @@ async function run() {
   process.exit(0);
 }
 
-run().catch(async (err) => {
-  console.error('\n❌ Fatal error in clean-database script:', err);
-  await mongoose.disconnect();
-  process.exit(1);
-});
+if (require.main === module) {
+  run().catch(async (err) => {
+    console.error(
+      '\n❌ Fatal error in clean-database script:',
+      redactMongoCredentials(err instanceof Error ? err.message : String(err)),
+    );
+    await mongoose.disconnect();
+    process.exit(1);
+  });
+}

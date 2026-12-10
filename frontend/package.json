@@ -4,9 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "node scripts/copy-tinymce.js && next build --webpack",
+    "build": "node scripts/copy-tinymce.js && next build --webpack && node scripts/prepare-standalone.js",
     "postinstall": "node scripts/copy-tinymce.js",
-    "start": "next start",
+    "start": "node scripts/prepare-standalone.js && node .next/standalone/server.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

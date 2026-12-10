@@ -7,6 +7,7 @@ import {
   BookPlus,
   CalendarClock,
   Check,
+  CheckCheck,
   Clock,
   FileText,
 } from "lucide-react";
@@ -119,7 +120,18 @@ export default function StudentNotificationsPage() {
     },
   });
 
+  const markAllReadMutation = useMutation({
+    mutationFn: () => notificationsApi.markAllAsRead(),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: studentKeys.notificationsRoot }),
+        queryClient.invalidateQueries({ queryKey: studentKeys.dashboard }),
+      ]);
+    },
+  });
+
   const items = notificationsQuery.data?.items ?? [];
+  const hasUnreadItems = items.some((item) => !item.read);
   const totalPages = notificationsQuery.data?.totalPages ?? 1;
   const totalItems = notificationsQuery.data?.total ?? 0;
   const currentPage = notificationsQuery.data?.page ?? page;
@@ -134,6 +146,17 @@ export default function StudentNotificationsPage() {
       <PageHeader
         title="Thông báo"
         subtitle="Thông báo giao bài tập, cảnh báo quá hạn, ghi danh lớp và kết quả gia hạn."
+        actions={
+          <button
+            type="button"
+            disabled={markAllReadMutation.isPending || !hasUnreadItems}
+            onClick={() => markAllReadMutation.mutate()}
+            className={buttonVariants({ variant: "secondary", size: "sm" })}
+          >
+            <CheckCheck className="h-4 w-4 text-[#0B6E4F] dark:text-[#5FD3A6]" aria-hidden={true} />
+            {markAllReadMutation.isPending ? "Đang cập nhật..." : "Đánh dấu tất cả đã đọc"}
+          </button>
+        }
       />
 
       <Toolbar

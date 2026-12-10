@@ -8,6 +8,7 @@ import { Assignment, AssignmentSchema } from 'src/database/schemas/assignment.sc
 import { Course, CourseSchema } from 'src/database/schemas/course.schema';
 import { ExamTest, ExamTestSchema } from 'src/database/schemas/exam-test.schema';
 import { PassageVocab, PassageVocabSchema } from 'src/database/schemas/passage-vocab.schema';
+import { Enrollment, EnrollmentSchema } from 'src/database/schemas/enrollment.schema';
 import {
   StudentAssignment,
   StudentAssignmentSchema,
@@ -29,6 +30,7 @@ import { ExtensionRequestsModule } from 'src/modules/extensions/extensions.modul
       { name: PassageVocab.name, schema: PassageVocabSchema },
       { name: StudentAssignment.name, schema: StudentAssignmentSchema },
       { name: TranslationSubmission.name, schema: TranslationSubmissionSchema },
+      { name: Enrollment.name, schema: EnrollmentSchema },
     ]),
     forwardRef(() => TranslationsModule),
     forwardRef(() => ExtensionRequestsModule),

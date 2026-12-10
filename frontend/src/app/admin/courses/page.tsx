@@ -31,12 +31,14 @@ export default function AdminCoursesPage() {
   const [isCreatingCourse, setIsCreatingCourse] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const trimmedSearch = searchTerm.trim();
+
   const query = useQuery({
-    queryKey: adminKeys.courses(statusFilter, searchTerm, page),
+    queryKey: adminKeys.courses(statusFilter, trimmedSearch, page),
     queryFn: () =>
       coursesApi.list({
         status: statusFilter === "all" ? undefined : statusFilter,
-        search: searchTerm || undefined,
+        search: trimmedSearch || undefined,
         page,
         limit: 15,
       }),
@@ -241,7 +243,7 @@ export default function AdminCoursesPage() {
           placeholder="Tìm mã, tên lớp hoặc giảng viên..."
           value={searchTerm}
           onChange={(next) => {
-            setSearchTerm(next.trim());
+            setSearchTerm(next);
             setPage(1);
           }}
           className="sm:w-64"

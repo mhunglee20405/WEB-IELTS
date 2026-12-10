@@ -31,6 +31,7 @@ import { RolesGuard } from 'src/common/guards/roles.guard';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { UserRole, UserStatus } from 'src/database/schemas/enums';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { Types } from 'mongoose';
 
 @ApiTags('Users')
@@ -64,8 +65,8 @@ export class UsersController {
     @Query('status') status?: UserStatus,
     @Query('search') search?: string,
   ) {
-    const effectiveRole = actor.role === UserRole.TEACHER ? UserRole.STUDENT : role;
-    return this.usersService.findAll(page, limit, effectiveRole, status, search);
+    const effectiveRole = !isAdminActor(actor) ? UserRole.STUDENT : role;
+    return this.usersService.findAll(page, limit, effectiveRole, status, search, actor);
   }
 
   @Get('teachers')
@@ -97,12 +98,19 @@ export class UsersController {
   async findOne(@Param('id') id: string, @CurrentUser() currentUser: UserDocument) {
     const user = await this.usersService.findById(id);
     if (
-      currentUser.role === UserRole.TEACHER &&
+      !isAdminActor(currentUser) &&
       (currentUser._id as Types.ObjectId).toHexString() !== id
     ) {
-      if (user.role !== UserRole.STUDENT) {
+      if (
+        hasRole(user, UserRole.ADMIN) ||
+        hasRole(user, UserRole.TEACHER) ||
+        !hasRole(user, UserRole.STUDENT)
+      ) {
         throw new ForbiddenException('Teachers are not authorized to view non-student accounts');
       }
+    }
+    if (typeof this.usersService.sanitizeForViewer === 'function') {
+      return this.usersService.sanitizeForViewer(user, currentUser);
     }
     return this.usersService.sanitize(user);
   }

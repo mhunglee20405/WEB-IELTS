@@ -5,7 +5,7 @@ export const validationSchema = Joi.object({
     .valid('development', 'production', 'test')
     .default('development'),
   APP_ROLE: Joi.string()
-    .valid('all', 'api', 'worker')
+    .valid('all', 'api', 'worker', 'backup')
     .default('all'),
   HOST: Joi.string().allow('').optional(),
   PORT: Joi.number().default(3000),

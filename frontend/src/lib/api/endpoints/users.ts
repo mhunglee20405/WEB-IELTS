@@ -38,13 +38,19 @@ export const usersApi = {
 
   create(payload: CreateUserRequest): Promise<AuthUser> {
     const rawPayload = payload as unknown as Record<string, unknown>;
-    const role = (rawPayload.role as string | undefined) || (payload.roles && payload.roles[0]) || "student";
+    const normalizedRoles =
+      Array.isArray(payload.roles) && payload.roles.length > 0
+        ? Array.from(new Set(payload.roles))
+        : rawPayload.role
+          ? [rawPayload.role as UserRole]
+          : (["student"] as UserRole[]);
+    const role = (rawPayload.role as UserRole | undefined) || normalizedRoles[0] || "student";
     const body = {
       fullName: payload.fullName,
       email: payload.email,
       password: payload.password,
       role,
-      roles: [role],
+      roles: normalizedRoles,
       timezone: payload.timezone,
     };
     return apiRequest<AuthUser, typeof body>({

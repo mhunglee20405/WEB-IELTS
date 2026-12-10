@@ -1,7 +1,7 @@
 "use client";
 
-import { Headphones, RefreshCw, ShieldAlert } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { AlertTriangle, Headphones, RefreshCw, ShieldAlert } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { QueryState } from "@/components/ui";
 import { resolveBackendMediaUrl } from "@/lib/api/client";
@@ -31,6 +31,8 @@ export function SignedAudioPlayer({ assetId, title }: SignedAudioPlayerProps) {
   const captionId = useId();
   const audioRef = useRef<HTMLAudioElement>(null);
   const resumeTimeRef = useRef<number | null>(null);
+  const autoRetriedAssetRef = useRef<string | null>(null);
+  const [streamErrorAssetId, setStreamErrorAssetId] = useState<string | null>(null);
   const nowMs = useNowMs(15_000);
 
   const playbackQuery = useQuery({
@@ -55,13 +57,24 @@ export function SignedAudioPlayer({ assetId, title }: SignedAudioPlayerProps) {
   }, [isNearExpiry, playbackQuery]);
 
   const handleRefreshLink = () => {
+    setStreamErrorAssetId(null);
     if (audioRef.current && audioRef.current.currentTime > 0) {
       resumeTimeRef.current = audioRef.current.currentTime;
     }
     void playbackQuery.refetch();
   };
 
+  const handleAudioError = () => {
+    if (autoRetriedAssetRef.current !== assetId) {
+      autoRetriedAssetRef.current = assetId;
+      handleRefreshLink();
+      return;
+    }
+    setStreamErrorAssetId(assetId);
+  };
+
   const handleLoadedMetadata = () => {
+    setStreamErrorAssetId(null);
     if (
       audioRef.current &&
       resumeTimeRef.current !== null &&
@@ -123,16 +136,38 @@ export function SignedAudioPlayer({ assetId, title }: SignedAudioPlayerProps) {
               <span>Liên kết âm thanh không hợp lệ hoặc không an toàn để phát.</span>
             </div>
           ) : safeStreamUrl ? (
-            <audio
-              ref={audioRef}
-              controls
-              preload="metadata"
-              src={safeStreamUrl}
-              aria-labelledby={captionId}
-              onLoadedMetadata={handleLoadedMetadata}
-              onError={handleRefreshLink}
-              className="w-full"
-            />
+            <div className="space-y-2">
+              <audio
+                ref={audioRef}
+                controls
+                preload="metadata"
+                src={safeStreamUrl}
+                aria-labelledby={captionId}
+                onLoadedMetadata={handleLoadedMetadata}
+                onError={handleAudioError}
+                className="w-full"
+              />
+              {streamErrorAssetId === assetId ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"
+                >
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden={true} />
+                    <span>Không thể phát tệp âm thanh từ liên kết hiện tại.</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRefreshLink}
+                    disabled={playbackQuery.isFetching}
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-amber-400 bg-white px-2.5 py-1 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden={true} />
+                    Thử tải lại âm thanh
+                  </button>
+                </div>
+              ) : null}
+            </div>
           ) : (
             <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
               <audio

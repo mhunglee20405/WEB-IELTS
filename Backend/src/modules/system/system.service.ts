@@ -83,7 +83,9 @@ export class SystemService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     try {
-      const adminCount = await this.userModel.countDocuments({ role: UserRole.ADMIN }).exec();
+      const adminCount = await this.userModel
+        .countDocuments({ $or: [{ role: UserRole.ADMIN }, { roles: UserRole.ADMIN }] })
+        .exec();
       if (adminCount === 0) {
         this.ensureBootstrapToken();
       }
@@ -275,7 +277,9 @@ export class SystemService implements OnModuleInit {
    */
   async getSetupStatus(): Promise<SetupStatusResponse> {
     const [adminCount, totalUsers] = await Promise.all([
-      this.userModel.countDocuments({ role: UserRole.ADMIN }).exec(),
+      this.userModel
+        .countDocuments({ $or: [{ role: UserRole.ADMIN }, { roles: UserRole.ADMIN }] })
+        .exec(),
       this.userModel.countDocuments({}).exec(),
     ]);
 
@@ -296,7 +300,9 @@ export class SystemService implements OnModuleInit {
     headerToken?: string,
   ): Promise<{ success: boolean; message: string; user: Record<string, unknown> }> {
     // 1. Strict one-time bootstrap lock: check if ANY administrator already exists
-    const adminCount = await this.userModel.countDocuments({ role: UserRole.ADMIN }).exec();
+    const adminCount = await this.userModel
+      .countDocuments({ $or: [{ role: UserRole.ADMIN }, { roles: UserRole.ADMIN }] })
+      .exec();
     if (adminCount > 0) {
       this.logger.warn(`Blocked bootstrap attempt: Administrator already exists in database.`);
       throw new ConflictException(
@@ -342,7 +348,9 @@ export class SystemService implements OnModuleInit {
     }
 
     try {
-      const adminQuery = this.userModel.findOne({ role: UserRole.ADMIN });
+      const adminQuery = this.userModel.findOne({
+        $or: [{ role: UserRole.ADMIN }, { roles: UserRole.ADMIN }],
+      });
       if (session) adminQuery.session(session);
       const existingAdmin = await adminQuery.exec();
 
@@ -372,6 +380,7 @@ export class SystemService implements OnModuleInit {
         fullName: dto.fullName.trim(),
         passwordHash: hashedPassword,
         role: UserRole.ADMIN,
+        roles: [UserRole.ADMIN],
         status: UserStatus.ACTIVE,
         phone: dto.phone?.trim() || undefined,
       });
@@ -405,6 +414,7 @@ export class SystemService implements OnModuleInit {
           email: adminUser.email,
           fullName: adminUser.fullName,
           role: adminUser.role,
+          roles: Array.isArray(adminUser.roles) && adminUser.roles.length > 0 ? adminUser.roles : [adminUser.role],
           status: adminUser.status,
         },
       };

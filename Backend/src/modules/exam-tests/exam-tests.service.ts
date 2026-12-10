@@ -16,12 +16,24 @@ import {
   QuestionGroup,
 } from 'src/database/schemas/exam-test.schema';
 import { ExamAttempt, ExamAttemptDocument } from 'src/database/schemas/exam-attempt.schema';
+import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.schema';
+import {
+  StudentAssignment,
+  StudentAssignmentDocument,
+} from 'src/database/schemas/student-assignment.schema';
+import { Submission, SubmissionDocument } from 'src/database/schemas/submission.schema';
+import {
+  PassageVocab,
+  PassageVocabDocument,
+} from 'src/database/schemas/passage-vocab.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
+  AssignmentStatus,
   ExamSkill,
   ExamMode,
   ExamDifficulty,
   ExamTestStatus,
+  StudentAssignmentStatus,
   UserRole,
   PartType,
 } from 'src/database/schemas/enums';
@@ -37,6 +49,7 @@ import {
 } from './dto/exam-test.dto';
 import { ExamTestMapper, extractObjectId } from './mappers/exam-test.mapper';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 
 @Injectable()
 export class ExamTestsService {
@@ -46,11 +59,126 @@ export class ExamTestsService {
     @Optional()
     @InjectModel(ExamAttempt.name)
     private examAttemptModel?: Model<ExamAttemptDocument>,
+    @Optional()
+    @InjectModel(Assignment.name)
+    private assignmentModel?: Model<AssignmentDocument>,
+    @Optional()
+    @InjectModel(StudentAssignment.name)
+    private studentAssignmentModel?: Model<StudentAssignmentDocument>,
+    @Optional()
+    @InjectModel(Submission.name)
+    private submissionModel?: Model<SubmissionDocument>,
+    @Optional()
+    @InjectModel(PassageVocab.name)
+    private passageVocabModel?: Model<PassageVocabDocument>,
   ) {}
 
+  private async execOptionalQuery<T>(query: any): Promise<T> {
+    if (!query) return query;
+    return typeof query.exec === 'function' ? await query.exec() : await query;
+  }
+
+  private async assertStudentPracticeNotLocked(
+    test: ExamTestDocument,
+    actor: UserDocument,
+  ): Promise<void> {
+    if (
+      isAdminActor(actor) ||
+      (hasRole(actor, UserRole.TEACHER) &&
+        test.createdBy &&
+        extractObjectId(test.createdBy) === extractObjectId(actor._id))
+    ) {
+      return;
+    }
+    if (
+      !actor?._id ||
+      !this.assignmentModel ||
+      !this.studentAssignmentModel ||
+      typeof this.assignmentModel.find !== 'function' ||
+      typeof this.studentAssignmentModel.find !== 'function'
+    ) {
+      return;
+    }
+
+    const asgQuery = this.assignmentModel.find({
+      $or: [{ examTestId: test._id }, { exerciseId: test._id }],
+    });
+    const asgDocs: any[] = (await this.execOptionalQuery(asgQuery)) || [];
+    if (asgDocs.length === 0) {
+      return;
+    }
+
+    const nowMs = Date.now();
+    const candidateAsgMap = new Map<string, any>();
+    const candidateAsgIds: Types.ObjectId[] = [];
+    for (const a of asgDocs) {
+      if (!a) continue;
+      const st = String(a.status || '').toLowerCase();
+      if (st === AssignmentStatus.DRAFT) continue;
+      const isUnopened =
+        st === AssignmentStatus.SCHEDULED ||
+        (Boolean(a.openAt) && nowMs < new Date(a.openAt).getTime());
+      const isStrictActive =
+        (st === AssignmentStatus.PUBLISHED || st === AssignmentStatus.AVAILABLE) &&
+        Boolean(a.strictExamMode);
+      if (isUnopened || isStrictActive) {
+        const aid = extractObjectId(a._id);
+        candidateAsgMap.set(aid, a);
+        if (Types.ObjectId.isValid(aid)) {
+          candidateAsgIds.push(new Types.ObjectId(aid));
+        }
+      }
+    }
+
+    if (candidateAsgIds.length === 0) {
+      return;
+    }
+
+    const saQuery = this.studentAssignmentModel.find({
+      studentId: actor._id,
+      assignmentId: { $in: candidateAsgIds },
+      status: { $ne: StudentAssignmentStatus.EXCUSED },
+    });
+    const saDocs: any[] = (await this.execOptionalQuery(saQuery)) || [];
+    const defaultPass = test.passScore ?? getRuntimeAcademicSettings().passScorePercent;
+
+    for (const sa of saDocs) {
+      if (!sa || sa.status === StudentAssignmentStatus.EXCUSED) continue;
+      const a = candidateAsgMap.get(extractObjectId(sa.assignmentId));
+      if (!a) continue;
+      const st = String(a.status || '').toLowerCase();
+      const isUnopened =
+        st === AssignmentStatus.SCHEDULED ||
+        (Boolean(a.openAt) && nowMs < new Date(a.openAt).getTime());
+      if (isUnopened) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          error: 'Forbidden',
+          code: 'EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT',
+          message: 'Đề thi này đang thuộc một bài tập đã lên lịch chưa đến giờ mở.',
+        });
+      }
+      const threshold = a.targetScorePercent ?? defaultPass;
+      const passed = Boolean(
+        sa.isTargetAchieved ||
+          sa.status === StudentAssignmentStatus.PASSED ||
+          (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= threshold),
+      );
+      if (Boolean(a.strictExamMode) && !passed) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          error: 'Forbidden',
+          code: 'EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT',
+          message:
+            'Đề thi này đang thuộc bài tập chế độ thi nghiêm ngặt chưa hoàn thành.',
+        });
+      }
+    }
+  }
+
   private checkTeacherOwnership(test: ExamTestDocument, actor: UserDocument) {
-    if (actor.role === UserRole.ADMIN) return;
-    if (actor.role !== UserRole.TEACHER) {
+    if (isAdminActor(actor)) return;
+    if (!hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Only teachers or admins can manage exam tests');
     }
     if (extractObjectId(test.createdBy) !== extractObjectId(actor._id)) {
@@ -72,7 +200,7 @@ export class ExamTestsService {
   }
 
   async create(dto: CreateExamTestDto, actor: UserDocument) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot create exam tests');
     }
 
@@ -112,12 +240,12 @@ export class ExamTestsService {
   }
 
   async findAllTeacher(actor: UserDocument, query: ExamTestQueryDto) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot access teacher exam tests');
     }
 
     const conditions: Record<string, any>[] = [];
-    if (actor.role === UserRole.TEACHER) {
+    if (!isAdminActor(actor)) {
       conditions.push({ createdBy: actor._id });
     }
     if (query.skill) {
@@ -250,17 +378,15 @@ export class ExamTestsService {
     if (!test) {
       throw new NotFoundException('Exam test not found');
     }
-    if (test.status !== ExamTestStatus.PUBLISHED) {
-      if (actor.role === UserRole.STUDENT) {
+    if (test.status !== ExamTestStatus.PUBLISHED && !isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
         throw new ForbiddenException('This exam test is not available for practice');
       }
-      if (
-        actor.role === UserRole.TEACHER &&
-        extractObjectId(test.createdBy) !== extractObjectId(actor._id)
-      ) {
+      if (extractObjectId(test.createdBy) !== extractObjectId(actor._id)) {
         throw new ForbiddenException('You do not have permission to view this draft exam test');
       }
     }
+    await this.assertStudentPracticeNotLocked(test, actor);
     return ExamTestMapper.toStudentSafeTest(test);
   }
 
@@ -272,17 +398,16 @@ export class ExamTestsService {
     if (!test) {
       throw new NotFoundException('Exam test not found');
     }
-    if (test.status !== ExamTestStatus.PUBLISHED) {
-      if (actor.role === UserRole.STUDENT) {
+    if (test.status !== ExamTestStatus.PUBLISHED && !isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
         throw new ForbiddenException('This exam test is not available for practice');
       }
-      if (
-        actor.role === UserRole.TEACHER &&
-        extractObjectId(test.createdBy) !== extractObjectId(actor._id)
-      ) {
+      if (extractObjectId(test.createdBy) !== extractObjectId(actor._id)) {
         throw new ForbiddenException('You do not have permission to view this draft exam test');
       }
     }
+
+    await this.assertStudentPracticeNotLocked(test, actor);
 
     const part = test.parts.find((p: any) => extractObjectId(p._id) === partId);
     if (!part) {
@@ -303,6 +428,42 @@ export class ExamTestsService {
     this.checkTeacherOwnership(test, actor);
     if (test.status === ExamTestStatus.ARCHIVED) {
       throw new BadRequestException('Archived tests cannot be modified.');
+    }
+
+    if (this.examAttemptModel && typeof this.examAttemptModel.countDocuments === 'function') {
+      const attemptCount = await this.execOptionalQuery<number>(
+        this.examAttemptModel.countDocuments({ testId: test._id }),
+      );
+      if (attemptCount > 0) {
+        throw new BadRequestException(
+          'Không thể thay đổi cấu trúc đề thi đã có học viên làm bài. Vui lòng tạo phiên bản mới.',
+        );
+      }
+    }
+
+    if (
+      this.submissionModel &&
+      typeof this.submissionModel.countDocuments === 'function' &&
+      this.assignmentModel &&
+      typeof this.assignmentModel.find === 'function'
+    ) {
+      const linkedAssignments: any[] =
+        (await this.execOptionalQuery(
+          this.assignmentModel.find({
+            $or: [{ examTestId: test._id }, { exerciseId: test._id }],
+          }),
+        )) || [];
+      if (linkedAssignments.length > 0) {
+        const asgIds = linkedAssignments.map((a) => a._id);
+        const subCount = await this.execOptionalQuery<number>(
+          this.submissionModel.countDocuments({ assignmentId: { $in: asgIds } }),
+        );
+        if (subCount > 0) {
+          throw new BadRequestException(
+            'Không thể thay đổi cấu trúc đề thi đã có bài nộp từ học viên. Vui lòng tạo phiên bản mới.',
+          );
+        }
+      }
     }
     if (dto.title !== undefined) test.title = dto.title;
     if (dto.subtitle !== undefined) (test as any).subtitle = dto.subtitle;
@@ -477,6 +638,8 @@ export class ExamTestsService {
         points: q.points ?? 1,
         options: q.options,
         maxSelections: q.maxSelections,
+        blankLabel: q.blankLabel?.trim() || undefined,
+        referenceParagraph: q.referenceParagraph?.trim() || undefined,
         grading: q.grading,
         explanation: q.explanation?.trim() || undefined,
       })),
@@ -533,6 +696,8 @@ export class ExamTestsService {
         points: q.points ?? 1,
         options: q.options,
         maxSelections: q.maxSelections,
+        blankLabel: q.blankLabel?.trim() || undefined,
+        referenceParagraph: q.referenceParagraph?.trim() || undefined,
         grading: q.grading,
         explanation: q.explanation?.trim() || undefined,
       }));
@@ -588,6 +753,42 @@ export class ExamTestsService {
     this.checkTeacherOwnership(test, actor);
     if (test.status === ExamTestStatus.ARCHIVED) {
       throw new BadRequestException('Archived tests cannot be modified.');
+    }
+
+    if (this.examAttemptModel && typeof this.examAttemptModel.countDocuments === 'function') {
+      const attemptCount = await this.execOptionalQuery<number>(
+        this.examAttemptModel.countDocuments({ testId: test._id }),
+      );
+      if (attemptCount > 0) {
+        throw new BadRequestException(
+          'Không thể thay đổi cấu trúc đề thi đã có học viên làm bài. Vui lòng tạo phiên bản mới.',
+        );
+      }
+    }
+
+    if (
+      this.submissionModel &&
+      typeof this.submissionModel.countDocuments === 'function' &&
+      this.assignmentModel &&
+      typeof this.assignmentModel.find === 'function'
+    ) {
+      const linkedAssignments: any[] =
+        (await this.execOptionalQuery(
+          this.assignmentModel.find({
+            $or: [{ examTestId: test._id }, { exerciseId: test._id }],
+          }),
+        )) || [];
+      if (linkedAssignments.length > 0) {
+        const asgIds = linkedAssignments.map((a) => a._id);
+        const subCount = await this.execOptionalQuery<number>(
+          this.submissionModel.countDocuments({ assignmentId: { $in: asgIds } }),
+        );
+        if (subCount > 0) {
+          throw new BadRequestException(
+            'Không thể thay đổi cấu trúc đề thi đã có bài nộp từ học viên. Vui lòng tạo phiên bản mới.',
+          );
+        }
+      }
     }
     const existingPartIds = new Set<string>();
     const existingGroupIds = new Set<string>();
@@ -662,6 +863,8 @@ export class ExamTestsService {
             points: q.points ?? 1,
             options: q.options,
             maxSelections: q.maxSelections,
+            blankLabel: q.blankLabel?.trim() || undefined,
+            referenceParagraph: q.referenceParagraph?.trim() || undefined,
             grading: q.grading,
             explanation: q.explanation?.trim() || undefined,
           })),
@@ -866,9 +1069,14 @@ export class ExamTestsService {
     delete raw.createdAt;
     delete raw.updatedAt;
 
-    // Deep clone parts and give them fresh IDs
+    // Deep clone parts and give them fresh IDs, recording oldPartId -> newPartId mapping
+    const partIdMap = new Map<string, string>();
     const clonedParts = (raw.parts || []).map((p: any) => {
+      const oldPartId = p?._id ? extractObjectId(p._id) : '';
       const partId = new Types.ObjectId();
+      if (oldPartId) {
+        partIdMap.set(oldPartId, partId.toHexString());
+      }
       const questionGroups = (p.questionGroups || []).map((g: any) => ({
         ...g,
         _id: new Types.ObjectId(),
@@ -892,6 +1100,49 @@ export class ExamTestsService {
     });
 
     const saved = await newDraft.save();
+
+    if (
+      this.passageVocabModel &&
+      partIdMap.size > 0 &&
+      typeof this.passageVocabModel.find === 'function' &&
+      typeof this.passageVocabModel.insertMany === 'function'
+    ) {
+      const findQuery = this.passageVocabModel.find({
+        passageId: { $in: Array.from(partIdMap.keys()) },
+      });
+      const sortedQuery =
+        typeof (findQuery as any)?.sort === 'function'
+          ? (findQuery as any).sort({ order: 1, createdAt: 1 })
+          : findQuery;
+      const existingVocabs: any[] = (await this.execOptionalQuery(sortedQuery)) || [];
+      if (existingVocabs.length > 0) {
+        const clonedVocabs = existingVocabs
+          .map((v) => {
+            const rawV = typeof v.toObject === 'function' ? v.toObject() : v;
+            const newPassageId = partIdMap.get(String(rawV.passageId));
+            if (!newPassageId) return null;
+            return {
+              passageId: newPassageId,
+              testId: saved._id,
+              partNumber: rawV.partNumber,
+              word: rawV.word,
+              normalizedWord: rawV.normalizedWord || String(rawV.word || '').trim().toLowerCase(),
+              partOfSpeech: rawV.partOfSpeech,
+              ipa: rawV.ipa,
+              meaningVi: rawV.meaningVi,
+              paraphraseNote: rawV.paraphraseNote,
+              contextSentence: rawV.contextSentence,
+              order: rawV.order ?? 0,
+              createdBy: actor._id,
+            };
+          })
+          .filter(Boolean);
+        if (clonedVocabs.length > 0) {
+          await this.passageVocabModel.insertMany(clonedVocabs);
+        }
+      }
+    }
+
     return ExamTestMapper.toTeacherDetailedTest(saved);
   }
 
@@ -905,6 +1156,19 @@ export class ExamTestsService {
     }
     this.checkTeacherOwnership(test, actor);
 
+    if (this.assignmentModel && typeof this.assignmentModel.countDocuments === 'function') {
+      const assignmentCount = await this.execOptionalQuery<number>(
+        this.assignmentModel.countDocuments({
+          $or: [{ examTestId: test._id }, { exerciseId: test._id }],
+        }),
+      );
+      if (assignmentCount > 0) {
+        throw new BadRequestException(
+          'Không thể xóa đề thi đã được giao trong bài tập. Bạn có thể lưu trữ đề này thay vì xóa.',
+        );
+      }
+    }
+
     if (this.examAttemptModel) {
       const attemptCount = await this.examAttemptModel
         .countDocuments({ testId: test._id })
@@ -916,7 +1180,19 @@ export class ExamTestsService {
       }
     }
 
+    const partIds = (test.parts || []).map((p: any) => extractObjectId(p._id)).filter(Boolean);
     await this.examTestModel.findByIdAndDelete(testId).exec();
+
+    if (this.passageVocabModel && typeof this.passageVocabModel.deleteMany === 'function') {
+      const delQuery = this.passageVocabModel.deleteMany({
+        $or: [
+          { testId: test._id },
+          ...(partIds.length > 0 ? [{ passageId: { $in: partIds } }] : []),
+        ],
+      });
+      await this.execOptionalQuery(delQuery);
+    }
+
     return { ok: true, message: 'Đã xóa đề thi thành công', testId };
   }
 }

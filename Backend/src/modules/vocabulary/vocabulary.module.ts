@@ -9,6 +9,11 @@ import {
   UserVocabNotebookSchema,
 } from 'src/database/schemas/user-vocab-notebook.schema';
 import { ExamTest, ExamTestSchema } from 'src/database/schemas/exam-test.schema';
+import { Assignment, AssignmentSchema } from 'src/database/schemas/assignment.schema';
+import {
+  StudentAssignment,
+  StudentAssignmentSchema,
+} from 'src/database/schemas/student-assignment.schema';
 import {
   TeacherVocabularyController,
   VocabularyController,
@@ -21,6 +26,8 @@ import { VocabularyService } from './vocabulary.service';
       { name: PassageVocab.name, schema: PassageVocabSchema },
       { name: UserVocabNotebook.name, schema: UserVocabNotebookSchema },
       { name: ExamTest.name, schema: ExamTestSchema },
+      { name: Assignment.name, schema: AssignmentSchema },
+      { name: StudentAssignment.name, schema: StudentAssignmentSchema },
     ]),
   ],
   controllers: [TeacherVocabularyController, VocabularyController],

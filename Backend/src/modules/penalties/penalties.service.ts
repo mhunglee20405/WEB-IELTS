@@ -21,6 +21,7 @@ import {
   StudentAssignment,
   StudentAssignmentDocument,
 } from 'src/database/schemas/student-assignment.schema';
+import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.schema';
 import { Course, CourseDocument } from 'src/database/schemas/course.schema';
 import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
 import { User, UserDocument } from 'src/database/schemas/user.schema';
@@ -28,6 +29,7 @@ import { EnrollmentStatus, UserRole } from 'src/database/schemas/enums';
 import { ReversePenaltyDto } from './dto/reverse-penalty.dto';
 import { PenaltyQueryDto } from './dto/penalty-query.dto';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { AuditService } from 'src/modules/audit/audit.service';
 
 export function extractObjectId(ref: unknown): string {
@@ -57,10 +59,45 @@ export class PenaltiesService {
     @InjectConnection() private connection: Connection,
     @Optional() private auditService?: AuditService,
     @Optional() @InjectModel(User.name) private userModel?: Model<UserDocument>,
+    @Optional()
+    @InjectModel(Assignment.name)
+    private assignmentModel?: Model<AssignmentDocument>,
   ) {}
 
+  private async execOptionalQuery<T>(query: any): Promise<T> {
+    if (!query) return query;
+    return typeof query.exec === 'function' ? await query.exec() : await query;
+  }
+
+  private async resolveStudentAssignmentIdsForCourses(
+    courseIds: Types.ObjectId[],
+  ): Promise<Types.ObjectId[] | null> {
+    if (
+      !this.assignmentModel ||
+      typeof this.assignmentModel.find !== 'function' ||
+      !this.studentAssignmentModel ||
+      typeof this.studentAssignmentModel.find !== 'function'
+    ) {
+      return null;
+    }
+    if (courseIds.length === 0) {
+      return [];
+    }
+    const asgQuery = this.assignmentModel.find({ courseId: { $in: courseIds } });
+    const asgSelected = typeof asgQuery?.select === 'function' ? asgQuery.select('_id') : asgQuery;
+    const assignments: any[] = (await this.execOptionalQuery(asgSelected)) || [];
+    if (assignments.length === 0) {
+      return [];
+    }
+    const assignmentIds = assignments.map((a) => a._id);
+    const saQuery = this.studentAssignmentModel.find({ assignmentId: { $in: assignmentIds } });
+    const saSelected = typeof saQuery?.select === 'function' ? saQuery.select('_id') : saQuery;
+    const saDocs: any[] = (await this.execOptionalQuery(saSelected)) || [];
+    return saDocs.map((sa) => sa._id);
+  }
+
   async getMine(student: UserDocument, query: PenaltyQueryDto) {
-    if (student.role !== UserRole.STUDENT) {
+    if (!hasRole(student, UserRole.STUDENT)) {
       throw new ForbiddenException('Only students can view their personal penalty ledger');
     }
 
@@ -123,7 +160,27 @@ export class PenaltiesService {
       filter.isReversed = true;
     }
 
-    if (actor.role === UserRole.TEACHER) {
+    const andConditions: Record<string, any>[] = [];
+
+    if (isAdminActor(actor)) {
+      if (query.studentId) {
+        if (!Types.ObjectId.isValid(query.studentId)) {
+          throw new BadRequestException('Invalid studentId');
+        }
+        filter.studentId = new Types.ObjectId(query.studentId);
+      }
+      if (query.courseId) {
+        if (!Types.ObjectId.isValid(query.courseId)) {
+          throw new BadRequestException('Invalid courseId');
+        }
+        const courseSaIds = await this.resolveStudentAssignmentIdsForCourses([
+          new Types.ObjectId(query.courseId),
+        ]);
+        if (courseSaIds !== null) {
+          filter.studentAssignmentId = { $in: courseSaIds };
+        }
+      }
+    } else if (hasRole(actor, UserRole.TEACHER)) {
       const teacherCourses = await this.courseModel
         .find({ teacherId: actor._id })
         .select('_id')
@@ -131,15 +188,18 @@ export class PenaltiesService {
       const teacherCourseIds = teacherCourses.map((c) => c._id);
 
       let studentIds: Types.ObjectId[];
+      let targetCourseIds: Types.ObjectId[] = teacherCourseIds;
       if (query.courseId) {
         if (!Types.ObjectId.isValid(query.courseId)) {
           throw new BadRequestException('Invalid courseId');
         }
-        if (!teacherCourseIds.some((id) => id.toHexString() === query.courseId)) {
+        if (!teacherCourseIds.some((id) => extractObjectId(id) === query.courseId)) {
           throw new ForbiddenException('You do not teach this course');
         }
+        const targetCourseOid = new Types.ObjectId(query.courseId);
+        targetCourseIds = [targetCourseOid];
         const enrollments = await this.enrollmentModel
-          .find({ courseId: new Types.ObjectId(query.courseId), status: EnrollmentStatus.ACTIVE })
+          .find({ courseId: targetCourseOid, status: EnrollmentStatus.ACTIVE })
           .select('studentId')
           .exec();
         studentIds = enrollments.map((e) => e.studentId);
@@ -162,12 +222,16 @@ export class PenaltiesService {
       } else {
         filter.studentId = { $in: studentIds };
       }
-    } else if (actor.role === UserRole.ADMIN) {
-      if (query.studentId) {
-        if (!Types.ObjectId.isValid(query.studentId)) {
-          throw new BadRequestException('Invalid studentId');
+
+      const scopedSaIds = await this.resolveStudentAssignmentIdsForCourses(targetCourseIds);
+      if (scopedSaIds !== null) {
+        if (query.courseId) {
+          filter.studentAssignmentId = { $in: scopedSaIds };
+        } else {
+          andConditions.push({
+            $or: [{ studentAssignmentId: { $in: scopedSaIds } }, { actorId: actor._id }],
+          });
         }
-        filter.studentId = new Types.ObjectId(query.studentId);
       }
     } else {
       throw new ForbiddenException('Students must view their penalty ledger via /penalties/mine');
@@ -187,16 +251,18 @@ export class PenaltiesService {
       }
 
       if (matchedStudentIds.length > 0) {
-        if (filter.studentId) {
-          filter.$and = [
-            { $or: [{ reason: regex }, { studentId: { $in: matchedStudentIds } }] },
-          ];
-        } else {
-          filter.$or = [{ reason: regex }, { studentId: { $in: matchedStudentIds } }];
-        }
+        andConditions.push({
+          $or: [{ reason: regex }, { studentId: { $in: matchedStudentIds } }],
+        });
       } else {
         filter.reason = regex;
       }
+    }
+
+    if (andConditions.length === 1 && !filter.$or) {
+      Object.assign(filter, andConditions[0]);
+    } else if (andConditions.length > 0) {
+      filter.$and = andConditions;
     }
 
     const [docs, total] = await Promise.all([
@@ -236,7 +302,7 @@ export class PenaltiesService {
   }
 
   async reverse(transactionId: string, dto: ReversePenaltyDto, actor: UserDocument) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot reverse penalties');
     }
 
@@ -253,8 +319,8 @@ export class PenaltiesService {
       throw new BadRequestException('Cannot reverse a transaction that is not a penalty charge (+1)');
     }
 
-    // Teacher check (fail-closed)
-    if (actor.role === UserRole.TEACHER) {
+    // Non-admin teacher check (fail-closed)
+    if (!isAdminActor(actor)) {
       const studentAssignment = original.studentAssignmentId
         ? await this.studentAssignmentModel
             .findById(original.studentAssignmentId)
@@ -334,6 +400,23 @@ export class PenaltiesService {
         });
 
         await reversalDoc.save({ session });
+
+        if (
+          original.studentAssignmentId &&
+          this.studentAssignmentModel &&
+          typeof this.studentAssignmentModel.updateOne === 'function'
+        ) {
+          const clearPenaltyQuery = this.studentAssignmentModel.updateOne(
+            { _id: original.studentAssignmentId },
+            { $unset: { penaltyAppliedAt: '' } },
+            { session },
+          );
+          if (typeof (clearPenaltyQuery as any)?.exec === 'function') {
+            await (clearPenaltyQuery as any).exec();
+          } else {
+            await clearPenaltyQuery;
+          }
+        }
 
         // Atomically decrement cached penalty points in profile and clamp >= 0
         if (typeof this.studentProfileModel.findOneAndUpdate === 'function') {

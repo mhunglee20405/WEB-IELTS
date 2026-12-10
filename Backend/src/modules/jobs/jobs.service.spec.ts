@@ -502,19 +502,17 @@ describe('JobsModule Processors & Scheduler', () => {
   });
 
   describe('JobsController', () => {
-    it('triggers immediate schedule reminder check via POST /jobs/reminders/trigger', async () => {
-      const summary = {
-        checkedCourses: 3,
-        remindedCount: 1,
-        skippedAlreadyReminded: 1,
-        isoWeek: '2026-W48',
-      };
-      jest
-        .spyOn(assignmentReminderService, 'checkAndRemindTeachers')
-        .mockResolvedValue(summary);
+    it('enqueues immediate schedule reminder check via assignmentReminderScheduler.triggerNow() on POST /jobs/reminders/trigger (JOB-01)', async () => {
+      const triggerSpy = jest
+        .spyOn(assignmentReminderScheduler, 'triggerNow')
+        .mockResolvedValue({ id: 'manual-reminder-999' } as any);
 
-      const res = await jobsController.triggerScheduleReminders();
-      expect(res).toEqual(summary);
+      const res: any = await jobsController.triggerScheduleReminders();
+      expect(triggerSpy).toHaveBeenCalledTimes(1);
+      expect(res).toMatchObject({
+        jobId: 'manual-reminder-999',
+        queue: QUEUE_REMINDERS,
+      });
     });
 
     it('includes reminderQueue in getQueueMetrics()', async () => {
@@ -615,6 +613,94 @@ describe('JobsModule Processors & Scheduler', () => {
       });
       await (dlProc as any).onApplicationBootstrap();
       expect(fakeWorkerClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('guards _worker?.close?.() without invoking throwing WorkerHost.worker getter, claims QUEUED->SENDING atomically in EmailProcessor, and uses 5-min cutoff + fresh recovery jobId in sweepOutbox (JOB-01, JOB-02)', async () => {
+      const apiCfg: any = {
+        get: jest.fn((key: string) => (key === 'appRole' ? 'api' : undefined)),
+      };
+
+      // 1. WorkerHost.prototype.worker throws when _worker is uninitialized -> must NOT throw!
+      const uninitProc = new EmailProcessor(emailDeliveryModelMock, mailServiceMock, apiCfg);
+      await expect(uninitProc.onApplicationBootstrap()).resolves.toBeUndefined();
+
+      const internalClose = jest.fn().mockResolvedValue(undefined);
+      (uninitProc as any)._worker = { close: internalClose };
+      await uninitProc.onApplicationBootstrap();
+      expect(internalClose).toHaveBeenCalledTimes(1);
+
+      // 2. EmailProcessor uses atomic findOneAndUpdate({ _id, status: QUEUED }, { $set: { status: SENDING } })
+      const delivId = new Types.ObjectId();
+      const claimedDoc: any = {
+        _id: delivId,
+        recipientEmail: 'atomic@ielts.local',
+        templateKey: 'assignment-published',
+        payload: { title: 'Atomic Outbox' },
+        status: EmailDeliveryStatus.SENDING,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      emailDeliveryModelMock.findOneAndUpdate = jest.fn().mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(claimedDoc),
+      });
+
+      const sendRes = await emailProcessor.process({
+        name: JOB_SEND_EMAIL,
+        id: 'job-atomic-1',
+        attemptsMade: 0,
+        opts: { attempts: 3 },
+        data: { deliveryId: delivId.toHexString() },
+      } as unknown as Job);
+
+      expect(emailDeliveryModelMock.findOneAndUpdate).toHaveBeenCalledWith(
+        { _id: delivId.toHexString(), status: EmailDeliveryStatus.QUEUED },
+        { $set: { status: EmailDeliveryStatus.SENDING } },
+        { new: true },
+      );
+      expect(sendRes.success).toBe(true);
+      expect(claimedDoc.status).toBe(EmailDeliveryStatus.SENT);
+
+      // Concurrent worker loses race (findOneAndUpdate returns null) -> skips without sending duplicate email
+      mailServiceMock.sendMail.mockClear();
+      emailDeliveryModelMock.findOneAndUpdate.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+      emailDeliveryModelMock.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({ _id: delivId, status: EmailDeliveryStatus.SENDING }),
+      });
+      const lostRaceRes = await emailProcessor.process({
+        name: JOB_SEND_EMAIL,
+        id: 'job-atomic-2',
+        attemptsMade: 0,
+        opts: { attempts: 3 },
+        data: { deliveryId: delivId.toHexString() },
+      } as unknown as Job);
+      expect(lostRaceRes.skipped).toBe(true);
+      expect(mailServiceMock.sendMail).not.toHaveBeenCalled();
+
+      // 3. DeadlineProcessor.sweepOutbox uses 5-minute cutoff and fresh recovery jobId
+      const staleDeliveryId = new Types.ObjectId();
+      emailDeliveryModelMock.find.mockReturnValueOnce({
+        limit: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: staleDeliveryId,
+              idempotencyKey: 'email:notif:old-stalled-job',
+              status: EmailDeliveryStatus.QUEUED,
+            },
+          ]),
+        }),
+      });
+
+      const beforeMs = Date.now();
+      await deadlineProcessor.process({ name: JOB_PROCESS_OVERDUE, id: 'job-sweep-5m' } as unknown as Job);
+      const findArg = emailDeliveryModelMock.find.mock.calls[emailDeliveryModelMock.find.mock.calls.length - 1][0];
+      const cutoffDate: Date = findArg.createdAt.$lt;
+      // 5 minutes = 300,000ms (must be ~300s ago, definitely >= 290,000ms)
+      expect(beforeMs - cutoffDate.getTime()).toBeGreaterThanOrEqual(290_000);
+
+      const addOpts = emailQueueMock.add.mock.calls[emailQueueMock.add.mock.calls.length - 1][2];
+      expect(addOpts.jobId).not.toBe('email_notif_old-stalled-job');
+      expect(addOpts.jobId).toContain(staleDeliveryId.toHexString());
     });
   });
 });

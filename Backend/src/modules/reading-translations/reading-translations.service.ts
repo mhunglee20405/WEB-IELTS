@@ -33,6 +33,7 @@ import {
   ExamTestStatus,
   AttemptStatus,
   EnrollmentStatus,
+  StudentAssignmentStatus,
   TranslationSubmissionStatus,
   UserRole,
 } from 'src/database/schemas/enums';
@@ -43,6 +44,7 @@ import {
   TeacherTranslationQueryDto,
 } from './dto/reading-translation.dto';
 import { extractObjectId } from 'src/modules/exam-tests/mappers/exam-test.mapper';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { gradeQuestion } from 'src/common/utils/exam-grading.util';
 import { leanIfAvailable } from 'src/common/utils/mongoose.util';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
@@ -68,7 +70,7 @@ export class ReadingTranslationsService {
     @Optional()
     @InjectModel(StudentAssignment.name)
     private studentAssignmentModel?: Model<StudentAssignmentDocument>,
-  ) {}
+  ) { }
 
   private async execQuery<T>(query: any): Promise<T> {
     if (!query) return query;
@@ -128,14 +130,14 @@ export class ReadingTranslationsService {
 
     const assignment =
       typeof sa.assignmentId === 'object' &&
-      !(sa.assignmentId instanceof Types.ObjectId) &&
-      ('targetScorePercent' in sa.assignmentId ||
-        'examTestId' in sa.assignmentId ||
-        'exerciseId' in sa.assignmentId)
+        !(sa.assignmentId instanceof Types.ObjectId) &&
+        ('targetScorePercent' in sa.assignmentId ||
+          'examTestId' in sa.assignmentId ||
+          'exerciseId' in sa.assignmentId)
         ? sa.assignmentId
         : await this.execQuery<AssignmentDocument | null>(
-            leanIfAvailable(this.assignmentModel.findById(sa.assignmentId)),
-          );
+          leanIfAvailable(this.assignmentModel.findById(sa.assignmentId)),
+        );
 
     if (!assignment) {
       return fallback;
@@ -186,12 +188,29 @@ export class ReadingTranslationsService {
     return { test, part };
   }
 
+  private isPrivilegedTestReader(user: UserDocument, test: ExamTestDocument): boolean {
+    if (isAdminActor(user)) {
+      return true;
+    }
+    if (
+      hasRole(user, UserRole.TEACHER) &&
+      test?.createdBy &&
+      extractObjectId(test.createdBy) === extractObjectId(user._id)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   private async assertTeacherCanReview(
     sub: TranslationSubmissionDocument,
     teacher: UserDocument,
   ): Promise<void> {
-    if (teacher.role !== UserRole.TEACHER) {
+    if (isAdminActor(teacher)) {
       return;
+    }
+    if (!hasRole(teacher, UserRole.TEACHER)) {
+      throw new ForbiddenException('Students cannot review translations');
     }
 
     if (sub.testId) {
@@ -256,8 +275,86 @@ export class ReadingTranslationsService {
     throw new ForbiddenException('You do not have access to review this translation');
   }
 
+  private isStudentAssignmentPassed(sa: any, thresholdPercent: number): boolean {
+    if (sa?.bestScore !== undefined && sa?.bestScore !== null) {
+      return Number(sa.bestScore) >= thresholdPercent;
+    }
+    return Boolean(sa?.isTargetAchieved || sa?.status === StudentAssignmentStatus.PASSED);
+  }
+
+  private doesAssignmentCoverPassage(
+    assignment: any,
+    testIdStr: string,
+    passageId: string,
+  ): boolean {
+    const linkedExamTestId =
+      assignment?.examTestId != null ? extractObjectId(assignment.examTestId) : '';
+    const linkedExerciseId =
+      assignment?.exerciseId != null ? extractObjectId(assignment.exerciseId) : '';
+    if (linkedExamTestId !== testIdStr && linkedExerciseId !== testIdStr) {
+      return false;
+    }
+    if (
+      assignment?.requiredScope === 'PART' &&
+      assignment?.requiredPartId &&
+      String(assignment.requiredPartId) !== passageId
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  private async validateAndResolveStudentAssignment(
+    studentId: Types.ObjectId,
+    test: ExamTestDocument,
+    passageId: string,
+    studentAssignmentId: string,
+  ): Promise<{ sa: StudentAssignmentDocument; assignment: AssignmentDocument }> {
+    if (!Types.ObjectId.isValid(studentAssignmentId)) {
+      throw new BadRequestException('Invalid studentAssignmentId');
+    }
+    if (!this.studentAssignmentModel || !this.assignmentModel) {
+      throw new NotFoundException('Student assignment not found');
+    }
+
+    const sa = await this.execQuery<StudentAssignmentDocument | null>(
+      leanIfAvailable(this.studentAssignmentModel.findById(studentAssignmentId)),
+    );
+    if (!sa) {
+      throw new NotFoundException('Student assignment not found');
+    }
+
+    if (extractObjectId(sa.studentId) !== extractObjectId(studentId)) {
+      throw new ForbiddenException('You cannot link another student’s assignment');
+    }
+
+    if (sa.status === StudentAssignmentStatus.EXCUSED) {
+      throw new ForbiddenException('Excused assignments cannot submit reading translations');
+    }
+
+    const assignment =
+      typeof sa.assignmentId === 'object' &&
+        !(sa.assignmentId instanceof Types.ObjectId) &&
+        ('examTestId' in (sa.assignmentId as any) || 'exerciseId' in (sa.assignmentId as any))
+        ? (sa.assignmentId as unknown as AssignmentDocument)
+        : await this.execQuery<AssignmentDocument | null>(
+          leanIfAvailable(this.assignmentModel.findById(sa.assignmentId)),
+        );
+
+    if (!assignment) {
+      throw new NotFoundException('Assignment not found');
+    }
+
+    const testIdStr = extractObjectId(test._id);
+    if (!this.doesAssignmentCoverPassage(assignment, testIdStr, passageId)) {
+      throw new ForbiddenException('Passage does not belong to the specified assignment');
+    }
+
+    return { sa, assignment };
+  }
+
   /**
-   * Evaluates whether a student has passed an attempt covering a given passage.
+   * Evaluates whether a student has passed an attempt or StudentAssignment covering a given passage.
    */
   async checkPassageUnlockStatus(
     studentId: Types.ObjectId,
@@ -334,6 +431,76 @@ export class ReadingTranslationsService {
       }
     }
 
+    // Also unlock if the student has a passed non-excused StudentAssignment covering this passage
+    if (this.studentAssignmentModel && this.assignmentModel) {
+      const testIdStr = extractObjectId(test._id);
+      if (studentAssignmentId && Types.ObjectId.isValid(studentAssignmentId)) {
+        const sa = await this.execQuery<any>(
+          leanIfAvailable(this.studentAssignmentModel.findById(studentAssignmentId)),
+        );
+        if (
+          sa &&
+          extractObjectId(sa.studentId) === extractObjectId(studentId) &&
+          sa.status !== StudentAssignmentStatus.EXCUSED &&
+          sa.assignmentId
+        ) {
+          const assignment =
+            typeof sa.assignmentId === 'object' &&
+              !(sa.assignmentId instanceof Types.ObjectId) &&
+              ('examTestId' in sa.assignmentId || 'exerciseId' in sa.assignmentId)
+              ? sa.assignmentId
+              : await this.execQuery<any>(
+                leanIfAvailable(this.assignmentModel.findById(sa.assignmentId)),
+              );
+          if (assignment && this.doesAssignmentCoverPassage(assignment, testIdStr, passageId)) {
+            const threshold = assignment.targetScorePercent ?? passScore;
+            if (this.isStudentAssignmentPassed(sa, threshold)) {
+              return { unlocked: true, sourceAttemptId: null };
+            }
+          }
+        }
+      } else if (
+        typeof this.assignmentModel.find === 'function' &&
+        typeof this.studentAssignmentModel.find === 'function'
+      ) {
+        const matchingAssignments = await this.execQuery<any[]>(
+          leanIfAvailable(
+            this.assignmentModel.find({
+              $or: [{ examTestId: test._id }, { exerciseId: test._id }],
+            }),
+          ),
+        );
+        const coveringAssignments = (matchingAssignments || []).filter((a) =>
+          this.doesAssignmentCoverPassage(a, testIdStr, passageId),
+        );
+        if (coveringAssignments.length > 0) {
+          const asgById = new Map<string, any>();
+          const asgIds: Types.ObjectId[] = [];
+          for (const a of coveringAssignments) {
+            const idStr = extractObjectId(a._id);
+            asgById.set(idStr, a);
+            if (Types.ObjectId.isValid(idStr)) {
+              asgIds.push(new Types.ObjectId(idStr));
+            }
+          }
+          const studentAssignments = await this.execQuery<any[]>(
+            leanIfAvailable(
+              this.studentAssignmentModel.find({
+                studentId,
+                assignmentId: { $in: asgIds },
+                status: { $ne: StudentAssignmentStatus.EXCUSED },
+              }),
+            ),
+          );
+          for (const sa of studentAssignments || []) {
+            if (this.isStudentAssignmentPassed(sa, passScore)) {
+              return { unlocked: true, sourceAttemptId: null };
+            }
+          }
+        }
+      }
+    }
+
     return { unlocked: false, sourceAttemptId: null };
   }
 
@@ -350,7 +517,7 @@ export class ReadingTranslationsService {
       throw new BadRequestException('Translation features are only available for Reading tests');
     }
 
-    if (student.role === UserRole.STUDENT && test.status !== ExamTestStatus.PUBLISHED) {
+    if (!this.isPrivilegedTestReader(student, test) && test.status !== ExamTestStatus.PUBLISHED) {
       throw new ForbiddenException('This exam test is not published');
     }
 
@@ -441,7 +608,7 @@ export class ReadingTranslationsService {
     student: UserDocument,
   ) {
     const { test, part } = await this.resolveTestAndPassage(passageId, testId);
-    if (student.role === UserRole.STUDENT && test.status !== ExamTestStatus.PUBLISHED) {
+    if (!this.isPrivilegedTestReader(student, test) && test.status !== ExamTestStatus.PUBLISHED) {
       throw new ForbiddenException('This exam test is not published');
     }
 
@@ -468,6 +635,8 @@ export class ReadingTranslationsService {
     const isCompleted = status === 'SUBMITTED' || status === 'REVIEWED';
     const minTranslationWords = this.resolveMinTranslationWords(part);
 
+    const canReadLockedPassage = this.isPrivilegedTestReader(student, test) || unlockInfo.unlocked;
+
     return {
       id,
       testId: extractObjectId(test._id),
@@ -477,10 +646,8 @@ export class ReadingTranslationsService {
       ordinal: part.ordinal,
       passageTitle: part.title,
       title: part.title,
-      passageHtml:
-        student.role !== UserRole.STUDENT || unlockInfo.unlocked ? part.contentHtml || '' : '',
-      sourceContentHtml:
-        student.role !== UserRole.STUDENT || unlockInfo.unlocked ? part.contentHtml || '' : '',
+      passageHtml: canReadLockedPassage ? part.contentHtml || '' : '',
+      sourceContentHtml: canReadLockedPassage ? part.contentHtml || '' : '',
       unlocked: unlockInfo.unlocked,
       status,
       revision: (existing as any)?.version || (existing as any)?.__v || 1,
@@ -501,15 +668,33 @@ export class ReadingTranslationsService {
 
   async saveDraft(passageId: string, dto: SaveTranslationDraftDto, student: UserDocument) {
     const { test } = await this.resolveTestAndPassage(passageId, dto.testId);
-    if (student.role === UserRole.STUDENT && test.status !== ExamTestStatus.PUBLISHED) {
+    if (!this.isPrivilegedTestReader(student, test) && test.status !== ExamTestStatus.PUBLISHED) {
       throw new ForbiddenException('This exam test is not published');
     }
 
-    const filter: Record<string, any> = {
-      studentId: student._id,
-      testId: test._id,
-      passageId,
-    };
+    const linkedContext = dto.studentAssignmentId
+      ? await this.validateAndResolveStudentAssignment(
+        student._id as Types.ObjectId,
+        test,
+        passageId,
+        dto.studentAssignmentId,
+      )
+      : null;
+
+    const filter: Record<string, any> = linkedContext
+      ? {
+        studentId: student._id,
+        $or: [
+          { testId: test._id, passageId },
+          { studentAssignmentId: linkedContext.sa._id, passageId },
+          { studentAssignmentId: linkedContext.sa._id, passageId: { $exists: false } },
+        ],
+      }
+      : {
+        studentId: student._id,
+        testId: test._id,
+        passageId,
+      };
 
     // Keep full Mongoose document (no .lean()) because sub.save() is called below
     const [unlockInfo, existingSub] = await Promise.all([
@@ -537,6 +722,12 @@ export class ReadingTranslationsService {
       this.assertTranslationEditable(sub);
       sub.translatedText = dto.textVi;
       sub.status = TranslationSubmissionStatus.DRAFT;
+      sub.testId = test._id as Types.ObjectId;
+      sub.passageId = passageId;
+      if (linkedContext) {
+        sub.studentAssignmentId = linkedContext.sa._id as Types.ObjectId;
+        sub.assignmentId = linkedContext.assignment._id as Types.ObjectId;
+      }
       await sub.save();
     } else {
       sub = new this.translationModel({
@@ -544,8 +735,11 @@ export class ReadingTranslationsService {
         testId: test._id,
         passageId,
         exerciseVersion: dto.exerciseVersion || test.version,
-        studentAssignmentId: dto.studentAssignmentId && Types.ObjectId.isValid(dto.studentAssignmentId)
-          ? new Types.ObjectId(dto.studentAssignmentId)
+        studentAssignmentId: linkedContext
+          ? (linkedContext.sa._id as Types.ObjectId)
+          : undefined,
+        assignmentId: linkedContext
+          ? (linkedContext.assignment._id as Types.ObjectId)
           : undefined,
         sourceAttemptId: unlockInfo.sourceAttemptId ? new Types.ObjectId(unlockInfo.sourceAttemptId) : undefined,
         translatedText: dto.textVi,
@@ -568,15 +762,33 @@ export class ReadingTranslationsService {
 
   async submitTranslation(passageId: string, dto: SubmitReadingTranslationDto, student: UserDocument) {
     const { test, part } = await this.resolveTestAndPassage(passageId, dto.testId);
-    if (student.role === UserRole.STUDENT && test.status !== ExamTestStatus.PUBLISHED) {
+    if (!this.isPrivilegedTestReader(student, test) && test.status !== ExamTestStatus.PUBLISHED) {
       throw new ForbiddenException('This exam test is not published');
     }
 
-    const filter: Record<string, any> = {
-      studentId: student._id,
-      testId: test._id,
-      passageId,
-    };
+    const linkedContext = dto.studentAssignmentId
+      ? await this.validateAndResolveStudentAssignment(
+        student._id as Types.ObjectId,
+        test,
+        passageId,
+        dto.studentAssignmentId,
+      )
+      : null;
+
+    const filter: Record<string, any> = linkedContext
+      ? {
+        studentId: student._id,
+        $or: [
+          { testId: test._id, passageId },
+          { studentAssignmentId: linkedContext.sa._id, passageId },
+          { studentAssignmentId: linkedContext.sa._id, passageId: { $exists: false } },
+        ],
+      }
+      : {
+        studentId: student._id,
+        testId: test._id,
+        passageId,
+      };
 
     // Keep full Mongoose document (no .lean()) because sub.save() is called below
     const [unlockInfo, existingSub] = await Promise.all([
@@ -617,6 +829,12 @@ export class ReadingTranslationsService {
       }
       sub.status = TranslationSubmissionStatus.SUBMITTED;
       sub.submittedAt = submittedAt;
+      sub.testId = test._id as Types.ObjectId;
+      sub.passageId = passageId;
+      if (linkedContext) {
+        sub.studentAssignmentId = linkedContext.sa._id as Types.ObjectId;
+        sub.assignmentId = linkedContext.assignment._id as Types.ObjectId;
+      }
       await sub.save();
     } else {
       if (!dto.textVi) {
@@ -632,8 +850,11 @@ export class ReadingTranslationsService {
         testId: test._id,
         passageId,
         exerciseVersion: dto.exerciseVersion || test.version,
-        studentAssignmentId: dto.studentAssignmentId && Types.ObjectId.isValid(dto.studentAssignmentId)
-          ? new Types.ObjectId(dto.studentAssignmentId)
+        studentAssignmentId: linkedContext
+          ? (linkedContext.sa._id as Types.ObjectId)
+          : undefined,
+        assignmentId: linkedContext
+          ? (linkedContext.assignment._id as Types.ObjectId)
           : undefined,
         sourceAttemptId: unlockInfo.sourceAttemptId ? new Types.ObjectId(unlockInfo.sourceAttemptId) : undefined,
         translatedText: dto.textVi,
@@ -701,7 +922,7 @@ export class ReadingTranslationsService {
   }
 
   async findAllForTeacher(query: TeacherTranslationQueryDto, actor: UserDocument) {
-    if (actor.role === UserRole.STUDENT) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot view translation submissions list');
     }
 
@@ -736,7 +957,7 @@ export class ReadingTranslationsService {
           ? leanIfAvailable(this.assignmentModel.find({ courseId: courseObjId })).exec()
           : Promise.resolve([]),
       ]);
-      if (actor.role === UserRole.TEACHER) {
+      if (!isAdminActor(actor)) {
         if (!course || extractObjectId(course.teacherId) !== extractObjectId(actor._id)) {
           throw new ForbiddenException('You do not teach this course');
         }
@@ -762,7 +983,7 @@ export class ReadingTranslationsService {
         return emptyResult;
       }
       filter.$or = courseScopeOr;
-    } else if (actor.role === UserRole.TEACHER) {
+    } else if (!isAdminActor(actor)) {
       const [ownedTests, teacherCourses] = await Promise.all([
         leanIfAvailable(this.examTestModel.find({ createdBy: actor._id })).exec(),
         this.courseModel
@@ -775,8 +996,8 @@ export class ReadingTranslationsService {
       const teacherAssignments =
         teacherCourseIds.length > 0 && this.assignmentModel
           ? await leanIfAvailable(
-              this.assignmentModel.find({ courseId: { $in: teacherCourseIds } }),
-            ).exec()
+            this.assignmentModel.find({ courseId: { $in: teacherCourseIds } }),
+          ).exec()
           : [];
       const teacherAssignmentIds = teacherAssignments.map((a) => a._id as Types.ObjectId);
       const assignedTestIds = teacherAssignments
@@ -857,7 +1078,7 @@ export class ReadingTranslationsService {
   }
 
   async reviewTranslation(translationId: string, dto: ReviewReadingTranslationDto, teacher: UserDocument) {
-    if (teacher.role === UserRole.STUDENT) {
+    if (!isAdminActor(teacher) && !hasRole(teacher, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot review translations');
     }
 

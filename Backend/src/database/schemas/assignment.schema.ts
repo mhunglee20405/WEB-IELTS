@@ -20,8 +20,14 @@ export class Assignment {
   @Prop({ type: Types.ObjectId, ref: 'Course', required: true })
   courseId: Types.ObjectId;
 
-  @Prop({ type: Types.ObjectId, ref: 'Exercise', required: true })
-  exerciseId: Types.ObjectId;
+  @Prop({
+    type: Types.ObjectId,
+    ref: 'Exercise',
+    required: function (this: Assignment) {
+      return !this.examTestId;
+    },
+  })
+  exerciseId?: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId, ref: 'ExamTest', required: false })
   examTestId?: Types.ObjectId;
@@ -73,6 +79,9 @@ export class Assignment {
   @Prop({ type: [String], default: [] })
   selectedQuestionGroupIds?: string[];
 
+  @Prop({ type: Array, default: [] })
+  customQuestionGroups?: any[];
+
   @Prop({ type: Number, min: 0, max: 100, default: 70 })
   targetScorePercent?: number;
 
@@ -94,6 +103,12 @@ export const AssignmentSchema = SchemaFactory.createForClass(Assignment);
 AssignmentSchema.index({ courseId: 1, status: 1 });
 AssignmentSchema.index({ deadlineAt: 1, status: 1 });
 AssignmentSchema.index({ status: 1 });
-AssignmentSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
+AssignmentSchema.index(
+  { assignedBy: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
+  },
+);
 AssignmentSchema.index({ courseId: 1, exerciseId: 1, openAt: 1 });
 

@@ -29,6 +29,7 @@ import {
 } from 'src/database/schemas/enums';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { AuditService } from 'src/modules/audit/audit.service';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 
 @Injectable()
 export class EnrollmentsService {
@@ -72,7 +73,7 @@ export class EnrollmentsService {
       this.userModel
         .findOne({
           _id: studentObjectId,
-          role: UserRole.STUDENT,
+          $or: [{ role: UserRole.STUDENT }, { roles: UserRole.STUDENT }],
           status: UserStatus.ACTIVE,
         })
         .exec(),
@@ -80,11 +81,12 @@ export class EnrollmentsService {
 
     if (!course) throw new NotFoundException('Course not found');
 
-    // Teacher ownership check (Authorization must precede domain state validation)
-    if (actor.role === UserRole.TEACHER) {
+    // Non-admin ownership check (Authorization must precede domain state validation)
+    if (!isAdminActor(actor)) {
       if (
+        !hasRole(actor, UserRole.TEACHER) ||
         (course.teacherId as Types.ObjectId).toHexString() !==
-        (actor._id as Types.ObjectId).toHexString()
+          (actor._id as Types.ObjectId).toHexString()
       ) {
         throw new ForbiddenException('You can only enroll students into your own courses');
       }
@@ -202,11 +204,12 @@ export class EnrollmentsService {
     const course = await this.courseModel.findById(courseId).exec();
     if (!course) throw new NotFoundException('Course not found');
 
-    // Teacher ownership check
-    if (actor.role === UserRole.TEACHER) {
+    // Non-admin ownership check
+    if (!isAdminActor(actor)) {
       if (
+        !hasRole(actor, UserRole.TEACHER) ||
         (course.teacherId as Types.ObjectId).toHexString() !==
-        (actor._id as Types.ObjectId).toHexString()
+          (actor._id as Types.ObjectId).toHexString()
       ) {
         throw new ForbiddenException('You can only manage students in your own courses');
       }

@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
@@ -59,9 +60,14 @@ export function configureApp(app: INestApplication): { apiPrefix: string; nodeEn
     const contentLength = req.headers['content-length']
       ? parseInt(req.headers['content-length'], 10)
       : 0;
-    const url = typeof req.originalUrl === 'string' ? req.originalUrl : '';
-    const isAudioUpload = url.includes('/media/audio/upload');
-    const isImageUpload = url.includes('/media/images/upload');
+    const reqPath =
+      typeof req.path === 'string' && req.path
+        ? req.path
+        : typeof req.originalUrl === 'string'
+          ? req.originalUrl.split('?')[0]
+          : '';
+    const isAudioUpload = /\/media\/audio\/upload(?:\/|$)/.test(reqPath);
+    const isImageUpload = /\/media\/images\/upload(?:\/|$)/.test(reqPath);
     const maxBytes = isAudioUpload
       ? 55 * 1024 * 1024
       : isImageUpload

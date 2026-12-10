@@ -56,6 +56,7 @@ import {
   createVnMonthBounds,
 } from 'src/common/utils/timezone.util';
 import { leanIfAvailable } from 'src/common/utils/mongoose.util';
+import { getEffectiveRoles, hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { extractObjectId } from 'src/modules/submissions/submissions.service';
 
 function estimateBandFromPercent(percent: number): number {
@@ -70,11 +71,7 @@ function estimateBandFromPercent(percent: number): number {
 }
 
 function resolveUserRoles(user: UserDocument): UserRole[] {
-  const roles = (user as { roles?: unknown })?.roles;
-  if (Array.isArray(roles) && roles.length > 0) {
-    return roles as UserRole[];
-  }
-  return user?.role ? [user.role] : [];
+  return getEffectiveRoles(user);
 }
 
 @Injectable()
@@ -272,9 +269,10 @@ export class DashboardService {
       };
     }
 
+    const isAdmin = isAdminActor(teacher);
     const authoredQuery = this.examTestModel
       ? this.examTestModel.find(
-          teacher.role === UserRole.ADMIN ? {} : { createdBy: teacher._id },
+          isAdmin ? {} : { createdBy: teacher._id },
         )
       : null;
     const selectedAuthoredQuery =
@@ -302,7 +300,7 @@ export class DashboardService {
     );
 
     let enrolledStudentIds: Types.ObjectId[] = [];
-    if (sharedUsedTestIds.length > 0 && teacher.role !== UserRole.ADMIN) {
+    if (sharedUsedTestIds.length > 0 && !isAdmin) {
       const enrollments = await leanIfAvailable(
         this.enrollmentModel.find({
           courseId: { $in: courseIds },
@@ -320,7 +318,7 @@ export class DashboardService {
       translationOrConditions.push({ testId: { $in: authoredTestIds } });
     }
     if (sharedUsedTestIds.length > 0) {
-      if (teacher.role === UserRole.ADMIN) {
+      if (isAdmin) {
         translationOrConditions.push({ testId: { $in: sharedUsedTestIds } });
       } else if (enrolledStudentIds.length > 0) {
         translationOrConditions.push({
@@ -657,7 +655,7 @@ export class DashboardService {
     const [courses, unreadNotificationsCount] = await Promise.all([
       leanIfAvailable(
         this.courseModel.find({
-          ...(teacher.role === UserRole.ADMIN ? {} : { teacherId: teacher._id }),
+          ...(isAdminActor(teacher) ? {} : { teacherId: teacher._id }),
           status: CourseStatus.ACTIVE,
         }),
       ).exec(),
@@ -825,7 +823,7 @@ export class DashboardService {
   async getTeacherProfile(teacher: UserDocument) {
     const courses = await leanIfAvailable(
       this.courseModel.find({
-        ...(teacher.role === UserRole.ADMIN ? {} : { teacherId: teacher._id }),
+        ...(isAdminActor(teacher) ? {} : { teacherId: teacher._id }),
         status: CourseStatus.ACTIVE,
       }),
     ).exec();
@@ -849,39 +847,78 @@ export class DashboardService {
     };
   }
 
+  async getPenaltySummary(studentId: string, actor?: UserDocument) {
+    return this.getStudentPenalties(studentId, actor);
+  }
+
   async getStudentPenalties(studentId: string, actor?: UserDocument) {
     if (!Types.ObjectId.isValid(studentId)) {
       throw new NotFoundException('Student not found');
     }
 
-    if (actor?.role === UserRole.STUDENT) {
-      if (extractObjectId(actor._id) !== studentId) {
-        throw new ForbiddenException("You do not have access to this student's penalties");
-      }
-    } else if (actor?.role === UserRole.TEACHER) {
-      const teacherCourses = await leanIfAvailable(
-        this.courseModel.find({ teacherId: actor._id }),
-      ).exec();
-      const teacherCourseIds = teacherCourses.map((c: any) => c._id);
-      if (teacherCourseIds.length === 0) {
-        throw new ForbiddenException("You do not have access to this student's penalties");
-      }
-      const enrollment = await leanIfAvailable(
-        this.enrollmentModel.findOne({
-          courseId: { $in: teacherCourseIds },
-          studentId: new Types.ObjectId(studentId),
-          status: EnrollmentStatus.ACTIVE,
-        }),
-      ).exec();
-      if (!enrollment) {
+    const studentObjectId = new Types.ObjectId(studentId);
+    const penaltyFilter: Record<string, any> = { studentId: studentObjectId };
+
+    if (actor && !isAdminActor(actor)) {
+      if (hasRole(actor, UserRole.TEACHER)) {
+        const isSelfStudent =
+          hasRole(actor, UserRole.STUDENT) && extractObjectId(actor._id) === studentId;
+        if (!isSelfStudent) {
+          const teacherCourses = await leanIfAvailable(
+            this.courseModel.find({ teacherId: actor._id }),
+          ).exec();
+          const teacherCourseIds = teacherCourses.map((c: any) => c._id);
+          if (teacherCourseIds.length === 0) {
+            throw new ForbiddenException("You do not have access to this student's penalties");
+          }
+          const enrollment = await leanIfAvailable(
+            this.enrollmentModel.findOne({
+              courseId: { $in: teacherCourseIds },
+              studentId: studentObjectId,
+              status: EnrollmentStatus.ACTIVE,
+            }),
+          ).exec();
+          if (!enrollment) {
+            throw new ForbiddenException("You do not have access to this student's penalties");
+          }
+
+          let scopedSaIds: Types.ObjectId[] = [];
+          if (typeof this.assignmentModel?.find === 'function') {
+            const teacherAssignments =
+              (await this.execQuery<any[]>(
+                leanIfAvailable(this.assignmentModel.find({ courseId: { $in: teacherCourseIds } })),
+              )) || [];
+            const assignmentIds = teacherAssignments.map((a: any) => a._id);
+            if (assignmentIds.length > 0 && typeof this.studentAssignmentModel?.find === 'function') {
+              const scopedSaDocs =
+                (await this.execQuery<any[]>(
+                  leanIfAvailable(
+                    this.studentAssignmentModel.find({
+                      studentId: studentObjectId,
+                      assignmentId: { $in: assignmentIds },
+                    }),
+                  ),
+                )) || [];
+              scopedSaIds = scopedSaDocs.map((sa: any) => sa._id);
+            }
+          }
+
+          penaltyFilter.$or = [
+            { studentAssignmentId: { $in: scopedSaIds } },
+            { actorId: actor._id },
+          ];
+        }
+      } else if (hasRole(actor, UserRole.STUDENT)) {
+        if (extractObjectId(actor._id) !== studentId) {
+          throw new ForbiddenException("You do not have access to this student's penalties");
+        }
+      } else {
         throw new ForbiddenException("You do not have access to this student's penalties");
       }
     }
 
     const penalties = await leanIfAvailable(
-      this.penaltyModel
-        .find({ studentId: new Types.ObjectId(studentId) })
-        .sort({ createdAt: -1 }),
+      this.penaltyModel.find(penaltyFilter).sort({ createdAt: -1 }),
     ).exec();
 
     const active = penalties.filter((p: any) => !p.isReversed && p.deltaPoints > 0);

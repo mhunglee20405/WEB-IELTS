@@ -7,6 +7,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { getEffectiveRoles } from 'src/common/utils/role.util';
 import { Course, CourseDocument } from 'src/database/schemas/course.schema';
 import {
   Enrollment,
@@ -37,14 +38,8 @@ function userHasAnyRole(
   user: UserDocument | null | undefined,
   ...allowed: UserRole[]
 ): boolean {
-  if (!user) return false;
-  const rolesList = Array.isArray((user as { roles?: unknown }).roles)
-    ? ((user as { roles?: UserRole[] }).roles ?? [])
-    : [];
-  if (rolesList.length > 0) {
-    return rolesList.some((r) => allowed.includes(r));
-  }
-  return Boolean(user.role && allowed.includes(user.role));
+  const effectiveRoles = getEffectiveRoles(user);
+  return effectiveRoles.some((r) => allowed.includes(r));
 }
 
 function computeStudyStreaks(

@@ -34,20 +34,30 @@ import { UserRole } from 'src/database/schemas/enums';
 export function extractRequestOrigin(
   req: any,
   configService?: ConfigService,
-): string | undefined {
-  const configuredPublicUrl = configService?.get<string>('publicApiUrl')?.trim();
+): string {
+  const configuredPublicUrl = (
+    configService?.get<string>('publicApiUrl') ||
+    process.env.PUBLIC_API_URL ||
+    ''
+  ).trim();
   if (configuredPublicUrl) {
     return configuredPublicUrl.replace(/\/+$/, '');
   }
-  const rawHost =
-    req?.headers?.['x-forwarded-host'] ||
-    req?.headers?.host ||
-    (typeof req?.get === 'function' ? req.get('host') : undefined);
-  if (!rawHost) return undefined;
-  const host = String(rawHost).split(',')[0].trim();
-  const rawProto = req?.headers?.['x-forwarded-proto'] || req?.protocol || 'http';
-  const proto = String(rawProto).split(',')[0].trim();
-  return `${proto}://${host}`;
+
+  const isProd =
+    (configService?.get<string>('nodeEnv') || process.env.NODE_ENV) === 'production';
+  if (!isProd) {
+    const rawHost = typeof req?.get === 'function' ? req.get('host') : req?.headers?.host;
+    if (rawHost) {
+      const host = String(rawHost).split(',')[0].trim();
+      if (/^(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(host)) {
+        const proto = req?.protocol === 'https' ? 'https' : 'http';
+        return `${proto}://${host}`;
+      }
+    }
+  }
+
+  return '';
 }
 
 @ApiTags('Media & Audio Storage')

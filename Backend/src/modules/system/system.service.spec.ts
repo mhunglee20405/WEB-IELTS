@@ -245,6 +245,19 @@ describe('SystemService', () => {
 
       const createdPayload = mockUserModel.mock.calls[0][0];
       expect(createdPayload.passwordHash).toContain('$argon2id$v=19$m=19456,t=2,p=1$');
+      expect(createdPayload.roles).toEqual([UserRole.ADMIN]);
+    });
+
+    it('queries $or on role and roles for admin existence checks so dual-role teacher+admin blocks re-bootstrap (F-11)', async () => {
+      mockUserModel.countDocuments
+        .mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(1) })
+        .mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(2) });
+
+      const status = await service.getSetupStatus();
+      expect(status.isInitialized).toBe(true);
+      expect(mockUserModel.countDocuments).toHaveBeenNthCalledWith(1, {
+        $or: [{ role: UserRole.ADMIN }, { roles: UserRole.ADMIN }],
+      });
     });
   });
 });

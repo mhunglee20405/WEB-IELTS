@@ -24,8 +24,10 @@ import {
   SubmitAttemptDto,
 } from './dto/exam-attempt.dto';
 import { RolesGuard } from 'src/common/guards/roles.guard';
+import { Roles } from 'src/common/decorators/roles.decorator';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { UserDocument } from 'src/database/schemas/user.schema';
+import { UserRole } from 'src/database/schemas/enums';
 
 @ApiTags('Exam Attempts (Session Engine)')
 @Controller('exam-attempts')
@@ -47,6 +49,7 @@ export class ExamAttemptsController {
   }
 
   @Post()
+  @Roles(UserRole.STUDENT)
   @ApiOperation({ summary: 'Start a new exam attempt (PART or FULL mode)' })
   createAttempt(
     @Body() dto: CreateExamAttemptDto,
@@ -66,6 +69,7 @@ export class ExamAttemptsController {
   }
 
   @Put(':id/answers')
+  @Roles(UserRole.STUDENT)
   @ApiOperation({ summary: 'Autosave answers with optimistic revision concurrency' })
   @ApiParam({ name: 'id', description: 'ExamAttempt ObjectId' })
   saveAnswers(
@@ -77,6 +81,7 @@ export class ExamAttemptsController {
   }
 
   @Post(':id/submit')
+  @Roles(UserRole.STUDENT)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Submit attempt for server-side auto-grading' })
   @ApiParam({ name: 'id', description: 'ExamAttempt ObjectId' })

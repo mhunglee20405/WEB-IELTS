@@ -105,6 +105,7 @@ function ActiveExamWorkspace({
     initialAnswers: attempt.answers,
     initialFlaggedIds: attempt.flaggedQuestionIds ?? [],
     initialRevision: attempt.revision,
+    remainingSeconds: isUntimed ? null : timer.remainingSeconds,
     disabled: isLocked || (!isUntimed && timer.isExpired) || isSubmitPending,
     onServerSync: ({ serverTime, remainingSeconds }) => {
       timer.syncServerClock(serverTime, remainingSeconds);

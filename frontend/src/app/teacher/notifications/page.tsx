@@ -16,6 +16,7 @@ import { useId, useState, type ComponentType } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   buttonVariants,
+  MetaTag,
   PageHeader,
   Pagination,
   QueryState,
@@ -24,9 +25,9 @@ import {
   Toolbar,
   type TabItem,
 } from "@/components/ui";
-import { notificationsApi } from "@/lib/api/endpoints";
-import { teacherKeys } from "@/lib/api/query-keys";
-import type { NotificationType } from "@/lib/api/types";
+import { notificationsApi, systemApi } from "@/lib/api/endpoints";
+import { systemKeys, teacherKeys } from "@/lib/api/query-keys";
+import { MAX_EXTENSIONS_PER_MONTH, type NotificationType } from "@/lib/api/types";
 import { sanitizeNextPath } from "@/lib/auth/roles";
 import { formatVnDateTime } from "@/lib/time/vn-time";
 import { cn } from "@/lib/utils/cn";
@@ -110,6 +111,13 @@ export default function TeacherNotificationsPage() {
       }),
   });
 
+  const academicSettingsQuery = useQuery({
+    queryKey: systemKeys.settings,
+    queryFn: () => systemApi.getSettings(),
+  });
+  const maxExtensionsPerMonth =
+    academicSettingsQuery.data?.maxExtensionsPerMonth ?? MAX_EXTENSIONS_PER_MONTH;
+
   const markReadMutation = useMutation({
     mutationFn: (id: string) => notificationsApi.markAsRead(id),
     onSuccess: async () => {
@@ -146,7 +154,7 @@ export default function TeacherNotificationsPage() {
       <PageHeader
         lead="Thông báo"
         title="giảng dạy"
-        subtitle="Theo dõi thông báo học viên tự gia hạn bài tập (tối đa 3 lượt/tháng), nhắc lịch giao bài và biến động lớp học."
+        subtitle={`Theo dõi thông báo học viên tự gia hạn bài tập (tối đa ${maxExtensionsPerMonth} lượt/tháng), nhắc lịch giao bài và biến động lớp học.`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link
@@ -181,7 +189,11 @@ export default function TeacherNotificationsPage() {
             onChange={handleTabChange}
           />
         }
-      />
+      >
+        <MetaTag variant="neutral">
+          Hạn mức tự gia hạn: {maxExtensionsPerMonth} lượt/tháng
+        </MetaTag>
+      </Toolbar>
 
       <TabPanel idPrefix={tabsPrefix} value={filter} activeValue={filter} className="space-y-4">
         <QueryState

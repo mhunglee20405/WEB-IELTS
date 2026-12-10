@@ -21,7 +21,10 @@ import {
   TeacherProfile,
   TeacherProfileDocument,
 } from 'src/database/schemas/teacher-profile.schema';
-import { UserRole, UserStatus } from 'src/database/schemas/enums';
+import { Course, CourseDocument } from 'src/database/schemas/course.schema';
+import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
+import { EnrollmentStatus, UserRole, UserStatus } from 'src/database/schemas/enums';
+import { getEffectiveRoles, hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { AuthService, PASSWORD_ARGON2_OPTIONS } from '../auth/auth.service';
 import { AuditService } from '../audit/audit.service';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -57,7 +60,53 @@ export class UsersService {
     @Inject(forwardRef(() => AuthService))
     private readonly authService?: AuthService,
     @Optional() private readonly auditService?: AuditService,
+    @Optional()
+    @InjectModel(Course.name)
+    private readonly courseModel?: Model<CourseDocument>,
+    @Optional()
+    @InjectModel(Enrollment.name)
+    private readonly enrollmentModel?: Model<EnrollmentDocument>,
   ) {}
+
+  private async execOptionalQuery<T>(query: any): Promise<T> {
+    if (!query) return query;
+    return typeof query.exec === 'function' ? await query.exec() : await query;
+  }
+
+  async resolveTeacherEnrolledStudentIdSet(actor?: UserDocument): Promise<Set<string> | null> {
+    if (!actor || isAdminActor(actor) || !hasRole(actor, UserRole.TEACHER)) {
+      return null;
+    }
+    if (
+      !this.courseModel ||
+      !this.enrollmentModel ||
+      typeof this.courseModel.find !== 'function' ||
+      typeof this.enrollmentModel.find !== 'function'
+    ) {
+      return new Set<string>();
+    }
+    const courseQuery = this.courseModel.find({ teacherId: actor._id });
+    const courseSelected =
+      typeof courseQuery?.select === 'function' ? courseQuery.select('_id') : courseQuery;
+    const teacherCourses: any[] = (await this.execOptionalQuery(courseSelected)) || [];
+    if (teacherCourses.length === 0) {
+      return new Set<string>();
+    }
+    const courseIds = teacherCourses.map((c) => c._id);
+    const enrQuery = this.enrollmentModel.find({
+      courseId: { $in: courseIds },
+      status: EnrollmentStatus.ACTIVE,
+    });
+    const enrSelected =
+      typeof enrQuery?.select === 'function' ? enrQuery.select('studentId') : enrQuery;
+    const enrollments: any[] = (await this.execOptionalQuery(enrSelected)) || [];
+    return new Set(
+      enrollments.map((e) => {
+        const sid = e?.studentId?._id ?? e?.studentId;
+        return sid instanceof Types.ObjectId ? sid.toHexString() : String(sid ?? '');
+      }),
+    );
+  }
 
   private async runInTransaction<T>(work: (session?: any) => Promise<T>): Promise<T> {
     if (typeof this.connection?.startSession !== 'function') {
@@ -143,6 +192,7 @@ export class UsersService {
     role?: UserRole,
     status?: UserStatus,
     search?: string,
+    _actor?: UserDocument,
   ): Promise<PaginatedUsers> {
     const safePage = Math.max(1, Math.floor(Number(page) || 1));
     const safeLimit = Math.min(100, Math.max(1, Math.floor(Number(limit) || 20)));
@@ -179,7 +229,25 @@ export class UsersService {
       this.userModel.countDocuments(filter).exec(),
     ]);
 
-    const sanitizedItems = items.map((u) => this.sanitize(u));
+    const enrolledSet = await this.resolveTeacherEnrolledStudentIdSet(_actor);
+    const actorIdStr =
+      _actor?._id instanceof Types.ObjectId
+        ? _actor._id.toHexString()
+        : _actor?._id
+          ? String(_actor._id)
+          : '';
+
+    const sanitizedItems = items.map((u) => {
+      const sanitized = this.sanitize(u) as Record<string, unknown>;
+      if (
+        enrolledSet !== null &&
+        String(sanitized['id']) !== actorIdStr &&
+        !enrolledSet.has(String(sanitized['id']))
+      ) {
+        delete sanitized['phone'];
+      }
+      return sanitized;
+    });
 
     return {
       items: sanitizedItems as any,
@@ -250,6 +318,44 @@ export class UsersService {
     return this.userModel.findOne({ email: email.toLowerCase().trim() }).exec();
   }
 
+  private async ensureRoleProfiles(
+    userId: Types.ObjectId,
+    roles: UserRole[],
+  ): Promise<void> {
+    const upsertProfile = async (profileModel: any) => {
+      if (!profileModel) return;
+      if (typeof profileModel.updateOne === 'function') {
+        const q = profileModel.updateOne(
+          { userId },
+          { $setOnInsert: { userId } },
+          { upsert: true },
+        );
+        if (typeof q?.exec === 'function') {
+          await q.exec();
+        } else {
+          await q;
+        }
+        return;
+      }
+      if (typeof profileModel === 'function') {
+        try {
+          await new profileModel({ userId }).save();
+        } catch (err: any) {
+          if (err?.code !== 11000) {
+            throw err;
+          }
+        }
+      }
+    };
+
+    if (roles.includes(UserRole.STUDENT)) {
+      await upsertProfile(this.studentProfileModel);
+    }
+    if (roles.includes(UserRole.TEACHER)) {
+      await upsertProfile(this.teacherProfileModel);
+    }
+  }
+
   async update(
     id: string,
     updateDto: UpdateUserDto,
@@ -285,13 +391,106 @@ export class UsersService {
       delete updatePayload.roles;
     }
 
+    const hasSecurityFieldInDto =
+      updateDto.role !== undefined ||
+      updateDto.roles !== undefined ||
+      updateDto.status !== undefined ||
+      updateDto.email !== undefined;
+
+    let existingUser: UserDocument | null = null;
+    if (hasSecurityFieldInDto) {
+      const findQuery = this.userModel.findById(id);
+      const selected =
+        typeof (findQuery as any)?.select === 'function'
+          ? (findQuery as any).select('-passwordHash')
+          : findQuery;
+      existingUser =
+        typeof (selected as any)?.exec === 'function'
+          ? await (selected as any).exec()
+          : await (selected as any);
+      if (!existingUser) {
+        throw new NotFoundException('User not found');
+      }
+    }
+
+    if (updateDto.email !== undefined) {
+      const normalizedEmail = updateDto.email.toLowerCase().trim();
+      updatePayload.email = normalizedEmail;
+      if (!existingUser || normalizedEmail !== existingUser.email) {
+        const dup = await this.userModel
+          .findOne({ email: normalizedEmail, _id: { $ne: new Types.ObjectId(id) } })
+          .exec();
+        if (dup) {
+          throw new ConflictException('Email already exists');
+        }
+      }
+    }
+
+    const prevRoles = existingUser ? getEffectiveRoles(existingUser) : [];
+    const roleChanged =
+      Boolean(existingUser) &&
+      updatePayload.role !== undefined &&
+      updatePayload.role !== existingUser!.role;
+    const rolesChanged =
+      Boolean(existingUser) &&
+      normalizedRoles !== undefined &&
+      (normalizedRoles.length !== prevRoles.length ||
+        normalizedRoles.some((r, idx) => r !== prevRoles[idx]));
+    const statusChanged =
+      Boolean(existingUser) &&
+      updateDto.status !== undefined &&
+      updateDto.status !== existingUser!.status;
+    const emailChanged =
+      Boolean(existingUser) &&
+      updatePayload.email !== undefined &&
+      updatePayload.email !== existingUser!.email;
+
+    const shouldRevokeSessions =
+      roleChanged || rolesChanged || statusChanged || emailChanged;
+
+    const mongoUpdate: Record<string, unknown> = { $set: updatePayload };
+    if (shouldRevokeSessions) {
+      mongoUpdate.$inc = { tokenVersion: 1 };
+    }
+
     const user = await this.userModel
-      .findByIdAndUpdate(id, { $set: updatePayload }, { new: true, runValidators: true })
+      .findByIdAndUpdate(id, mongoUpdate, { new: true, runValidators: true })
       .select('-passwordHash')
       .exec();
     if (!user) {
       throw new NotFoundException('User not found');
     }
+
+    if (normalizedRoles && normalizedRoles.length > 0) {
+      const resolvedUserId =
+        user._id instanceof Types.ObjectId ? user._id : new Types.ObjectId(id);
+      await this.ensureRoleProfiles(resolvedUserId, normalizedRoles);
+    }
+
+    if (shouldRevokeSessions) {
+      if (this.authService) {
+        await this.authService.revokeAllUserSessions(id);
+      }
+      await this.auditService?.log({
+        action: 'ADMIN_USER_UPDATED',
+        entityType: 'User',
+        entityId: user._id as Types.ObjectId,
+        actorId: (actor?._id ?? (actor as { id?: Types.ObjectId | string } | undefined)?.id) as
+          | Types.ObjectId
+          | string
+          | undefined,
+        metadata: {
+          roleChanged,
+          rolesChanged,
+          statusChanged,
+          emailChanged,
+          role: user.role,
+          roles: getEffectiveRoles(user),
+          status: user.status,
+        },
+      });
+    }
+
     return user;
   }
 
@@ -307,12 +506,34 @@ export class UsersService {
       throw new BadRequestException('Không thể tự khóa hoặc vô hiệu hóa tài khoản đang đăng nhập.');
     }
     const user = await this.userModel
-      .findByIdAndUpdate(id, { $set: { status: dto.status } }, { new: true, runValidators: true })
+      .findByIdAndUpdate(
+        id,
+        { $set: { status: dto.status }, $inc: { tokenVersion: 1 } },
+        { new: true, runValidators: true },
+      )
       .select('-passwordHash')
       .exec();
     if (!user) {
       throw new NotFoundException('User not found');
     }
+
+    if (this.authService) {
+      await this.authService.revokeAllUserSessions(id);
+    }
+
+    await this.auditService?.log({
+      action: 'ADMIN_USER_STATUS_UPDATED',
+      entityType: 'User',
+      entityId: user._id as Types.ObjectId,
+      actorId: (actor?._id ?? (actor as { id?: Types.ObjectId | string } | undefined)?.id) as
+        | Types.ObjectId
+        | string
+        | undefined,
+      metadata: {
+        status: dto.status,
+      },
+    });
+
     return user;
   }
 
@@ -339,12 +560,31 @@ export class UsersService {
   }
 
   generateTemporaryPassword(): string {
-    const charset = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let suffix = '';
-    for (let i = 0; i < 6; i++) {
-      suffix += charset[randomInt(0, charset.length)];
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const special = '!@#$%&*+=';
+    const all = upper + lower + digits + special;
+
+    const chars = [
+      upper[randomInt(0, upper.length)],
+      lower[randomInt(0, lower.length)],
+      digits[randomInt(0, digits.length)],
+      special[randomInt(0, special.length)],
+    ];
+
+    for (let i = chars.length; i < 14; i++) {
+      chars.push(all[randomInt(0, all.length)]);
     }
-    return `IELTS-${suffix}`;
+
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = randomInt(0, i + 1);
+      const tmp = chars[i];
+      chars[i] = chars[j];
+      chars[j] = tmp;
+    }
+
+    return `IELTS-${chars.join('')}`;
   }
 
   async adminResetStudentPassword(
@@ -361,7 +601,11 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    if (user.role !== UserRole.STUDENT) {
+    if (
+      hasRole(user, UserRole.ADMIN) ||
+      hasRole(user, UserRole.TEACHER) ||
+      !hasRole(user, UserRole.STUDENT)
+    ) {
       throw new ForbiddenException({
         code: 'ADMIN_RESET_STUDENT_ONLY',
         message: 'Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên.',
@@ -420,6 +664,28 @@ export class UsersService {
       mustChangePassword: user.mustChangePassword,
       revokedAllSessions,
     };
+  }
+
+  async sanitizeForViewer(
+    user: UserDocument,
+    viewer?: UserDocument,
+  ): Promise<Partial<UserDocument>> {
+    const sanitized = this.sanitize(user) as Record<string, unknown>;
+    const enrolledSet = await this.resolveTeacherEnrolledStudentIdSet(viewer);
+    const viewerIdStr =
+      viewer?._id instanceof Types.ObjectId
+        ? viewer._id.toHexString()
+        : viewer?._id
+          ? String(viewer._id)
+          : '';
+    if (
+      enrolledSet !== null &&
+      String(sanitized['id']) !== viewerIdStr &&
+      !enrolledSet.has(String(sanitized['id']))
+    ) {
+      delete sanitized['phone'];
+    }
+    return sanitized as unknown as Partial<UserDocument>;
   }
 
   sanitize(user: UserDocument): Partial<UserDocument> {

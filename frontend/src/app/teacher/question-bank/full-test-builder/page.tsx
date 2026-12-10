@@ -14,9 +14,10 @@ import {
   Trash2,
 } from "lucide-react";
 import { Badge, Button, buttonVariants, Card, PageHeader, QueryState, Tabs } from "@/components/ui";
-import { teacherExamTestsApi } from "@/lib/api/endpoints";
+import { teacherExamTestsApi, vocabularyApi } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
+import { normalizeGroupBlanks } from "@/lib/exam/listening-template";
 import type {
   ExamPartAuthoring,
   ExamSkill,
@@ -113,33 +114,71 @@ export default function TeacherFullTestBuilderPage() {
           durationSeconds: entry.part.durationSeconds,
           transcript: entry.part.transcript,
           sourcePartId: entry.part.id,
-          questionGroups: entry.part.questionGroups.map((g, gIdx) => ({
-            groupNumber: gIdx + 1,
-            title: g.title,
-            instructionHtml: g.instructionHtml,
-            questionType: g.questionType,
-            sharedOptions: g.sharedOptions,
-            summaryTemplateHtml: g.summaryTemplateHtml,
-            diagramImageUrl: g.diagramImageUrl || undefined,
-            maxWords: g.maxWords,
-            maxSelections: g.maxSelections,
-            questions: g.questions.map((q) => ({
-              questionNumber: runningNumber++,
-              prompt: q.prompt,
-              questionType: q.questionType,
-              options: q.options,
-              maxSelections: q.maxSelections,
-              maxWords: q.maxWords,
-              blankLabel: q.blankLabel,
-              correctAnswer: q.correctAnswer ?? "A",
-              acceptedAnswers: q.acceptedAnswers,
-              explanation: q.explanation || undefined,
-              referenceParagraph: q.referenceParagraph,
-              caseSensitive: q.caseSensitive,
-            })),
-          })),
+          questionGroups: entry.part.questionGroups.map((g, gIdx) => {
+            const groupStartNumber = runningNumber;
+            const normalizedSummaryHtml = g.summaryTemplateHtml
+              ? normalizeGroupBlanks(g.summaryTemplateHtml, groupStartNumber).html
+              : g.summaryTemplateHtml;
+            return {
+              groupNumber: gIdx + 1,
+              title: g.title,
+              instructionHtml: g.instructionHtml,
+              questionType: g.questionType,
+              sharedOptions: g.sharedOptions,
+              summaryTemplateHtml: normalizedSummaryHtml,
+              diagramImageUrl: g.diagramImageUrl || undefined,
+              maxWords: g.maxWords,
+              maxSelections: g.maxSelections,
+              questions: g.questions.map((q) => ({
+                questionNumber: runningNumber++,
+                prompt: q.prompt,
+                questionType: q.questionType,
+                options: q.options,
+                maxSelections: q.maxSelections,
+                maxWords: q.maxWords,
+                blankLabel: q.blankLabel,
+                correctAnswer: q.correctAnswer ?? "A",
+                acceptedAnswers: q.acceptedAnswers,
+                explanation: q.explanation || undefined,
+                referenceParagraph: q.referenceParagraph,
+                caseSensitive: q.caseSensitive,
+              })),
+            };
+          }),
         };
         await teacherExamTestsApi.createPart(created.id, payload);
+      }
+
+      if (skill === "READING") {
+        try {
+          const createdDetail = await teacherExamTestsApi.getById(created.id);
+          for (let idx = 0; idx < selectedParts.length; idx++) {
+            const sourcePartId = selectedParts[idx]?.part.id;
+            const targetPartId = createdDetail.parts[idx]?.id;
+            if (!sourcePartId || !targetPartId || sourcePartId === targetPartId) continue;
+            try {
+              const sourceVocabs = await vocabularyApi.getTeacherPassageVocabs(sourcePartId);
+              if (sourceVocabs.items.length > 0) {
+                await vocabularyApi.syncTeacherPassageVocabs(targetPartId, {
+                  testId: created.id,
+                  partNumber: idx + 1,
+                  items: sourceVocabs.items.map((v) => ({
+                    word: v.word.trim(),
+                    partOfSpeech: v.partOfSpeech,
+                    ipa: v.ipa?.trim() || undefined,
+                    meaningVi: v.meaningVi.trim(),
+                    paraphraseNote: v.paraphraseNote?.trim() || undefined,
+                    contextSentence: v.contextSentence?.trim() || undefined,
+                  })),
+                });
+              }
+            } catch {
+              // Best-effort copy per passage
+            }
+          }
+        } catch {
+          // Best-effort detail lookup for vocab copying
+        }
       }
 
       const validation = await teacherExamTestsApi.validate(created.id);

@@ -2,7 +2,7 @@
 
 import { Trash2 } from "lucide-react";
 import { Button, RichTextEditor } from "@/components/ui";
-import type { DraftPart } from "../exam-builder-types";
+import type { DraftPart, DraftPassageVocab } from "../exam-builder-types";
 import { PassageVocabAuthoring } from "../passage-vocab-authoring";
 
 export interface ReadingPassageEditorProps {
@@ -13,6 +13,7 @@ export interface ReadingPassageEditorProps {
   isPublishedLocked: boolean;
   onUpdatePart: (updater: (part: DraftPart) => DraftPart) => void;
   onDeletePart: () => void;
+  registerFlushPendingVocab?: (flushFn: (() => DraftPassageVocab[] | null) | null) => void;
 }
 
 export function ReadingPassageEditor({
@@ -23,6 +24,7 @@ export function ReadingPassageEditor({
   isPublishedLocked,
   onUpdatePart,
   onDeletePart,
+  registerFlushPendingVocab,
 }: ReadingPassageEditorProps) {
   return (
     <>
@@ -97,6 +99,7 @@ export function ReadingPassageEditor({
                 partNumber={partIdx + 1}
                 vocabs={part.vocabs ?? []}
                 disabled={isPublishedLocked}
+                registerFlushPending={registerFlushPendingVocab}
                 onChange={(nextVocabs) =>
                   onUpdatePart((item) => ({ ...item, vocabs: nextVocabs }))
                 }

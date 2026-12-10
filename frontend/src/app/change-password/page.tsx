@@ -8,7 +8,7 @@ import { RoleGuard } from "@/components/auth/role-guard";
 import { buttonVariants } from "@/components/ui";
 import { authApi } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
-import { getDefaultHomeForUser } from "@/lib/auth/roles";
+import { getDefaultHomeForUser, sanitizeNextPath } from "@/lib/auth/roles";
 
 const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s]).{8,128}$/;
 
@@ -66,7 +66,17 @@ export default function ChangePasswordPage() {
       } else {
         await refreshUser();
       }
-      router.replace(getDefaultHomeForUser(user?.roles ?? ["student"]));
+      const roles = user?.roles ?? ["student"];
+      const rawNext =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("next")
+          : null;
+      const safeNext = sanitizeNextPath(rawNext, roles);
+      router.replace(
+        safeNext && safeNext !== "/change-password"
+          ? safeNext
+          : getDefaultHomeForUser(roles),
+      );
     } catch (error) {
       setErrorMessage(getFriendlyErrorMessage(error));
       setSaving(false);

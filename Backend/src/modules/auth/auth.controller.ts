@@ -47,7 +47,7 @@ export class AuthController {
   }
 
   private assertTrustedCookieOrigin(req?: Request): void {
-    if (!this.isProductionEnv() || !req) {
+    if (!req) {
       return;
     }
 
@@ -58,13 +58,26 @@ export class AuthController {
       throw new ForbiddenException('Cross-site cookie authentication is not permitted');
     }
 
+    const normalizeOrigin = (val: string) => val.trim().replace(/\/+$/, '').toLowerCase();
+
+    let candidate = '';
     const rawOrigin = String(req.headers?.origin || '').trim();
-    if (!rawOrigin) {
+    const rawReferer = String(req.headers?.referer || '').trim();
+
+    if (rawOrigin) {
+      candidate = normalizeOrigin(rawOrigin);
+    } else if (rawReferer) {
+      try {
+        candidate = normalizeOrigin(new URL(rawReferer).origin);
+      } catch {
+        throw new ForbiddenException('Untrusted Referer header on cookie authentication');
+      }
+    } else {
+      if (this.isProductionEnv() && secFetchSite !== 'same-origin') {
+        throw new ForbiddenException('Missing Origin or Referer header on cookie authentication');
+      }
       return;
     }
-
-    const normalizeOrigin = (val: string) => val.trim().replace(/\/+$/, '').toLowerCase();
-    const candidate = normalizeOrigin(rawOrigin);
 
     const trusted = new Set<string>();
     const configuredCors = this.configService?.get<string[]>('cors.allowedOrigins', []) || [];
@@ -76,19 +89,18 @@ export class AuthController {
     const publicApiUrl = this.configService?.get<string>('publicApiUrl');
     if (publicApiUrl) trusted.add(normalizeOrigin(publicApiUrl));
 
-    const forwardedHost = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '')
-      .split(',')[0]
-      .trim();
-    const forwardedProto = String(req.headers?.['x-forwarded-proto'] || 'https')
-      .split(',')[0]
-      .trim();
-    if (forwardedHost) {
-      trusted.add(normalizeOrigin(`${forwardedProto}://${forwardedHost}`));
+    if (trusted.has(candidate)) {
+      return;
     }
 
-    if (!trusted.has(candidate)) {
-      throw new ForbiddenException('Untrusted Origin header on cookie authentication');
+    if (
+      !this.isProductionEnv() &&
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(candidate)
+    ) {
+      return;
     }
+
+    throw new ForbiddenException('Untrusted Origin header on cookie authentication');
   }
 
   private parseRefreshMaxAgeMs(): number {

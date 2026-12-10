@@ -140,9 +140,9 @@ export function ListeningExamView({
   useEffect(() => {
     if (!activeQuestionId) return;
     const targetElement =
-      document.getElementById(`listening-answer-row-${activeQuestionId}`) ??
-      document.getElementById(`exam-question-${activeQuestionId}`);
-    if (targetElement) {
+      document.getElementById(`exam-question-${activeQuestionId}`) ??
+      document.getElementById(`listening-answer-row-${activeQuestionId}`);
+    if (targetElement && typeof targetElement.scrollIntoView === "function") {
       targetElement.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }, [activeQuestionId]);
@@ -745,10 +745,11 @@ function ListeningRightAnswerRow({
 
   return (
     <div
-      id={`listening-answer-row-${question.id}`}
+      id={`exam-question-${question.id}`}
+      tabIndex={-1}
       data-testid={`exam-question-${question.questionNumber}`}
       className={cn(
-        "rounded-xl border p-2.5 transition-colors",
+        "rounded-xl border p-2.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-blue-400",
         isHighlighted
           ? "border-blue-400 bg-blue-50/40 ring-2 ring-blue-100"
           : "border-slate-200/80 bg-white hover:border-slate-300",

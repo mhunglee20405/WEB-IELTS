@@ -696,6 +696,15 @@ export const ProfileUpdateFormSchema = z.object({
     .trim()
     .min(2, "Họ và tên phải có ít nhất 2 ký tự.")
     .max(100, "Họ và tên không vượt quá 100 ký tự."),
+  phone: z
+    .string()
+    .trim()
+    .max(20, "Số điện thoại không vượt quá 20 ký tự.")
+    .refine(
+      (val) => !val || /^[0-9+\-\s()]{8,20}$/.test(val),
+      "Số điện thoại không hợp lệ.",
+    )
+    .optional(),
   timezone: z.string().trim().optional(),
 });
 

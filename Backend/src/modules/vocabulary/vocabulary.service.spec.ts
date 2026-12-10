@@ -337,5 +337,75 @@ describe('VocabularyService', () => {
       expect(deleted.ok).toBe(true);
       expect(doc.deleteOne).toHaveBeenCalled();
     });
+
+    it('blocks student getStudentPassageVocabs and bulkSaveFromPassage when test is DRAFT or locked by unpassed strictExamMode assignment (DOM-03)', async () => {
+      const passageId = new Types.ObjectId().toHexString();
+      const strictTestId = new Types.ObjectId();
+
+      // 1. bulkSaveFromPassage rejects DRAFT test
+      examTestModel.findOne.mockReturnValueOnce(
+        mockExecQuery({
+          _id: strictTestId,
+          title: 'Draft Test',
+          status: ExamTestStatus.DRAFT,
+          createdBy: teacher._id,
+          parts: [{ _id: new Types.ObjectId(passageId), title: 'P1', ordinal: 1 }],
+        }),
+      );
+      passageVocabModel.find.mockReturnValueOnce(mockExecQuery([]));
+      notebookModel.find.mockReturnValueOnce(mockExecQuery([]));
+
+      await expect(service.bulkSaveFromPassage(student, { passageId })).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      // 2. Published test with unpassed strictExamMode StudentAssignment -> blocked on both getStudentPassageVocabs and bulkSaveFromPassage
+      const strictAsgId = new Types.ObjectId();
+      (service as any).assignmentModel = {
+        find: jest.fn().mockReturnValue(
+          mockExecQuery([
+            {
+              _id: strictAsgId,
+              examTestId: strictTestId,
+              status: 'published',
+              strictExamMode: true,
+              openAt: new Date(Date.now() - 3600_000),
+              targetScorePercent: 70,
+            },
+          ]),
+        ),
+      };
+      (service as any).studentAssignmentModel = {
+        find: jest.fn().mockReturnValue(
+          mockExecQuery([
+            {
+              _id: new Types.ObjectId(),
+              studentId: student._id,
+              assignmentId: strictAsgId,
+              status: 'not_started',
+              isTargetAchieved: false,
+            },
+          ]),
+        ),
+      };
+      examTestModel.findOne.mockReturnValue(
+        mockExecQuery({
+          _id: strictTestId,
+          title: 'Strict Published Test',
+          status: ExamTestStatus.PUBLISHED,
+          createdBy: teacher._id,
+          parts: [{ _id: new Types.ObjectId(passageId), title: 'P1', ordinal: 1 }],
+        }),
+      );
+      passageVocabModel.find.mockReturnValue(mockExecQuery([]));
+      notebookModel.find.mockReturnValue(mockExecQuery([]));
+
+      await expect(service.getStudentPassageVocabs(passageId, student)).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.bulkSaveFromPassage(student, { passageId })).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
   });
 });

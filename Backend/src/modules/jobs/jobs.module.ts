@@ -1,3 +1,4 @@
+import * as dotenv from 'dotenv';
 import { DynamicModule, Module, Provider } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { MongooseModule } from '@nestjs/mongoose';
@@ -26,24 +27,31 @@ import { AssignmentReminderScheduler } from './schedulers/assignment-reminder.sc
 import { AssignmentReminderService } from './assignment-reminder.service';
 import { JobsController } from './jobs.controller';
 
-export type AppRoleMode = 'all' | 'api' | 'worker';
+export type AppRoleMode = 'all' | 'api' | 'worker' | 'backup';
 
 export function normalizeAppRole(rawRole?: string): AppRoleMode {
   const normalized = (rawRole || 'all').trim().toLowerCase();
-  if (normalized === 'api' || normalized === 'worker') {
+  if (normalized === 'api' || normalized === 'worker' || normalized === 'backup') {
     return normalized;
   }
   return 'all';
 }
 
-export function buildJobsModuleProviders(rawRole = process.env.APP_ROLE): Provider[] {
-  const role = normalizeAppRole(rawRole);
+export function buildJobsModuleProviders(rawRole?: string): Provider[] {
+  let effectiveRawRole = rawRole;
+  if (effectiveRawRole === undefined) {
+    if (process.env.APP_ROLE === undefined && process.env.NODE_ENV !== 'test') {
+      dotenv.config();
+    }
+    effectiveRawRole = process.env.APP_ROLE;
+  }
+  const role = normalizeAppRole(effectiveRawRole);
   const baseProviders: Provider[] = [
     DeadlineScheduler,
     AssignmentReminderScheduler,
     AssignmentReminderService,
   ];
-  if (role === 'api') {
+  if (role === 'api' || role === 'backup') {
     return baseProviders;
   }
   return [

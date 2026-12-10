@@ -10,9 +10,10 @@ import {
   Send,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import * as NextNavigation from "next/navigation";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/components/auth/auth-provider";
 import {
   ContextualPassageReader,
   ReadingVocabToolbarButton,
@@ -28,9 +29,71 @@ import {
 import { studentAssignmentsApi } from "@/lib/api/endpoints";
 import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 import { studentKeys } from "@/lib/api/query-keys";
+import { tokenStore } from "@/lib/api/token-store";
 import type { TranslationWorkspace } from "@/lib/api/types";
 import { countWords } from "@/lib/exam/question-meta";
 import { formatVnDateTime } from "@/lib/time/vn-time";
+
+function resolveCurrentUserId(
+  readAuth: () => { user: { id: string } | null },
+): string {
+  try {
+    const id = readAuth()?.user?.id;
+    if (id) return id;
+  } catch {
+    // Outside <AuthProvider> in standalone unit tests
+  }
+  return tokenStore.getSession()?.user.id ?? "anon";
+}
+
+function MultiPassageRedirectNotice({
+  resolvedTestId,
+  primaryPassageId,
+  studentAssignmentId,
+  passages,
+}: {
+  resolvedTestId: string;
+  primaryPassageId: string | undefined;
+  studentAssignmentId: string;
+  passages: NonNullable<TranslationWorkspace["passages"]>;
+}) {
+  const readRouter = "useRouter" in NextNavigation ? NextNavigation.useRouter : null;
+  const router = readRouter ? readRouter() : null;
+
+  useEffect(() => {
+    if (primaryPassageId && router) {
+      router.replace(
+        `/student/reading/${encodeURIComponent(resolvedTestId)}/translate/${encodeURIComponent(primaryPassageId)}?studentAssignmentId=${encodeURIComponent(studentAssignmentId)}`,
+      );
+    }
+  }, [primaryPassageId, resolvedTestId, router, studentAssignmentId]);
+
+  return (
+    <div className="lms-card space-y-4 p-6">
+      <div className="space-y-1">
+        <h2 className="text-base font-bold text-slate-900">
+          Chọn Passage cần dịch trong bài tập này
+        </h2>
+        <p className="text-sm text-slate-600">
+          Bài tập Reading gồm {passages.length} Passage độc lập. Đang chuyển tới không gian dịch theo từng Passage...
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2.5">
+        {passages.map((p, idx) => (
+          <Link
+            key={p.passageId}
+            href={`/student/reading/${encodeURIComponent(resolvedTestId)}/translate/${encodeURIComponent(p.passageId)}?studentAssignmentId=${encodeURIComponent(studentAssignmentId)}`}
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+          >
+            <span>
+              Dịch Passage {p.partNumber ?? idx + 1}: {p.passageTitle ?? p.title}
+            </span>
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 interface TranslationEditorProps {
   workspace: TranslationWorkspace;
@@ -46,6 +109,7 @@ function TranslationEditor({
   fallbackTestId,
 }: TranslationEditorProps) {
   const queryClient = useQueryClient();
+  const currentUserId = resolveCurrentUserId(useAuth);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [vocabDrawerOpen, setVocabDrawerOpen] = useState(false);
   const [selectedPassageId, setSelectedPassageId] = useState<string>(
@@ -80,7 +144,10 @@ function TranslationEditor({
   const activePassage =
     passages.find((p) => p.passageId === selectedPassageId) ?? passages[0];
 
-  const localDraftKey = `ielts-assignment-translation-draft:${studentAssignmentId}:${activePassage?.passageId ?? resolvedPassageId}`;
+  const isMultiPassageV2 = Boolean(resolvedTestId && passages.length > 1);
+  const primaryV2PassageId = activePassage?.passageId ?? passages[0]?.passageId;
+
+  const localDraftKey = `ielts-assignment-translation-draft:${currentUserId}:${studentAssignmentId}:${activePassage?.passageId ?? resolvedPassageId}`;
 
   const [draftsByKey, setDraftsByKey] = useState<Record<string, string>>(() => {
     if (typeof window === "undefined" || isFrozen) return {};
@@ -351,6 +418,17 @@ function TranslationEditor({
     </div>
   );
 
+  if (isMultiPassageV2 && resolvedTestId) {
+    return (
+      <MultiPassageRedirectNotice
+        resolvedTestId={resolvedTestId}
+        primaryPassageId={primaryV2PassageId}
+        studentAssignmentId={studentAssignmentId}
+        passages={passages}
+      />
+    );
+  }
+
   return (
     <ReadingSplitWorkspace
       leftLabel="Bài đọc gốc"
@@ -384,7 +462,7 @@ function TranslationEditor({
 }
 
 export default function StudentAssignmentTranslationPage() {
-  const params = useParams<{ studentAssignmentId: string }>();
+  const params = NextNavigation.useParams<{ studentAssignmentId: string }>();
   const studentAssignmentId = params.studentAssignmentId;
 
   const translationQuery = useQuery({
@@ -401,7 +479,13 @@ export default function StudentAssignmentTranslationPage() {
   const detailQuery = useQuery({
     queryKey: studentKeys.assignmentDetail(studentAssignmentId),
     queryFn: () => studentAssignmentsApi.getDetail(studentAssignmentId),
-    enabled: Boolean(translationQuery.data && !translationQuery.data.passageId),
+    enabled: Boolean(
+      translationQuery.data &&
+        (!translationQuery.data.passageId ||
+          (!translationQuery.data.testId &&
+            !translationQuery.data.examTestId &&
+            (translationQuery.data.passages?.length ?? 0) > 1)),
+    ),
   });
 
   const isLocked =

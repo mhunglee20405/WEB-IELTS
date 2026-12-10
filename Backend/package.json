@@ -31,7 +31,8 @@
     "test:workflow": "ts-node -r tsconfig-paths/register scripts/verify-full-customer-workflow.ts",
     "benchmark": "ts-node -r tsconfig-paths/register scripts/benchmark-performance.ts",
     "db:backup": "ts-node -r tsconfig-paths/register src/database/scripts/backup-database.ts",
-    "db:restore": "ts-node -r tsconfig-paths/register src/database/scripts/restore-database.ts"
+    "db:restore": "ts-node -r tsconfig-paths/register src/database/scripts/restore-database.ts",
+    "db:r2-backup": "ts-node -r tsconfig-paths/register src/database/scripts/r2-backup.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1187.0",
@@ -53,6 +54,7 @@
     "class-validator": "^0.14.1",
     "cookie-parser": "^1.4.7",
     "dayjs": "^1.11.13",
+    "dotenv": "^16.4.5",
     "helmet": "^8.0.0",
     "ioredis": "^5.4.2",
     "joi": "^17.13.3",

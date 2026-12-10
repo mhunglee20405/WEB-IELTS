@@ -67,9 +67,22 @@ export function ReadingVocabToolbarButton({
 
   if (!enabled) return null;
 
-  const teacherCount = passageVocabsQuery.data?.items.length ?? initialItems?.length ?? 0;
-  const savedCount = savedNotebookQuery.data?.total ?? 0;
-  const badgeCount = teacherCount + savedCount;
+  const teacherItems = passageVocabsQuery.data?.items ?? initialItems ?? [];
+  const savedItems = savedNotebookQuery.data?.items ?? [];
+  const uniqueWords = new Set<string>();
+  for (const item of teacherItems) {
+    const normalized = item.word.trim().toLowerCase();
+    if (normalized) uniqueWords.add(normalized);
+  }
+  for (const entry of savedItems) {
+    const normalized = entry.word.trim().toLowerCase();
+    if (normalized) uniqueWords.add(normalized);
+  }
+  const extraSavedCount = Math.max(
+    0,
+    (savedNotebookQuery.data?.total ?? savedItems.length) - savedItems.length,
+  );
+  const badgeCount = uniqueWords.size + extraSavedCount;
 
   return (
     <button

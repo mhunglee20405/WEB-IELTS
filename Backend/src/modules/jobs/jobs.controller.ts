@@ -8,7 +8,7 @@ import { Roles } from 'src/common/decorators/roles.decorator';
 import { UserRole } from 'src/database/schemas/enums';
 import { QUEUE_DEADLINES, QUEUE_EMAIL, QUEUE_REMINDERS } from './jobs.constants';
 import { DeadlineScheduler } from './schedulers/deadline.scheduler';
-import { AssignmentReminderService } from './assignment-reminder.service';
+import { AssignmentReminderScheduler } from './schedulers/assignment-reminder.scheduler';
 
 @ApiTags('Jobs')
 @Controller('jobs')
@@ -17,7 +17,7 @@ import { AssignmentReminderService } from './assignment-reminder.service';
 export class JobsController {
   constructor(
     private readonly deadlineScheduler: DeadlineScheduler,
-    private readonly assignmentReminderService: AssignmentReminderService,
+    private readonly assignmentReminderScheduler: AssignmentReminderScheduler,
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue,
     @InjectQueue(QUEUE_DEADLINES) private readonly deadlineQueue: Queue,
     @InjectQueue(QUEUE_REMINDERS) private readonly reminderQueue: Queue,
@@ -42,7 +42,12 @@ export class JobsController {
     summary: 'Trigger teacher 1-week advance assignment scheduling reminder check immediately (Admin only)',
   })
   async triggerScheduleReminders() {
-    return this.assignmentReminderService.checkAndRemindTeachers();
+    const job = await this.assignmentReminderScheduler.triggerNow();
+    return {
+      message: 'Background teacher schedule reminder check job enqueued',
+      jobId: job.id,
+      queue: QUEUE_REMINDERS,
+    };
   }
 
   @Get('health')

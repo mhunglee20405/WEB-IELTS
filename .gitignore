@@ -23,12 +23,19 @@ coverage/
 playwright-report/
 test-results/
 
-# Backups & Security Tokens
+# Backups, Local Credentials & Security Tokens
 backups/
 Backend/backups/
 *.backup.json
 .bootstrap-token
 Backend/.bootstrap-token
+Use the following credentials*.txt
+*credentials*.txt
+*secret*.txt
+
+# Local Archives & Reference Documents
+*.zip
+RISE IELTS Brand Identity.pdf
 
 # Misc
 .DS_Store
@@ -38,5 +45,3 @@ AGENTS.md
 .agents/
 .superpowers/
 skills-lock.json
-
-

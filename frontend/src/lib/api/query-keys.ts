@@ -103,8 +103,10 @@ export const examKeys = {
       ? (["exam", "translation-passage", passageId, testId ?? "all", studentAssignmentId ?? "none"] as const)
       : (["exam", "translation-passage", passageId] as const),
   teacherBankRoot: ["teacher", "exam-tests"] as const,
-  teacherBankList: (skill?: string, status?: string, search?: string) =>
-    ["teacher", "exam-tests", skill ?? "ALL", status ?? "ALL", search ?? ""] as const,
+  teacherBankList: (skill?: string, status?: string, search?: string, page?: number) =>
+    page !== undefined
+      ? (["teacher", "exam-tests", skill ?? "ALL", status ?? "ALL", search ?? "", page] as const)
+      : (["teacher", "exam-tests", skill ?? "ALL", status ?? "ALL", search ?? ""] as const),
   teacherTestDetail: (testId: string) => ["teacher", "exam-test", testId] as const,
   teacherTestPreview: (testId: string) => ["teacher", "exam-test", testId, "preview"] as const,
   teacherTranslationsRoot: ["teacher", "reading-translations"] as const,

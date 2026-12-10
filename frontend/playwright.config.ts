@@ -16,10 +16,30 @@ const HOST = "127.0.0.1";
 const PORT = 3100;
 const BASE_URL = `http://${HOST}:${PORT}`;
 const BROWSER_CHANNEL = process.env.PLAYWRIGHT_CHANNEL || (process.env.CI ? undefined : "msedge");
-const STANDALONE_ENTRY = path.join(__dirname, ".next", "standalone", "server.js");
-const WEB_SERVER_COMMAND = fs.existsSync(STANDALONE_ENTRY)
-  ? "node .next/standalone/server.js"
-  : `node node_modules/next/dist/bin/next start -p ${PORT} -H ${HOST}`;
+export function resolvePlaywrightWebServerCommand(
+  rootDir: string = __dirname,
+  port: number = PORT,
+  host: string = HOST,
+): string {
+  const standaloneEntry = path.join(rootDir, ".next", "standalone", "server.js");
+  const standaloneStatic = path.join(rootDir, ".next", "standalone", ".next", "static");
+  const standaloneModeFile = path.join(rootDir, ".next", "standalone", ".build-api-mode");
+
+  if (
+    fs.existsSync(standaloneEntry) &&
+    fs.existsSync(standaloneStatic) &&
+    fs.existsSync(standaloneModeFile)
+  ) {
+    const buildApiMode = fs.readFileSync(standaloneModeFile, "utf8").trim();
+    if (buildApiMode === "mock") {
+      return "node .next/standalone/server.js";
+    }
+  }
+
+  return `node node_modules/next/dist/bin/next dev -p ${port} -H ${host} --webpack`;
+}
+
+const WEB_SERVER_COMMAND = resolvePlaywrightWebServerCommand();
 
 export default defineConfig({
   testDir: "./e2e",

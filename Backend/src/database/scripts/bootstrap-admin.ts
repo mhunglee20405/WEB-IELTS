@@ -1,77 +1,107 @@
 import mongoose from 'mongoose';
 import * as dotenv from 'dotenv';
 import * as readline from 'readline';
+import { Writable } from 'stream';
 import * as argon2 from 'argon2';
 import * as fs from 'fs';
 import * as path from 'path';
 import { UserSchema } from '../schemas/user.schema';
 import { UserRole, UserStatus } from '../schemas/enums';
+import { applyDnsServersOverride } from '../dns-resolver';
+import { parseCliKeyValues, redactMongoCredentials } from './script-models.util';
 
 dotenv.config();
 
 const MONGODB_URI =
-  process.env.MONGODB_URI || 'mongodb://localhost:27018/ielts_lms?replicaSet=rs0&directConnection=true';
+  process.env.MONGODB_URI ||
+  'mongodb://localhost:27018/ielts_lms?replicaSet=rs0&directConnection=true';
 
-function ask(query: string, hidden = false): Promise<string> {
+export function ask(query: string, hidden = false): Promise<string> {
+  if (!hidden || !process.stdin.isTTY) {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+    });
+
+    return new Promise((resolve) => {
+      rl.question(query, (ans) => {
+        rl.close();
+        resolve(ans.trim());
+      });
+    });
+  }
+
+  let muted = false;
+  const mutableStdout = new Writable({
+    write(chunk, encoding, callback) {
+      if (!muted) {
+        process.stdout.write(chunk, encoding);
+      }
+      callback();
+    },
+  });
+
   const rl = readline.createInterface({
     input: process.stdin,
-    output: process.stdout,
+    output: mutableStdout,
+    terminal: true,
   });
 
   return new Promise((resolve) => {
-    rl.question(query, (ans) => {
+    process.stdout.write(query);
+    muted = true;
+    rl.question('', (ans) => {
+      muted = false;
+      process.stdout.write('\n');
       rl.close();
       resolve(ans.trim());
     });
   });
 }
 
-function parseCliArgs(): Record<string, string> {
-  const args = process.argv.slice(2);
-  const result: Record<string, string> = {};
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg.startsWith('--')) {
-      const key = arg.replace(/^--/, '');
-      const next = args[i + 1];
-      if (next && !next.startsWith('--')) {
-        result[key] = next;
-        i++;
-      } else {
-        result[key] = 'true';
-      }
-    }
-  }
-  return result;
+export function parseBootstrapCliArgs(
+  args: string[] = process.argv.slice(2),
+): Record<string, string> {
+  return parseCliKeyValues(args);
 }
 
-const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^_\-])[A-Za-z\d@$!%*?&#^_\-]{8,}$/;
+const PASSWORD_REGEX =
+  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^_\-])[A-Za-z\d@$!%*?&#^_\-]{8,}$/;
 
 async function run() {
   console.log('===============================================================');
   console.log('🛡️ WEB-IELTS INITIAL SYSTEM ADMINISTRATOR BOOTSTRAP CLI');
   console.log('===============================================================');
 
+  applyDnsServersOverride();
   await mongoose.connect(MONGODB_URI);
-  console.log('✅ Connected to MongoDB at', MONGODB_URI);
+  console.log('✅ Connected to MongoDB at', redactMongoCredentials(MONGODB_URI));
 
-  const UserModel = mongoose.model('User', UserSchema, 'users');
+  const UserModel =
+    (mongoose.models.User as mongoose.Model<any>) ||
+    mongoose.model('User', UserSchema, 'users');
 
-  // Check if an admin already exists
-  const existingAdmin = await UserModel.findOne({ role: UserRole.ADMIN }).exec();
+  // Check if an admin already exists (checking both legacy `role` and multi-role `roles`)
+  const existingAdmin = await UserModel.findOne({
+    $or: [{ role: UserRole.ADMIN }, { roles: UserRole.ADMIN }],
+  }).exec();
   if (existingAdmin) {
-    console.error(`\n⛔ FATAL: An administrator already exists in this database (${existingAdmin.email}).`);
-    console.error('Initial bootstrap is permanently locked to prevent unauthorized privilege escalation.');
+    console.error(
+      `\n⛔ FATAL: An administrator already exists in this database (${existingAdmin.email}).`,
+    );
+    console.error(
+      'Initial bootstrap is permanently locked to prevent unauthorized privilege escalation.',
+    );
     await mongoose.disconnect();
     process.exit(1);
   }
 
-  const cli = parseCliArgs();
+  const cli = parseBootstrapCliArgs();
 
   let email = cli.email;
   let fullName = cli.fullName || cli.fullname;
   let password = cli.password;
-  let phone = cli.phone;
+  const phone = cli.phone;
 
   if (!email) {
     email = await ask('👉 Nhập địa chỉ Email Quản trị viên: ');
@@ -92,7 +122,10 @@ async function run() {
   }
 
   if (!password) {
-    password = await ask('👉 Nhập Mật khẩu quản trị (tối thiểu 8 ký tự, gồm chữ hoa, thường, số, ký tự đặc biệt): ');
+    password = await ask(
+      '👉 Nhập Mật khẩu quản trị (tối thiểu 8 ký tự, gồm chữ hoa, thường, số, ký tự đặc biệt): ',
+      true,
+    );
   }
 
   if (!PASSWORD_REGEX.test(password)) {
@@ -125,6 +158,7 @@ async function run() {
     fullName: fullName.trim(),
     passwordHash: hashedPassword,
     role: UserRole.ADMIN,
+    roles: [UserRole.ADMIN],
     status: UserStatus.ACTIVE,
     phone: phone?.trim() || undefined,
   });
@@ -152,7 +186,7 @@ async function run() {
   console.log(`   - ID:        ${admin._id}`);
   console.log(`   - Email:     ${admin.email}`);
   console.log(`   - Họ tên:    ${admin.fullName}`);
-  console.log(`   - Vai trò:   ${admin.role}`);
+  console.log(`   - Vai trò:   ${admin.role} (${JSON.stringify(admin.roles)})`);
   console.log(`   - Trạng thái: ${admin.status}`);
   console.log('===============================================================');
   console.log('👉 Bây giờ bạn có thể khởi động hệ thống và đăng nhập qua giao diện web.');
@@ -161,8 +195,13 @@ async function run() {
   process.exit(0);
 }
 
-run().catch(async (err) => {
-  console.error('\n💥 Bootstrap thất bại:', err.message);
-  await mongoose.disconnect();
-  process.exit(1);
-});
+if (require.main === module) {
+  run().catch(async (err) => {
+    console.error(
+      '\n💥 Bootstrap thất bại:',
+      redactMongoCredentials(err instanceof Error ? err.message : String(err)),
+    );
+    await mongoose.disconnect();
+    process.exit(1);
+  });
+}
