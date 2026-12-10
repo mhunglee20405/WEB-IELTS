@@ -43,8 +43,12 @@ jobs:
 
       - name: Run Jest unit tests
         env:
+          NODE_ENV: test
           NODE_OPTIONS: "--max-old-space-size=4096"
           MSGPACKR_NATIVE_ACCELERATION_DISABLED: "true"
+          MONGODB_URI: mongodb://127.0.0.1:27017/ielts_lms_unit_test?replicaSet=rs0
+          JWT_ACCESS_SECRET: ci-unit-test-jwt-access-secret-minimum-32-chars-ok
+          JWT_REFRESH_SECRET: ci-unit-test-jwt-refresh-secret-minimum-32-chars-ok
         run: npm test -- --ci --maxWorkers=2
 
       - name: Build NestJS production bundle
