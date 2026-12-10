@@ -42,7 +42,9 @@ jobs:
         run: npx eslint "{src,apps,libs,test}/**/*.ts"
 
       - name: Run Jest unit tests
-        run: npm test -- --ci
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
+        run: npm test -- --ci --maxWorkers=2
 
       - name: Build NestJS production bundle
         run: npm run build
@@ -113,6 +115,7 @@ jobs:
         working-directory: Backend
         env:
           NODE_ENV: test
+          NODE_OPTIONS: "--max-old-space-size=4096"
           MONGODB_URI: mongodb://127.0.0.1:27018/ielts_lms_test?replicaSet=rs0&directConnection=true
           TEST_MONGODB_URI: mongodb://127.0.0.1:27018/ielts_lms_test?replicaSet=rs0&directConnection=true
           REDIS_HOST: 127.0.0.1
