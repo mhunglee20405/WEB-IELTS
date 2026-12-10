@@ -44,6 +44,7 @@ jobs:
       - name: Run Jest unit tests
         env:
           NODE_OPTIONS: "--max-old-space-size=4096"
+          MSGPACKR_NATIVE_ACCELERATION_DISABLED: "true"
         run: npm test -- --ci --maxWorkers=2
 
       - name: Build NestJS production bundle
@@ -116,6 +117,7 @@ jobs:
         env:
           NODE_ENV: test
           NODE_OPTIONS: "--max-old-space-size=4096"
+          MSGPACKR_NATIVE_ACCELERATION_DISABLED: "true"
           MONGODB_URI: mongodb://127.0.0.1:27018/ielts_lms_test?replicaSet=rs0&directConnection=true
           TEST_MONGODB_URI: mongodb://127.0.0.1:27018/ielts_lms_test?replicaSet=rs0&directConnection=true
           REDIS_HOST: 127.0.0.1

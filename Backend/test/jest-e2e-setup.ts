@@ -1,5 +1,6 @@
 // Jest E2E Environment Setup & Isolation Guard
 process.env.NODE_ENV = 'test';
+process.env.MSGPACKR_NATIVE_ACCELERATION_DISABLED = 'true';
 
 const targetUri =
   process.env.TEST_MONGODB_URI ||
