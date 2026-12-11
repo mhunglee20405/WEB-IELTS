@@ -139,11 +139,11 @@ export function LoginForm() {
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <div className="space-y-0.5">
             <p className="font-medium">{serverError.message}</p>
-            {serverError.requestId ? (
+            {/* {serverError.requestId ? (
               <p className="font-mono text-xs">
                 Mã tra cứu: {serverError.requestId}
               </p>
-            ) : null}
+            ) : null} */}
           </div>
         </div>
       ) : null}
