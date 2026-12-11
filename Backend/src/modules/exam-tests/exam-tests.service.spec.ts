@@ -357,7 +357,10 @@ describe('ExamTestsService', () => {
 
       const validation = await service.validateTest(testDoc._id.toHexString(), teacherA);
       expect(validation.isValid).toBe(false);
-      expect(validation.errors.length).toBeGreaterThan(0);
+      expect(validation.errors).toEqual([
+        'Câu 1: Vui lòng nhập đáp án đúng cho câu hỏi.',
+      ]);
+      expect(validation.errors.join(' ')).not.toMatch(/contentHtml|acceptedKeys|grading/i);
     });
 
     it('publishes valid test and makes it immutable', async () => {
@@ -841,7 +844,50 @@ describe('ExamTestsService', () => {
       expect(afterReplace.parts[1].id).not.toBe(foreignPartId.toHexString());
       expect(afterReplace.totalQuestions).toBe(2);
 
-      // 3. archiveTest
+      // 3. replaceStructure rejects blank question prompt with detailed user-friendly error
+      let structureErr: unknown;
+      try {
+        await (service as any).replaceStructure(
+          draftDoc._id.toHexString(),
+          {
+            parts: [
+              {
+                id: ownedPartId.toHexString(),
+                type: PartType.PASSAGE,
+                ordinal: 1,
+                title: 'Updated Passage 1',
+                contentHtml: '<p>Updated</p>',
+                questionGroups: [
+                  {
+                    type: ExamQuestionType.SHORT_ANSWER,
+                    order: 1,
+                    questions: [
+                      {
+                        number: 6,
+                        prompt: '   ',
+                        type: ExamQuestionType.SHORT_ANSWER,
+                        points: 1,
+                        grading: { acceptedKeys: ['ans'] },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          teacherA,
+        );
+      } catch (err) {
+        structureErr = err;
+      }
+      expect(structureErr).toBeInstanceOf(BadRequestException);
+      expect((structureErr as BadRequestException).getResponse()).toMatchObject({
+        code: 'VALIDATION_ERROR',
+        message: 'Câu 6: Vui lòng nhập nội dung câu hỏi.',
+        errors: ['Câu 6: Vui lòng nhập nội dung câu hỏi.'],
+      });
+
+      // 4. archiveTest
       const archived = await (service as any).archiveTest(draftDoc._id.toHexString(), teacherA);
       expect(archived.status).toBe(ExamTestStatus.ARCHIVED);
     });
