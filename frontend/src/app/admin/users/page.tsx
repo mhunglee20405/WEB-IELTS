@@ -37,6 +37,20 @@ import { DEFAULT_TIMEZONE } from "@/lib/time/vn-time";
 
 const ALL_ROLES: UserRole[] = ["student", "teacher", "admin"];
 
+function getEffectiveUserRoles(user: AuthUser): UserRole[] {
+  if (Array.isArray(user.roles) && user.roles.length > 0) {
+    return Array.from(new Set(user.roles));
+  }
+  const fallbackRole = (user as unknown as { role?: UserRole }).role;
+  return fallbackRole ? [fallbackRole] : [];
+}
+
+function getTargetRoleSummary(user: AuthUser): string {
+  const roles = getEffectiveUserRoles(user);
+  if (roles.length === 0) return "Người dùng";
+  return roles.map((r) => getRoleLabelVi(r)).join(", ");
+}
+
 function CreateUserForm({
   onClose,
   onSuccess,
@@ -194,11 +208,8 @@ function EditUserForm({
 
   const [fullName, setFullName] = useState(target.fullName);
   const [roles, setRoles] = useState<UserRole[]>(() => {
-    if (Array.isArray(target.roles) && target.roles.length > 0) {
-      return Array.from(new Set(target.roles));
-    }
-    const fallbackRole = (target as unknown as { role?: UserRole }).role;
-    return fallbackRole ? [fallbackRole] : ["student"];
+    const effective = getEffectiveUserRoles(target);
+    return effective.length > 0 ? effective : ["student"];
   });
   const [status, setStatus] = useState<UserStatus>(target.status);
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -353,7 +364,7 @@ function EditUserForm({
   );
 }
 
-function ResetStudentPasswordForm({
+function ResetUserPasswordForm({
   target,
   onClose,
   onSuccess,
@@ -370,16 +381,23 @@ function ResetStudentPasswordForm({
   const [result, setResult] = useState<AdminResetPasswordResponse | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const targetRoles = getEffectiveUserRoles(target);
+  const roleSummary = getTargetRoleSummary(target);
+  const roleSummaryLower = roleSummary.toLowerCase();
+  const isTeacherTarget = targetRoles.includes("teacher") && !targetRoles.includes("student");
+
   const mutation = useMutation({
     mutationFn: (payload: {
       newPassword?: string;
       requirePasswordChange?: boolean;
       reason?: string;
-    }) => usersApi.resetStudentPassword(target.id, payload),
+    }) => usersApi.resetUserPassword(target.id, payload),
     onSuccess: async (data) => {
       setResult(data);
       await queryClient.invalidateQueries({ queryKey: adminKeys.usersRoot });
-      onSuccess(`Đã cấp mật khẩu mới cho học viên "${target.fullName}" (${target.email}).`);
+      onSuccess(
+        `Đã cấp mật khẩu mới cho ${roleSummaryLower} "${target.fullName}" (${target.email}).`,
+      );
     },
   });
 
@@ -422,8 +440,8 @@ function ResetStudentPasswordForm({
           role="status"
           className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950 sm:text-sm"
         >
-          Chỉ hiển thị 1 lần — hãy sao chép và gửi cho học viên. Toàn bộ phiên đăng nhập cũ đã bị
-          thu hồi.
+          Chỉ hiển thị 1 lần — hãy sao chép và gửi cho {roleSummaryLower}. Toàn bộ phiên đăng nhập
+          cũ đã bị thu hồi.
         </div>
 
         <div>
@@ -491,20 +509,20 @@ function ResetStudentPasswordForm({
 
       <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 space-y-0.5">
         <p>
-          Học viên: <strong className="text-slate-950">{target.fullName}</strong> ({target.email})
+          {roleSummary}: <strong className="text-slate-950">{target.fullName}</strong> ({target.email})
         </p>
         <p>
-          Thao tác này sẽ thu hồi toàn bộ phiên đăng nhập hiện tại của học viên và ghi nhật ký kiểm
+          Thao tác này sẽ thu hồi toàn bộ phiên đăng nhập hiện tại của {roleSummaryLower} và ghi nhật ký kiểm
           toán (không lưu mật khẩu).
         </p>
       </div>
 
       <div>
-        <label htmlFor="reset-student-pw" className="block text-xs font-semibold text-slate-900 sm:text-sm">
+        <label htmlFor="reset-user-pw" className="block text-xs font-semibold text-slate-900 sm:text-sm">
           Mật khẩu mới tùy chọn (để trống để tự sinh)
         </label>
         <input
-          id="reset-student-pw"
+          id="reset-user-pw"
           type="text"
           autoComplete="new-password"
           value={newPassword}
@@ -515,16 +533,20 @@ function ResetStudentPasswordForm({
       </div>
 
       <div>
-        <label htmlFor="reset-student-reason" className="block text-xs font-semibold text-slate-900 sm:text-sm">
+        <label htmlFor="reset-user-reason" className="block text-xs font-semibold text-slate-900 sm:text-sm">
           Lý do cấp lại mật khẩu (tùy chọn)
         </label>
         <input
-          id="reset-student-reason"
+          id="reset-user-reason"
           type="text"
           maxLength={300}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          placeholder="Ví dụ: Học viên báo quên mật khẩu..."
+          placeholder={
+            isTeacherTarget
+              ? "Ví dụ: Giảng viên báo quên mật khẩu..."
+              : "Ví dụ: Học viên báo quên mật khẩu..."
+          }
           className="lms-input mt-1"
         />
       </div>
@@ -536,7 +558,7 @@ function ResetStudentPasswordForm({
           onChange={(e) => setRequirePasswordChange(e.target.checked)}
         />
         <span className="text-sm font-medium text-slate-900">
-          Yêu cầu học viên đổi mật khẩu ở lần đăng nhập kế tiếp
+          Yêu cầu {roleSummaryLower} đổi mật khẩu ở lần đăng nhập kế tiếp
         </span>
       </label>
 
@@ -627,15 +649,13 @@ export default function AdminUsersPage() {
       header: "Thao tác",
       align: "end",
       renderCell: (row) => {
-        const rowRoles =
-          row.roles ?? ((row as { role?: UserRole }).role ? [(row as { role?: UserRole }).role!] : []);
-        const isStudentRow =
-          rowRoles.includes("student") &&
+        const rowRoles = getEffectiveUserRoles(row);
+        const canResetPassword =
           !rowRoles.includes("admin") &&
-          !rowRoles.includes("teacher");
+          (rowRoles.includes("student") || rowRoles.includes("teacher"));
         return (
           <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {isStudentRow ? (
+            {canResetPassword ? (
               <button
                 type="button"
                 onClick={() => setResettingUser(row)}
@@ -791,10 +811,14 @@ export default function AdminUsersPage() {
       <ModalDialog
         open={Boolean(resettingUser)}
         onClose={() => setResettingUser(null)}
-        title="Cấp mật khẩu mới cho học viên"
+        title={
+          resettingUser
+            ? `Cấp mật khẩu mới cho ${getTargetRoleSummary(resettingUser).toLowerCase()}`
+            : "Cấp mật khẩu mới"
+        }
       >
         {resettingUser ? (
-          <ResetStudentPasswordForm
+          <ResetUserPasswordForm
             key={resettingUser.id}
             target={resettingUser}
             onClose={() => setResettingUser(null)}

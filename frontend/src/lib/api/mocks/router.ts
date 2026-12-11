@@ -578,11 +578,14 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     const id = resetPasswordMatch[1]!;
     const user = mockState.users.find((u) => u.id === id);
     if (!user) notFound("Không tìm thấy người dùng.");
-    if (!user.roles.includes("student")) {
+    const isAdminTarget = user.roles.includes("admin");
+    const isAllowedTarget =
+      !isAdminTarget && (user.roles.includes("student") || user.roles.includes("teacher"));
+    if (!isAllowedTarget) {
       throw new ApiError({
         statusCode: 403,
-        code: "ADMIN_RESET_STUDENT_ONLY",
-        message: "Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên.",
+        code: "ADMIN_RESET_ROLE_NOT_ALLOWED",
+        message: "Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên hoặc giảng viên.",
         requestId: `mock-reset-pwd-403-${Date.now()}`,
         timestamp: new Date().toISOString(),
       });

@@ -17,7 +17,7 @@ import { UsersController } from './users.controller';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { AdminResetPasswordDto } from './dto/admin-reset-password.dto';
-import { AuthService } from '../auth/auth.service';
+import { AuthService, PASSWORD_ARGON2_OPTIONS } from '../auth/auth.service';
 import { AuditService } from '../audit/audit.service';
 import { ROLES_KEY } from 'src/common/decorators/roles.decorator';
 import { User } from 'src/database/schemas/user.schema';
@@ -326,7 +326,7 @@ describe('UsersService', () => {
     });
   });
 
-  describe('adminResetStudentPassword', () => {
+  describe('adminResetUserPassword', () => {
     let resetService: UsersService;
     let resetUserModel: any;
     let authServiceMock: { revokeAllUserSessions: jest.Mock };
@@ -383,7 +383,7 @@ describe('UsersService', () => {
         exec: jest.fn().mockResolvedValue(studentDoc),
       });
 
-      const result = await resetService.adminResetStudentPassword(
+      const result = await resetService.adminResetUserPassword(
         studentId,
         { reason: '  Học viên quên mật khẩu  ' },
         adminActor,
@@ -411,6 +411,7 @@ describe('UsersService', () => {
         actorId: adminActor._id,
         metadata: {
           targetRole: UserRole.STUDENT,
+          targetRoles: [UserRole.STUDENT],
           mustChangePassword: true,
           reason: 'Học viên quên mật khẩu',
         },
@@ -419,6 +420,62 @@ describe('UsersService', () => {
       const serializedAudit = JSON.stringify(auditServiceMock.log.mock.calls[0][0]);
       expect(serializedAudit).not.toContain(result.temporaryPassword);
       expect(serializedAudit).not.toContain(studentDoc.passwordHash);
+    });
+
+    it('supports TEACHER target, hashes custom password with argon2id, invalidates old password, increments tokenVersion, revokes sessions, and logs audit without password', async () => {
+      const teacherId = '507f1f77bcf86cd799439029';
+      const oldPasswordHash = await argon2.hash('OldTeacherPass@123', PASSWORD_ARGON2_OPTIONS);
+      const teacherDoc: any = {
+        _id: new Types.ObjectId(teacherId),
+        email: 'teacher@example.com',
+        role: UserRole.TEACHER,
+        roles: [UserRole.TEACHER],
+        passwordHash: oldPasswordHash,
+        tokenVersion: 4,
+        mustChangePassword: false,
+        save: jest.fn().mockImplementation(async () => teacherDoc),
+      };
+      resetUserModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(teacherDoc),
+      });
+
+      const result = await resetService.adminResetUserPassword(
+        teacherId,
+        {
+          newPassword: '  TeacherPass@2026  ',
+          requirePasswordChange: false,
+          reason: '  Giảng viên yêu cầu cấp lại mật khẩu  ',
+        },
+        adminActor,
+      );
+
+      expect(result).toEqual({
+        userId: teacherId,
+        email: 'teacher@example.com',
+        temporaryPassword: 'TeacherPass@2026',
+        mustChangePassword: false,
+        revokedAllSessions: true,
+      });
+      await expect(argon2.verify(teacherDoc.passwordHash, 'TeacherPass@2026')).resolves.toBe(true);
+      await expect(argon2.verify(teacherDoc.passwordHash, 'OldTeacherPass@123')).resolves.toBe(
+        false,
+      );
+      expect(teacherDoc.mustChangePassword).toBe(false);
+      expect(teacherDoc.tokenVersion).toBe(5);
+      expect(teacherDoc.save).toHaveBeenCalledTimes(1);
+      expect(authServiceMock.revokeAllUserSessions).toHaveBeenCalledWith(teacherId);
+      expect(auditServiceMock.log).toHaveBeenCalledWith({
+        action: 'ADMIN_RESET_TEACHER_PASSWORD',
+        entityType: 'User',
+        entityId: teacherDoc._id,
+        actorId: adminActor._id,
+        metadata: {
+          targetRole: UserRole.TEACHER,
+          targetRoles: [UserRole.TEACHER],
+          mustChangePassword: false,
+          reason: 'Giảng viên yêu cầu cấp lại mật khẩu',
+        },
+      });
     });
 
     it('accepts custom newPassword and requirePasswordChange: false', async () => {
@@ -434,7 +491,7 @@ describe('UsersService', () => {
         exec: jest.fn().mockResolvedValue(studentDoc),
       });
 
-      const result = await resetService.adminResetStudentPassword(
+      const result = await resetService.adminResetUserPassword(
         studentId,
         {
           newPassword: '  CustomPass@2026  ',
@@ -468,11 +525,11 @@ describe('UsersService', () => {
       });
 
       await expect(
-        resetService.adminResetStudentPassword(studentId, { newPassword: '        ' }, adminActor),
+        resetService.adminResetUserPassword(studentId, { newPassword: '        ' }, adminActor),
       ).rejects.toThrow(BadRequestException);
 
       await expect(
-        resetService.adminResetStudentPassword(studentId, { newPassword: '  short  ' }, adminActor),
+        resetService.adminResetUserPassword(studentId, { newPassword: '  short  ' }, adminActor),
       ).rejects.toThrow(BadRequestException);
 
       expect(studentDoc.save).not.toHaveBeenCalled();
@@ -480,14 +537,18 @@ describe('UsersService', () => {
       expect(auditServiceMock.log).not.toHaveBeenCalled();
     });
 
-    it.each([UserRole.ADMIN, UserRole.TEACHER])(
-      'rejects %s target with ForbiddenException code ADMIN_RESET_STUDENT_ONLY',
-      async (role) => {
+    it.each([
+      { role: UserRole.ADMIN, roles: [UserRole.ADMIN] },
+      { role: UserRole.TEACHER, roles: [UserRole.TEACHER, UserRole.ADMIN] },
+    ])(
+      'rejects target with admin role ($roles) using ForbiddenException code ADMIN_RESET_ROLE_NOT_ALLOWED',
+      async ({ role, roles }) => {
         const targetId = '507f1f77bcf86cd799439024';
         const targetDoc: any = {
           _id: new Types.ObjectId(targetId),
           email: `${role}@example.com`,
           role,
+          roles,
           save: jest.fn(),
         };
         resetUserModel.findById.mockReturnValue({
@@ -496,15 +557,15 @@ describe('UsersService', () => {
 
         let caught: unknown;
         try {
-          await resetService.adminResetStudentPassword(targetId, {}, adminActor);
+          await resetService.adminResetUserPassword(targetId, {}, adminActor);
         } catch (err) {
           caught = err;
         }
 
         expect(caught).toBeInstanceOf(ForbiddenException);
         expect((caught as ForbiddenException).getResponse()).toEqual({
-          code: 'ADMIN_RESET_STUDENT_ONLY',
-          message: 'Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên.',
+          code: 'ADMIN_RESET_ROLE_NOT_ALLOWED',
+          message: 'Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên hoặc giảng viên.',
         });
         expect(targetDoc.save).not.toHaveBeenCalled();
         expect(authServiceMock.revokeAllUserSessions).not.toHaveBeenCalled();
@@ -514,7 +575,7 @@ describe('UsersService', () => {
 
     it('rejects invalid ObjectId with BadRequestException and missing user with NotFoundException', async () => {
       await expect(
-        resetService.adminResetStudentPassword('not-valid-object-id', {}, adminActor),
+        resetService.adminResetUserPassword('not-valid-object-id', {}, adminActor),
       ).rejects.toThrow(BadRequestException);
       expect(resetUserModel.findById).not.toHaveBeenCalled();
 
@@ -522,7 +583,7 @@ describe('UsersService', () => {
         exec: jest.fn().mockResolvedValue(null),
       });
       await expect(
-        resetService.adminResetStudentPassword('507f1f77bcf86cd799439025', {}, adminActor),
+        resetService.adminResetUserPassword('507f1f77bcf86cd799439025', {}, adminActor),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -539,7 +600,7 @@ describe('UsersService', () => {
         exec: jest.fn().mockResolvedValue(studentDoc),
       });
 
-      const result = await service.adminResetStudentPassword(studentId, {}, adminActor);
+      const result = await service.adminResetUserPassword(studentId, {}, adminActor);
       expect(result.revokedAllSessions).toBe(false);
       expect(result.mustChangePassword).toBe(true);
     });
@@ -574,7 +635,7 @@ describe('UsersService', () => {
     });
 
     it('configures POST :id/reset-password with Admin role, HTTP 200, Cache-Control: no-store and delegates to service', async () => {
-      const handler = UsersController.prototype.resetStudentPassword;
+      const handler = UsersController.prototype.resetUserPassword;
       expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual([UserRole.ADMIN]);
       expect(Reflect.getMetadata(HTTP_CODE_METADATA, handler)).toBe(HttpStatus.OK);
       expect(Reflect.getMetadata(HEADERS_METADATA, handler)).toEqual([
@@ -582,7 +643,7 @@ describe('UsersService', () => {
       ]);
 
       const mockUsersService = {
-        adminResetStudentPassword: jest.fn().mockResolvedValue({
+        adminResetUserPassword: jest.fn().mockResolvedValue({
           userId: '507f1f77bcf86cd799439021',
           email: 'student@example.com',
           temporaryPassword: 'IELTS-ABCDEF',
@@ -594,8 +655,8 @@ describe('UsersService', () => {
       const actor = { _id: new Types.ObjectId() } as any;
       const dto: AdminResetPasswordDto = { requirePasswordChange: true };
 
-      const response = await controller.resetStudentPassword('507f1f77bcf86cd799439021', dto, actor);
-      expect(mockUsersService.adminResetStudentPassword).toHaveBeenCalledWith(
+      const response = await controller.resetUserPassword('507f1f77bcf86cd799439021', dto, actor);
+      expect(mockUsersService.adminResetUserPassword).toHaveBeenCalledWith(
         '507f1f77bcf86cd799439021',
         dto,
         actor,

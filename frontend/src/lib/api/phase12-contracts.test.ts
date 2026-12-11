@@ -124,8 +124,8 @@ describe("Phase 12 API contracts, schemas, query keys & mock parity", () => {
     expect(CODE_MESSAGES_VI.FEEDBACK_DAILY_LIMIT_EXCEEDED).toBe(
       "Bạn đã đạt giới hạn gửi góp ý trong ngày hôm nay (tối đa 5 lần).",
     );
-    expect(CODE_MESSAGES_VI.ADMIN_RESET_STUDENT_ONLY).toBe(
-      "Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên.",
+    expect(CODE_MESSAGES_VI.ADMIN_RESET_ROLE_NOT_ALLOWED).toBe(
+      "Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên hoặc giảng viên.",
     );
 
     const limitErr = new ApiError({
@@ -139,11 +139,11 @@ describe("Phase 12 API contracts, schemas, query keys & mock parity", () => {
 
     const resetErr = new ApiError({
       statusCode: 403,
-      code: "ADMIN_RESET_STUDENT_ONLY",
+      code: "ADMIN_RESET_ROLE_NOT_ALLOWED",
       message: "Forbidden",
     });
     expect(getFriendlyErrorMessage(resetErr)).toBe(
-      CODE_MESSAGES_VI.ADMIN_RESET_STUDENT_ONLY,
+      CODE_MESSAGES_VI.ADMIN_RESET_ROLE_NOT_ALLOWED,
     );
 
     expect(studentKeys.studySummary).toEqual(["student", "study-summary"]);
@@ -287,15 +287,25 @@ describe("Phase 12 API contracts, schemas, query keys & mock parity", () => {
     expect(resetRes.mustChangePassword).toBe(true);
     expect(resetRes.revokedAllSessions).toBe(true);
 
+    const teacherResetRes = await dispatchMockRequest<AdminResetPasswordResponse>({
+      method: "POST",
+      path: "/users/tch-01/reset-password",
+      body: { newPassword: "TeacherPass@2026", requirePasswordChange: false },
+    });
+    expect(teacherResetRes.userId).toBe("tch-01");
+    expect(teacherResetRes.temporaryPassword).toBe("TeacherPass@2026");
+    expect(teacherResetRes.mustChangePassword).toBe(false);
+    expect(teacherResetRes.revokedAllSessions).toBe(true);
+
     await expect(
       dispatchMockRequest({
         method: "POST",
-        path: "/users/tch-01/reset-password",
+        path: "/users/adm-01/reset-password",
         body: {},
       }),
     ).rejects.toMatchObject({
       statusCode: 403,
-      code: "ADMIN_RESET_STUDENT_ONLY",
+      code: "ADMIN_RESET_ROLE_NOT_ALLOWED",
     });
   });
 });

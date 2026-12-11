@@ -196,8 +196,8 @@ describe("Phase 12 UI features (Feedback, Study-Time, Admin Reset Password & Rem
     expect(await screen.findByText("11 giờ 50 phút")).toBeInTheDocument();
   });
 
-  it("shows 'Cấp mật khẩu mới' ONLY on student rows in /admin/users and reveals one-time password with Copy button", async () => {
-    const resetSpy = vi.spyOn(usersApi, "resetStudentPassword");
+  it("shows 'Cấp mật khẩu mới' on student and teacher rows (not admin) in /admin/users and reveals one-time password with Copy button", async () => {
+    const resetSpy = vi.spyOn(usersApi, "resetUserPassword");
     const writeTextMock = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText: writeTextMock },
@@ -218,8 +218,8 @@ describe("Phase 12 UI features (Feedback, Study-Time, Admin Reset Password & Rem
       within(studentRow).getByRole("button", { name: /Cấp mật khẩu mới/i }),
     ).toBeInTheDocument();
     expect(
-      within(teacherRow).queryByRole("button", { name: /Cấp mật khẩu mới/i }),
-    ).not.toBeInTheDocument();
+      within(teacherRow).getByRole("button", { name: /Cấp mật khẩu mới/i }),
+    ).toBeInTheDocument();
     expect(
       within(adminRow).queryByRole("button", { name: /Cấp mật khẩu mới/i }),
     ).not.toBeInTheDocument();
@@ -248,6 +248,33 @@ describe("Phase 12 UI features (Feedback, Study-Time, Admin Reset Password & Rem
     await waitFor(() => {
       expect(writeTextMock).toHaveBeenCalledWith(pwdField.value);
     });
+
+    fireEvent.click(screen.getByRole("button", { name: "Đóng" }));
+
+    fireEvent.click(
+      within(teacherRow).getByRole("button", { name: /Cấp mật khẩu mới/i }),
+    );
+    expect(await screen.findByText(/Cấp mật khẩu mới cho giảng viên/i)).toBeInTheDocument();
+    expect(screen.getByText(/Giảng viên:/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Mật khẩu mới tùy chọn/i), {
+      target: { value: "TeacherPass@2026" },
+    });
+    fireEvent.change(screen.getByLabelText(/Lý do cấp lại mật khẩu/i), {
+      target: { value: "Giảng viên báo quên mật khẩu." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Xác nhận cấp lại mật khẩu/i }));
+
+    expect(
+      await screen.findByText(/Chỉ hiển thị 1 lần — hãy sao chép và gửi cho giảng viên/i),
+    ).toBeInTheDocument();
+    expect(resetSpy).toHaveBeenCalledWith("tch-01", {
+      newPassword: "TeacherPass@2026",
+      requirePasswordChange: true,
+      reason: "Giảng viên báo quên mật khẩu.",
+    });
+    expect((screen.getByLabelText(/Mật khẩu tạm thời/i) as HTMLInputElement).value).toBe(
+      "TeacherPass@2026",
+    );
   });
 
   it("sends study-time heartbeats every 60s only when tab is visible and student was recently active", async () => {

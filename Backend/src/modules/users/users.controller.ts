@@ -136,15 +136,15 @@ export class UsersController {
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
   @ApiOperation({
-    summary: 'Reset a student password and return one-time temporary password (Admin only)',
+    summary: 'Reset a student or teacher password and return one-time temporary password (Admin only)',
   })
-  @ApiParam({ name: 'id', description: 'Student user ObjectId' })
-  async resetStudentPassword(
+  @ApiParam({ name: 'id', description: 'Student or teacher user ObjectId' })
+  async resetUserPassword(
     @Param('id') id: string,
     @Body() dto: AdminResetPasswordDto,
     @CurrentUser() actor: UserDocument,
   ) {
-    return this.usersService.adminResetStudentPassword(id, dto, actor);
+    return this.usersService.adminResetUserPassword(id, dto, actor);
   }
 }
 
