@@ -93,7 +93,7 @@ export const usersApi = {
     });
   },
 
-  async resetStudentPassword(
+  async resetUserPassword(
     id: string,
     payload: AdminResetPasswordRequest = {},
   ): Promise<AdminResetPasswordResponse> {
@@ -115,6 +115,13 @@ export const usersApi = {
       body,
     });
     return AdminResetPasswordResponseSchema.parse(raw);
+  },
+
+  resetStudentPassword(
+    id: string,
+    payload: AdminResetPasswordRequest = {},
+  ): Promise<AdminResetPasswordResponse> {
+    return this.resetUserPassword(id, payload);
   },
 };
 

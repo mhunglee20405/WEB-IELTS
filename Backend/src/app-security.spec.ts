@@ -4,11 +4,39 @@ import { ConfigService } from '@nestjs/config';
 import { SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import { ThrottlerException, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import { AppModule, THROTTLER_CONFIG } from './app.module';
-import { buildCorsOriginValidator, configureApp } from './main';
 import { AuthController } from './modules/auth/auth.controller';
 
 describe('Global Rate Limiting, Swagger & CORS Hardening (Group 3)', () => {
+  const originalEnv = process.env;
+  let AppModule: typeof import('./app.module').AppModule;
+  let THROTTLER_CONFIG: typeof import('./app.module').THROTTLER_CONFIG;
+  let buildCorsOriginValidator: typeof import('./main').buildCorsOriginValidator;
+  let configureApp: typeof import('./main').configureApp;
+
+  beforeAll(async () => {
+    process.env = {
+      ...originalEnv,
+      MONGODB_URI: originalEnv.MONGODB_URI || 'mongodb://localhost:27017/ielts_lms_test',
+      JWT_ACCESS_SECRET:
+        originalEnv.JWT_ACCESS_SECRET || 'test-access-secret-minimum-32-chars!!',
+      JWT_REFRESH_SECRET:
+        originalEnv.JWT_REFRESH_SECRET || 'test-refresh-secret-minimum-32-chars!',
+    };
+
+    const [appModule, mainModule] = await Promise.all([
+      import('./app.module'),
+      import('./main'),
+    ]);
+    AppModule = appModule.AppModule;
+    THROTTLER_CONFIG = appModule.THROTTLER_CONFIG;
+    buildCorsOriginValidator = mainModule.buildCorsOriginValidator;
+    configureApp = mainModule.configureApp;
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
   afterEach(() => {
     jest.restoreAllMocks();
   });
