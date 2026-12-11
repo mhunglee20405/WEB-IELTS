@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, buttonVariants, Card, PageHeader, QueryState, Tabs } from "@/components/ui";
 import { teacherExamTestsApi } from "@/lib/api/endpoints";
-import { getFriendlyErrorMessage } from "@/lib/api/error";
+import { extractApiErrorDetails, getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
 import type {
   ExamPartAuthoring,
@@ -38,6 +38,7 @@ export default function TeacherFullTestBuilderPage() {
   const [durationMinutes, setDurationMinutes] = useState(60);
   const [selectedParts, setSelectedParts] = useState<SelectedAssemblyPart[]>([]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [errorDetails, setErrorDetails] = useState<string[]>([]);
 
   const listQuery = useQuery({
     queryKey: examKeys.teacherBankList(skill, undefined, undefined),
@@ -153,7 +154,13 @@ export default function TeacherFullTestBuilderPage() {
       router.push(`/teacher/question-bank/${encodeURIComponent(id)}/edit`);
     },
     onError: (err) => {
-      setErrorBanner(err instanceof Error ? err.message : getFriendlyErrorMessage(err));
+      const details = extractApiErrorDetails(err);
+      setErrorDetails(details);
+      setErrorBanner(
+        details.length > 0
+          ? `Chưa thể xuất bản đề thi — vui lòng hoàn thiện ${details.length} mục sau:`
+          : getFriendlyErrorMessage(err),
+      );
     },
   });
 
@@ -246,7 +253,14 @@ export default function TeacherFullTestBuilderPage() {
 
       {errorBanner && (
         <div className="rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-4 py-3 text-xs font-medium text-[#B3261E] dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]">
-          {errorBanner}
+          <p className="font-semibold">{errorBanner}</p>
+          {errorDetails.length > 0 && (
+            <ul className="mt-1.5 list-disc space-y-0.5 pl-5 font-normal">
+              {errorDetails.map((detail, idx) => (
+                <li key={idx}>{detail}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -285,6 +299,7 @@ export default function TeacherFullTestBuilderPage() {
                     variant="secondary"
                     onClick={() => {
                       setErrorBanner(null);
+                      setErrorDetails([]);
                       setSelectedParts((prev) => [...prev, entry]);
                     }}
                   >

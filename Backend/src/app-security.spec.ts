@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import { ThrottlerException, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { AuthController } from './modules/auth/auth.controller';
 
 describe('Global Rate Limiting, Swagger & CORS Hardening (Group 3)', () => {
@@ -204,6 +205,51 @@ describe('Global Rate Limiting, Swagger & CORS Hardening (Group 3)', () => {
         app,
         { openapi: '3.0.0' },
         expect.any(Object),
+      );
+    });
+  });
+
+  describe('GlobalExceptionFilter Mongoose validation formatting', () => {
+    it('maps Mongoose ValidationError to 400 Bad Request with user-friendly Vietnamese errors instead of raw path strings', () => {
+      const filter = new GlobalExceptionFilter();
+      const statusFn = jest.fn();
+      const jsonFn = jest.fn();
+      statusFn.mockReturnValue({ json: jsonFn });
+
+      const host: any = {
+        switchToHttp: () => ({
+          getResponse: () => ({ status: statusFn }),
+          getRequest: () => ({
+            method: 'PUT',
+            url: '/api/v1/teacher/exam-tests/123/structure',
+            headers: {},
+            correlationId: 'corr-1',
+          }),
+        }),
+      };
+
+      const mongooseErr: any = new Error(
+        'ExamTest validation failed: parts.0.questionGroups.0.questions.5.prompt: Path `prompt` is required.',
+      );
+      mongooseErr.name = 'ValidationError';
+      mongooseErr.errors = {
+        'parts.0.questionGroups.0.questions.5.prompt': {
+          path: 'prompt',
+          kind: 'required',
+          message: 'Path `prompt` is required.',
+        },
+      };
+
+      filter.catch(mongooseErr, host);
+
+      expect(statusFn).toHaveBeenCalledWith(400);
+      expect(jsonFn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          statusCode: 400,
+          code: 'VALIDATION_ERROR',
+          message: 'Phần 1 · Nhóm 1 · Câu thứ 6: Vui lòng nhập nội dung câu hỏi.',
+          errors: ['Phần 1 · Nhóm 1 · Câu thứ 6: Vui lòng nhập nội dung câu hỏi.'],
+        }),
       );
     });
   });
