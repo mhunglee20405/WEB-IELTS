@@ -1,3 +1,4 @@
+import { createVnDailyBounds } from 'src/common/utils/timezone.util';
 import {
   Injectable,
   ConflictException,
@@ -67,6 +68,10 @@ export function extractObjectId(ref: unknown): string {
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function courseStatusForStart(startAt?: Date, endOfToday = createVnDailyBounds().deadlineAt): CourseStatus {
+  return startAt && new Date(startAt) > endOfToday ? CourseStatus.UPCOMING : CourseStatus.ACTIVE;
 }
 
 @Injectable()
@@ -212,16 +217,8 @@ export class CoursesService {
     let courseStatus = dto.status;
     if (!isAdmin) {
       courseStatus = CourseStatus.PENDING_APPROVAL;
-    } else if (!courseStatus) {
-      if (startAtDate) {
-        const now = new Date();
-        const todayStr = now.toISOString().slice(0, 10);
-        const startStr = startAtDate.toISOString().slice(0, 10);
-        courseStatus =
-          startStr > todayStr ? CourseStatus.UPCOMING : CourseStatus.ACTIVE;
-      } else {
-        courseStatus = CourseStatus.ACTIVE;
-      }
+    } else if (!courseStatus || (startAtDate && [CourseStatus.ACTIVE, CourseStatus.UPCOMING].includes(courseStatus))) {
+      courseStatus = courseStatusForStart(startAtDate);
     }
 
     const course = new this.courseModel({
@@ -273,22 +270,20 @@ export class CoursesService {
       throw new NotFoundException('Course not found');
     }
 
-    const now = new Date();
-    const todayVn = new Date(now.getTime() + 7 * 3600_000)
-      .toISOString()
-      .slice(0, 10);
-    const startVn = course.startAt
-      ? new Date(new Date(course.startAt).getTime() + 7 * 3600_000)
-        .toISOString()
-        .slice(0, 10)
-      : todayVn;
-    const nextStatus =
-      startVn > todayVn ? CourseStatus.UPCOMING : CourseStatus.ACTIVE;
+    if (course.status !== CourseStatus.PENDING_APPROVAL) {
+      throw new ConflictException('Chỉ có thể duyệt khóa học đang chờ phê duyệt');
+    }
 
+    const nextStatus = courseStatusForStart(course.startAt);
     const updated = await this.courseModel
-      .findByIdAndUpdate(id, { $set: { status: nextStatus } }, { new: true })
+      .findOneAndUpdate(
+        { _id: id, status: CourseStatus.PENDING_APPROVAL },
+        { $set: { status: nextStatus } },
+        { new: true },
+      )
       .populate('teacherId', 'fullName email')
       .exec();
+    if (!updated) throw new ConflictException('Khóa học không còn chờ phê duyệt');
 
     if (updated?.weeklySchedule?.length) {
       await this.syncCourseWeeklyLessons(updated, { replaceUntouchedFuture: false });
@@ -300,7 +295,7 @@ export class CoursesService {
           userId: extractObjectId(course.teacherId),
           type: NotificationType.OTHER,
           title: 'Khóa học đã được Quản trị viên phê duyệt',
-          body: `Khóa học "${course.title}" (${course.code}) đã được phê duyệt và chuyển sang trạng thái hoạt động.`,
+          body: `Khóa học "${course.title}" (${course.code}) đã được phê duyệt và ${nextStatus === CourseStatus.UPCOMING ? 'sắp mở' : 'đang hoạt động'}.`,
           payload: {
             courseId: extractObjectId(course._id),
             targetUrl: `/teacher/courses/${extractObjectId(course._id)}`,
@@ -309,7 +304,7 @@ export class CoursesService {
         .catch(() => undefined);
     }
 
-    return updated!;
+    return updated;
   }
 
   private async getActiveStudentCountsByCourseIds(
@@ -360,6 +355,7 @@ export class CoursesService {
     const studentCountsMap =
       await this.getActiveStudentCountsByCourseIds(courseObjectIds);
 
+    const endOfToday = createVnDailyBounds().deadlineAt;
     return items.map((c: any) => {
       const raw = typeof c.toObject === 'function' ? c.toObject() : c;
       const courseIdStr = (raw._id || raw.id)?.toString() || '';
@@ -370,14 +366,9 @@ export class CoursesService {
           : teacher?.toString() || '';
       const teacherNameStr =
         teacher && typeof teacher === 'object' ? teacher.fullName : undefined;
-      let displayStatus = raw.status;
-      if (
-        displayStatus === CourseStatus.DRAFT &&
-        raw.startAt &&
-        new Date(raw.startAt) <= new Date()
-      ) {
-        displayStatus = CourseStatus.ACTIVE;
-      }
+      const displayStatus = raw.startAt && [CourseStatus.DRAFT, CourseStatus.ACTIVE, CourseStatus.UPCOMING].includes(raw.status)
+        ? courseStatusForStart(raw.startAt, endOfToday)
+        : raw.status;
       return {
         ...raw,
         id: courseIdStr,
@@ -394,29 +385,15 @@ export class CoursesService {
     query: CourseQueryDto,
   ): void {
     if (query.status) {
-      const now = new Date();
-      if (query.status === CourseStatus.UPCOMING) {
+      if (query.status === CourseStatus.UPCOMING || query.status === CourseStatus.ACTIVE) {
+        const endOfToday = createVnDailyBounds().deadlineAt;
         conditions.push({
           $or: [
-            { status: CourseStatus.UPCOMING },
-            { status: CourseStatus.DRAFT, startAt: { $gt: now } },
+            { status: query.status, startAt: null },
             {
-              startAt: { $gt: now },
-              status: {
-                $nin: [
-                  CourseStatus.ARCHIVED,
-                  CourseStatus.PENDING_APPROVAL,
-                  CourseStatus.COMPLETED,
-                ],
-              },
+              status: { $in: [CourseStatus.DRAFT, CourseStatus.ACTIVE, CourseStatus.UPCOMING] },
+              startAt: query.status === CourseStatus.UPCOMING ? { $gt: endOfToday } : { $lte: endOfToday },
             },
-          ],
-        });
-      } else if (query.status === CourseStatus.ACTIVE) {
-        conditions.push({
-          $or: [
-            { status: CourseStatus.ACTIVE },
-            { status: CourseStatus.DRAFT, startAt: { $lte: now } },
           ],
         });
       } else {
@@ -666,6 +643,12 @@ export class CoursesService {
       dto.endDate !== undefined;
 
     const updatePayload: Record<string, unknown> = { ...dto };
+    const requestedStatus = dto.status ?? course.status;
+    if ((rawUpdateStart || isClearingStart || dto.status) &&
+        (requestedStatus === CourseStatus.ACTIVE || requestedStatus === CourseStatus.UPCOMING) &&
+        (startAt || isClearingStart)) {
+      updatePayload.status = courseStatusForStart(startAt);
+    }
     const unsetPayload: Record<string, string> = {};
     if (effectiveType) updatePayload['type'] = effectiveType;
     delete updatePayload['courseType'];

@@ -516,7 +516,7 @@ export default function StudentAssignmentTranslationPage() {
             <div>
               <h2 className="text-base font-bold">Chưa mở khóa phần dịch đối chiếu</h2>
               <p className="text-sm">
-                Bạn cần đạt tối thiểu 70% ở phần câu hỏi Reading trước khi mở khóa khu vực dịch
+                Bạn cần đạt ngưỡng yêu cầu của bài Reading trước khi mở khóa khu vực dịch
                 bài.
               </p>
             </div>

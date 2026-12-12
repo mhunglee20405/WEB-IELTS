@@ -1,3 +1,4 @@
+import { estimateBandFromPercent as estimateBand } from "../../estimate-band";
 import { ApiError } from "../error";
 import {
   PASS_SCORE_THRESHOLD,
@@ -267,15 +268,6 @@ function gradeQuestion(
     (ans) =>
       normalizeToken(ans, q.caseSensitive, q.ignorePunctuation ?? true) === studentNorm,
   );
-}
-
-function estimateBand(scorePercent: number): number {
-  if (scorePercent >= 90) return 8.5;
-  if (scorePercent >= 80) return 7.5;
-  if (scorePercent >= 70) return 6.5;
-  if (scorePercent >= 55) return 5.5;
-  if (scorePercent >= 40) return 5.0;
-  return 4.5;
 }
 
 export function createInitialExamV2MockState(): ExamV2MockState {

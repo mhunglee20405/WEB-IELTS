@@ -1,3 +1,5 @@
+import { ExamAttempt, ExamAttemptDocument } from 'src/database/schemas/exam-attempt.schema';
+import { canAttemptAssignment, isBeforeOpening, resolveAssignmentWindow } from 'src/common/utils/assignment-window';
 import {
   Injectable,
   NotFoundException,
@@ -43,7 +45,7 @@ import {
 } from './dto/assignment-query.dto';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { hasRole, isAdminActor } from 'src/common/utils/role.util';
-import { formatVnDateTime, createVnDailyBounds, createVnDailyAssignmentBounds } from 'src/common/utils/timezone.util';
+import { formatVnDateTime, createVnDailyBounds } from 'src/common/utils/timezone.util';
 import { ExerciseMapper } from 'src/modules/exercises/mappers/exercise.mapper';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { AuditService } from 'src/modules/audit/audit.service';
@@ -156,6 +158,39 @@ export function computeStudentAssignmentLifecycleStatus(
   };
 }
 
+function examSnapshot(
+  test: ExamTest,
+  scope: Pick<CreateAssignmentDto, 'requiredScope' | 'requiredPartId' | 'selectedQuestionGroupIds'>,
+): ExerciseSnapshot {
+  const mode = scope.requiredScope ?? 'FULL';
+  if (test.allowedModes?.length && !test.allowedModes.some((value) => value === mode)) {
+    throw new BadRequestException('Đề thi không hỗ trợ phạm vi đã chọn');
+  }
+  if (mode === 'PART' && !scope.requiredPartId) {
+    throw new BadRequestException('requiredPartId is required when requiredScope is PART');
+  }
+  const parts = (test.parts ?? []).filter(
+    (part) => mode === 'FULL' || extractObjectId(part) === scope.requiredPartId,
+  );
+  if (mode === 'PART' && !parts.length) {
+    throw new BadRequestException('requiredPartId does not exist in this exam test');
+  }
+  const ids = new Set(scope.selectedQuestionGroupIds);
+  const groups = parts.flatMap((part) => part.questionGroups ?? [])
+    .filter((group) => !ids.size || ids.has(extractObjectId(group)));
+  if (ids.size && groups.length !== ids.size) {
+    throw new BadRequestException('Nhóm câu hỏi không thuộc phạm vi đã chọn');
+  }
+  return {
+    title: test.title,
+    type: test.skill.toLowerCase() as ExerciseSnapshot['type'],
+    passage: parts.map((part) => part.contentHtml || (part as any).passage).filter(Boolean).join('\n\n'),
+    questions: groups.flatMap((group) => group.questions ?? []) as unknown as ExerciseSnapshot['questions'],
+    passScore: test.passScore,
+    version: test.version,
+  };
+}
+
 @Injectable()
 export class AssignmentsService implements OnModuleInit {
   private readonly logger = new Logger(AssignmentsService.name);
@@ -173,6 +208,7 @@ export class AssignmentsService implements OnModuleInit {
     @Optional() private notificationsService?: NotificationsService,
     @Optional() private auditService?: AuditService,
     @Optional() @InjectConnection() private readonly connection?: Connection,
+    @Optional() @InjectModel(ExamAttempt.name) private readonly examAttempts?: Model<ExamAttemptDocument>,
   ) {}
 
   private async runInTransaction<T>(work: (session?: any) => Promise<T>): Promise<T> {
@@ -442,6 +478,7 @@ export class AssignmentsService implements OnModuleInit {
         if (exercise.status !== ExerciseStatus.PUBLISHED) {
           errors.push('Selected exercise is not published (must be PUBLISHED)');
         }
+        if (dto.requiredScope === 'PART') errors.push('Chỉ đề thi có phần mới hỗ trợ phạm vi PART');
         questionsInScope = exercise.questions || [];
       } else if (this.examTestModel) {
         resolvedExamTest = await this.examTestModel.findById(targetExerciseId).exec();
@@ -452,42 +489,11 @@ export class AssignmentsService implements OnModuleInit {
             errors.push('Selected exam test is not published (must be PUBLISHED)');
           }
 
-          if (dto.requiredScope === 'PART') {
-            if (!dto.requiredPartId) {
-              errors.push('requiredPartId is required when requiredScope is PART');
-            } else {
-              const part = (resolvedExamTest.parts || []).find(
-                (p: any) => extractObjectId(p._id) === dto.requiredPartId,
-              );
-              if (!part) {
-                errors.push('requiredPartId does not exist in this exam test');
-              } else {
-                let groups = part.questionGroups || [];
-                if (dto.selectedQuestionGroupIds && dto.selectedQuestionGroupIds.length > 0) {
-                  const availableGroupIds = new Set(groups.map((g: any) => extractObjectId(g._id)));
-                  for (const gid of dto.selectedQuestionGroupIds) {
-                    if (!availableGroupIds.has(gid)) {
-                      errors.push(`selectedQuestionGroupId '${gid}' does not exist in the selected part`);
-                    }
-                  }
-                  groups = groups.filter((g: any) => dto.selectedQuestionGroupIds!.includes(extractObjectId(g._id)));
-                }
-                for (const g of groups) {
-                  for (const q of g.questions || []) {
-                    questionsInScope.push(q);
-                  }
-                }
-              }
-            }
-          } else {
-            // FULL scope
-            for (const part of resolvedExamTest.parts || []) {
-              for (const g of part.questionGroups || []) {
-                for (const q of g.questions || []) {
-                  questionsInScope.push(q);
-                }
-              }
-            }
+          try {
+            questionsInScope = examSnapshot(resolvedExamTest, dto).questions;
+          } catch (error) {
+            if (!(error instanceof BadRequestException)) throw error;
+            errors.push(error.message);
           }
         }
       } else {
@@ -536,16 +542,11 @@ export class AssignmentsService implements OnModuleInit {
       errors.push('Assignment must contain at least 1 question in its scope');
     }
 
-    if (dto.assignedDate) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dto.assignedDate.trim())) {
-        errors.push('assignedDate must be in YYYY-MM-DD format');
-      }
-    }
-
-    if (dto.openAt && dto.deadlineAt) {
-      if (new Date(dto.openAt).getTime() >= new Date(dto.deadlineAt).getTime()) {
-        errors.push('openAt must be strictly earlier than deadlineAt');
-      }
+    try {
+      resolveAssignmentWindow(dto);
+    } catch (error) {
+      if (!(error instanceof BadRequestException)) throw error;
+      errors.push(error.message);
     }
 
     if (dto.durationSecondsOverride !== undefined && dto.durationSecondsOverride < 0) {
@@ -582,20 +583,7 @@ export class AssignmentsService implements OnModuleInit {
       status: EnrollmentStatus.ACTIVE,
     });
 
-    let bounds: any;
-    if (dto.assignedDate || dto.targetDate) {
-      bounds = createVnDailyAssignmentBounds(dto.assignedDate || dto.targetDate);
-    } else if (dto.openAt && dto.deadlineAt) {
-      bounds = {
-        availableAt: new Date(dto.openAt),
-        dueAt: new Date(dto.deadlineAt),
-        openAt: new Date(dto.openAt),
-        deadlineAt: new Date(dto.deadlineAt),
-        assignedDate: formatVnDateTime(dto.openAt).slice(0, 10),
-      };
-    } else {
-      bounds = createVnDailyAssignmentBounds();
-    }
+    const bounds = resolveAssignmentWindow(dto);
 
     let questionsPreview: any[] = [];
     let title = dto.title || '';
@@ -850,42 +838,7 @@ export class AssignmentsService implements OnModuleInit {
       exerciseTitle = examTest.title;
       exerciseVersion = examTest.version;
 
-      let partsToInclude = examTest.parts || [];
-      if (dto.requiredScope === 'PART' && dto.requiredPartId) {
-        partsToInclude = partsToInclude.filter(
-          (p: any) => extractObjectId(p._id) === dto.requiredPartId,
-        );
-      }
-
-      const questions: any[] = [];
-      const selectedGroupSet = dto.selectedQuestionGroupIds && dto.selectedQuestionGroupIds.length > 0
-        ? new Set(dto.selectedQuestionGroupIds)
-        : null;
-
-      for (const part of partsToInclude) {
-        for (const group of part.questionGroups || []) {
-          if (selectedGroupSet && !selectedGroupSet.has(extractObjectId(group._id))) {
-            continue;
-          }
-          for (const q of group.questions || []) {
-            questions.push(q);
-          }
-        }
-      }
-
-      const passage = partsToInclude
-        .map((p: any) => p.contentHtml || p.passage)
-        .filter(Boolean)
-        .join('\n\n');
-
-      exerciseSnapshot = {
-        title: examTest.title,
-        type: examTest.skill.toLowerCase() as any,
-        passage,
-        questions,
-        passScore: examTest.passScore,
-        version: examTest.version,
-      };
+      exerciseSnapshot = examSnapshot(examTest, dto);
     }
 
     // Custom question groups override if provided
@@ -906,43 +859,8 @@ export class AssignmentsService implements OnModuleInit {
       };
     }
 
-    // 3. Determine availableAt & dueAt (openAt & deadlineAt)
-    let openAt: Date;
-    let deadlineAt: Date;
-    let assignedDate: string;
+    const { openAt, deadlineAt, assignedDate } = resolveAssignmentWindow(dto);
 
-    if (dto.assignedDate) {
-      const bounds = createVnDailyAssignmentBounds(dto.assignedDate);
-      openAt = bounds.availableAt;
-      deadlineAt = bounds.dueAt;
-      assignedDate = bounds.assignedDate;
-    } else if (dto.targetDate) {
-      const bounds = createVnDailyAssignmentBounds(dto.targetDate);
-      openAt = bounds.availableAt;
-      deadlineAt = bounds.dueAt;
-      assignedDate = bounds.assignedDate;
-    } else if (dto.openAt && (dto.deadlineAt || dto.dueAt)) {
-      openAt = new Date(dto.openAt);
-      deadlineAt = new Date((dto.deadlineAt || dto.dueAt)!);
-      assignedDate = formatVnDateTime(openAt).slice(0, 10);
-    } else if (dto.openAt && !dto.deadlineAt && !dto.dueAt) {
-      openAt = new Date(dto.openAt);
-      const bounds = createVnDailyAssignmentBounds(openAt);
-      deadlineAt = bounds.dueAt;
-      assignedDate = bounds.assignedDate;
-    } else if (!dto.openAt && (dto.deadlineAt || dto.dueAt)) {
-      deadlineAt = new Date((dto.deadlineAt || dto.dueAt)!);
-      const bounds = createVnDailyAssignmentBounds(deadlineAt);
-      openAt = bounds.availableAt;
-      assignedDate = bounds.assignedDate;
-    } else {
-      const bounds = createVnDailyAssignmentBounds();
-      openAt = bounds.availableAt;
-      deadlineAt = bounds.dueAt;
-      assignedDate = bounds.assignedDate;
-    }
-
-    // 4. Duplicate daily assignment check for same course, exercise and openAt
     if (typeof this.assignmentModel.findOne === 'function') {
       const q = this.assignmentModel.findOne({
         courseId: course._id,
@@ -1007,7 +925,7 @@ export class AssignmentsService implements OnModuleInit {
       strictExamMode: Boolean(dto.strictExamMode),
       maxAttempts: dto.maxAttempts,
       requiredScope: dto.requiredScope || 'FULL',
-      requiredPartId: dto.requiredPartId,
+      requiredPartId: dto.requiredScope === 'PART' ? dto.requiredPartId : undefined,
       allowedModes: dto.allowedModes || ['PART', 'FULL'],
       durationSecondsOverride: dto.durationSecondsOverride,
       status,
@@ -1185,7 +1103,7 @@ export class AssignmentsService implements OnModuleInit {
           { path: 'examTestId', select: 'title skill passScore' },
         ],
       })
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .exec();
 
     const requestedStatus = String(query.status || '').toLowerCase();
@@ -1250,11 +1168,10 @@ export class AssignmentsService implements OnModuleInit {
       });
     }
 
-    const total = filtered.length;
-    const paginated = filtered.slice((page - 1) * limit, page * limit);
-
     const now = new Date();
-    const saIds = paginated.map((sa: any) => sa._id);
+    const tab = 'tab' in query ? query.tab : undefined;
+    const pageSlice = (rows: typeof filtered) => rows.slice((page - 1) * limit, page * limit);
+    const saIds = (tab ? filtered : pageSlice(filtered)).map((sa) => sa._id);
     const attemptsCountMap: Record<string, number> = {};
     if (this.submissionModel && saIds.length > 0) {
       try {
@@ -1270,39 +1187,62 @@ export class AssignmentsService implements OnModuleInit {
       }
     }
 
+    const targetDefault = getRuntimeAcademicSettings().passScorePercent;
+    const getProgress = (sa: any) => {
+      const assignment = sa.assignmentId;
+      const actualAttempts = Math.max(
+        attemptsCountMap[extractObjectId(sa._id)] ?? 0, sa.attemptsCount ?? 0, sa.lastSubmittedAt ? 1 : 0,
+      );
+      const targetScore = assignment.targetScorePercent ?? targetDefault;
+      const isPassed = Boolean(sa.isTargetAchieved || sa.status === StudentAssignmentStatus.PASSED ||
+        (sa.bestScore != null && sa.bestScore >= targetScore));
+      const deadline = sa.effectiveDeadlineAt ?? assignment.deadlineAt;
+      const canAttempt = canAttemptAssignment(assignment, sa.status, actualAttempts, deadline, now.getTime());
+      return { actualAttempts, targetScore, isPassed, canAttempt };
+    };
+
+    const counts = { all: filtered.length, today: 0, open: 0, upcoming: 0, passed: 0, failed: 0, overdue: 0 };
+    if (tab) {
+      const today = formatVnDateTime(now).slice(0, 10);
+      filtered = filtered.filter((sa: any) => {
+        const assignment = sa.assignmentId;
+        const { actualAttempts, isPassed, canAttempt } = getProgress(sa);
+        const due = sa.effectiveDeadlineAt ?? assignment.deadlineAt;
+        const matches = {
+          all: true,
+          today: (assignment.assignedDate || formatVnDateTime(assignment.openAt).slice(0, 10)) === today,
+          upcoming: isBeforeOpening(assignment, now.getTime()),
+          passed: isPassed,
+          open: !isPassed && canAttempt,
+          failed: !isPassed && canAttempt && actualAttempts > 0,
+          overdue: !isPassed && (sa.status === StudentAssignmentStatus.OVERDUE || now >= new Date(due)),
+        };
+        for (const key of Object.keys(matches) as (keyof typeof matches)[]) {
+          if (key !== 'all' && matches[key]) counts[key]++;
+        }
+        return matches[tab];
+      });
+    }
+    const total = filtered.length;
+    const paginated = pageSlice(filtered);
     const refs = await this.hydrateAssignmentRefs(paginated.map((sa: any) => sa.assignmentId));
 
     const items = paginated.map((sa: any) => {
       const assignment = sa.assignmentId;
       const asgIdStr = extractObjectId(assignment._id);
       const saIdStr = extractObjectId(sa._id);
-      const actualAttempts =
-        attemptsCountMap[saIdStr] ??
-        sa.attemptsCount ??
-        (sa.lastSubmittedAt ? 1 : 0);
-      const rawSaForLifecycle = {
+      const { actualAttempts, targetScore, isPassed, canAttempt } = getProgress(sa);
+      const studentLifecycle = computeStudentAssignmentLifecycleStatus(assignment, {
         ...(typeof sa.toObject === 'function' ? sa.toObject() : sa),
         attemptsCount: actualAttempts,
-      };
-      const studentLifecycle = computeStudentAssignmentLifecycleStatus(assignment, rawSaForLifecycle, now);
-      const targetScore =
-        assignment.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent;
-      const isPassed = Boolean(
-        sa.isTargetAchieved ||
-        sa.status === StudentAssignmentStatus.PASSED ||
-        sa.status === 'passed' ||
-        (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= targetScore),
-      );
+      }, now);
       const meta = this.resolveAssignmentMediaMeta(
         typeof assignment.toObject === 'function' ? assignment.toObject() : assignment,
         refs,
       );
       const exType = meta.exerciseType;
       const isReadingEx = String(exType).toLowerCase() === 'reading';
-      const isUnopened =
-        assignment.status === AssignmentStatus.SCHEDULED ||
-        String(assignment.status || '').toLowerCase() === 'scheduled' ||
-        (Boolean(assignment.openAt) && now.getTime() < new Date(assignment.openAt).getTime());
+      const isUnopened = isBeforeOpening(assignment, now.getTime());
       const redactedExercise =
         isUnopened && meta.exercise
           ? { ...meta.exercise, id: undefined }
@@ -1349,6 +1289,7 @@ export class AssignmentsService implements OnModuleInit {
         effectiveDueAt: sa.effectiveDeadlineAt || assignment.deadlineAt,
         passed: isPassed,
         attemptsCount: actualAttempts,
+        canAttempt,
         answerReviewUnlocked: isPassed,
         translationAvailable: Boolean(isPassed && isReadingEx),
         translationStatus: sa.translationStatus || 'not_started',
@@ -1373,6 +1314,7 @@ export class AssignmentsService implements OnModuleInit {
       page,
       limit,
       totalPages: Math.ceil(total / limit),
+      ...(tab ? { counts } : {}),
     };
   }
 
@@ -1648,6 +1590,39 @@ export class AssignmentsService implements OnModuleInit {
     return { items };
   }
 
+  private async updateExamScope(assignment: AssignmentDocument, dto: UpdateAssignmentDto) {
+    const requiredScope = dto.requiredScope ?? assignment.requiredScope ?? 'FULL';
+    const requiredPartId = requiredScope === 'PART'
+      ? (dto.requiredPartId ?? assignment.requiredPartId)
+      : undefined;
+    if (requiredScope !== 'PART' && dto.requiredPartId) {
+      throw new BadRequestException('Chỉ chọn mã phần thi khi giao một phần thi');
+    }
+    const changed = requiredScope !== (assignment.requiredScope ?? 'FULL') ||
+      requiredPartId !== assignment.requiredPartId;
+    const selectedQuestionGroupIds = dto.selectedQuestionGroupIds ??
+      (changed ? [] : assignment.selectedQuestionGroupIds ?? []);
+    if (!changed && JSON.stringify(selectedQuestionGroupIds) === JSON.stringify(assignment.selectedQuestionGroupIds ?? [])) return;
+    if (assignment.customQuestionGroups?.length) {
+      throw new BadRequestException('Không thể thay đổi phạm vi đề có nhóm câu hỏi tùy chỉnh');
+    }
+    const test = await this.examTestModel?.findById(assignment.examTestId ?? assignment.exerciseId).exec();
+    if (!test) throw new BadRequestException('Không tìm thấy đề thi để đổi phạm vi');
+    const snapshot = examSnapshot(test, { requiredScope, requiredPartId, selectedQuestionGroupIds });
+    if (!snapshot.questions.length) throw new BadRequestException('Phạm vi đã chọn không có câu hỏi');
+
+    const filter = { assignmentId: assignment._id };
+    if (await this.examAttempts?.exists(filter) || await this.submissionModel?.exists(filter)) {
+      throw new ConflictException('Không thể đổi phạm vi sau khi học viên đã bắt đầu làm bài');
+    }
+    assignment.requiredScope = requiredScope;
+    assignment.requiredPartId = requiredPartId;
+    assignment.selectedQuestionGroupIds = selectedQuestionGroupIds;
+    assignment.allowedModes = [requiredScope];
+    assignment.exerciseSnapshot = snapshot;
+    assignment.exerciseVersion = test.version;
+  }
+
   async update(id: string, dto: UpdateAssignmentDto, actor: UserDocument) {
     if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Students cannot update assignments');
@@ -1689,41 +1664,17 @@ export class AssignmentsService implements OnModuleInit {
     if (dto.targetScorePercent !== undefined) {
       assignment.targetScorePercent = dto.targetScorePercent;
     }
-    if (dto.selectedQuestionGroupIds !== undefined) {
-      assignment.selectedQuestionGroupIds = dto.selectedQuestionGroupIds;
-    }
+    await this.updateExamScope(assignment, dto);
     if (dto.durationSecondsOverride !== undefined) {
       assignment.durationSecondsOverride = dto.durationSecondsOverride;
     }
 
-    let datesModified = false;
-    let newOpenAt = assignment.openAt;
-    let newDeadlineAt = assignment.deadlineAt;
-    const oldDeadline = assignment.deadlineAt;
-
-    if (dto.assignedDate) {
-      const bounds = createVnDailyAssignmentBounds(dto.assignedDate);
-      newOpenAt = bounds.availableAt;
-      newDeadlineAt = bounds.dueAt;
+    if (dto.assignedDate != null || dto.openAt || dto.deadlineAt || dto.dueAt) {
+      const oldDeadline = assignment.deadlineAt;
+      const bounds = resolveAssignmentWindow(dto, assignment);
       assignment.assignedDate = bounds.assignedDate;
-      datesModified = true;
-    } else {
-      if (dto.openAt) {
-        newOpenAt = new Date(dto.openAt);
-        datesModified = true;
-      }
-      const deadlineInput = dto.deadlineAt || dto.dueAt;
-      if (deadlineInput) {
-        newDeadlineAt = new Date(deadlineInput);
-        datesModified = true;
-      }
-    }
-
-    if (datesModified) {
-      if (newOpenAt.getTime() >= newDeadlineAt.getTime()) {
-        throw new BadRequestException('openAt must be earlier than deadlineAt');
-      }
-      assignment.openAt = newOpenAt;
+      assignment.openAt = bounds.openAt;
+      const newDeadlineAt = bounds.deadlineAt;
       assignment.deadlineAt = newDeadlineAt;
 
       // Update student assignments whose deadline was synced with the assignment deadline

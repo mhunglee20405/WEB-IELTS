@@ -1,3 +1,6 @@
+import { canAttemptAssignment } from "@/lib/student/assignment-access";
+import type { AssignmentFilterTab } from "../types";
+import { estimateBandFromPercent as estimateBand } from "../../estimate-band";
 import { getMonthKeyInTimezone, getVnDailyWindowSync, getZonedDateParts } from "@/lib/time/vn-time";
 import { ApiError } from "../error";
 import type { BootstrapAdminPayload } from "../endpoints/system";
@@ -437,8 +440,6 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
 
     const activeCourse = mockState.courses.find((c) => c.status === "active") ?? mockState.courses[0];
     const gradedMine = mineAssignments.filter((sa) => sa.bestScore !== null);
-    const estimateBand = (pct: number) =>
-      pct >= 90 ? 8.5 : pct >= 82 ? 8.0 : pct >= 75 ? 7.5 : pct >= 68 ? 7.0 : pct >= 60 ? 6.5 : pct >= 52 ? 6.0 : pct >= 42 ? 5.5 : 5.0;
     const skillBuckets = new Map<string, number[]>();
     for (const sa of gradedMine) {
       const arr = skillBuckets.get(sa.exerciseType) ?? [];
@@ -1044,7 +1045,25 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       (sa) => !sa.studentId || sa.studentId === user.id,
     );
     const items = statusFilter ? mine.filter((sa) => sa.status === statusFilter) : mine;
-    return paginate(items, sp) as T;
+    const tab = sp.get("tab") as AssignmentFilterTab | null;
+    if (!tab) return paginate(items, sp) as T;
+    const now = Date.now();
+    const today = getZonedDateParts(now).dateKey;
+    const counts = { all: 0, today: 0, open: 0, upcoming: 0, passed: 0, failed: 0, overdue: 0 };
+    const filtered = items.filter((item) => {
+      const open = !item.passed && canAttemptAssignment(item, now);
+      const matches = {
+        all: true, today: item.assignedDate === today, open,
+        upcoming: Date.parse(item.openAt) > now, passed: item.passed,
+        failed: open && item.attemptsCount > 0,
+        overdue: !item.passed && (item.status === "overdue" || now >= Date.parse(item.effectiveDueAt)),
+      };
+      for (const key of Object.keys(matches) as AssignmentFilterTab[]) {
+        if (matches[key]) counts[key]++;
+      }
+      return matches[tab];
+    });
+    return { ...paginate(filtered, sp), counts } as T;
   }
   const courseAssignmentsMatch = /^\/assignments\/course\/([^/]+)$/.exec(pathname);
   if (method === "GET" && courseAssignmentsMatch) {

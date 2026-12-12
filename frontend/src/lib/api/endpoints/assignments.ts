@@ -2,6 +2,7 @@ import { isMockApiMode } from "../../env";
 import { apiRequest, buildQueryString } from "../client";
 import type {
   Assignment,
+  AssignmentFilterTab,
   CreateAssignmentRequest,
   PaginatedResponse,
   StudentAssignmentSummary,
@@ -56,13 +57,23 @@ export const assignmentsApi = {
   },
 
   listMine(
-    query: ListAssignmentsQuery = {},
-  ): Promise<PaginatedResponse<StudentAssignmentSummary>> {
+    query: ListAssignmentsQuery & { tab?: AssignmentFilterTab } = {},
+  ): Promise<PaginatedResponse<StudentAssignmentSummary> & { counts?: Record<AssignmentFilterTab, number> }> {
     const qs = buildQueryString({ ...query });
     return apiRequest<PaginatedResponse<StudentAssignmentSummary>>({
       method: "GET",
       path: `/assignments/mine${qs}`,
     });
+  },
+
+  async listAllMine() {
+    const first = await assignmentsApi.listMine({ page: 1, limit: 100 });
+    const items = [...first.items];
+    for (let page = 2; page <= first.totalPages; page++) {
+      const next = await assignmentsApi.listMine({ page, limit: 100 });
+      items.push(...next.items);
+    }
+    return { items };
   },
 
   listByCourse(

@@ -41,8 +41,9 @@ export default function StudentAssignmentReviewPage() {
   });
 
   const summaryFallbackQuery = useQuery({
-    queryKey: studentKeys.assignments("all", "all", 1),
-    queryFn: () => assignmentsApi.listMine({ page: 1, limit: 100 }),
+    queryKey: studentKeys.assignmentSummaries,
+    queryFn: () => assignmentsApi.listAllMine(),
+    enabled: detailQuery.isError,
   });
 
   const summary = summaryFallbackQuery.data?.items.find(
@@ -111,7 +112,7 @@ export default function StudentAssignmentReviewPage() {
     <div className="space-y-6">
       <PageHeader
         title="Xem lại đáp án & giải thích"
-        subtitle="Đáp án chuẩn chỉ được mở khóa sau khi bạn đạt từ 70% trở lên."
+        subtitle="Đáp án chuẩn chỉ được mở khóa khi bạn đạt ngưỡng của bài."
         actions={
           !reviewQuery.isLoading && !isAnswerLocked ? (
             <div className="flex flex-wrap gap-2">

@@ -1108,6 +1108,39 @@ describe('AssignmentsService', () => {
       expect(res.totalPages).toBe(2);
     });
 
+    it('filters before pagination and counts only eligible retakes across all pages', async () => {
+      const rows = Array.from({ length: 109 }, (_, index) => ({
+        _id: new Types.ObjectId(),
+        studentId: student1Id,
+        effectiveDeadlineAt: new Date(Date.now() + 86400_000),
+        status: StudentAssignmentStatus.SUBMITTED,
+        attemptsCount: 1,
+        assignmentId: {
+          _id: new Types.ObjectId(),
+          courseId: sampleCourse,
+          exerciseId: examTestId,
+          title: 'Homework ' + index,
+          openAt: new Date(Date.now() - 1000),
+          deadlineAt: new Date(Date.now() + 86400_000),
+          status: AssignmentStatus.SCHEDULED,
+          allowRetake: index !== 0,
+          maxAttempts: index === 1 ? 1 : 2,
+        },
+      }));
+      fullStudentAssignmentModel.find.mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(rows) }),
+        }),
+      });
+      const result = await fullService.findMine(student1Actor, { tab: 'failed', page: 2, limit: 100 });
+      expect(result.counts).toMatchObject({ all: 109, open: 107, failed: 107, upcoming: 0 });
+      expect(result.total).toBe(107);
+      expect(result.items).toHaveLength(7);
+      expect(result.items[6]).toMatchObject({
+        title: 'Homework 108', exerciseId: examTestId.toHexString(), canAttempt: true, isAvailable: true,
+      });
+    });
+
     it('accepts StudentAssignmentStatus and active -> published in AssignmentQueryDto and delegates STUDENT findAll to findMine (Minor 1)', async () => {
       const pipe = new ValidationPipe({
         whitelist: true,

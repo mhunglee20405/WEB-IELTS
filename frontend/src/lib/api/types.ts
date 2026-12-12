@@ -417,6 +417,9 @@ export interface CreateAssignmentRequest {
 }
 
 export interface UpdateAssignmentRequest {
+  requiredScope?: "FULL" | "PART";
+  requiredPartId?: string | null;
+  selectedQuestionGroupIds?: string[];
   title?: string;
   dueAt?: string;
   status?: AssignmentStatus;
@@ -441,7 +444,10 @@ export interface AssignmentReadingPassageContext {
   passageVocabs?: PassageVocabItem[];
 }
 
+export type AssignmentFilterTab = "all" | "today" | "open" | "upcoming" | "passed" | "failed" | "overdue";
+
 export interface StudentAssignmentSummary {
+  canAttempt?: boolean;
   studentAssignmentId: string;
   assignmentId: string;
   courseId: string;

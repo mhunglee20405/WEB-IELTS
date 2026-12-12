@@ -58,7 +58,7 @@ const STATUS_MAP: Record<string, StatusConfig> = {
   not_started: { label: "Chưa mở", tone: "muted" },
   in_progress: { label: "Đang làm", tone: "info", symbol: "▸" },
   submitted: { label: "Đã nộp", tone: "info", symbol: "▸" },
-  passed: { label: "Đạt (>=70%)", tone: "pass", symbol: "✓" },
+  passed: { label: "Đã đạt", tone: "pass", symbol: "✓" },
   overdue: { label: "Quá hạn", tone: "error", symbol: "✕" },
   extended: { label: "Đã gia hạn", tone: "warn", symbol: "!" },
   pending: { label: "Chờ duyệt", tone: "warn", symbol: "!" },

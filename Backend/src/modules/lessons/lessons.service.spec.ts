@@ -244,6 +244,10 @@ describe('LessonsService', () => {
       await expect(
         service.cancel(lessonId.toHexString(), teacherAActor),
       ).rejects.toThrow(UnprocessableEntityException);
+      await expect(
+        service.update(lessonId.toHexString(), { status: LessonStatus.CANCELLED }, teacherAActor),
+      ).rejects.toThrow(UnprocessableEntityException);
+      expect(lessonModel.findByIdAndUpdate).not.toHaveBeenCalled();
     });
   });
 

@@ -1,3 +1,4 @@
+import { isBeforeOpening, OPENABLE_STATUSES } from 'src/common/utils/assignment-window';
 import {
   BadRequestException,
   ConflictException,
@@ -149,11 +150,9 @@ export class VocabularyService {
         if (!a) continue;
         const st = String(a.status || '').toLowerCase();
         if (st === AssignmentStatus.DRAFT) continue;
-        const isUnopened =
-          st === AssignmentStatus.SCHEDULED ||
-          (Boolean(a.openAt) && nowMs < new Date(a.openAt).getTime());
+        const isUnopened = isBeforeOpening(a, nowMs);
         const isStrictActive =
-          (st === AssignmentStatus.PUBLISHED || st === AssignmentStatus.AVAILABLE) &&
+          OPENABLE_STATUSES.includes(st as AssignmentStatus) &&
           Boolean(a.strictExamMode);
         if (isUnopened || isStrictActive) {
           const aid = extractObjectId(a._id);
@@ -176,10 +175,7 @@ export class VocabularyService {
           if (!sa || sa.status === StudentAssignmentStatus.EXCUSED) continue;
           const a = lockingAsgMap.get(extractObjectId(sa.assignmentId));
           if (!a) continue;
-          const st = String(a.status || '').toLowerCase();
-          const isUnopened =
-            st === AssignmentStatus.SCHEDULED ||
-            (Boolean(a.openAt) && nowMs < new Date(a.openAt).getTime());
+          const isUnopened = isBeforeOpening(a, nowMs);
           if (isUnopened) {
             throw new ForbiddenException({
               statusCode: 403,

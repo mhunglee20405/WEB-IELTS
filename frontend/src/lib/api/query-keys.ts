@@ -3,6 +3,7 @@ export const studentKeys = {
   lessons: (from: string, to: string) => ["student", "lessons", from, to] as const,
   courses: (status?: string, page = 1) =>
     ["student", "courses", status ?? "all", page] as const,
+  assignmentSummaries: ["student", "assignments", "summaries"] as const,
   assignments: (status?: string, assignedDate?: string, page = 1) =>
     ["student", "assignments", status ?? "all", assignedDate ?? "all", page] as const,
   notificationsRoot: ["student", "notifications"] as const,

@@ -57,17 +57,17 @@ export class CreateAssignmentDto {
 
   @ApiPropertyOptional({ example: '2026-11-20T06:00:00.000Z', description: 'Explicit UTC open timestamp' })
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   openAt?: string;
 
   @ApiPropertyOptional({ example: '2026-11-21T06:00:00.000Z', description: 'Explicit UTC deadline timestamp' })
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   deadlineAt?: string;
 
   @ApiPropertyOptional({ example: '2026-11-21T06:00:00.000Z', description: 'Explicit UTC deadline/due timestamp alias' })
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   dueAt?: string;
 
   @ApiPropertyOptional({ example: 'Asia/Ho_Chi_Minh', description: 'Local timezone' })

@@ -1,3 +1,4 @@
+import { NotificationsService } from '../notifications/notifications.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken, getConnectionToken } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
@@ -14,6 +15,7 @@ import { StudentAssignmentStatus } from 'src/database/schemas/enums';
 
 describe('DeadlinesService', () => {
   let service: DeadlinesService;
+  const notify = jest.fn().mockResolvedValue(undefined);
   let studentAssignmentModel: any;
   let assignmentModel: any;
   let courseModel: any;
@@ -65,6 +67,7 @@ describe('DeadlinesService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DeadlinesService,
+        { provide: NotificationsService, useValue: { create: notify } },
         { provide: getModelToken(StudentAssignment.name), useValue: studentAssignmentModel },
         { provide: getModelToken(Assignment.name), useValue: assignmentModel },
         { provide: getModelToken(Course.name), useValue: courseModel },
@@ -296,7 +299,7 @@ describe('DeadlinesService', () => {
       expect(res.newPenaltiesCount).toBe(1);
     });
 
-    it('filters overdue processing to Course.status === ACTIVE and Assignment.status === PUBLISHED, and checks net sum(deltaPoints) > 0 after reversal (JOB-02)', async () => {
+    it('filters overdue processing to Course.status === ACTIVE and opened published, available or scheduled assignments, and checks net sum(deltaPoints) > 0 after reversal (JOB-02)', async () => {
       const { AssignmentStatus, CourseStatus } = await import('src/database/schemas/enums');
       const activeCourseId = new Types.ObjectId();
       const publishedAsgId = new Types.ObjectId();
@@ -333,6 +336,7 @@ describe('DeadlinesService', () => {
         status: StudentAssignmentStatus.OVERDUE,
       });
 
+      notify.mockClear();
       // Previous +1 penalty was reversed via extension (-1), so netPoints === 0, chargeCount === 1, manualWaiverCount === 0
       penaltyModel.aggregate = jest.fn().mockReturnValue({
         session: jest
@@ -348,10 +352,14 @@ describe('DeadlinesService', () => {
       expect(assignmentModel.find).toHaveBeenCalledWith(
         expect.objectContaining({
           courseId: { $in: [activeCourseId] },
-          status: AssignmentStatus.PUBLISHED,
+          status: { $in: [AssignmentStatus.PUBLISHED, AssignmentStatus.AVAILABLE, AssignmentStatus.SCHEDULED] },
+          openAt: { $lte: referenceDate },
         }),
       );
       expect(res.newPenaltiesCount).toBe(1);
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+        idempotencyKey: 'notif:penalty:overdue:' + studentAssignmentId + ':2',
+      }));
     });
 
     it('does NOT re-charge overdue penalty when previous penalty was manually waived by teacher/admin (manualWaiverCount > 0)', async () => {

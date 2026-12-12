@@ -1,3 +1,5 @@
+import { isBeforeOpening, OPENABLE_STATUSES } from 'src/common/utils/assignment-window';
+import { estimateBandFromPercent } from 'src/common/utils/estimate-band';
 import {
   Injectable,
   NotFoundException,
@@ -230,11 +232,9 @@ export class ExamAttemptsService {
       if (!a) continue;
       const st = String(a.status || '').toLowerCase();
       if (st === AssignmentStatus.DRAFT) continue;
-      const isUnopened =
-        st === AssignmentStatus.SCHEDULED ||
-        (Boolean(a.openAt) && nowMs < new Date(a.openAt).getTime());
+      const isUnopened = isBeforeOpening(a, nowMs);
       const isStrictActive =
-        (st === AssignmentStatus.PUBLISHED || st === AssignmentStatus.AVAILABLE) &&
+        OPENABLE_STATUSES.includes(st as AssignmentStatus) &&
         Boolean(a.strictExamMode);
       if (isUnopened || isStrictActive) {
         const aid = extractObjectId(a._id);
@@ -263,10 +263,7 @@ export class ExamAttemptsService {
       if (!sa || sa.status === StudentAssignmentStatus.EXCUSED) continue;
       const a = candidateAsgMap.get(extractObjectId(sa.assignmentId));
       if (!a) continue;
-      const st = String(a.status || '').toLowerCase();
-      const isUnopened =
-        st === AssignmentStatus.SCHEDULED ||
-        (Boolean(a.openAt) && nowMs < new Date(a.openAt).getTime());
+      const isUnopened = isBeforeOpening(a, nowMs);
       if (isUnopened) {
         throw new ForbiddenException({
           statusCode: 403,
@@ -1548,26 +1545,19 @@ export class ExamAttemptsService {
       totalCount: stats.totalCount,
     }));
 
-    let ieltsBandEstimate: number | null = null;
-    if (scorePercent >= 90) ieltsBandEstimate = 9.0;
-    else if (scorePercent >= 82) ieltsBandEstimate = 8.5;
-    else if (scorePercent >= 75) ieltsBandEstimate = 8.0;
-    else if (scorePercent >= 68) ieltsBandEstimate = 7.5;
-    else if (scorePercent >= 60) ieltsBandEstimate = 7.0;
-    else if (scorePercent >= 52) ieltsBandEstimate = 6.5;
-    else if (scorePercent >= 45) ieltsBandEstimate = 6.0;
-    else if (scorePercent >= 38) ieltsBandEstimate = 5.5;
-    else if (scorePercent >= 30) ieltsBandEstimate = 5.0;
-    else ieltsBandEstimate = 4.5;
+    const ieltsBandEstimate = estimateBandFromPercent(scorePercent);
 
     const attemptId = extractObjectId(attempt._id);
     const testId = extractObjectId(test._id);
 
     const submittedAtDate = attempt.submittedAt || new Date();
     const startedAtDate = attempt.startedAt || new Date();
+    const finishedAtMs = attempt.expiresAt
+      ? Math.min(submittedAtDate.getTime(), new Date(attempt.expiresAt).getTime())
+      : submittedAtDate.getTime();
     const timeSpentSeconds = Math.max(
       0,
-      Math.round((submittedAtDate.getTime() - startedAtDate.getTime()) / 1000),
+      Math.round((finishedAtMs - startedAtDate.getTime()) / 1000),
     );
 
     return {

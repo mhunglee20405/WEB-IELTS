@@ -258,7 +258,7 @@ function StudentReadingTranslationWorkspaceInner({
 
       <PageHeader
         title="Không gian dịch bài đọc IELTS Reading"
-        subtitle="Hoàn thiện bản dịch tiếng Việt cho các Passage bạn đã đạt tối thiểu 70%."
+        subtitle="Hoàn thiện bản dịch tiếng Việt cho các Passage đã đạt yêu cầu."
       />
 
       {/* Dynamic Multi-Passage Selector from Backend Eligibility */}
@@ -290,7 +290,7 @@ function StudentReadingTranslationWorkspaceInner({
               <span
                 key={p.passageId}
                 aria-disabled="true"
-                title={p.lockReason ?? "Chưa đủ 70% để mở khóa dịch"}
+                title={p.lockReason ?? "Chưa đạt ngưỡng mở khóa dịch"}
                 className="inline-flex min-h-10 cursor-not-allowed items-center gap-2 rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-500"
               >
                 <Lock className="h-3.5 w-3.5" />
@@ -309,7 +309,7 @@ function StudentReadingTranslationWorkspaceInner({
               Passage này chưa được mở khóa luyện dịch
             </h2>
             <p className="mt-1.5 text-sm text-slate-700">
-              Bạn cần hoàn thành bài đọc Passage này hoặc Full Test với số điểm từ 70% trở lên để mở khóa trình biên tập dịch.
+              Bạn cần đạt ngưỡng yêu cầu của Passage này hoặc Full Test để mở khóa trình biên tập dịch.
             </p>
             <Link
               href={`/student/practice/${encodeURIComponent(testId)}`}

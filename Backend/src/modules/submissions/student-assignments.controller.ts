@@ -1,3 +1,4 @@
+import { canAttemptAssignment } from 'src/common/utils/assignment-window';
 import {
   Controller,
   Get,
@@ -474,6 +475,7 @@ export class StudentAssignmentsController {
       .exec();
 
     const passed = this.isStudentAssignmentPassed(sa, assignment);
+    const attemptsCount = Math.max(actualAttemptsCount, sa.attemptsCount ?? 0, sa.lastSubmittedAt ? 1 : 0);
     const resolvedType = readingCtx.exerciseType || exerciseType;
     const shouldStripVocabsForStrictExam =
       isStudent && Boolean(assignment.strictExamMode) && !passed;
@@ -510,7 +512,8 @@ export class StudentAssignmentsController {
       effectiveDueAt: new Date(effectiveDueAt).toISOString(),
       timezone: 'Asia/Ho_Chi_Minh',
       status: passed ? StudentAssignmentStatus.PASSED : sa.status,
-      attemptsCount: actualAttemptsCount || (sa as any).attemptsCount || (sa.lastSubmittedAt ? 1 : 0),
+      attemptsCount,
+      canAttempt: canAttemptAssignment(assignment, sa.status, attemptsCount, effectiveDueAt, Date.now()),
       bestScore: sa.bestScore ?? null,
       passThreshold: exercisePublic.passThreshold,
       passed,

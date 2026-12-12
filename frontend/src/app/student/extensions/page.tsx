@@ -458,8 +458,8 @@ function ExtensionsContent() {
   });
 
   const assignmentsQuery = useQuery({
-    queryKey: studentKeys.assignments("all", "all", 1),
-    queryFn: () => assignmentsApi.listMine({ page: 1, limit: 100 }),
+    queryKey: studentKeys.assignmentSummaries,
+    queryFn: () => assignmentsApi.listAllMine(),
   });
 
   const profileQuery = useQuery({

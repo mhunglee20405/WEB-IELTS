@@ -768,7 +768,8 @@ describe('ExamAttemptsService', () => {
         mode: ExamMode.PART,
         partId: part1Id.toHexString(),
         status: AttemptStatus.IN_PROGRESS,
-        expiresAt: new Date(Date.now() - 5000),
+        startedAt: new Date(1000),
+        expiresAt: new Date(2000),
         scopeQuestionIds: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
         savedAnswers: new Map([['1', 'TRUE']]),
       };
@@ -776,6 +777,9 @@ describe('ExamAttemptsService', () => {
         exec: jest.fn().mockResolvedValue(attemptDoc),
       });
 
+      examAttemptModel.findOneAndUpdate.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({ ...attemptDoc, status: AttemptStatus.AUTO_SUBMITTED, submittedAt: new Date(6000) }),
+      });
       const res = await service.submitAttempt(
         attemptDoc._id.toHexString(),
         {
@@ -792,6 +796,7 @@ describe('ExamAttemptsService', () => {
         student,
       );
 
+      expect(res.timeSpentSeconds).toBe(1);
       // Only the previously saved '1' is graded -> 1/10 = 10%
       expect(res.correctCount).toBe(1);
       expect(res.scorePercent).toBe(10);

@@ -240,7 +240,7 @@ export default function StudentPracticeDetailPage() {
                       </div>
                       <p className="text-xs leading-relaxed text-[#66636F] dark:text-[#A39FB0]">
                         Chọn 1 {test.skill === "READING" ? "Passage" : "Section"} để luyện tập trung
-                        và mở phần dịch nếu đạt ≥ 70%.
+                        và mở phần dịch khi đạt ngưỡng yêu cầu.
                       </p>
                     </div>
                   </label>

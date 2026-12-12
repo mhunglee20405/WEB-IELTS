@@ -304,6 +304,26 @@ describe('Phase 10: Daily Assignment Scheduling & Teacher-Configurable IELTS Ass
       );
     });
 
+    it('persists a changed draft scope and rejects parts outside the exam', async () => {
+      const api = request(app.getHttpServer());
+      const token = 'Bearer ' + teacher1Token;
+      const draft = await api.post('/api/v1/assignments').set('Authorization', token)
+        .send({ courseId, exerciseId: readingTestId, action: 'draft', requiredScope: 'FULL',
+          openAt: new Date(Date.now() + 424242).toISOString(),
+          dueAt: new Date(Date.now() + 86400000).toISOString() })
+        .expect(201);
+      const path = '/api/v1/assignments/' + draft.body.data.id;
+      await api.patch(path).set('Authorization', token)
+        .send({ requiredScope: 'PART', requiredPartId: courseId }).expect(400);
+      await api.patch(path).set('Authorization', token)
+        .send({ requiredScope: 'PART', requiredPartId: passage1Id }).expect(200);
+      const part = await api.get(path).set('Authorization', token).expect(200);
+      expect(part.body.data).toMatchObject({ requiredScope: 'PART', requiredPartId: passage1Id });
+      await api.patch(path).set('Authorization', token).send({ requiredScope: 'FULL' }).expect(200);
+      const full = await api.get(path).set('Authorization', token).expect(200);
+      expect(full.body.data).toMatchObject({ requiredScope: 'FULL', requiredPartId: null });
+    });
+
     it('AC-06a: POST /assignments/preview returns preview data without persisting to DB', async () => {
       const res = await request(app.getHttpServer())
         .post('/api/v1/assignments/preview')

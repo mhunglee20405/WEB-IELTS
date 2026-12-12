@@ -268,6 +268,10 @@ export class LessonsService {
       this.coursesService.assertTeacherOwns(course, extractObjectId(actor._id));
     }
 
+    if (dto.status === LessonStatus.CANCELLED && lesson.status === LessonStatus.COMPLETED) {
+      throw new UnprocessableEntityException('Cannot cancel a completed lesson');
+    }
+
     const rawStart = dto.startAt || dto.startTime;
     const rawEnd = dto.endAt || dto.endTime;
     const startAt = rawStart ? new Date(rawStart) : lesson.startAt;
@@ -294,30 +298,7 @@ export class LessonsService {
   }
 
   async cancel(id: string, actor: UserDocument): Promise<LessonResponse> {
-    if (!Types.ObjectId.isValid(id)) throw new NotFoundException('Lesson not found');
-
-    const lesson = await this.lessonModel.findById(id).exec();
-    if (!lesson) throw new NotFoundException('Lesson not found');
-
-    const course = await this.courseModel.findById(lesson.courseId).exec();
-    if (!course) throw new NotFoundException('Course not found');
-
-    if (!isAdminActor(actor)) {
-      if (!hasRole(actor, UserRole.TEACHER)) {
-        throw new ForbiddenException('Students cannot manage lessons');
-      }
-      this.coursesService.assertTeacherOwns(course, extractObjectId(actor._id));
-    }
-
-    if (lesson.status === LessonStatus.COMPLETED) {
-      throw new UnprocessableEntityException('Cannot cancel a completed lesson');
-    }
-
-    const cancelled = await this.lessonModel
-      .findByIdAndUpdate(id, { $set: { status: LessonStatus.CANCELLED } }, { new: true })
-      .exec();
-
-    return this.mapLesson(cancelled!);
+    return this.update(id, { status: LessonStatus.CANCELLED }, actor);
   }
 
   async remove(id: string, actor: UserDocument): Promise<{ deleted: true; id: string }> {

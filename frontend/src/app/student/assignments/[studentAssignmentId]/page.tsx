@@ -1,5 +1,7 @@
 "use client";
 
+import { canAttemptAssignment } from "@/lib/student/assignment-access";
+
 import {
   ArrowLeft,
   ArrowRight,
@@ -144,6 +146,10 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
     },
   });
 
+  const canAttempt = canAttemptAssignment({
+    ...detail,
+    attemptsCount: Math.max(detail.attemptsCount, latestResult?.attemptNo ?? 0),
+  }, nowMs);
   const bestScore = latestResult?.bestScore ?? detail.bestScore;
   const passThreshold =
     detail.passThreshold ?? detail.exercise?.passThreshold ?? PASS_SCORE_THRESHOLD;
@@ -227,7 +233,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
               id: qKey,
             }}
             value={answers[qKey] ?? ""}
-            disabled={submitMutation.isPending || isDeadlinePassed}
+            disabled={submitMutation.isPending || !canAttempt}
             onChange={(nextVal) => handleAnswerChange(qKey, nextVal)}
           />
         );
@@ -270,11 +276,11 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
         <button
           type="button"
           onClick={() => setConfirmOpen(true)}
-          disabled={submitMutation.isPending || totalQuestions === 0 || isDeadlinePassed}
+          disabled={submitMutation.isPending || totalQuestions === 0 || !canAttempt}
           className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Send className="h-4 w-4" aria-hidden={true} />
-          {submitMutation.isPending ? "Đang chấm điểm..." : isDeadlinePassed ? "Đã hết hạn nộp" : "Nộp bài"}
+          {submitMutation.isPending ? "Đang chấm điểm..." : isDeadlinePassed ? "Đã hết hạn nộp" : !canAttempt ? "Không còn lượt làm bài" : "Nộp bài"}
         </button>
       </div>
     </div>
@@ -326,7 +332,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
         </div>
       </div>
 
-      {detail.examTestId ? (
+      {detail.examTestId && canAttempt ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-sm">
           <div>
             <p className="font-bold text-blue-950">
@@ -365,7 +371,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
               <p className="text-sm">
                 {latestResult.passed
                   ? "Chúc mừng! Bạn đã mở khóa đáp án chi tiết và phần dịch đối chiếu (với bài Reading)."
-                  : `Cần tối thiểu ${passThreshold}% để mở khóa đáp án. Đáp án đúng vẫn được giữ bí mật để bạn tiếp tục luyện lại.`}
+                  : `Cần tối thiểu ${passThreshold}% để mở khóa đáp án.`}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -377,7 +383,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
                   Mở đáp án chi tiết
                   <ArrowRight className="h-4 w-4" aria-hidden={true} />
                 </Link>
-              ) : (
+              ) : canAttempt ? (
                 <button
                   type="button"
                   onClick={() => setLatestResult(null)}
@@ -386,7 +392,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
                   <RotateCcw className="h-4 w-4" aria-hidden={true} />
                   Tiếp tục sửa và làm lại
                 </button>
-              )}
+              ) : null}
               {latestResult.translationAvailable ? (
                 <Link
                   href={`/student/assignments/${detail.studentAssignmentId}/translation`}
@@ -503,7 +509,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
                         <StatusBadge
                           status={item.passed ? "passed" : "submitted"}
                           labelOverride={
-                            item.passed ? "Đạt (≥70%)" : "Chưa đạt"
+                            item.passed ? "Đã đạt" : "Chưa đạt"
                           }
                         />
                       </div>
@@ -573,8 +579,8 @@ export default function StudentAssignmentWorkspacePage() {
     detailQuery.error.code === "ASSIGNMENT_NOT_OPEN_YET";
 
   const listFallbackQuery = useQuery({
-    queryKey: studentKeys.assignments("all", "all", 1),
-    queryFn: () => assignmentsApi.listMine({ page: 1, limit: 100 }),
+    queryKey: studentKeys.assignmentSummaries,
+    queryFn: () => assignmentsApi.listAllMine(),
     enabled: isNotOpenError,
   });
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { estimateBandFromPercent } from "@/lib/estimate-band";
+
 import {
   AlertTriangle,
   ArrowRight,
@@ -25,17 +27,6 @@ import { PASS_SCORE_THRESHOLD, getExerciseTypeLabel } from "@/lib/api/types";
 import { isHttpsUrl } from "@/lib/sanitize/html";
 import { useNowMs } from "@/lib/time/use-now";
 import { formatVnDate, formatVnTime, getZonedDateParts } from "@/lib/time/vn-time";
-
-function estimateBandFromPercent(percent: number): number {
-  if (percent >= 90) return 8.5;
-  if (percent >= 82) return 8.0;
-  if (percent >= 75) return 7.5;
-  if (percent >= 68) return 7.0;
-  if (percent >= 60) return 6.5;
-  if (percent >= 52) return 6.0;
-  if (percent >= 42) return 5.5;
-  return 5.0;
-}
 
 function getFirstName(fullName?: string): string {
   if (!fullName) return "bạn";

@@ -34,7 +34,7 @@ describe("DataTable & QueryState", () => {
       "scope",
       "row",
     );
-    expect(screen.getByText("Đạt (>=70%)")).toBeInTheDocument();
+    expect(screen.getByText("Đã đạt")).toBeInTheDocument();
   });
 
   it("renders alert error state with requestId and working retry button", async () => {

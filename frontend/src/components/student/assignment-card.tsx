@@ -1,3 +1,4 @@
+import { canAttemptAssignment } from "@/lib/student/assignment-access";
 import {
   BookOpen,
   CalendarClock,
@@ -60,6 +61,7 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
     (item.bestScore !== null && item.bestScore !== undefined && item.bestScore >= passThreshold),
   );
 
+  const canAttempt = canAttemptAssignment(item, nowMs);
   const badgeStatus = isPreOpen
     ? "upcoming"
     : isPassed
@@ -109,11 +111,11 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
           {!isPreOpen ? (
             <>
               <MetaTag variant="neutral">Số lần làm: {item.attemptsCount}</MetaTag>
-              {item.bestScore !== null ? (
+              {item.bestScore != null ? (
                 <MetaTag variant={isPassed ? "success" : "warning"}>
                   Điểm cao nhất: {item.bestScore}% (Yêu cầu &ge; {passThreshold}%)
                 </MetaTag>
-              ) : null}
+              ) : <MetaTag variant="neutral">Yêu cầu ≥ {passThreshold}%</MetaTag>}
               {item.answerReviewUnlocked || isPassed ? (
                 <MetaTag variant="success">Đã mở đáp án chi tiết</MetaTag>
               ) : null}
@@ -192,15 +194,17 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
               <CheckCircle2 className="h-3.5 w-3.5 text-[#0B6E4F] dark:text-[#5FD3A6]" aria-hidden={true} />
               Xem lại đáp án
             </Link>
-            <Link
-              href={`/student/assignments/${item.studentAssignmentId}`}
-              className={buttonVariants({ variant: "soft", size: "sm" })}
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
-              Làm lại bài tập
-            </Link>
+            {canAttempt ? (
+              <Link
+                href={`/student/assignments/${item.studentAssignmentId}`}
+                className={buttonVariants({ variant: "soft", size: "sm" })}
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
+                Làm lại bài tập
+              </Link>
+            ) : null}
           </div>
-        ) : (
+        ) : canAttempt ? (
           <Link
             href={`/student/assignments/${item.studentAssignmentId}`}
             className={buttonVariants({ variant: "soft", size: "sm", className: "min-h-10" })}
@@ -208,6 +212,10 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
             {ctaLabel}
             <span className="sr-only">: {item.title}</span>
           </Link>
+        ) : (
+          <span className="text-sm text-slate-600">
+            {remaining.isOverdue || item.status === "overdue" ? "Đã hết hạn nộp" : "Không còn lượt làm bài"}
+          </span>
         )}
 
         {!isPreOpen && !isPassed ? (

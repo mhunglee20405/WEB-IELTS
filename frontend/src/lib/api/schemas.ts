@@ -461,6 +461,7 @@ export const AssignmentReadingPassageContextSchema = z.object({
 });
 
 export const StudentAssignmentSummarySchema = z.object({
+  canAttempt: z.boolean().optional(),
   studentAssignmentId: z.string(),
   assignmentId: z.string(),
   courseId: z.string(),

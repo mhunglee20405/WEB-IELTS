@@ -29,17 +29,17 @@ export class UpdateAssignmentDto {
 
   @ApiPropertyOptional({ example: '2026-11-20T06:00:00.000Z' })
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   openAt?: string;
 
   @ApiPropertyOptional({ example: '2026-11-21T06:00:00.000Z' })
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   deadlineAt?: string;
 
   @ApiPropertyOptional({ example: '2026-11-21T06:00:00.000Z', description: 'Alias for deadlineAt' })
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   dueAt?: string;
 
   @ApiPropertyOptional()

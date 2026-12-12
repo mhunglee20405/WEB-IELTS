@@ -1,3 +1,4 @@
+import { OPENABLE_STATUSES } from 'src/common/utils/assignment-window';
 import {
   Injectable,
   NotFoundException,
@@ -24,7 +25,6 @@ import {
 } from 'src/database/schemas/student-profile.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
-  AssignmentStatus,
   CourseStatus,
   NotificationType,
   StudentAssignmentStatus,
@@ -115,6 +115,11 @@ export class DeadlinesService {
       effectiveDeadlineAt: { $lt: referenceDate },
     };
 
+    const openedAssignment = {
+      status: { $in: OPENABLE_STATUSES },
+      openAt: { $lte: referenceDate },
+    };
+
     if (actor && !isAdminActor(actor)) {
       if (!hasRole(actor, UserRole.TEACHER)) {
         throw new ForbiddenException('Students cannot manage overdue assignments');
@@ -139,7 +144,7 @@ export class DeadlinesService {
           ? (await this.execOptional<any[]>(
             this.assignmentModel.find({
               courseId: { $in: activeCourseIds },
-              status: AssignmentStatus.PUBLISHED,
+              ...openedAssignment,
             }),
           )) || []
           : [];
@@ -163,7 +168,7 @@ export class DeadlinesService {
                 effectiveCourseIds.length === 1
                   ? effectiveCourseIds[0]
                   : { $in: effectiveCourseIds },
-              status: AssignmentStatus.PUBLISHED,
+              ...openedAssignment,
             }),
           )) || []
           : [];
@@ -185,7 +190,7 @@ export class DeadlinesService {
       const publishedAssignments = await this.execOptional<any[]>(
         this.assignmentModel?.find?.({
           ...(activeCourseIds !== null ? { courseId: { $in: activeCourseIds } } : {}),
-          status: AssignmentStatus.PUBLISHED,
+          ...openedAssignment,
         }),
       );
       if (publishedAssignments !== undefined) {
@@ -214,13 +219,13 @@ export class DeadlinesService {
     for (const sa of overdueList) {
       const idempotencyKey = `penalty:overdue:${sa._id}`;
       let wasProcessed = false;
-      let penaltyCreated = false;
+      let penaltyKey: string | undefined;
 
       const session = await this.connection.startSession();
       try {
         await session.withTransaction(async () => {
           wasProcessed = false;
-          penaltyCreated = false;
+          penaltyKey = undefined;
           const updateResult = this.studentAssignmentModel.findOneAndUpdate(
             {
               _id: sa._id,
@@ -336,13 +341,13 @@ export class DeadlinesService {
               { $inc: { penaltyPointsCache: configuredPenaltyPoints } },
               { session },
             );
-            penaltyCreated = true;
+            penaltyKey = resolvedIdempotencyKey;
           }
         });
         if (wasProcessed) {
           processedCount++;
         }
-        if (penaltyCreated) {
+        if (penaltyKey) {
           newPenaltiesCount++;
           if (this.notificationsService) {
             // Dispatch notification to student asynchronously after commit
@@ -358,7 +363,7 @@ export class DeadlinesService {
                 },
                 sendEmail: true,
                 emailTemplateKey: 'assignment-overdue',
-                idempotencyKey: `notif:overdue:${sa._id}`,
+                idempotencyKey: `notif:${penaltyKey}`,
               })
               .catch((err) => this.logger.warn(`Failed to notify overdue assignment: ${err.message}`));
           }

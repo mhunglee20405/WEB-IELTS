@@ -99,6 +99,7 @@ describe('CoursesService', () => {
         }),
       }),
       countDocuments: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(1) }),
+      findOneAndUpdate: jest.fn(),
       findByIdAndUpdate: jest.fn().mockReturnValue({
         populate: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(sampleCourse) }),
       }),
@@ -242,6 +243,20 @@ describe('CoursesService', () => {
         adminId.toHexString(),
       );
       expect(result.status).toBe(CourseStatus.ACTIVE);
+    });
+
+    it('treats tomorrow at midnight VN as upcoming even when UTC is still today', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-12T13:00:00+07:00'));
+      try {
+        const result = await service.create({
+          code: 'IELTS-VN', title: 'Tomorrow', startBand: 5, targetBand: 6.5,
+          type: CourseType.GROUP, teacherId: teacherAId.toHexString(),
+          startAt: '2026-12-13T00:00:00+07:00',
+        }, adminActor);
+        expect(result.status).toBe(CourseStatus.UPCOMING);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('should preserve explicitly passed status (e.g. ACTIVE or UPCOMING)', async () => {
@@ -513,7 +528,7 @@ describe('CoursesService', () => {
         ),
       ).rejects.toThrow(ForbiddenException);
 
-      courseModel.findByIdAndUpdate.mockReturnValue({
+      courseModel.findOneAndUpdate.mockReturnValue({
         populate: jest.fn().mockReturnValue({
           exec: jest.fn().mockResolvedValue({
             ...sampleCourse,
@@ -525,6 +540,14 @@ describe('CoursesService', () => {
 
       const approved = await (service as any).approve(courseId.toHexString(), adminActor);
       expect(approved.status).toBe(CourseStatus.ACTIVE);
+    });
+
+    it('refuses reapproval of a completed course without writing', async () => {
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ ...sampleCourse, status: CourseStatus.COMPLETED }),
+      });
+      await expect(service.approve(courseId.toHexString(), adminActor)).rejects.toMatchObject({ status: 409 });
+      expect(courseModel.findOneAndUpdate).not.toHaveBeenCalled();
     });
 
     it('auto-generates recurring weekly lessons in Asia/Ho_Chi_Minh and skips deletedScheduleSlotKeys & isManuallyEdited lessons', async () => {
@@ -912,20 +935,15 @@ describe('CoursesService', () => {
       findMock.mockClear();
       await service.findAll(adminActor, { status: CourseStatus.UPCOMING });
       const upcomingFilter = findMock.mock.calls[0][0];
-      expect(upcomingFilter.$or).toEqual(
-        expect.arrayContaining([
-          { status: CourseStatus.UPCOMING },
-          expect.objectContaining({
-            status: {
-              $nin: [
-                CourseStatus.ARCHIVED,
-                CourseStatus.PENDING_APPROVAL,
-                CourseStatus.COMPLETED,
-              ],
-            },
-          }),
-        ]),
-      );
+      expect(upcomingFilter.$or).toEqual([
+        { status: CourseStatus.UPCOMING, startAt: null },
+        {
+          status: { $in: [CourseStatus.DRAFT, CourseStatus.ACTIVE, CourseStatus.UPCOMING] },
+          startAt: { $gt: expect.any(Date) },
+        },
+      ]);
+      await service.findAll(adminActor, { status: CourseStatus.ACTIVE });
+      expect(findMock.mock.calls[1][0].$or[1].startAt.$lte).toEqual(upcomingFilter.$or[1].startAt.$gt);
 
       courseModel.findById.mockReturnValue({
         exec: jest.fn().mockResolvedValue({

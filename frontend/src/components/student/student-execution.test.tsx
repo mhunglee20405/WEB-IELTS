@@ -1,3 +1,4 @@
+import StudentAssignmentsPage from "@/app/student/assignments/page";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -67,6 +68,37 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
     mockStudentAssignmentId = "sa-01";
     mockSearchQuery = "";
     window.localStorage.clear();
+  });
+
+  it("uses server tab totals, paginates and hides exhausted retakes", async () => {
+    const item = {
+      studentAssignmentId: "row-1", assignmentId: "a", courseId: "c", courseTitle: "IELTS",
+      title: "Reading A", exerciseType: "reading", assignedDate: "2026-12-12",
+      openAt: "2020-01-01T00:00:00Z", dueAt: "2099-01-01T00:00:00Z",
+      effectiveDueAt: "2099-01-01T00:00:00Z", timezone: "Asia/Ho_Chi_Minh",
+      status: "submitted", attemptsCount: 1, bestScore: 75, passThreshold: 80,
+      passed: false, answerReviewUnlocked: false, translationAvailable: false,
+      translationStatus: "not_started", penaltyApplied: false, allowRetake: false,
+    } as const;
+    const list = vi.spyOn(assignmentsApi, "listMine").mockImplementation(async (query) => ({
+      items: query?.tab === "failed" ? [] : [{ ...item, title: query?.page === 2 ? "Reading B" : item.title }],
+      page: query?.page ?? 1, total: 109, totalPages: 6, limit: 20,
+      counts: { all: 109, open: 0, failed: 0, today: 0, upcoming: 0, passed: 0, overdue: 0 },
+    }));
+    try {
+      renderWithQuery(<StudentAssignmentsPage />);
+      expect(await screen.findByText("Reading A")).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /Tất cả/ })).toHaveTextContent("109");
+      expect(screen.getByText(/Yêu cầu ≥ 80%/)).toBeInTheDocument();
+      expect(screen.queryByText(/70%/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /Làm lại bài/ })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Trang sau" }));
+      expect(await screen.findByText("Reading B")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("tab", { name: /Cần làm lại/ }));
+      await waitFor(() => expect(list).toHaveBeenLastCalledWith({ tab: "failed", page: 1, limit: 20 }));
+    } finally {
+      list.mockRestore();
+    }
   });
 
   it("renders all 6 IELTS question types cleanly", () => {

@@ -339,7 +339,7 @@ export default function StudentExamResultPage() {
                       {result.translationEligibilityHint ??
                         (result.passed
                           ? "Các Passage đủ điều kiện đã được mở khóa dịch."
-                          : "Hãy đạt tối thiểu 70% ở Passage hoặc Full Test để mở khóa dịch tiếng Việt.")}
+                          : `Hãy đạt tối thiểu ${result.passThresholdPercent}% ở Passage hoặc Full Test để mở khóa dịch tiếng Việt.`)}
                     </p>
                   </div>
 

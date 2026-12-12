@@ -68,7 +68,14 @@ export class AssignmentQueryDto {
   to?: string;
 }
 
+const STUDENT_TABS = ['all', 'today', 'open', 'upcoming', 'passed', 'failed', 'overdue'] as const;
+
 export class StudentAssignmentQueryDto {
+  @ApiPropertyOptional({ enum: [...STUDENT_TABS] })
+  @IsOptional()
+  @IsIn(STUDENT_TABS)
+  tab?: typeof STUDENT_TABS[number];
+
   @ApiPropertyOptional({ default: 1, minimum: 1 })
   @IsOptional()
   @Type(() => Number)

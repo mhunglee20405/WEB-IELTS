@@ -1,3 +1,4 @@
+import { ExamAttempt, ExamAttemptSchema } from 'src/database/schemas/exam-attempt.schema';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AssignmentsController } from './assignments.controller';
@@ -25,6 +26,7 @@ import { AuditModule } from 'src/modules/audit/audit.module';
       { name: Assignment.name, schema: AssignmentSchema },
       { name: Course.name, schema: CourseSchema },
       { name: Exercise.name, schema: ExerciseSchema },
+      { name: ExamAttempt.name, schema: ExamAttemptSchema },
       { name: ExamTest.name, schema: ExamTestSchema },
       { name: Enrollment.name, schema: EnrollmentSchema },
       { name: StudentAssignment.name, schema: StudentAssignmentSchema },
