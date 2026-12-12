@@ -726,7 +726,7 @@ export function CourseForm({
             {values.weeklySchedule.map((slot, idx) => (
               <div
                 key={`${idx}-${slot.dayOfWeek}`}
-                className="grid items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5 sm:grid-cols-[130px_115px_115px_1fr_auto] dark:border-slate-800 dark:bg-slate-900"
+                className="grid items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5 sm:grid-cols-[130px_148px_148px_1fr_auto] dark:border-slate-800 dark:bg-slate-900"
               >
                 <select
                   aria-label={`Thứ học buổi ${idx + 1}`}
@@ -750,7 +750,7 @@ export function CourseForm({
                   onChange={(e) =>
                     handleUpdateSlot(idx, { startTimeHm: e.target.value })
                   }
-                  className="lms-input h-9 py-1 text-xs tabular-nums sm:text-sm"
+                  className="lms-input h-9 min-w-[140px] px-2.5 py-1 text-xs tabular-nums sm:text-sm"
                 />
 
                 <input
@@ -760,7 +760,7 @@ export function CourseForm({
                   onChange={(e) =>
                     handleUpdateSlot(idx, { endTimeHm: e.target.value })
                   }
-                  className="lms-input h-9 py-1 text-xs tabular-nums sm:text-sm"
+                  className="lms-input h-9 min-w-[140px] px-2.5 py-1 text-xs tabular-nums sm:text-sm"
                 />
 
                 <input
