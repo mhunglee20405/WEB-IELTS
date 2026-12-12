@@ -109,6 +109,16 @@ export function CourseForm({
   const isLockedPendingApproval =
     isTeacherCreating ||
     (actorRole === "teacher" && initialCourse?.status === "pending_approval");
+  const showPendingApprovalOption =
+    actorRole === "admin" && initialCourse?.status === "pending_approval";
+
+  const normalizedInitialStatus: CourseStatus = isTeacherCreating
+    ? "pending_approval"
+    : initialCourse?.status === "draft"
+      ? "active"
+      : initialCourse?.status === "archived"
+        ? "completed"
+        : (initialCourse?.status ?? "active");
 
   const [values, setValues] = useState<CourseFormValues>(() => ({
     code: initialCourse?.code ?? "",
@@ -117,9 +127,7 @@ export function CourseForm({
     courseType: initialCourse?.courseType ?? "group",
     startBand: String(initialCourse?.startBand ?? 5.0),
     targetBand: String(initialCourse?.targetBand ?? 6.5),
-    status: isTeacherCreating
-      ? "pending_approval"
-      : (initialCourse?.status ?? "active"),
+    status: normalizedInitialStatus,
     teacherId:
       initialCourse?.teacherId ||
       currentUserCard?.id ||
@@ -479,9 +487,10 @@ export function CourseForm({
             >
               <option value="active">Đang hoạt động</option>
               <option value="upcoming">Sắp mở</option>
-              <option value="pending_approval">Chờ quản trị phê duyệt</option>
-              <option value="draft">Bản nháp</option>
-              {actorRole === "admin" ? <option value="archived">Lưu trữ</option> : null}
+              <option value="completed">Đã kết thúc</option>
+              {showPendingApprovalOption ? (
+                <option value="pending_approval">Chờ quản trị phê duyệt</option>
+              ) : null}
             </select>
           )}
         </div>

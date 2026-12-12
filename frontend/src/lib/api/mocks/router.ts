@@ -630,6 +630,8 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     let list = mockState.courses;
     if (status) {
       list = list.filter((c) => c.status === status);
+    } else {
+      list = list.filter((c) => c.status !== "archived");
     }
     if (search) {
       list = list.filter(

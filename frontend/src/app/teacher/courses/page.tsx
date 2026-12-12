@@ -19,15 +19,14 @@ import {
 import { coursesApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
 
-type CourseFilter = "all" | "active" | "upcoming" | "pending_approval" | "draft" | "archived";
+type CourseFilter = "all" | "active" | "upcoming" | "pending_approval" | "completed";
 
 const COURSE_TABS: readonly TabItem<CourseFilter>[] = [
   { id: "all", label: "Tất cả" },
   { id: "active", label: "Đang hoạt động" },
   { id: "pending_approval", label: "Chờ phê duyệt" },
   { id: "upcoming", label: "Sắp mở" },
-  { id: "draft", label: "Bản nháp" },
-  { id: "archived", label: "Lưu trữ" },
+  { id: "completed", label: "Đã kết thúc" },
 ];
 
 const SHORT_DAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];

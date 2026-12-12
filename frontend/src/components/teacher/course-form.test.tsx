@@ -147,4 +147,23 @@ describe("CourseForm — Course Status and Date Interaction", () => {
       }),
     ]);
   });
+
+  it("omits draft and archived course status options and exposes active/upcoming/completed", () => {
+    renderWithClient(
+      <CourseForm
+        mode="create"
+        actorRole="admin"
+        isPending={false}
+        serverError={null}
+        submitLabel="Tạo khóa học"
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    const statusSelect = screen.getByLabelText(/Trạng thái/i) as HTMLSelectElement;
+    const optionValues = Array.from(statusSelect.options).map((o) => o.value);
+    expect(optionValues).toEqual(["active", "upcoming", "completed"]);
+    expect(optionValues).not.toContain("draft");
+    expect(optionValues).not.toContain("archived");
+  });
 });

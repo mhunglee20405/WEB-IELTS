@@ -233,8 +233,7 @@ export default function AdminCoursesPage() {
           <option value="pending_approval">Chờ quản trị phê duyệt</option>
           <option value="active">Đang hoạt động</option>
           <option value="upcoming">Sắp mở</option>
-          <option value="draft">Bản nháp</option>
-          <option value="archived">Lưu trữ</option>
+          <option value="completed">Đã kết thúc</option>
         </select>
 
         <SearchInput

@@ -28,7 +28,7 @@ const COURSE_TABS: readonly TabItem<CourseFilter>[] = [
   { id: "all", label: "Tất cả" },
   { id: "active", label: "Đang học" },
   { id: "upcoming", label: "Sắp khai giảng" },
-  { id: "archived", label: "Đã hoàn thành" },
+  { id: "completed", label: "Đã hoàn thành" },
 ];
 
 export default function StudentCoursesPage() {
@@ -112,7 +112,7 @@ export default function StudentCoursesPage() {
 
                     <dl className="grid gap-2 rounded-[2px] bg-[#F5F5F5] px-3.5 py-3 text-xs text-[#47454F] sm:grid-cols-2 dark:bg-[#22202B] dark:text-[#C9C7D1]">
                       {typeof course.startBand === "number" ||
-                      typeof course.targetBand === "number" ? (
+                        typeof course.targetBand === "number" ? (
                         <div className="flex items-center gap-1.5">
                           <GraduationCap
                             className="h-3.5 w-3.5 shrink-0 text-[#5538EE] dark:text-[#A998FF]"

@@ -832,7 +832,9 @@ describe('CoursesService', () => {
       });
 
       await service.findAll(dualTeacherAdmin, { page: 1, limit: 10 });
-      expect(courseModel.find).toHaveBeenLastCalledWith({});
+      expect(courseModel.find).toHaveBeenLastCalledWith({
+        status: { $ne: CourseStatus.ARCHIVED },
+      });
     });
 
     it('supports clearing startDate, endDate, and defaultMeetUrl by passing null in UpdateCourseDto and CoursesService.update (F-12)', async () => {
@@ -883,6 +885,69 @@ describe('CoursesService', () => {
         }),
         expect.objectContaining({ new: true }),
       );
+    });
+
+    it('excludes ARCHIVED courses by default in findAll, keeps PENDING_APPROVAL/COMPLETED out of UPCOMING, and blocks Teacher from setting DRAFT/ARCHIVED or reverting to PENDING_APPROVAL', async () => {
+      const findMock = jest.fn().mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          skip: jest.fn().mockReturnValue({
+            limit: jest.fn().mockReturnValue({
+              sort: jest.fn().mockReturnValue({
+                exec: jest.fn().mockResolvedValue([]),
+              }),
+            }),
+          }),
+        }),
+      });
+      courseModel.find = findMock;
+      courseModel.countDocuments = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue(0),
+      });
+
+      await service.findAll(adminActor, {});
+      expect(findMock).toHaveBeenCalledWith({
+        status: { $ne: CourseStatus.ARCHIVED },
+      });
+
+      findMock.mockClear();
+      await service.findAll(adminActor, { status: CourseStatus.UPCOMING });
+      const upcomingFilter = findMock.mock.calls[0][0];
+      expect(upcomingFilter.$or).toEqual(
+        expect.arrayContaining([
+          { status: CourseStatus.UPCOMING },
+          expect.objectContaining({
+            status: {
+              $nin: [
+                CourseStatus.ARCHIVED,
+                CourseStatus.PENDING_APPROVAL,
+                CourseStatus.COMPLETED,
+              ],
+            },
+          }),
+        ]),
+      );
+
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleCourse,
+          status: CourseStatus.ACTIVE,
+          teacherId: teacherAId,
+        }),
+      });
+
+      await expect(
+        service.update(courseId.toHexString(), { status: CourseStatus.DRAFT }, teacherAActor),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.update(courseId.toHexString(), { status: CourseStatus.ARCHIVED }, teacherAActor),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.update(
+          courseId.toHexString(),
+          { status: CourseStatus.PENDING_APPROVAL },
+          teacherAActor,
+        ),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });

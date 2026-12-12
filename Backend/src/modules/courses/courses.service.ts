@@ -83,7 +83,7 @@ export class CoursesService {
     private studentProfileModel?: Model<StudentProfileDocument>,
     @Optional()
     private readonly notificationsService?: NotificationsService,
-  ) {}
+  ) { }
 
   private async runInTransaction<T>(work: (session?: any) => Promise<T>): Promise<T> {
     if (typeof this.connection?.startSession !== 'function') {
@@ -279,8 +279,8 @@ export class CoursesService {
       .slice(0, 10);
     const startVn = course.startAt
       ? new Date(new Date(course.startAt).getTime() + 7 * 3600_000)
-          .toISOString()
-          .slice(0, 10)
+        .toISOString()
+        .slice(0, 10)
       : todayVn;
     const nextStatus =
       startVn > todayVn ? CourseStatus.UPCOMING : CourseStatus.ACTIVE;
@@ -400,7 +400,16 @@ export class CoursesService {
           $or: [
             { status: CourseStatus.UPCOMING },
             { status: CourseStatus.DRAFT, startAt: { $gt: now } },
-            { startAt: { $gt: now }, status: { $ne: CourseStatus.ARCHIVED } },
+            {
+              startAt: { $gt: now },
+              status: {
+                $nin: [
+                  CourseStatus.ARCHIVED,
+                  CourseStatus.PENDING_APPROVAL,
+                  CourseStatus.COMPLETED,
+                ],
+              },
+            },
           ],
         });
       } else if (query.status === CourseStatus.ACTIVE) {
@@ -413,6 +422,8 @@ export class CoursesService {
       } else {
         conditions.push({ status: query.status });
       }
+    } else {
+      conditions.push({ status: { $ne: CourseStatus.ARCHIVED } });
     }
     if (query.type) conditions.push({ type: query.type });
     if (query.search) {
@@ -567,8 +578,8 @@ export class CoursesService {
       if (dto.teacherId && dto.teacherId !== actorHex) {
         throw new ForbiddenException('Teachers cannot reassign course ownership');
       }
-      if (dto.status === CourseStatus.ARCHIVED) {
-        throw new ForbiddenException('Only Admin can archive courses');
+      if (dto.status === CourseStatus.ARCHIVED || dto.status === CourseStatus.DRAFT) {
+        throw new ForbiddenException('Trạng thái khóa học này không được phép thiết lập bởi giảng viên');
       }
       if (
         course.status === CourseStatus.PENDING_APPROVAL &&
@@ -577,6 +588,14 @@ export class CoursesService {
       ) {
         throw new ForbiddenException(
           'Khóa học đang chờ Quản trị viên phê duyệt, giảng viên không thể tự kích hoạt',
+        );
+      }
+      if (
+        course.status !== CourseStatus.PENDING_APPROVAL &&
+        dto.status === CourseStatus.PENDING_APPROVAL
+      ) {
+        throw new ForbiddenException(
+          'Khóa học đã được phê duyệt, không thể chuyển ngược về chờ phê duyệt',
         );
       }
     }
@@ -714,14 +733,14 @@ export class CoursesService {
 
           const syncPromise = session
             ? this.enrollmentModel.updateMany(
-                { courseId: courseObjectId, status: EnrollmentStatus.ACTIVE },
-                { $set: { isOneToOneActive: true } },
-                { session },
-              )
+              { courseId: courseObjectId, status: EnrollmentStatus.ACTIVE },
+              { $set: { isOneToOneActive: true } },
+              { session },
+            )
             : this.enrollmentModel.updateMany(
-                { courseId: courseObjectId, status: EnrollmentStatus.ACTIVE },
-                { $set: { isOneToOneActive: true } },
-              );
+              { courseId: courseObjectId, status: EnrollmentStatus.ACTIVE },
+              { $set: { isOneToOneActive: true } },
+            );
           if (typeof (syncPromise as any)?.exec === 'function') {
             await (syncPromise as any).exec();
           } else {
@@ -730,14 +749,14 @@ export class CoursesService {
         } else if (isSwitchingToGroup) {
           const unsetPromise = session
             ? this.enrollmentModel.updateMany(
-                { courseId: courseObjectId },
-                { $unset: { isOneToOneActive: '' } },
-                { session },
-              )
+              { courseId: courseObjectId },
+              { $unset: { isOneToOneActive: '' } },
+              { session },
+            )
             : this.enrollmentModel.updateMany(
-                { courseId: courseObjectId },
-                { $unset: { isOneToOneActive: '' } },
-              );
+              { courseId: courseObjectId },
+              { $unset: { isOneToOneActive: '' } },
+            );
           if (typeof (unsetPromise as any)?.exec === 'function') {
             await (unsetPromise as any).exec();
           } else {
