@@ -722,46 +722,61 @@ export function CourseForm({
             <strong>Thêm buổi dạy trong tuần</strong> để hệ thống tự lên lịch dạy.
           </p>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {values.weeklySchedule.map((slot, idx) => (
               <div
                 key={`${idx}-${slot.dayOfWeek}`}
-                className="grid items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5 sm:grid-cols-[130px_148px_148px_1fr_auto] dark:border-slate-800 dark:bg-slate-900"
+                className="space-y-2 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900"
               >
-                <select
-                  aria-label={`Thứ học buổi ${idx + 1}`}
-                  value={slot.dayOfWeek}
-                  onChange={(e) =>
-                    handleUpdateSlot(idx, { dayOfWeek: Number(e.target.value) })
-                  }
-                  className="lms-input h-9 py-1 text-xs sm:text-sm"
-                >
-                  {WEEKDAY_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label={`Thứ học buổi ${idx + 1}`}
+                    value={slot.dayOfWeek}
+                    onChange={(e) =>
+                      handleUpdateSlot(idx, { dayOfWeek: Number(e.target.value) })
+                    }
+                    className="lms-input h-9 w-full py-1 text-xs sm:w-36 sm:text-sm"
+                  >
+                    {WEEKDAY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
 
-                <input
-                  type="time"
-                  aria-label={`Giờ bắt đầu buổi ${idx + 1}`}
-                  value={slot.startTimeHm}
-                  onChange={(e) =>
-                    handleUpdateSlot(idx, { startTimeHm: e.target.value })
-                  }
-                  className="lms-input h-9 min-w-[140px] px-2.5 py-1 text-xs tabular-nums sm:text-sm"
-                />
+                  <div className="flex flex-1 flex-wrap items-center gap-2 sm:flex-none">
+                    <input
+                      type="time"
+                      aria-label={`Giờ bắt đầu buổi ${idx + 1}`}
+                      value={slot.startTimeHm}
+                      onChange={(e) =>
+                        handleUpdateSlot(idx, { startTimeHm: e.target.value })
+                      }
+                      className="lms-input h-9 w-[148px] px-2.5 py-1 text-xs tabular-nums sm:text-sm"
+                    />
+                    <span className="text-xs font-medium text-slate-400" aria-hidden={true}>
+                      –
+                    </span>
+                    <input
+                      type="time"
+                      aria-label={`Giờ kết thúc buổi ${idx + 1}`}
+                      value={slot.endTimeHm}
+                      onChange={(e) =>
+                        handleUpdateSlot(idx, { endTimeHm: e.target.value })
+                      }
+                      className="lms-input h-9 w-[148px] px-2.5 py-1 text-xs tabular-nums sm:text-sm"
+                    />
+                  </div>
 
-                <input
-                  type="time"
-                  aria-label={`Giờ kết thúc buổi ${idx + 1}`}
-                  value={slot.endTimeHm}
-                  onChange={(e) =>
-                    handleUpdateSlot(idx, { endTimeHm: e.target.value })
-                  }
-                  className="lms-input h-9 min-w-[140px] px-2.5 py-1 text-xs tabular-nums sm:text-sm"
-                />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveSlot(idx)}
+                    aria-label={`Xóa buổi dạy ${idx + 1}`}
+                    className="ml-auto inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-red-200 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
+                  </button>
+                </div>
 
                 <input
                   type="text"
@@ -769,17 +784,8 @@ export function CourseForm({
                   value={slot.title ?? ""}
                   onChange={(e) => handleUpdateSlot(idx, { title: e.target.value })}
                   placeholder="Chuyên đề (tùy chọn, VD: Reading & Listening)"
-                  className="lms-input h-9 py-1 text-xs sm:text-sm"
+                  className="lms-input h-9 w-full py-1 text-xs sm:text-sm"
                 />
-
-                <button
-                  type="button"
-                  onClick={() => handleRemoveSlot(idx)}
-                  aria-label={`Xóa buổi dạy ${idx + 1}`}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-red-200 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
-                </button>
               </div>
             ))}
           </div>
