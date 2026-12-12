@@ -83,7 +83,7 @@ export const CODE_MESSAGES_VI: Record<string, string> = {
   EXAM_VERSION_CONFLICT:
     "Đề đã xuất bản không thể chỉnh sửa trực tiếp. Vui lòng tạo phiên bản mới.",
   EXAM_PUBLISH_VALIDATION_FAILED:
-    "Đề thi chưa đạt yêu cầu kiểm tra trước khi xuất bản. Vui lòng xem danh sách lỗi.",
+    "Chưa thể xuất bản đề thi vì còn thông tin chưa hoàn thiện.",
   RATE_LIMITED:
     "Bạn đang thao tác quá nhanh. Vui lòng chờ giây lát rồi thử lại.",
   ATTEMPT_EXPIRED:
@@ -92,6 +92,8 @@ export const CODE_MESSAGES_VI: Record<string, string> = {
     "Bạn đã đạt giới hạn gửi góp ý trong ngày hôm nay (tối đa 5 lần).",
   ADMIN_RESET_STUDENT_ONLY:
     "Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên.",
+  ADMIN_RESET_ROLE_NOT_ALLOWED:
+    "Chỉ được cấp lại mật khẩu trực tiếp cho tài khoản học viên hoặc giảng viên.",
 };
 
 export function normalizeApiError(error: unknown): ApiError {
@@ -136,14 +138,53 @@ export function normalizeApiError(error: unknown): ApiError {
   });
 }
 
+/**
+ * Extracts a clean list of human-readable detail items attached to an ApiError
+ * (for example, Backend `errors[]` returned on publish validation failures).
+ */
+export function extractApiErrorDetails(error: unknown): string[] {
+  const normalized = normalizeApiError(error);
+  const raw = normalized.details;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const items: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      const trimmed = entry.trim();
+      if (trimmed) items.push(trimmed);
+    } else if (
+      entry &&
+      typeof entry === "object" &&
+      "message" in entry &&
+      typeof (entry as { message?: unknown }).message === "string"
+    ) {
+      const trimmed = (entry as { message: string }).message.trim();
+      if (trimmed) items.push(trimmed);
+    }
+  }
+  return Array.from(new Set(items));
+}
+
 export function getFriendlyErrorMessage(error: unknown): string {
   const normalized = normalizeApiError(error);
-  if (
-    normalized.code === "VALIDATION_ERROR" &&
-    normalized.message &&
-    normalized.message !== CODE_MESSAGES_VI.VALIDATION_ERROR
-  ) {
-    return normalized.message;
+  if (normalized.code === "EXAM_PUBLISH_VALIDATION_FAILED") {
+    const details = extractApiErrorDetails(normalized);
+    if (details.length > 0) {
+      return `Chưa thể xuất bản đề thi (${details.length} mục cần hoàn thiện): ${details.join("; ")}`;
+    }
+    return CODE_MESSAGES_VI.EXAM_PUBLISH_VALIDATION_FAILED!;
+  }
+  if (normalized.code === "VALIDATION_ERROR") {
+    const details = extractApiErrorDetails(normalized);
+    if (details.length > 0) {
+      return details.length === 1
+        ? details[0]!
+        : `Dữ liệu chưa hợp lệ (${details.length} mục cần bổ sung): ${details.join("; ")}`;
+    }
+    if (normalized.message && normalized.message !== CODE_MESSAGES_VI.VALIDATION_ERROR) {
+      return normalized.message;
+    }
   }
   if (normalized.code in CODE_MESSAGES_VI) {
     return CODE_MESSAGES_VI[normalized.code]!;

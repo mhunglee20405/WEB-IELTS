@@ -4,11 +4,42 @@ import { ConfigService } from '@nestjs/config';
 import { SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import { ThrottlerException, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import { AppModule, THROTTLER_CONFIG } from './app.module';
-import { buildCorsOriginValidator, configureApp, resolveListenHost } from './main';
+import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { AuthController } from './modules/auth/auth.controller';
 
 describe('Global Rate Limiting, Swagger & CORS Hardening (Group 3)', () => {
+  const originalEnv = process.env;
+  let AppModule: typeof import('./app.module').AppModule;
+  let THROTTLER_CONFIG: typeof import('./app.module').THROTTLER_CONFIG;
+  let buildCorsOriginValidator: typeof import('./main').buildCorsOriginValidator;
+  let configureApp: typeof import('./main').configureApp;
+  let resolveListenHost: typeof import('./main').resolveListenHost;
+
+  beforeAll(async () => {
+    process.env = {
+      ...originalEnv,
+      MONGODB_URI: originalEnv.MONGODB_URI || 'mongodb://localhost:27017/ielts_lms_test',
+      JWT_ACCESS_SECRET:
+        originalEnv.JWT_ACCESS_SECRET || 'test-access-secret-minimum-32-chars!!',
+      JWT_REFRESH_SECRET:
+        originalEnv.JWT_REFRESH_SECRET || 'test-refresh-secret-minimum-32-chars!',
+    };
+
+    const [appModule, mainModule] = await Promise.all([
+      import('./app.module'),
+      import('./main'),
+    ]);
+    AppModule = appModule.AppModule;
+    THROTTLER_CONFIG = appModule.THROTTLER_CONFIG;
+    buildCorsOriginValidator = mainModule.buildCorsOriginValidator;
+    configureApp = mainModule.configureApp;
+    resolveListenHost = mainModule.resolveListenHost;
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
   afterEach(() => {
     jest.restoreAllMocks();
   });
@@ -181,6 +212,51 @@ describe('Global Rate Limiting, Swagger & CORS Hardening (Group 3)', () => {
         app,
         { openapi: '3.0.0' },
         expect.any(Object),
+      );
+    });
+  });
+
+  describe('GlobalExceptionFilter Mongoose validation formatting', () => {
+    it('maps Mongoose ValidationError to 400 Bad Request with user-friendly Vietnamese errors instead of raw path strings', () => {
+      const filter = new GlobalExceptionFilter();
+      const statusFn = jest.fn();
+      const jsonFn = jest.fn();
+      statusFn.mockReturnValue({ json: jsonFn });
+
+      const host: any = {
+        switchToHttp: () => ({
+          getResponse: () => ({ status: statusFn }),
+          getRequest: () => ({
+            method: 'PUT',
+            url: '/api/v1/teacher/exam-tests/123/structure',
+            headers: {},
+            correlationId: 'corr-1',
+          }),
+        }),
+      };
+
+      const mongooseErr: any = new Error(
+        'ExamTest validation failed: parts.0.questionGroups.0.questions.5.prompt: Path `prompt` is required.',
+      );
+      mongooseErr.name = 'ValidationError';
+      mongooseErr.errors = {
+        'parts.0.questionGroups.0.questions.5.prompt': {
+          path: 'prompt',
+          kind: 'required',
+          message: 'Path `prompt` is required.',
+        },
+      };
+
+      filter.catch(mongooseErr, host);
+
+      expect(statusFn).toHaveBeenCalledWith(400);
+      expect(jsonFn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          statusCode: 400,
+          code: 'VALIDATION_ERROR',
+          message: 'Phần 1 · Nhóm 1 · Câu thứ 6: Vui lòng nhập nội dung câu hỏi.',
+          errors: ['Phần 1 · Nhóm 1 · Câu thứ 6: Vui lòng nhập nội dung câu hỏi.'],
+        }),
       );
     });
   });

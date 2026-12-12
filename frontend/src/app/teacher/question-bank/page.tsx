@@ -29,7 +29,7 @@ import {
   Tabs,
 } from "@/components/ui";
 import { teacherExamTestsApi } from "@/lib/api/endpoints";
-import { getFriendlyErrorMessage } from "@/lib/api/error";
+import { extractApiErrorDetails, getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
 import type {
   ExamSkill,
@@ -125,6 +125,19 @@ export default function TeacherQuestionBankPage() {
       });
     },
     onError: (err) => {
+      const details = extractApiErrorDetails(err);
+      if (details.length > 0) {
+        setFeedback({
+          type: "error",
+          text: `Chưa thể xuất bản đề thi — vui lòng hoàn thiện ${details.length} mục sau:`,
+          validation: {
+            valid: false,
+            errors: details.map((message) => ({ message })),
+            warnings: [],
+          },
+        });
+        return;
+      }
       setFeedback({ type: "error", text: getFriendlyErrorMessage(err) });
     },
   });
@@ -136,6 +149,19 @@ export default function TeacherQuestionBankPage() {
       router.push(`/teacher/question-bank/${encodeURIComponent(cloned.id)}/edit`);
     },
     onError: (err) => {
+      const details = extractApiErrorDetails(err);
+      if (details.length > 0) {
+        setFeedback({
+          type: "error",
+          text: `Chưa thể xuất bản đề thi — vui lòng hoàn thiện ${details.length} mục sau:`,
+          validation: {
+            valid: false,
+            errors: details.map((message) => ({ message })),
+            warnings: [],
+          },
+        });
+        return;
+      }
       setFeedback({ type: "error", text: getFriendlyErrorMessage(err) });
     },
   });

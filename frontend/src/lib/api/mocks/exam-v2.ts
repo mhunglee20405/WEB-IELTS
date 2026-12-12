@@ -2788,10 +2788,15 @@ export function dispatchExamV2MockRequest<T>(
     if (action === "publish" && method === "POST") {
       const check = validateAuthoringTest(test);
       if (!check.valid) {
+        const errorMessages = check.errors.map((e) => e.message);
         throw new ApiError({
           statusCode: 422,
           code: "EXAM_PUBLISH_VALIDATION_FAILED",
-          message: check.errors[0]?.message ?? "Đề thi chưa đủ điều kiện xuất bản.",
+          message:
+            errorMessages.length > 0
+              ? `Chưa thể xuất bản đề thi vì còn ${errorMessages.length} mục cần hoàn thiện.`
+              : "Đề thi chưa đủ điều kiện xuất bản.",
+          details: errorMessages,
         });
       }
       test.status = "PUBLISHED";

@@ -34,6 +34,7 @@ import {
   ExamDifficulty,
   ExamTestStatus,
   StudentAssignmentStatus,
+  ExamQuestionType,
   UserRole,
   PartType,
 } from 'src/database/schemas/enums';
@@ -599,6 +600,107 @@ export class ExamTestsService {
     return ExamTestMapper.toTeacherDetailedTest(saved);
   }
 
+  private mapQuestionInput(q: any, fallbackType: ExamQuestionType) {
+    return {
+      number: q.number,
+      prompt: typeof q.prompt === 'string' ? q.prompt.trim() : '',
+      type: q.type || fallbackType,
+      points: q.points ?? 1,
+      options: q.options,
+      maxSelections: q.maxSelections,
+      blankLabel: q.blankLabel?.trim() || undefined,
+      referenceParagraph: q.referenceParagraph?.trim() || undefined,
+      grading: q.grading,
+      explanation: q.explanation?.trim() || undefined,
+    };
+  }
+
+  private assertGroupQuestionsValid(
+    questions: Array<{ number?: number; prompt?: string }>,
+    partLabel?: string,
+    groupOrder?: number,
+    includeLocationPrefix = false,
+  ): void {
+    const issues: string[] = [];
+    questions.forEach((q, idx) => {
+      const qNum = q.number ?? idx + 1;
+      if (!q.prompt || !q.prompt.trim()) {
+        const prefix =
+          includeLocationPrefix && partLabel && groupOrder
+            ? `${partLabel} · Nhóm ${groupOrder} · Câu ${qNum}`
+            : `Câu ${qNum}`;
+        issues.push(`${prefix}: Vui lòng nhập nội dung câu hỏi.`);
+      }
+    });
+    if (issues.length > 0) {
+      throw new BadRequestException({
+        statusCode: 400,
+        error: 'Bad Request',
+        code: 'VALIDATION_ERROR',
+        message:
+          issues.length === 1
+            ? issues[0]
+            : `Chưa thể lưu vì còn ${issues.length} mục bắt buộc chưa nhập.`,
+        errors: issues,
+      });
+    }
+  }
+
+  private assertStructurePartsValid(
+    skill: ExamSkill,
+    parts: Array<{
+      ordinal?: number;
+      title?: string;
+      questionGroups?: Array<{
+        order?: number;
+        questions?: Array<{ number?: number; prompt?: string }>;
+      }>;
+    }>,
+  ): void {
+    const issues: string[] = [];
+    const includeLocationPrefix =
+      parts.length > 1 || parts.some((p) => (p.questionGroups || []).length > 1);
+
+    parts.forEach((p, pIdx) => {
+      const ordinal = p.ordinal ?? pIdx + 1;
+      const defaultName =
+        skill === ExamSkill.READING
+          ? `Passage ${ordinal}`
+          : skill === ExamSkill.LISTENING
+            ? `Section ${ordinal}`
+            : `Phần ${ordinal}`;
+      const partLabel = p.title?.trim() || defaultName;
+      if (!p.title || !p.title.trim()) {
+        issues.push(`${defaultName}: Vui lòng nhập tiêu đề phần thi.`);
+      }
+      (p.questionGroups || []).forEach((g, gIdx) => {
+        const groupOrder = g.order ?? gIdx + 1;
+        (g.questions || []).forEach((q, qIdx) => {
+          const qNum = q.number ?? qIdx + 1;
+          if (!q.prompt || !q.prompt.trim()) {
+            const prefix = includeLocationPrefix
+              ? `${partLabel} · Nhóm ${groupOrder} · Câu ${qNum}`
+              : `Câu ${qNum}`;
+            issues.push(`${prefix}: Vui lòng nhập nội dung câu hỏi.`);
+          }
+        });
+      });
+    });
+
+    if (issues.length > 0) {
+      throw new BadRequestException({
+        statusCode: 400,
+        error: 'Bad Request',
+        code: 'VALIDATION_ERROR',
+        message:
+          issues.length === 1
+            ? issues[0]
+            : `Chưa thể lưu đề thi vì còn ${issues.length} mục bắt buộc chưa nhập.`,
+        errors: issues,
+      });
+    }
+  }
+
   async addQuestionGroup(
     testId: string,
     partId: string,
@@ -620,6 +722,14 @@ export class ExamTestsService {
       throw new NotFoundException('Part not found in this test');
     }
 
+    const mappedQuestions = dto.questions.map((q) => this.mapQuestionInput(q, dto.type));
+    this.assertGroupQuestionsValid(
+      mappedQuestions,
+      part.title?.trim(),
+      dto.order,
+      Boolean(test.parts.length > 1 || (part.questionGroups || []).length > 0),
+    );
+
     const newGroup: any = {
       _id: new Types.ObjectId(),
       type: dto.type,
@@ -631,18 +741,7 @@ export class ExamTestsService {
       maxSelections: dto.maxSelections,
       diagramImageUrl: dto.diagramImageUrl,
       summaryTemplateHtml: dto.summaryTemplateHtml,
-      questions: dto.questions.map((q) => ({
-        number: q.number,
-        prompt: q.prompt,
-        type: q.type || dto.type,
-        points: q.points ?? 1,
-        options: q.options,
-        maxSelections: q.maxSelections,
-        blankLabel: q.blankLabel?.trim() || undefined,
-        referenceParagraph: q.referenceParagraph?.trim() || undefined,
-        grading: q.grading,
-        explanation: q.explanation?.trim() || undefined,
-      })),
+      questions: mappedQuestions,
     };
 
     part.questionGroups.push(newGroup);
@@ -689,18 +788,11 @@ export class ExamTestsService {
     if (dto.diagramImageUrl !== undefined) targetGroup.diagramImageUrl = dto.diagramImageUrl;
     if (dto.summaryTemplateHtml !== undefined) targetGroup.summaryTemplateHtml = dto.summaryTemplateHtml;
     if (dto.questions !== undefined) {
-      targetGroup.questions = dto.questions.map((q) => ({
-        number: q.number,
-        prompt: q.prompt,
-        type: q.type || targetGroup.type,
-        points: q.points ?? 1,
-        options: q.options,
-        maxSelections: q.maxSelections,
-        blankLabel: q.blankLabel?.trim() || undefined,
-        referenceParagraph: q.referenceParagraph?.trim() || undefined,
-        grading: q.grading,
-        explanation: q.explanation?.trim() || undefined,
-      }));
+      const mappedQuestions = dto.questions.map((q) =>
+        this.mapQuestionInput(q, targetGroup.type),
+      );
+      this.assertGroupQuestionsValid(mappedQuestions);
+      targetGroup.questions = mappedQuestions;
     }
 
     const saved = await test.save();
@@ -856,18 +948,9 @@ export class ExamTestsService {
           maxSelections: gDto.maxSelections,
           diagramImageUrl: gDto.diagramImageUrl,
           summaryTemplateHtml: gDto.summaryTemplateHtml,
-          questions: (gDto.questions || []).map((q) => ({
-            number: q.number,
-            prompt: q.prompt,
-            type: q.type || gDto.type,
-            points: q.points ?? 1,
-            options: q.options,
-            maxSelections: q.maxSelections,
-            blankLabel: q.blankLabel?.trim() || undefined,
-            referenceParagraph: q.referenceParagraph?.trim() || undefined,
-            grading: q.grading,
-            explanation: q.explanation?.trim() || undefined,
-          })),
+          questions: (gDto.questions || []).map((q) =>
+            this.mapQuestionInput(q, gDto.type),
+          ),
         };
       });
 
@@ -889,6 +972,8 @@ export class ExamTestsService {
         questionGroups,
       };
     });
+
+    this.assertStructurePartsValid(test.skill, nextParts);
 
     if (test.status === ExamTestStatus.PUBLISHED) {
       const totalReplacementQuestions = nextParts.reduce(
@@ -940,7 +1025,7 @@ export class ExamTestsService {
 
     const errors: string[] = [];
     if (!test.parts || test.parts.length === 0) {
-      errors.push('Test must contain at least 1 part (Passage or Section)');
+      errors.push('Đề thi cần có ít nhất 1 phần thi (Passage hoặc Section) trước khi xuất bản.');
     }
 
     const seenNumbers = new Set<number>();
@@ -948,13 +1033,22 @@ export class ExamTestsService {
 
     const isQuizSkill =
       test.skill === ExamSkill.VOCABULARY || test.skill === ExamSkill.GRAMMAR;
+    const hasMultipleParts = (test.parts || []).length > 1;
 
     for (const p of test.parts || []) {
-      if (test.skill === ExamSkill.READING && !p.contentHtml) {
-        errors.push(`Passage "${p.title}" must contain contentHtml reading text`);
+      const defaultPartName =
+        test.skill === ExamSkill.READING
+          ? `Passage ${p.ordinal}`
+          : test.skill === ExamSkill.LISTENING
+            ? `Section ${p.ordinal}`
+            : `Phần ${p.ordinal}`;
+      const partLabel = p.title?.trim() || defaultPartName;
+
+      if (test.skill === ExamSkill.READING && !p.contentHtml?.trim()) {
+        errors.push(`${partLabel}: Vui lòng nhập nội dung bài đọc.`);
       }
       if (test.skill === ExamSkill.LISTENING && !p.audioAssetId && !p.audioPlaybackUrl) {
-        errors.push(`Section "${p.title}" must contain an uploaded audio file`);
+        errors.push(`${partLabel}: Vui lòng tải lên hoặc gắn tệp âm thanh (Audio) cho phần nghe.`);
       }
 
       let partQuestions = 0;
@@ -962,37 +1056,45 @@ export class ExamTestsService {
         for (const q of g.questions || []) {
           totalQuestions++;
           partQuestions++;
+          const qLabel = hasMultipleParts
+            ? `${partLabel} · Câu ${q.number}`
+            : `Câu ${q.number}`;
+
           if (seenNumbers.has(q.number)) {
-            errors.push(`Duplicate question number: ${q.number}`);
+            errors.push(`${qLabel}: Số thứ tự câu hỏi đang bị trùng lặp trong đề.`);
           }
           seenNumbers.add(q.number);
 
           if (isQuizSkill) {
             if (!q.prompt || !q.prompt.trim()) {
-              errors.push(`Question #${q.number} must have question text`);
+              errors.push(`${qLabel}: Vui lòng nhập nội dung câu hỏi.`);
             }
             const validOptions = (q.options || []).filter((o: any) => o?.text?.trim());
             if (validOptions.length < 2) {
-              errors.push(`Question #${q.number} must have at least 2 answer options`);
+              errors.push(`${qLabel}: Cần nhập ít nhất 2 lựa chọn đáp án.`);
             }
           }
 
           if (!q.grading || !q.grading.acceptedKeys || q.grading.acceptedKeys.length === 0) {
-            errors.push(`Question #${q.number} is missing grading/acceptedKeys`);
+            errors.push(
+              isQuizSkill
+                ? `${qLabel}: Vui lòng chọn đáp án đúng cho câu hỏi.`
+                : `${qLabel}: Vui lòng nhập đáp án đúng cho câu hỏi.`,
+            );
           }
           if (q.points === undefined || q.points <= 0) {
-            errors.push(`Question #${q.number} must have positive points`);
+            errors.push(`${qLabel}: Điểm số của câu hỏi phải lớn hơn 0.`);
           }
         }
       }
 
       if (partQuestions === 0) {
-        errors.push(`Part "${p.title}" must contain at least one question`);
+        errors.push(`${partLabel}: Phần thi này chưa có câu hỏi nào.`);
       }
     }
 
-    if (totalQuestions === 0) {
-      errors.push('Exam test has no questions');
+    if (totalQuestions === 0 && test.parts && test.parts.length > 0) {
+      errors.push('Đề thi hiện chưa có câu hỏi nào. Vui lòng thêm ít nhất 1 câu hỏi.');
     }
 
     return {
@@ -1041,7 +1143,10 @@ export class ExamTestsService {
         statusCode: 422,
         error: 'Unprocessable Entity',
         code: 'EXAM_PUBLISH_VALIDATION_FAILED',
-        message: 'Cannot publish exam test due to validation errors',
+        message:
+          validation.errors.length > 0
+            ? `Chưa thể xuất bản đề thi vì còn ${validation.errors.length} mục cần hoàn thiện.`
+            : 'Đề thi chưa đủ điều kiện xuất bản.',
         errors: validation.errors,
       });
     }

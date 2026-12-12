@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { ApiError, getFriendlyErrorMessage } from "./error";
+import { ApiError, extractApiErrorDetails, getFriendlyErrorMessage } from "./error";
 import { dispatchMockRequest, resetMockStore } from "./mocks/router";
 import {
   ExamAttemptDetailSchema,
@@ -263,6 +263,23 @@ describe("Phase 9 Exam Modes v2 Contracts, Security & State Machine", () => {
       expect(msg).not.toBe("raw");
       expect(msg.length).toBeGreaterThan(10);
     }
+
+    const detailedPublishErr = new ApiError({
+      statusCode: 422,
+      code: "EXAM_PUBLISH_VALIDATION_FAILED",
+      message: "Cannot publish exam test due to validation errors",
+      details: [
+        "Passage 1: Vui lòng nhập nội dung bài đọc.",
+        "Câu 1: Vui lòng nhập đáp án đúng cho câu hỏi.",
+      ],
+    });
+    expect(extractApiErrorDetails(detailedPublishErr)).toEqual([
+      "Passage 1: Vui lòng nhập nội dung bài đọc.",
+      "Câu 1: Vui lòng nhập đáp án đúng cho câu hỏi.",
+    ]);
+    expect(getFriendlyErrorMessage(detailedPublishErr)).toContain(
+      "Passage 1: Vui lòng nhập nội dung bài đọc.",
+    );
   });
 });
 

@@ -17,7 +17,7 @@ import { resolveBackendMediaUrl } from "@/lib/api/client";
 import { mediaApi } from "@/lib/api/endpoints/media";
 import { teacherExamTestsApi } from "@/lib/api/endpoints/teacher-exam-tests";
 import { vocabularyApi } from "@/lib/api/endpoints/vocabulary";
-import { getFriendlyErrorMessage } from "@/lib/api/error";
+import { extractApiErrorDetails, getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
 import type {
   ExamDifficulty,
@@ -269,6 +269,7 @@ export function ExamTestBuilder({
     },
     onSuccess: ({ savedDetail: saved, syncedVocabsByPartIndex }) => {
       setDirty(false);
+      setValidationResult(null);
       setParts((prev) =>
         prev.map((draftPart, idx) => {
           const serverPart = saved.parts[idx];
@@ -291,9 +292,22 @@ export function ExamTestBuilder({
       }
     },
     onError: (err) => {
+      const details = extractApiErrorDetails(err);
+      if (details.length > 0) {
+        setValidationResult({
+          valid: false,
+          errors: details.map((message) => ({ message })),
+          warnings: [],
+        });
+        setStatusBanner({
+          type: "error",
+          text: `Chưa thể lưu đề thi — vui lòng hoàn thiện ${details.length} mục bên dưới.`,
+        });
+        return;
+      }
       setStatusBanner({
         type: "error",
-        text: err instanceof Error ? err.message : getFriendlyErrorMessage(err),
+        text: getFriendlyErrorMessage(err),
       });
     },
   });
@@ -318,7 +332,7 @@ export function ExamTestBuilder({
       if (!validation.valid) {
         setStatusBanner({
           type: "error",
-          text: `Phát hiện ${validation.errors.length} lỗi cần hoàn thiện.`,
+          text: `Chưa thể xuất bản đề thi — vui lòng hoàn thiện ${validation.errors.length} mục bên dưới.`,
         });
         return;
       }
@@ -332,6 +346,25 @@ export function ExamTestBuilder({
       if (published) {
         router.refresh();
       }
+    },
+    onError: (err) => {
+      const details = extractApiErrorDetails(err);
+      if (details.length > 0) {
+        setValidationResult({
+          valid: false,
+          errors: details.map((message) => ({ message })),
+          warnings: [],
+        });
+        setStatusBanner({
+          type: "error",
+          text: `Chưa thể xuất bản đề thi — vui lòng hoàn thiện ${details.length} mục bên dưới.`,
+        });
+        return;
+      }
+      setStatusBanner({
+        type: "error",
+        text: getFriendlyErrorMessage(err),
+      });
     },
   });
 
@@ -473,7 +506,7 @@ export function ExamTestBuilder({
       {validationResult && validationResult.errors.length > 0 && (
         <Card className="border-rose-200 bg-rose-50/40">
           <h2 className="text-sm font-bold text-rose-900">
-            Chi tiết lỗi kiểm tra đề thi ({validationResult.errors.length})
+            Vui lòng hoàn thiện {validationResult.errors.length} mục sau:
           </h2>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-rose-800">
             {validationResult.errors.map((err, idx) => (

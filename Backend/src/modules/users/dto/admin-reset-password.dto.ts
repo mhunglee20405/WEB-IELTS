@@ -19,7 +19,7 @@ export class AdminResetPasswordDto {
 
   @ApiPropertyOptional({
     default: true,
-    description: 'Require the student to change password on next login',
+    description: 'Require the user (student or teacher) to change password on next login',
   })
   @IsOptional()
   @IsBoolean()
