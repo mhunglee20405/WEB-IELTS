@@ -63,6 +63,10 @@ export class ExamAttempt {
   @Prop()
   expiresAt?: Date;
 
+  /** Duration at start, before applying the homework deadline. Zero is untimed. */
+  @Prop({ min: 0 })
+  durationSeconds?: number;
+
   @Prop()
   submittedAt?: Date;
 
@@ -96,6 +100,9 @@ export class ExamAttempt {
   @Prop({ type: Number })
   scorePercent?: number;
 
+  @Prop()
+  rawScorePercent?: number;
+
   @Prop({ type: Boolean })
   passed?: boolean;
 
@@ -113,6 +120,7 @@ export class ExamAttempt {
 export const ExamAttemptSchema = SchemaFactory.createForClass(ExamAttempt);
 
 ExamAttemptSchema.index({ studentId: 1, status: 1 });
+ExamAttemptSchema.index({ studentAssignmentId: 1, status: 1 });
 ExamAttemptSchema.index({ testId: 1, studentId: 1 });
 ExamAttemptSchema.index(
   { studentId: 1, testId: 1, mode: 1, partId: 1 },

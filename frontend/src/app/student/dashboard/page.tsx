@@ -612,12 +612,7 @@ export default function StudentDashboardPage() {
                     <ul className="space-y-3.5">
                       {data.recentScores.map((scoreItem) => {
                         const scoreThreshold = scoreItem.passThreshold ?? PASS_SCORE_THRESHOLD;
-                        const isItemPassed = Boolean(
-                          scoreItem.passed ||
-                          (scoreItem.score !== undefined &&
-                            scoreItem.score !== null &&
-                            scoreItem.score >= scoreThreshold),
-                        );
+                        const isItemPassed = scoreItem.passed ?? scoreItem.score >= scoreThreshold;
                         return (
                           <li
                             key={scoreItem.studentAssignmentId}

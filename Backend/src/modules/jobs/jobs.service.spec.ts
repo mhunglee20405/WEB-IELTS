@@ -1,3 +1,4 @@
+import { courseStatusFilter } from 'src/common/utils/course-status';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { getQueueToken } from '@nestjs/bullmq';
@@ -296,7 +297,7 @@ describe('JobsModule Processors & Scheduler', () => {
       });
 
       expect(courseModelMock.find).toHaveBeenCalledWith({
-        status: CourseStatus.ACTIVE,
+        $and: [courseStatusFilter(CourseStatus.ACTIVE, now)],
         $or: [{ endAt: { $exists: false } }, { endAt: null }, { endAt: { $gt: now } }],
       });
 

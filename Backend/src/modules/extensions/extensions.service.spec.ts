@@ -85,7 +85,10 @@ describe('ExtensionsService', () => {
     };
 
     assignmentModel = {
-      findById: jest.fn(),
+      findById: jest.fn().mockReturnValue({
+        session: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue({ courseId, status: 'published' }),
+      }),
     };
 
     courseModel = {
@@ -178,7 +181,8 @@ describe('ExtensionsService', () => {
       });
 
       assignmentModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue({ courseId }),
+        session: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue({ status: 'published', courseId }),
       });
 
       // No pending request
@@ -269,7 +273,8 @@ describe('ExtensionsService', () => {
       });
 
       assignmentModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue({
+        session: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue({ status: 'published',
           _id: assignmentId,
           courseId,
           title: 'Reading Passage 1 — Urban Microclimates',
@@ -646,7 +651,8 @@ describe('ExtensionsService', () => {
         }),
       });
       assignmentModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue({ _id: assignmentId, courseId }),
+        session: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue({ status: 'published', _id: assignmentId, courseId }),
       });
       extensionModel.countDocuments.mockReturnValue({
         session: jest.fn().mockReturnValue({
@@ -809,7 +815,8 @@ describe('ExtensionsService', () => {
         exec: jest.fn().mockResolvedValue(overdueSa),
       });
       assignmentModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue({ _id: assignmentId, courseId, title: 'Task 1' }),
+        session: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue({ status: 'published', _id: assignmentId, courseId, title: 'Task 1' }),
       });
       courseModel.findById.mockReturnValue({
         exec: jest.fn().mockResolvedValue({ _id: courseId, teacherId }),
@@ -903,7 +910,8 @@ describe('ExtensionsService', () => {
         exec: jest.fn().mockResolvedValue(overdueSa),
       });
       assignmentModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue({ _id: assignmentId, courseId, title: 'Task 1' }),
+        session: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue({ status: 'published', _id: assignmentId, courseId, title: 'Task 1' }),
       });
       courseModel.findById.mockReturnValue({
         exec: jest.fn().mockResolvedValue({ _id: courseId, teacherId }),

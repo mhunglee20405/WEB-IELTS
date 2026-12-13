@@ -1,3 +1,4 @@
+import { courseStatusFilter } from 'src/common/utils/course-status';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -105,7 +106,7 @@ export class AssignmentReminderService {
 
     const activeCourses = await this.courseModel
       .find({
-        status: CourseStatus.ACTIVE,
+        $and: [courseStatusFilter(CourseStatus.ACTIVE, now)],
         $or: [{ endAt: { $exists: false } }, { endAt: null }, { endAt: { $gt: now } }],
       })
       .exec();

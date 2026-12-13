@@ -186,6 +186,10 @@ describe('DashboardService & DashboardController', () => {
   });
 
   describe('getStudentDashboard', () => {
+    beforeEach(() => {
+      enrollmentModel.find.mockReturnValue(chain([{ courseId }]));
+      courseModel.find.mockReturnValue(chain([{ _id: courseId }]));
+    });
     it('does not query lessons when student has 0 active enrollments', async () => {
       enrollmentModel.find.mockReturnValue(chain([]));
 
@@ -203,10 +207,11 @@ describe('DashboardService & DashboardController', () => {
           {
             _id: new Types.ObjectId(),
             assignmentId: {
+              status: 'published',
               _id: assignmentId,
               title: 'Reading 1',
               openAt: new Date('2026-11-09T23:00:00.000Z'),
-              deadlineAt: new Date('2026-11-10T23:00:00.000Z'),
+              deadlineAt: new Date(Date.now() + 3600000),
               targetScorePercent: 80,
               courseId: { _id: courseId, code: 'C1', title: 'Course 1' },
               exerciseId: { _id: new Types.ObjectId(), title: 'Ex1', type: 'reading' },
@@ -251,10 +256,11 @@ describe('DashboardService & DashboardController', () => {
         {
           _id: new Types.ObjectId(),
           assignmentId: {
+            status: 'published',
             _id: assignmentId,
             title: 'Listening Assignment',
             openAt: new Date('2026-11-09T23:00:00.000Z'),
-            deadlineAt: new Date('2026-11-10T23:00:00.000Z'),
+            deadlineAt: new Date(Date.now() + 3600000),
             courseId: { _id: courseId, code: 'C1', title: 'Course 1' },
             examTestId: {
               _id: listeningTestId,
@@ -282,10 +288,11 @@ describe('DashboardService & DashboardController', () => {
         {
           _id: new Types.ObjectId(),
           assignmentId: {
+            status: 'published',
             _id: assignmentId,
             title: 'Legacy Reading ExamTest',
             openAt: new Date('2026-11-09T23:00:00.000Z'),
-            deadlineAt: new Date('2026-11-10T23:00:00.000Z'),
+            deadlineAt: new Date(Date.now() + 3600000),
             courseId: { _id: courseId, code: 'C1', title: 'Course 1' },
             exerciseId: legacyReadingTestId,
           },
@@ -324,10 +331,11 @@ describe('DashboardService & DashboardController', () => {
           {
             _id: new Types.ObjectId(),
             assignmentId: {
+              status: 'published',
               _id: new Types.ObjectId(),
               title: 'Reading Custom Pass 60',
               openAt: new Date('2026-11-09T23:00:00.000Z'),
-              deadlineAt: new Date('2026-11-10T23:00:00.000Z'),
+              deadlineAt: new Date(Date.now() + 3600000),
               courseId: { _id: courseId, code: 'C1', title: 'Course 1' },
               examTestId: readingTestId,
             },
@@ -338,10 +346,11 @@ describe('DashboardService & DashboardController', () => {
           {
             _id: new Types.ObjectId(),
             assignmentId: {
+              status: 'published',
               _id: new Types.ObjectId(),
               title: 'Listening Custom Pass 80',
               openAt: new Date('2026-11-09T23:00:00.000Z'),
-              deadlineAt: new Date('2026-11-10T23:00:00.000Z'),
+              deadlineAt: new Date(Date.now() + 3600000),
               courseId: { _id: courseId, code: 'C1', title: 'Course 1' },
               exerciseId: listeningTestId,
             },
@@ -414,10 +423,11 @@ describe('DashboardService & DashboardController', () => {
           {
             _id: new Types.ObjectId(),
             assignmentId: {
+              status: 'published',
               _id: assignmentId,
               title: 'Reading 1',
               openAt: new Date('2026-11-09T23:00:00.000Z'),
-              deadlineAt: new Date('2026-11-10T23:00:00.000Z'),
+              deadlineAt: new Date(Date.now() + 3600000),
               courseId: { _id: courseId, code: 'C1', title: 'IELTS Intensive 6.5' },
               exerciseId: { _id: new Types.ObjectId(), title: 'R1', type: 'reading' },
             },
@@ -428,10 +438,11 @@ describe('DashboardService & DashboardController', () => {
           {
             _id: new Types.ObjectId(),
             assignmentId: {
+              status: 'published',
               _id: new Types.ObjectId(),
               title: 'Listening 1',
               openAt: new Date('2026-11-09T23:00:00.000Z'),
-              deadlineAt: new Date('2026-11-10T23:00:00.000Z'),
+              deadlineAt: new Date(Date.now() + 3600000),
               courseId: { _id: courseId, code: 'C1', title: 'IELTS Intensive 6.5' },
               exerciseId: { _id: new Types.ObjectId(), title: 'L1', type: 'listening' },
             },

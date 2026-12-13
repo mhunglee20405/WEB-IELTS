@@ -1,3 +1,5 @@
+import { ExamAttemptsService } from '../exam-attempts/exam-attempts.service';
+import { canExtendAssignment } from 'src/common/utils/assignment-window';
 import {
   Injectable,
   NotFoundException,
@@ -83,7 +85,15 @@ export class ExtensionsService {
     @Optional()
     @InjectModel(User.name)
     private userModel?: Model<UserDocument>,
+    @Optional() private exams?: ExamAttemptsService,
   ) {}
+
+  private assertExtendable(assignment: AssignmentDocument, sa: StudentAssignmentDocument) {
+    if (!canExtendAssignment(assignment, sa.status, sa.attemptsCount ?? (sa.lastSubmittedAt ? 1 : 0),
+      Boolean(sa.isTargetAchieved))) {
+      throw new BadRequestException('Bài tập đã thu hồi, đã hoàn thành hoặc không còn lượt làm');
+    }
+  }
 
   private async decrementAndClampPenaltyCache(
     studentId: Types.ObjectId,
@@ -241,6 +251,9 @@ export class ExtensionsService {
         if (txSa.status === StudentAssignmentStatus.PASSED) {
           throw new BadRequestException('Cannot request extension for an already passed assignment');
         }
+        const current = await this.assignmentModel.findById(txSa.assignmentId).session(session).exec();
+        if (!current) throw new NotFoundException('Assignment not found');
+        this.assertExtendable(current, txSa);
         const txEffective = new Date(txSa.effectiveDeadlineAt);
         if (requestedDate.getTime() <= txEffective.getTime()) {
           throw new BadRequestException(
@@ -312,7 +325,9 @@ export class ExtensionsService {
         if (!txSa.originalDeadlineAt) {
           txSa.originalDeadlineAt = txSa.effectiveDeadlineAt;
         }
+        txSa.individualDeadlineAt = requestedDate;
         txSa.effectiveDeadlineAt = requestedDate;
+        await this.exams?.syncDeadlines(current, new Map([[String(txSa._id), requestedDate]]), session);
 
         // If assignment was previously marked OVERDUE, revert to appropriate active status
         if (txSa.status === StudentAssignmentStatus.OVERDUE) {
@@ -725,7 +740,15 @@ export class ExtensionsService {
             studentAssignment.originalDeadlineAt = studentAssignment.effectiveDeadlineAt;
           }
 
+          const current = await this.assignmentModel.findById(studentAssignment.assignmentId).session(session).exec();
+          if (!current) throw new NotFoundException('Assignment not found');
+          this.assertExtendable(current, studentAssignment);
+          if (approvedDeadline <= studentAssignment.effectiveDeadlineAt) {
+            throw new BadRequestException('Hạn mới phải muộn hơn hạn hiện tại');
+          }
+          studentAssignment.individualDeadlineAt = approvedDeadline;
           studentAssignment.effectiveDeadlineAt = approvedDeadline;
+          await this.exams?.syncDeadlines(current, new Map([[String(studentAssignment._id), approvedDeadline]]), session);
 
           // If assignment was previously marked OVERDUE, revert to appropriate in-progress status
           if (studentAssignment.status === StudentAssignmentStatus.OVERDUE) {

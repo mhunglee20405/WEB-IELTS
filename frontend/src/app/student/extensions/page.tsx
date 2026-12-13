@@ -1,5 +1,6 @@
 "use client";
 
+import { canExtendAssignment } from "@/lib/student/assignment-access";
 import { CalendarClock, CheckCircle2, Clock, Send, ShieldAlert } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState, type FormEvent } from "react";
@@ -468,7 +469,7 @@ function ExtensionsContent() {
   });
 
   const eligibleAssignments = useMemo(
-    () => (assignmentsQuery.data?.items ?? []).filter((item) => !item.passed),
+    () => (assignmentsQuery.data?.items ?? []).filter(canExtendAssignment),
     [assignmentsQuery.data],
   );
 

@@ -422,6 +422,29 @@ describe('Phase 5: Submissions, Auto-Grading & Reading Translation (e2e)', () =>
       expect(res.body.data.items[0].feedback[0].answerSpecification).toBeDefined(); // Teacher sees keys
     });
 
+    it('keeps unlocked review on a failed retake and replays one submission across both routes', async () => {
+      const sa = await connection.collection('student_assignments').findOne({
+        assignmentId: new Types.ObjectId(readingAssignmentId), studentId: new Types.ObjectId(student1Id),
+      });
+      const send = (url: string, value = 'B') => request(app.getHttpServer())
+        .post(url)
+        .set('Authorization', 'Bearer ' + student1Token)
+        .set('Idempotency-Key', 'same-retry')
+        .send({ answers: [{ questionId: 'q-mcq-1', value }] });
+      const direct = '/api/v1/assignments/' + readingAssignmentId + '/submissions';
+      const mine = '/api/v1/student-assignments/' + sa!._id + '/submissions';
+      const [first, retry] = await Promise.all([send(mine).expect(201), send(direct).expect(201)]);
+      createdSubmissionIds.push(first.body.data.id);
+      for (const res of [first, retry, await send(mine).expect(201)]) {
+        expect(res.body.data).toMatchObject({
+          id: first.body.data.id, attemptNo: 3, bestScore: 100, passed: false,
+          answerReviewUnlocked: true, translationAvailable: true,
+        });
+      }
+      await send(mine, 'A').expect(409);
+      expect(await connection.collection('submissions').countDocuments({ studentAssignmentId: sa!._id })).toBe(3);
+    });
+
     it('denies Teacher B from viewing Course A submissions (403 Forbidden)', async () => {
       await request(app.getHttpServer())
         .get(`/api/v1/assignments/${readingAssignmentId}/submissions`)

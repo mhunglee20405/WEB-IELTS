@@ -1,5 +1,6 @@
 import {
   Controller,
+  Headers,
   Get,
   Post,
   Param,
@@ -41,8 +42,9 @@ export class SubmissionsController {
     @Param('id') id: string,
     @Body() dto: CreateSubmissionDto,
     @CurrentUser() student: UserDocument,
+    @Headers('idempotency-key') key?: string,
   ) {
-    return this.submissionsService.submit(id, dto, student);
+    return this.submissionsService.submit(id, dto, student, ...(key ? [key] : []));
   }
 
   @Get('assignments/:id/submissions/mine')

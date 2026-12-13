@@ -9,7 +9,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectModel, InjectConnection } from '@nestjs/mongoose';
-import { Model, Connection, Types } from 'mongoose';
+import { Model, Connection, Types, ClientSession } from 'mongoose';
 import {
   ExamAttempt,
   ExamAttemptDocument,
@@ -193,6 +193,44 @@ export class ExamAttemptsService {
       }
     }
     return null;
+  }
+
+  private assertOpenAssignment(assignment: AssignmentDocument) {
+    if (!OPENABLE_STATUSES.includes(assignment.status)) {
+      throw new ForbiddenException({
+        code: 'ASSIGNMENT_NOT_AVAILABLE',
+        message: 'Bài tập đã đóng hoặc không còn được giao.',
+      });
+    }
+  }
+
+  // Recheck the live assignment even for attempts started before a teacher edit.
+  private async isExpired(attempt: ExamAttemptDocument, now: Date) {
+    if (attempt.assignmentId || attempt.studentAssignmentId) {
+      const assignment = await this.resolveLinkedAssignment(attempt);
+      if (!assignment) throw new NotFoundException('Assignment not found');
+      this.assertOpenAssignment(assignment);
+      if (isBeforeOpening(assignment, now.getTime())) {
+        throw new ForbiddenException('Assignment is not yet available');
+      }
+      const sa = attempt.studentAssignmentId
+        ? await this.studentAssignmentModel.findById(attempt.studentAssignmentId).exec()
+        : null;
+      if (attempt.studentAssignmentId && (!sa || sa.status === StudentAssignmentStatus.EXCUSED)) {
+        throw new ForbiddenException('You are not assigned to this homework');
+      }
+      if (assignment.courseId && this.enrollmentModel) {
+        const enrollment = await this.enrollmentModel.findOne({
+          courseId: assignment.courseId, studentId: attempt.studentId,
+        }).exec();
+        if (enrollment?.status !== EnrollmentStatus.ACTIVE) {
+          throw new ForbiddenException('Your enrollment in this course is not active');
+        }
+      }
+      const deadline = sa?.effectiveDeadlineAt ?? assignment.deadlineAt;
+      if (deadline && now >= new Date(deadline)) return true;
+    }
+    return Boolean(attempt.expiresAt && now >= new Date(attempt.expiresAt));
   }
 
   private async assertStandalonePracticeNotLocked(
@@ -422,6 +460,79 @@ export class ExamAttemptsService {
     return undefined;
   }
 
+  private expiry(start: Date, duration: number, deadline?: Date) {
+    if (duration === 0) return deadline;
+    const end = new Date(start.getTime() + duration * 1000);
+    return deadline && deadline < end ? deadline : end;
+  }
+
+  // Older untimed attempts had an artificial one-day expiration. Upgrade only
+  // that exact legacy window, never reset a submitted attempt or a shorter cap.
+  private async restoreUntimedWindow(attempt: ExamAttemptDocument, test?: ExamTestDocument | null) {
+    if (attempt.status !== AttemptStatus.IN_PROGRESS || attempt.durationSeconds != null ||
+        !attempt.expiresAt || !attempt.startedAt ||
+        new Date(attempt.expiresAt).getTime() - new Date(attempt.startedAt).getTime() !== 86400000) return;
+    const assignment = await this.resolveLinkedAssignment(attempt);
+    const exam = test ?? await this.examTestModel.findById(attempt.testId).exec();
+    if (this.resolveConfiguredDurationSeconds(exam, attempt.mode, attempt.partId?.toString(), assignment) !== 0) return;
+    const sa = attempt.studentAssignmentId
+      ? await this.studentAssignmentModel.findById(attempt.studentAssignmentId).exec() : null;
+    const deadline = sa?.effectiveDeadlineAt ?? assignment?.deadlineAt;
+    const updated = await this.examAttemptModel.findOneAndUpdate(
+      { _id: attempt._id, status: AttemptStatus.IN_PROGRESS, expiresAt: attempt.expiresAt, durationSeconds: null },
+      deadline ? { $set: { durationSeconds: 0, expiresAt: deadline } }
+        : { $set: { durationSeconds: 0 }, $unset: { expiresAt: 1 } },
+      { new: true },
+    ).exec();
+    if (!updated) throw new ConflictException('Thời hạn làm bài đã thay đổi. Vui lòng tải lại bài.');
+    attempt.expiresAt = updated.expiresAt;
+    attempt.durationSeconds = 0;
+  }
+
+  async syncDeadlines(
+    assignment: AssignmentDocument,
+    deadlines: Map<string, Date>,
+    session: ClientSession,
+  ) {
+    if (!deadlines.size) return;
+    const active = await this.examAttemptModel.find({
+      studentAssignmentId: { $in: Array.from(deadlines.keys(), id => new Types.ObjectId(id)) },
+      status: AttemptStatus.IN_PROGRESS,
+    }).session(session);
+    for (const attempt of active) {
+      const deadline = deadlines.get(String(attempt.studentAssignmentId));
+      if (!deadline) continue;
+      if (attempt.durationSeconds == null) {
+        const test = await this.examTestModel.findById(attempt.testId).session(session);
+        attempt.durationSeconds = this.resolveConfiguredDurationSeconds(
+          test, attempt.mode, attempt.partId?.toString(), assignment,
+        );
+      }
+      // If the original timer is unavailable, never extend a possibly shorter timer.
+      const duration = attempt.durationSeconds;
+      attempt.expiresAt = duration != null
+        ? this.expiry(attempt.startedAt, duration, deadline)
+        : attempt.expiresAt && attempt.expiresAt < deadline ? attempt.expiresAt : deadline;
+      await attempt.save({ session });
+    }
+  }
+
+  async finalizeDueAttempts(studentAssignmentId: Types.ObjectId) {
+    const now = new Date();
+    const active = await this.examAttemptModel.find({
+      studentAssignmentId, status: AttemptStatus.IN_PROGRESS, expiresAt: { $lte: now },
+    }).exec();
+    for (const attempt of active) {
+      const test = await this.examTestModel.findById(attempt.testId).exec();
+      if (!test) throw new NotFoundException('Exam test not found');
+      await this.finalizeAttemptSubmission({
+        attempt, test, now,
+        expectedStatus: AttemptStatus.IN_PROGRESS,
+        finalStatus: AttemptStatus.AUTO_SUBMITTED,
+      });
+    }
+  }
+
   async startAttempt(dto: CreateExamAttemptDto, student: UserDocument) {
     return this.createAttempt(dto, student);
   }
@@ -501,6 +612,11 @@ export class ExamAttemptsService {
         }
       }
 
+      if (linkedAssignment) this.assertOpenAssignment(linkedAssignment);
+      if (linkedStudentAssignment?.status === StudentAssignmentStatus.COMPLETED ||
+          linkedStudentAssignment?.status === StudentAssignmentStatus.OVERDUE) {
+        throw new ForbiddenException('This assignment is no longer available');
+      }
       const rawAssignedTestId = linkedAssignment?.examTestId || linkedAssignment?.exerciseId;
       const expectedTestId = rawAssignedTestId ? extractObjectId(rawAssignedTestId) : '';
       if (!expectedTestId || !Types.ObjectId.isValid(expectedTestId)) {
@@ -658,8 +774,9 @@ export class ExamAttemptsService {
 
     const existingActive = await this.examAttemptModel.findOne(activeFilter).exec();
     if (existingActive) {
+      await this.restoreUntimedWindow(existingActive, test);
       // If expiresAt has passed, finalize (auto-submit) it so saved work isn't dropped
-      if (existingActive.expiresAt && Date.now() > new Date(existingActive.expiresAt).getTime()) {
+      if (existingActive.expiresAt && Date.now() >= new Date(existingActive.expiresAt).getTime()) {
         await this.finalizeAttemptSubmission({
           attempt: existingActive,
           test,
@@ -731,16 +848,8 @@ export class ExamAttemptsService {
     }
 
     const startedAt = new Date();
-    const effectiveWindowMs =
-      durationSeconds > 0 ? durationSeconds * 1000 : 24 * 60 * 60 * 1000;
-    let expiresAt = new Date(startedAt.getTime() + effectiveWindowMs);
     const effectiveDeadline = linkedStudentAssignment?.effectiveDeadlineAt || linkedAssignment?.deadlineAt;
-    if (effectiveDeadline) {
-      const deadline = new Date(effectiveDeadline);
-      if (expiresAt.getTime() > deadline.getTime()) {
-        expiresAt = deadline;
-      }
-    }
+    const expiresAt = this.expiry(startedAt, durationSeconds, effectiveDeadline);
 
     const attempt = new this.examAttemptModel({
       studentId: student._id,
@@ -754,6 +863,7 @@ export class ExamAttemptsService {
       status: AttemptStatus.IN_PROGRESS,
       startedAt,
       expiresAt,
+      durationSeconds,
       answersRevision: 0,
       scopeQuestionIds,
       savedAnswers: new Map(),
@@ -814,6 +924,7 @@ export class ExamAttemptsService {
       'You cannot access another student’s attempt',
     );
 
+    await this.restoreUntimedWindow(attempt, test);
     return this.formatAttemptResponse(attempt, test, linkedAsn);
   }
 
@@ -841,8 +952,9 @@ export class ExamAttemptsService {
 
     const now = new Date();
 
+    await this.restoreUntimedWindow(attempt);
     // Check expiry: auto-submit and grade existing savedAnswers so student work is never dropped
-    if (attempt.expiresAt && now.getTime() > new Date(attempt.expiresAt).getTime()) {
+    if (await this.isExpired(attempt, now)) {
       const test = await this.examTestModel.findById(attempt.testId).exec();
       if (test) {
         await this.finalizeAttemptSubmission({
@@ -911,6 +1023,7 @@ export class ExamAttemptsService {
           _id: attempt._id,
           status: AttemptStatus.IN_PROGRESS,
           answersRevision: dto.baseRevision,
+          ...(attempt.expiresAt ? { expiresAt: { $gt: now } } : {}),
         },
         {
           $set: updateSet,
@@ -1062,6 +1175,13 @@ export class ExamAttemptsService {
         _id: attempt._id,
         status: expectedStatus,
       };
+      if (finalStatus === AttemptStatus.SUBMITTED && attempt.expiresAt) {
+        attemptFilter.expiresAt = { $gt: now };
+      }
+      if (expectedStatus === AttemptStatus.IN_PROGRESS && finalStatus === AttemptStatus.AUTO_SUBMITTED && attempt.expiresAt) {
+        attemptFilter.expiresAt = attempt.expiresAt;
+        if (attempt.answersRevision != null) attemptFilter.answersRevision = attempt.answersRevision;
+      }
       if (expectedStatus === AttemptStatus.AUTO_SUBMITTED) {
         attemptFilter.$or = [{ submittedAt: null }, { submittedAt: { $exists: false } }];
       }
@@ -1071,6 +1191,7 @@ export class ExamAttemptsService {
         submittedAt: now,
         savedAnswers: workingAnswers,
         scorePercent,
+        rawScorePercent: rawScore,
         passed: isPassed,
       };
       if (Array.isArray(mergeFlaggedQuestionIds)) {
@@ -1097,6 +1218,9 @@ export class ExamAttemptsService {
           session,
         );
 
+        if (sa?.status === StudentAssignmentStatus.EXCUSED) {
+          throw new ForbiddenException('You are not assigned to this homework');
+        }
         if (sa) {
           const countQuery = this.submissionModel.countDocuments({
             studentAssignmentId: sa._id,
@@ -1110,6 +1234,7 @@ export class ExamAttemptsService {
             attemptNo: existingCount + 1,
             answers: gradedAnswers,
             scorePercent,
+            rawScorePercent: rawScore,
             correctCount,
             totalQuestions: questionCount,
             isPassed,
@@ -1130,13 +1255,13 @@ export class ExamAttemptsService {
 
           sa.lastSubmittedAt = now;
           sa.attemptsCount = (sa.attemptsCount || 0) + 1;
-          sa.bestScore = Math.max(sa.bestScore || 0, scorePercent);
+          sa.bestScore = Math.max(sa.bestScore || 0, rawScore);
           sa.isTargetAchieved = nextTargetAchieved;
 
           if (sa.status === StudentAssignmentStatus.PASSED || isPassed || nextTargetAchieved) {
             sa.status = StudentAssignmentStatus.PASSED;
             if (!sa.passedAt) sa.passedAt = now;
-          } else {
+          } else if (sa.status !== StudentAssignmentStatus.OVERDUE) {
             sa.status = StudentAssignmentStatus.SUBMITTED;
           }
 
@@ -1151,6 +1276,9 @@ export class ExamAttemptsService {
       const latestAttempt = await this.examAttemptModel.findById(attempt._id).exec();
       if (!latestAttempt) {
         throw new NotFoundException('Exam attempt not found');
+      }
+      if (latestAttempt.status === AttemptStatus.IN_PROGRESS) {
+        throw new ConflictException('Thời hạn làm bài đã thay đổi. Vui lòng tải lại bài.');
       }
       if (latestAttempt.status === AttemptStatus.EXPIRED) {
         throw new BadRequestException('Attempt has expired and cannot be submitted');
@@ -1247,9 +1375,8 @@ export class ExamAttemptsService {
     }
 
     const now = new Date();
-    const isExpired = Boolean(
-      attempt.expiresAt && now.getTime() > new Date(attempt.expiresAt).getTime(),
-    );
+    await this.restoreUntimedWindow(attempt, test);
+    const isExpired = await this.isExpired(attempt, now);
 
     return this.finalizeAttemptSubmission({
       attempt,
@@ -1279,6 +1406,9 @@ export class ExamAttemptsService {
       'You cannot access another student’s result',
     );
 
+    if (attempt.status === AttemptStatus.EXPIRED) {
+      throw new BadRequestException('Attempt expired without a submission');
+    }
     if (attempt.status === AttemptStatus.IN_PROGRESS) {
       throw new BadRequestException('Result is not available while attempt is in progress');
     }
@@ -1321,6 +1451,9 @@ export class ExamAttemptsService {
       throw new NotFoundException('Associated exam test not found');
     }
 
+    if (attempt.status === AttemptStatus.EXPIRED) {
+      throw new BadRequestException('Attempt expired without a submission');
+    }
     // Prevent viewing review if attempt is still in progress
     if (accessRole === UserRole.STUDENT && attempt.status === AttemptStatus.IN_PROGRESS) {
       throw new ForbiddenException({
@@ -1753,6 +1886,12 @@ export class ExamAttemptsService {
     test?: ExamTestDocument | null,
     linkedAssignment?: AssignmentDocument | null,
   ) {
+    if (attempt.status === AttemptStatus.EXPIRED) {
+      throw new BadRequestException('Attempt has expired and cannot be resumed');
+    }
+    if (attempt.status === AttemptStatus.IN_PROGRESS && linkedAssignment) {
+      this.assertOpenAssignment(linkedAssignment);
+    }
     const raw = typeof attempt.toObject === 'function' ? attempt.toObject() : attempt;
 
     const remainingSeconds = attempt.expiresAt
@@ -1800,18 +1939,18 @@ export class ExamAttemptsService {
       Array.isArray(v) ? v.length > 0 : String(v ?? '').trim().length > 0,
     ).length;
 
-    const configuredDuration = this.resolveConfiguredDurationSeconds(
+    const configuredDuration = raw.durationSeconds ?? this.resolveConfiguredDurationSeconds(
       test,
       raw.mode,
       raw.partId ? extractObjectId(raw.partId) : null,
       linkedAssignment,
     );
     const isUntimed = configuredDuration === 0;
-    const durationSeconds = isUntimed
+    const durationSeconds = raw.durationSeconds ?? (isUntimed
       ? 0
       : raw.expiresAt && raw.startedAt
         ? Math.max(0, Math.floor((new Date(raw.expiresAt).getTime() - new Date(raw.startedAt).getTime()) / 1000))
-        : 3600;
+        : 3600);
     const resolvedRemainingSeconds = isUntimed ? 0 : remainingSeconds;
 
     const id = extractObjectId(raw._id);
@@ -1830,7 +1969,7 @@ export class ExamAttemptsService {
       strictExamMode: Boolean(linkedAssignment?.strictExamMode),
       status: raw.status,
       startedAt: raw.startedAt instanceof Date ? raw.startedAt.toISOString() : new Date(raw.startedAt).toISOString(),
-      expiresAt: raw.expiresAt instanceof Date ? raw.expiresAt.toISOString() : new Date(raw.expiresAt).toISOString(),
+      expiresAt: raw.expiresAt ? new Date(raw.expiresAt).toISOString() : null,
       serverTime: new Date().toISOString(),
       remainingSeconds: resolvedRemainingSeconds,
       durationSeconds,

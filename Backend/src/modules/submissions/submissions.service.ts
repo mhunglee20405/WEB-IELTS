@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   Injectable,
   NotFoundException,
@@ -287,7 +288,7 @@ export class SubmissionsService {
     }
   }
 
-  async submit(assignmentId: string, dto: CreateSubmissionDto, student: UserDocument) {
+  async submit(assignmentId: string, dto: CreateSubmissionDto, student: UserDocument, key?: string) {
     if (!hasRole(student, UserRole.STUDENT)) {
       throw new ForbiddenException('Only students can submit assignments');
     }
@@ -333,6 +334,29 @@ export class SubmissionsService {
 
     await this.assertActiveEnrollment(assignment.courseId, student._id);
 
+    const idempotencyKey = key?.trim() || undefined;
+    if (idempotencyKey && idempotencyKey.length > 256) {
+      throw new BadRequestException('Idempotency-Key is too long');
+    }
+    const requestHash = idempotencyKey ? createHash('sha256').update(JSON.stringify(
+      dto.answers.map(({ questionId, value }) => [questionId, value])
+        .sort(([a], [b]) => String(a).localeCompare(String(b))),
+    )).digest('hex') : undefined;
+    const replay = async () => {
+      if (!idempotencyKey) return;
+      const existing = await this.submissionModel.findOne({
+        studentAssignmentId: studentAssignment._id, idempotencyKey,
+      }).exec();
+      if (!existing) return;
+      if (existing.requestHash !== requestHash) {
+        throw new ConflictException('Idempotency-Key was already used for different answers');
+      }
+      const latest = await this.studentAssignmentModel.findById(studentAssignment._id).exec();
+      return this.formatSubmissionResult(existing, assignment.exerciseSnapshot, false, latest ?? studentAssignment);
+    };
+    const recorded = await replay();
+    if (recorded) return recorded;
+
     const nowMs = Date.now();
     if (assignment.openAt && nowMs < new Date(assignment.openAt).getTime()) {
       throw new ForbiddenException({
@@ -364,6 +388,11 @@ export class SubmissionsService {
         .sort({ attemptNo: 1 }),
     ).exec();
 
+    // A concurrent retry may commit between the initial key lookup and the count.
+    if (idempotencyKey && existingSubmissions.some(item => item.idempotencyKey === idempotencyKey)) {
+      const recorded = await replay();
+      if (recorded) return recorded;
+    }
     const attemptCount = existingSubmissions.length;
     const attemptNo = attemptCount + 1;
 
@@ -460,6 +489,9 @@ export class SubmissionsService {
           attemptNo,
           answers: submissionAnswers,
           scorePercent: displayScorePercent,
+          rawScorePercent,
+          idempotencyKey,
+          requestHash,
           correctCount,
           totalQuestions: snapshot.questions.length,
           isPassed,
@@ -474,7 +506,7 @@ export class SubmissionsService {
         studentAssignment.lastSubmittedAt = now;
         studentAssignment.bestScore = Math.max(
           studentAssignment.bestScore || 0,
-          displayScorePercent,
+          rawScorePercent,
         );
 
         if (isPassed || alreadyPassedBefore) {
@@ -491,6 +523,8 @@ export class SubmissionsService {
       });
     } catch (err: any) {
       if (err.code === 11000) {
+        const recorded = await replay();
+        if (recorded) return recorded;
         throw new ConflictException(
           'A concurrent submission for this attempt is already recorded. Please reload.',
         );
@@ -501,7 +535,7 @@ export class SubmissionsService {
     }
 
     // Build immediate response: Never reveal correctKey or explanation here!
-    return this.formatSubmissionResult(submission!, snapshot);
+    return this.formatSubmissionResult(submission!, snapshot, false, studentAssignment);
   }
 
   async getSubmissionById(id: string, actor: UserDocument) {
@@ -578,6 +612,7 @@ export class SubmissionsService {
     }
 
     if (requireStudentPassLock) {
+      if (assignment.status === AssignmentStatus.DRAFT) throw new NotFoundException('Assignment not found');
       const studentAssignment = await leanIfAvailable(
         this.studentAssignmentModel.findOne({
           assignmentId: assignment._id,
@@ -666,7 +701,7 @@ export class SubmissionsService {
     await this.assertActiveEnrollment(assignment?.courseId, student._id);
 
     return submissions.map((s) =>
-      this.formatSubmissionResult(s, assignment?.exerciseSnapshot, false),
+      this.formatSubmissionResult(s, assignment?.exerciseSnapshot, false, studentAssignment),
     );
   }
 
@@ -735,7 +770,10 @@ export class SubmissionsService {
     submission: SubmissionDocument,
     snapshot: any,
     includeAnswers = false,
+    progress?: StudentAssignmentDocument,
   ) {
+    const unlocked = Boolean(submission.isPassed || progress?.isTargetAchieved ||
+      progress?.status === StudentAssignmentStatus.PASSED);
     const questionMap = new Map<string, any>();
     if (snapshot && snapshot.questions) {
       for (const q of snapshot.questions) {
@@ -796,9 +834,9 @@ export class SubmissionsService {
       totalQuestions: submission.totalQuestions,
       isPassed: submission.isPassed,
       passed: Boolean(submission.isPassed),
-      bestScore: submission.scorePercent,
-      answerReviewUnlocked: Boolean(submission.isPassed),
-      translationAvailable: Boolean(submission.isPassed),
+      bestScore: Math.round((progress?.bestScore ?? submission.scorePercent) * 100) / 100,
+      answerReviewUnlocked: unlocked,
+      translationAvailable: unlocked && String(snapshot?.type ?? 'reading').toLowerCase() === 'reading',
       submittedAt: submission.submittedAt ? new Date(submission.submittedAt).toISOString() : new Date().toISOString(),
       exerciseVersion: submission.exerciseVersion,
       feedback: questionsFeedback,

@@ -126,7 +126,7 @@ export class LessonsController {
   @Delete('lessons/:id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Permanently delete a lesson (Admin or course Teacher)' })
+  @ApiOperation({ summary: 'Remove a lesson from calendars and retain its history (Admin or course Teacher)' })
   @ApiParam({ name: 'id', description: 'Lesson ObjectId' })
   remove(@Param('id') id: string, @CurrentUser() actor: UserDocument) {
     return this.lessonsService.remove(id, actor);

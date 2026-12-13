@@ -526,7 +526,7 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
         .set('Authorization', `Bearer ${teacherAToken}`)
         .expect(200);
 
-      // Create assignment with deadline in the past
+      // Publish while open, then move the deadline back to simulate elapsed time
       const pastDeadline = new Date(Date.now() - 24 * 60 * 60 * 1000); // 1 day ago
       const asRes = await request(app.getHttpServer())
         .post('/api/v1/assignments')
@@ -536,13 +536,18 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
           exerciseId: exId,
           title: 'Past Due Assignment',
           openAt: new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString(),
-          deadlineAt: pastDeadline.toISOString(),
+          deadlineAt: new Date(Date.now() + 3600000).toISOString(),
           status: AssignmentStatus.PUBLISHED,
         })
         .expect(201);
 
       overdueAssignmentId = asRes.body.data.id;
       createdAssignmentIds.push(overdueAssignmentId);
+      await request(app.getHttpServer())
+        .patch('/api/v1/assignments/' + overdueAssignmentId)
+        .set('Authorization', 'Bearer ' + teacherAToken)
+        .send({ deadlineAt: pastDeadline.toISOString() })
+        .expect(200);
 
       const sa = await connection
         .collection('student_assignments')
@@ -746,13 +751,19 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
           courseId: courseCId,
           exerciseId: s3ExId,
           title: 'Student 3 Past Due Assignment',
-          deadlineAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+          openAt: new Date(Date.now() - 48 * 3600000).toISOString(),
+          deadlineAt: new Date(Date.now() + 3600000).toISOString(),
           status: AssignmentStatus.PUBLISHED,
         })
         .expect(201);
 
       const s3AssignmentId = s3AsRes.body.data.id;
       createdAssignmentIds.push(s3AssignmentId);
+      await request(app.getHttpServer())
+        .patch('/api/v1/assignments/' + s3AssignmentId)
+        .set('Authorization', 'Bearer ' + teacherAToken)
+        .send({ deadlineAt: new Date(Date.now() - 86400000).toISOString() })
+        .expect(200);
 
       const s3Sa = await connection.collection('student_assignments').findOne({
         assignmentId: new Types.ObjectId(s3AssignmentId),

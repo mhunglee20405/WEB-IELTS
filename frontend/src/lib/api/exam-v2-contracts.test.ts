@@ -100,6 +100,9 @@ describe("Phase 9 Exam Modes v2 Contracts, Security & State Machine", () => {
     };
     const parsedAttempt = ExamAttemptDetailSchema.parse(attemptPayload);
     expect(JSON.stringify(parsedAttempt)).not.toContain("LEAKED");
+    expect(ExamAttemptDetailSchema.parse({
+      ...attemptPayload, durationSeconds: 0, remainingSeconds: 0, expiresAt: null,
+    }).expiresAt).toBeNull();
   });
 
   it("serializes all single and multi-select answer shapes cleanly", () => {

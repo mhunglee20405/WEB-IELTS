@@ -229,8 +229,30 @@ describe('LessonsService', () => {
 
   describe('cancel', () => {
     it('should soft-cancel scheduled lesson', async () => {
+      lessonModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleLessonDoc, startAt: new Date(Date.now() + 60000), endAt: new Date(Date.now() + 120000),
+        }),
+      });
       const res = await service.cancel(lessonId.toHexString(), teacherAActor);
       expect(res.status).toBe(LessonStatus.CANCELLED);
+    });
+
+    it('blocks both cancellation paths after the scheduled end, even before any status write', async () => {
+      lessonModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleLessonDoc, startAt: new Date(Date.now() - 120000), endAt: new Date(Date.now() - 60000),
+        }),
+      });
+      await expect(service.cancel(lessonId.toHexString(), teacherAActor)).rejects.toThrow(UnprocessableEntityException);
+      await expect(service.update(lessonId.toHexString(), { status: LessonStatus.CANCELLED }, teacherAActor))
+        .rejects.toThrow(UnprocessableEntityException);
+      expect(lessonModel.findByIdAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('preserves explicit completion before the scheduled end', () => {
+      expect(computeEffectiveLessonStatus(LessonStatus.COMPLETED, new Date(2000), new Date(3000), new Date(1000)))
+        .toBe(LessonStatus.COMPLETED);
     });
 
     it('should reject cancelling an already completed lesson', async () => {
@@ -252,10 +274,15 @@ describe('LessonsService', () => {
   });
 
   describe('remove', () => {
-    it('should permanently delete a lesson for owning teacher', async () => {
+    it('keeps lesson history and the identity of the teacher who removed it', async () => {
       const res = await service.remove(lessonId.toHexString(), teacherAActor);
       expect(res).toEqual({ deleted: true, id: lessonId.toHexString() });
-      expect(lessonModel.findByIdAndDelete).toHaveBeenCalledWith(lessonId.toHexString());
+      expect(lessonModel.findByIdAndDelete).not.toHaveBeenCalled();
+      expect(lessonModel.findByIdAndUpdate).toHaveBeenCalledWith(lessonId.toHexString(), {
+        $set: expect.objectContaining({
+          deletedAt: expect.any(Date), deletedBy: teacherAActor._id, isManuallyEdited: true,
+        }),
+      });
     });
 
     it('should forbid Teacher B from deleting Teacher A lesson', async () => {

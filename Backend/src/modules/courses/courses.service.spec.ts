@@ -938,7 +938,7 @@ describe('CoursesService', () => {
       expect(upcomingFilter.$or).toEqual([
         { status: CourseStatus.UPCOMING, startAt: null },
         {
-          status: { $in: [CourseStatus.DRAFT, CourseStatus.ACTIVE, CourseStatus.UPCOMING] },
+          status: { $in: [CourseStatus.ACTIVE, CourseStatus.UPCOMING] },
           startAt: { $gt: expect.any(Date) },
         },
       ]);

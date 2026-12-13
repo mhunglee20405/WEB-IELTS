@@ -1,4 +1,4 @@
-import { canAttemptAssignment } from "@/lib/student/assignment-access";
+import { canAttemptAssignment, canExtendAssignment } from "@/lib/student/assignment-access";
 import {
   BookOpen,
   CalendarClock,
@@ -42,7 +42,7 @@ function getRemainingSummary(effectiveDueAt: string, nowMs: number): {
   const hours = Math.floor((absMinutes % (60 * 24)) / 60);
   const minutes = absMinutes % 60;
   const formatted = formatBalancedDuration({ days, hours, minutes });
-  return diffMs < 0
+  return diffMs <= 0
     ? { isOverdue: true, label: `Quá hạn ${formatted}` }
     : { isOverdue: false, label: `Còn ${formatted}` };
 }
@@ -57,8 +57,7 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
   const isPassed = Boolean(
     item.passed ||
     item.answerReviewUnlocked ||
-    item.status === "passed" ||
-    (item.bestScore !== null && item.bestScore !== undefined && item.bestScore >= passThreshold),
+    item.status === "passed",
   );
 
   const canAttempt = canAttemptAssignment(item, nowMs);
@@ -104,7 +103,7 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
           </MetaTag>
           <StatusBadge
             status={badgeStatus}
-            labelOverride={isPreOpen ? "Chưa mở" : undefined}
+            labelOverride={isPreOpen ? "Chưa mở" : badgeStatus === "not_started" && canAttempt ? "Đang mở" : undefined}
           />
           <span className="text-xs font-medium text-slate-600">{item.courseTitle}</span>
 
@@ -114,6 +113,7 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
               {item.bestScore != null ? (
                 <MetaTag variant={isPassed ? "success" : "warning"}>
                   Điểm cao nhất: {item.bestScore}% (Yêu cầu &ge; {passThreshold}%)
+                  {!isPassed && item.bestScore === passThreshold ? " · Điểm trước khi làm tròn chưa đạt" : null}
                 </MetaTag>
               ) : <MetaTag variant="neutral">Yêu cầu ≥ {passThreshold}%</MetaTag>}
               {item.answerReviewUnlocked || isPassed ? (
@@ -218,7 +218,7 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
           </span>
         )}
 
-        {!isPreOpen && !isPassed ? (
+        {!isPreOpen && !isPassed && canExtendAssignment(item) ? (
           <Link
             href={`/student/extensions?studentAssignmentId=${encodeURIComponent(
               item.studentAssignmentId,

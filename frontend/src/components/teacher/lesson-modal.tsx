@@ -44,6 +44,7 @@ export function LessonModal({
   const queryClient = useQueryClient();
   const isEditing = Boolean(initialLesson);
 
+  const isCompleted = !!initialLesson && computeLiveLessonStatus(initialLesson) === "completed";
   const initialStart = initialLesson?.startTime || initialLesson?.startAt;
   const initialEnd = initialLesson?.endTime || initialLesson?.endAt;
 
@@ -361,14 +362,15 @@ export function LessonModal({
                   })}
                 />
               </div>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-800">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800">
                 <input
                   type="checkbox"
+                  disabled={isCompleted}
                   checked={isCancelled}
                   onChange={(e) => setIsCancelled(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 text-red-600"
                 />
-                Đánh dấu hủy buổi học này
+                {isCompleted ? "Không thể hủy buổi học đã hoàn thành" : "Đánh dấu hủy buổi học này"}
               </label>
             </div>
           ) : null}
@@ -431,7 +433,7 @@ export function LessonModal({
         title="Xóa buổi học đã tạo?"
         description={
           initialLesson
-            ? `Buổi học "${initialLesson.title}" sẽ bị xóa vĩnh viễn khỏi lịch dạy và lịch học của học viên.`
+            ? `Buổi học "${initialLesson.title}" sẽ được ẩn khỏi lịch của giáo viên và học viên. Hệ thống vẫn giữ lịch sử buổi học.`
             : ""
         }
         confirmLabel="Xóa buổi học"

@@ -158,16 +158,8 @@ export default function StudentAssignmentReviewPage() {
               {(detailQuery.data?.bestScore ?? summary?.bestScore) !== null &&
               (detailQuery.data?.bestScore ?? summary?.bestScore) !== undefined ? (
                 <p className="text-sm font-semibold">
-                  Điểm cao nhất hiện tại của bạn: {detailQuery.data?.bestScore ?? summary?.bestScore}% (cần thêm{" "}
-                  {Math.max(
-                    0,
-                    (detailQuery.data?.passThreshold ??
-                      detailQuery.data?.exercise?.passThreshold ??
-                      summary?.passThreshold ??
-                      PASS_SCORE_THRESHOLD) -
-                      (detailQuery.data?.bestScore ?? summary?.bestScore ?? 0),
-                  )}
-                  %).
+                  Điểm cao nhất hiện tại là {detailQuery.data?.bestScore ?? summary?.bestScore}%.
+                  Hệ thống xét đạt theo điểm trước khi làm tròn.
                 </p>
               ) : null}
             </div>

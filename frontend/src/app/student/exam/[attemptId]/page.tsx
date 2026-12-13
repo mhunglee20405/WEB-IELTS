@@ -37,6 +37,8 @@ export default function StudentExamAttemptPage() {
     queryKey: examKeys.attemptDetail(attemptId),
     queryFn: () => examAttemptsApi.getById(attemptId),
     staleTime: 0,
+    refetchInterval: ({ state }) =>
+      state.data?.studentAssignmentId && state.data.status === "IN_PROGRESS" ? 15000 : false,
   });
 
   return (
@@ -53,6 +55,7 @@ export default function StudentExamAttemptPage() {
         {attemptQuery.data && (
           <ActiveExamWorkspace
             attempt={attemptQuery.data}
+            refreshAttempt={async () => (await attemptQuery.refetch()).data}
             onCompleted={() => {
               void queryClient.invalidateQueries({ queryKey: examKeys.attemptsRoot });
               router.replace(`/student/exam/${encodeURIComponent(attemptId)}/result`);
@@ -66,9 +69,11 @@ export default function StudentExamAttemptPage() {
 
 function ActiveExamWorkspace({
   attempt,
+  refreshAttempt,
   onCompleted,
 }: {
   attempt: ExamAttemptDetail;
+  refreshAttempt: () => Promise<ExamAttemptDetail | undefined>;
   onCompleted: () => void;
 }) {
   const [selectedPartId, setSelectedPartId] = useState<string>(attempt.parts[0]?.id ?? "");
@@ -95,8 +100,18 @@ function ActiveExamWorkspace({
     onExpire: () => {
       if (isUntimed || autoExpiredRef.current) return;
       autoExpiredRef.current = true;
-      setServerLocked(true);
-      void executeSubmit();
+      void (async () => {
+        // The teacher may have extended the deadline since our last clock sync.
+        if (attempt.studentAssignmentId) {
+          const latest = await refreshAttempt();
+          if (latest?.status === "IN_PROGRESS" && latest.remainingSeconds > 0) {
+            autoExpiredRef.current = false;
+            return;
+          }
+        }
+        setServerLocked(true);
+        await executeSubmit();
+      })();
     },
   });
 

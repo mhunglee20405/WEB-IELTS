@@ -68,6 +68,7 @@ describe('EnrollmentsService', () => {
       save: jest.fn().mockResolvedValue({ ...data, _id: new Types.ObjectId() }),
     }));
     Object.assign(enrollmentModelFactory, {
+      db: { transaction: (work: (session: object) => Promise<unknown>) => work({}) },
       findOne: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }),
       countDocuments: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(0) }),
       findOneAndUpdate: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }),
@@ -231,6 +232,7 @@ describe('EnrollmentsService', () => {
       );
 
       expect(mockAssignmentModel.find).toHaveBeenCalledWith({
+        deadlineAt: { $gt: expect.any(Date) },
         courseId: new Types.ObjectId(courseId.toHexString()),
         status: {
           $in: [
@@ -257,7 +259,7 @@ describe('EnrollmentsService', () => {
           studentId: new Types.ObjectId(studentId.toHexString()),
           status: StudentAssignmentStatus.EXCUSED,
         }),
-        { $set: { status: StudentAssignmentStatus.NOT_STARTED } },
+        expect.arrayContaining([{ $unset: 'excusedByDrop' }]),
       );
     });
   });
@@ -296,6 +298,7 @@ describe('EnrollmentsService', () => {
       const mockAssignmentModel = {
         find: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnValue({
+            session: jest.fn().mockReturnThis(),
             exec: jest.fn().mockResolvedValue([{ _id: asg1Id }, { _id: asg2Id }]),
           }),
         }),
@@ -345,12 +348,14 @@ describe('EnrollmentsService', () => {
             $in: [
               StudentAssignmentStatus.NOT_STARTED,
               StudentAssignmentStatus.IN_PROGRESS,
+              StudentAssignmentStatus.SUBMITTED,
             ],
           },
         },
         {
-          $set: { status: StudentAssignmentStatus.EXCUSED },
+          $set: { status: StudentAssignmentStatus.EXCUSED, excusedByDrop: true },
         },
+        { session: expect.any(Object) },
       );
 
       const moduleImports = Reflect.getMetadata('imports', EnrollmentsModule) || [];

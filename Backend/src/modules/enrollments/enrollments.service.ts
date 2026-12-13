@@ -1,3 +1,4 @@
+import { ExamAttempt } from 'src/database/schemas/exam-attempt.schema';
 import {
   Injectable,
   ConflictException,
@@ -21,6 +22,7 @@ import {
   AssignmentStatus,
   CourseStatus,
   CourseType,
+  AttemptStatus,
   EnrollmentStatus,
   NotificationType,
   StudentAssignmentStatus,
@@ -47,6 +49,7 @@ export class EnrollmentsService {
     @Optional()
     @InjectModel(StudentAssignment.name)
     private studentAssignmentModel?: Model<StudentAssignmentDocument>,
+    @Optional() @InjectModel(ExamAttempt.name) private attempts?: Model<ExamAttempt>,
   ) {}
 
   /**
@@ -158,7 +161,7 @@ export class EnrollmentsService {
           throw new ConflictException('Student is already enrolled in this course');
         }
 
-        await this.backfillStudentAssignmentsOnEnroll(courseObjectId, studentObjectId);
+        await this.backfillStudentAssignmentsOnEnroll(courseObjectId, studentObjectId, now);
         this.dispatchEnrollmentEvents(course, studentId, reactivated._id, actor);
         return reactivated;
       }
@@ -173,7 +176,7 @@ export class EnrollmentsService {
       });
 
       const saved = await enrollment.save();
-      await this.backfillStudentAssignmentsOnEnroll(courseObjectId, studentObjectId);
+      await this.backfillStudentAssignmentsOnEnroll(courseObjectId, studentObjectId, now);
       this.dispatchEnrollmentEvents(course, studentId, saved._id, actor);
       return saved;
     } catch (error: unknown) {
@@ -215,75 +218,47 @@ export class EnrollmentsService {
       }
     }
 
-    const now = new Date();
-    const updated = await this.enrollmentModel
-      .findOneAndUpdate(
+    const classId = new Types.ObjectId(courseId);
+    const memberId = new Types.ObjectId(studentId);
+    return this.enrollmentModel.db.transaction(async session => {
+      const now = new Date();
+      const updated = await this.enrollmentModel.findOneAndUpdate(
+        { courseId: classId, studentId: memberId, status: EnrollmentStatus.ACTIVE },
         {
-          courseId: new Types.ObjectId(courseId),
-          studentId: new Types.ObjectId(studentId),
-          status: EnrollmentStatus.ACTIVE,
-        },
-        {
-          $set: {
-            status: EnrollmentStatus.DROPPED,
-            leftAt: now,
-          },
+          $set: { status: EnrollmentStatus.DROPPED, leftAt: now },
           $unset: { isOneToOneActive: '' },
-          $push: {
-            history: {
-              status: EnrollmentStatus.DROPPED,
-              changedAt: now,
-              actorId: actor._id as Types.ObjectId,
-            },
-          },
+          $push: { history: { status: EnrollmentStatus.DROPPED, changedAt: now, actorId: actor._id } },
         },
-        { new: true },
-      )
-      .exec();
+        { new: true, session },
+      ).exec();
 
-    if (!updated) {
-      throw new NotFoundException('Active enrollment not found for this student in this course');
-    }
-
-    if (this.assignmentModel && this.studentAssignmentModel) {
-      const asgQuery = this.assignmentModel.find({
-        courseId: new Types.ObjectId(courseId),
-      });
-      const selectedAsgQuery =
-        typeof (asgQuery as any)?.select === 'function'
-          ? (asgQuery as any).select('_id')
-          : asgQuery;
-      const courseAssignments =
-        typeof (selectedAsgQuery as any)?.exec === 'function'
-          ? await (selectedAsgQuery as any).exec()
-          : await selectedAsgQuery;
-      const assignmentIds = (courseAssignments || []).map((a: any) => a._id);
-
-      if (assignmentIds.length > 0) {
-        const updateManyQuery = this.studentAssignmentModel.updateMany(
-          {
-            studentId: new Types.ObjectId(studentId),
-            assignmentId: { $in: assignmentIds },
-            status: {
-              $in: [
-                StudentAssignmentStatus.NOT_STARTED,
-                StudentAssignmentStatus.IN_PROGRESS,
-              ],
-            },
-          },
-          {
-            $set: { status: StudentAssignmentStatus.EXCUSED },
-          },
-        );
-        if (typeof (updateManyQuery as any)?.exec === 'function') {
-          await (updateManyQuery as any).exec();
-        } else {
-          await updateManyQuery;
-        }
+      if (!updated) {
+        throw new NotFoundException('Active enrollment not found for this student in this course');
       }
-    }
 
-    return { message: 'Student removed from course', enrollment: updated };
+      if (this.assignmentModel && this.studentAssignmentModel) {
+        const assignments = await this.assignmentModel.find({ courseId: classId }).select('_id').session(session).exec();
+        const scope = { studentId: memberId, assignmentId: { $in: assignments.map(a => a._id) } };
+        await this.attempts?.updateMany(
+          { ...scope, status: AttemptStatus.IN_PROGRESS },
+          { $set: { status: AttemptStatus.EXPIRED } },
+          { session },
+        );
+        await this.studentAssignmentModel.updateMany(
+          {
+            ...scope,
+            status: { $in: [
+              StudentAssignmentStatus.NOT_STARTED,
+              StudentAssignmentStatus.IN_PROGRESS,
+              StudentAssignmentStatus.SUBMITTED,
+            ] },
+          },
+          { $set: { status: StudentAssignmentStatus.EXCUSED, excusedByDrop: true } },
+          { session },
+        ).exec();
+      }
+      return { message: 'Student removed from course', enrollment: updated };
+    });
   }
 
   async findByStudent(
@@ -310,6 +285,7 @@ export class EnrollmentsService {
   private async backfillStudentAssignmentsOnEnroll(
     courseObjectId: Types.ObjectId,
     studentObjectId: Types.ObjectId,
+    joinedAt: Date,
   ): Promise<void> {
     if (!this.assignmentModel || !this.studentAssignmentModel) {
       return;
@@ -318,6 +294,7 @@ export class EnrollmentsService {
     try {
       const asgQuery = this.assignmentModel.find({
         courseId: courseObjectId,
+        deadlineAt: { $gt: joinedAt },
         status: {
           $in: [
             AssignmentStatus.PUBLISHED,
@@ -373,8 +350,15 @@ export class EnrollmentsService {
             studentId: studentObjectId,
             assignmentId: { $in: excusedAssignmentIds },
             status: StudentAssignmentStatus.EXCUSED,
+            excusedByDrop: true,
           },
-          { $set: { status: StudentAssignmentStatus.NOT_STARTED } },
+          [
+            { $set: { status: { $cond: [
+              { $or: ['$lastSubmittedAt', { $gt: ['$attemptsCount', 0] }] },
+              StudentAssignmentStatus.SUBMITTED, StudentAssignmentStatus.NOT_STARTED,
+            ] } } },
+            { $unset: 'excusedByDrop' },
+          ],
         );
         if (typeof (reactivateQuery as any)?.exec === 'function') {
           await (reactivateQuery as any).exec();

@@ -163,12 +163,13 @@ describe('DeadlinesService', () => {
         expect.objectContaining({
           _id: studentAssignmentId,
           status: {
-            $nin: [
-              StudentAssignmentStatus.PASSED,
-              StudentAssignmentStatus.OVERDUE,
-              StudentAssignmentStatus.EXCUSED,
+            $in: [
+              StudentAssignmentStatus.NOT_STARTED,
+              StudentAssignmentStatus.IN_PROGRESS,
+              StudentAssignmentStatus.SUBMITTED,
             ],
           },
+          isTargetAchieved: { $ne: true },
           effectiveDeadlineAt: { $lt: referenceDate },
         }),
         {
@@ -347,7 +348,10 @@ describe('DeadlinesService', () => {
       const res = await service.processOverdueAssignments({}, undefined, referenceDate);
 
       expect(courseModel.find).toHaveBeenCalledWith(
-        expect.objectContaining({ status: CourseStatus.ACTIVE }),
+        { $or: [
+          { status: CourseStatus.ACTIVE, startAt: null },
+          { status: { $in: [CourseStatus.ACTIVE, CourseStatus.UPCOMING] }, startAt: { $lte: expect.any(Date) } },
+        ] },
       );
       expect(assignmentModel.find).toHaveBeenCalledWith(
         expect.objectContaining({

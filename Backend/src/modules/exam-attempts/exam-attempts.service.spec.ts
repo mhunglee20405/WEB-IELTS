@@ -377,6 +377,7 @@ describe('ExamAttemptsService', () => {
         exec: jest.fn().mockResolvedValue({
           _id: assignmentId,
           exerciseId: testId,
+          status: 'published',
           allowRetake: false,
           openAt: new Date(Date.now() - 3600000),
           deadlineAt: new Date(Date.now() + 3600000),
@@ -413,6 +414,7 @@ describe('ExamAttemptsService', () => {
         exec: jest.fn().mockResolvedValue({
           _id: assignmentId,
           exerciseId: testId,
+          status: 'published',
           allowRetake: true,
           maxAttempts: 2,
           openAt: new Date(Date.now() - 3600000),
@@ -576,7 +578,7 @@ describe('ExamAttemptsService', () => {
         exec: jest.fn().mockResolvedValue(saDoc),
       });
       assignmentModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue({ _id: assignmentId, targetScorePercent: 70 }),
+        exec: jest.fn().mockResolvedValue({ _id: assignmentId, status: 'published', targetScorePercent: 70 }),
       });
 
       const createdSubs: any[] = [];
@@ -817,6 +819,13 @@ describe('ExamAttemptsService', () => {
       const saId = new Types.ObjectId();
       const existingSubId = new Types.ObjectId();
       const attemptId = new Types.ObjectId();
+      const assignmentId = new Types.ObjectId();
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: assignmentId, status: 'published' }),
+      });
+      studentAssignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: saId, assignmentId, studentId }),
+      });
       const inProgressDoc = {
         _id: attemptId,
         studentId,
@@ -880,6 +889,7 @@ describe('ExamAttemptsService', () => {
       assignmentModel.findById.mockReturnValue({
         exec: jest.fn().mockResolvedValue({
           _id: assignmentId,
+          status: 'published',
           targetScorePercent: 85,
         }),
       });
@@ -921,9 +931,8 @@ describe('ExamAttemptsService', () => {
         passedAt: undefined,
         save: jest.fn().mockResolvedValue(true),
       };
-      studentAssignmentModel.findById.mockReturnValueOnce({
-        exec: jest.fn().mockResolvedValue(saFirst),
-      });
+      const firstProgress = { exec: jest.fn().mockResolvedValue(saFirst) };
+      studentAssignmentModel.findById.mockReturnValueOnce(firstProgress).mockReturnValueOnce(firstProgress);
       examAttemptModel.findById.mockReturnValueOnce({
         exec: jest.fn().mockResolvedValue(attempt1Doc),
       });
@@ -1014,7 +1023,7 @@ describe('ExamAttemptsService', () => {
         exec: jest.fn().mockResolvedValue(saDoc),
       });
       assignmentModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue({ _id: assignmentId, targetScorePercent: 70 }),
+        exec: jest.fn().mockResolvedValue({ _id: assignmentId, status: 'published', targetScorePercent: 70 }),
       });
 
       const createdSubs: any[] = [];
@@ -1399,6 +1408,7 @@ describe('ExamAttemptsService', () => {
         exec: jest.fn().mockResolvedValue({
           _id: assignmentId,
           courseId,
+          status: 'published',
           examTestId: testId,
         }),
       });

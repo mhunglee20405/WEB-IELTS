@@ -158,8 +158,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
     detail.answerReviewUnlocked ||
     latestResult?.passed ||
     latestResult?.answerReviewUnlocked ||
-    detail.status === "passed" ||
-    (bestScore !== null && bestScore !== undefined && bestScore >= passThreshold),
+    detail.status === "passed",
   );
   const isReviewUnlocked = isPassed;
   const isReadingExercise =
@@ -371,7 +370,9 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
               <p className="text-sm">
                 {latestResult.passed
                   ? "Chúc mừng! Bạn đã mở khóa đáp án chi tiết và phần dịch đối chiếu (với bài Reading)."
-                  : `Cần tối thiểu ${passThreshold}% để mở khóa đáp án.`}
+                  : latestResult.answerReviewUnlocked
+                    ? "Bạn vẫn có thể xem đáp án nhờ kết quả đã đạt ở lần nộp trước."
+                    : `Cần tối thiểu ${passThreshold}% để mở khóa đáp án.`}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

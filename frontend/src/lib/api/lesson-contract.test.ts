@@ -125,6 +125,17 @@ describe("LessonSchema & Calendar Normalization Contract", () => {
     expect(dateParts.minute).toBe(30);
   });
 
+  it("keeps an explicitly completed lesson closed before its scheduled start", () => {
+    const completed = {
+      status: "completed" as const,
+      startTime: "2026-12-04T12:00:00.000Z",
+      endTime: "2026-12-04T13:30:00.000Z",
+    };
+    const now = Date.parse("2026-12-04T11:30:00.000Z");
+    expect(computeLiveLessonStatus(completed, now)).toBe("completed");
+    expect(isPastLesson(completed, now)).toBe(true);
+  });
+
   it("computes real-time lesson status and detects past lessons accurately", () => {
     const lesson = {
       status: "scheduled" as const,

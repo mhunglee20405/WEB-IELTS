@@ -1,3 +1,4 @@
+import { ExamAttemptsModule } from '../exam-attempts/exam-attempts.module';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { DeadlinesController } from './deadlines.controller';
@@ -20,6 +21,7 @@ import { NotificationsModule } from 'src/modules/notifications/notifications.mod
 
 @Module({
   imports: [
+    ExamAttemptsModule,
     MongooseModule.forFeature([
       { name: StudentAssignment.name, schema: StudentAssignmentSchema },
       { name: Assignment.name, schema: AssignmentSchema },

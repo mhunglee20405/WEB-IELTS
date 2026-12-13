@@ -564,7 +564,11 @@ describe('Phase 3 Real MongoDB Integration (e2e)', () => {
       const updated = await request(app.getHttpServer())
         .patch(`/api/v1/lessons/${lessonId}`)
         .set('Authorization', `Bearer ${teacherAToken}`)
-        .send({ title: 'Updated Reading Session' })
+        .send({
+          title: 'Updated Reading Session',
+          startAt: new Date(Date.now() + 3600000).toISOString(),
+          endAt: new Date(Date.now() + 7200000).toISOString(),
+        })
         .expect(200);
       expect(updated.body.data.title).toBe('Updated Reading Session');
 
@@ -580,6 +584,22 @@ describe('Phase 3 Real MongoDB Integration (e2e)', () => {
         .findOne({ _id: new Types.ObjectId(lessonId) });
       expect(doc).not.toBeNull();
       expect(doc?.status).toBe(LessonStatus.CANCELLED);
+    });
+
+    it('hides a removed lesson but retains its contents and actor', async () => {
+      const url = '/api/v1/lessons/' + lessonId;
+      const bearer = 'Bearer ' + teacherAToken;
+      await request(app.getHttpServer()).delete(url).set('Authorization', bearer).expect(200);
+      await request(app.getHttpServer()).get(url).set('Authorization', bearer).expect(404);
+      await request(app.getHttpServer()).patch(url).set('Authorization', bearer)
+        .send({ title: 'Unexpected edit' }).expect(404);
+      const doc = await connection.collection('lessons').findOne({ _id: new Types.ObjectId(lessonId) });
+      expect(doc?.title).toBe('Updated Reading Session');
+      expect(doc?.deletedAt).toBeTruthy();
+      expect(String(doc?.deletedBy)).toBe(String(teacherAId));
+      const list = await request(app.getHttpServer()).get('/api/v1/lessons/mine')
+        .set('Authorization', bearer).expect(200);
+      expect(list.body.data.items.some((lesson: any) => lesson.id === lessonId)).toBe(false);
     });
   });
 });

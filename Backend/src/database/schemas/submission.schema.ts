@@ -41,6 +41,15 @@ export class Submission {
   @Prop({ required: true, min: 0, max: 100 })
   scorePercent: number;
 
+  @Prop()
+  rawScorePercent?: number;
+
+  @Prop()
+  idempotencyKey?: string;
+
+  @Prop()
+  requestHash?: string;
+
   @Prop({ required: true, min: 0 })
   correctCount: number;
 
@@ -81,6 +90,10 @@ export class Submission {
 
 export const SubmissionSchema = SchemaFactory.createForClass(Submission);
 SubmissionSchema.index({ studentAssignmentId: 1, attemptNo: 1 }, { unique: true });
+SubmissionSchema.index(
+  { studentAssignmentId: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } },
+);
 SubmissionSchema.index({ studentId: 1, assignmentId: 1 });
 SubmissionSchema.index({ examAttemptId: 1 });
 SubmissionSchema.index({ assignmentId: 1, submittedAt: -1 });

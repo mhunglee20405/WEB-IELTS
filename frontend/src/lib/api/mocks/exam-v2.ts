@@ -58,7 +58,7 @@ export interface StoredMockExamAttempt {
   strictExamMode?: boolean;
   revision: number;
   startedAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
   durationSeconds: number;
   partsAuthoring: ExamPartAuthoring[];
   answers: Record<string, ExamAnswerValue>;
@@ -1693,7 +1693,7 @@ function finalizeMockAttemptSubmission(
 
 function toAttemptDetail(attempt: StoredMockExamAttempt): ExamAttemptDetail {
   const nowMs = Date.now();
-  const expiresMs = Date.parse(attempt.expiresAt);
+  const expiresMs = attempt.expiresAt ? Date.parse(attempt.expiresAt) : nowMs;
   const remainingSeconds =
     attempt.status === "IN_PROGRESS" ? Math.max(0, Math.floor((expiresMs - nowMs) / 1000)) : 0;
 
@@ -1797,7 +1797,7 @@ export function dispatchExamV2MockRequest<T>(
         a.studentId === currentUser.id &&
         a.testId === test.id &&
         a.status === "IN_PROGRESS" &&
-        Date.parse(a.expiresAt) > Date.now(),
+        (!a.expiresAt || Date.parse(a.expiresAt) > Date.now()),
     );
     const detail: ExamTestDetailStudent = {
       ...summarizeTest(test),
@@ -1882,7 +1882,7 @@ export function dispatchExamV2MockRequest<T>(
         a.mode === req.mode &&
         (a.partId ?? null) === (req.partId ?? null) &&
         a.status === "IN_PROGRESS" &&
-        Date.parse(a.expiresAt) > Date.now(),
+        (!a.expiresAt || Date.parse(a.expiresAt) > Date.now()),
     );
     if (existing) {
       return { handled: true, data: toAttemptDetail(existing) as T };
@@ -1909,9 +1909,7 @@ export function dispatchExamV2MockRequest<T>(
         : false,
       revision: 1,
       startedAt: new Date(nowMs).toISOString(),
-      expiresAt: new Date(
-        nowMs + (durationSeconds > 0 ? durationSeconds : 86400) * 1000,
-      ).toISOString(),
+      expiresAt: durationSeconds > 0 ? new Date(nowMs + durationSeconds * 1000).toISOString() : null,
       durationSeconds,
       partsAuthoring: selectedParts,
       answers: {},
@@ -1932,7 +1930,7 @@ export function dispatchExamV2MockRequest<T>(
     const attempt = state.attempts[attemptId];
     if (!attempt) mockNotFound("Không tìm thấy lượt làm bài.");
 
-    if (attempt.status === "IN_PROGRESS" && Date.parse(attempt.expiresAt) <= Date.now()) {
+    if (attempt.status === "IN_PROGRESS" && attempt.expiresAt && Date.parse(attempt.expiresAt) <= Date.now()) {
       finalizeMockAttemptSubmission(state, attempt, "EXPIRED");
     }
 
@@ -1973,10 +1971,9 @@ export function dispatchExamV2MockRequest<T>(
         ).length,
         savedAt: new Date(nowMs).toISOString(),
         serverTime: new Date(nowMs).toISOString(),
-        remainingSeconds: Math.max(
-          0,
-          Math.floor((Date.parse(attempt.expiresAt) - nowMs) / 1000),
-        ),
+        remainingSeconds: attempt.expiresAt
+          ? Math.max(0, Math.floor((Date.parse(attempt.expiresAt) - nowMs) / 1000))
+          : 0,
       };
       return { handled: true, data: resp as T };
     }
@@ -1996,7 +1993,7 @@ export function dispatchExamV2MockRequest<T>(
       if (req.flaggedQuestionIds) {
         attempt.flaggedQuestionIds = [...req.flaggedQuestionIds];
       }
-      const nextStatus = Date.parse(attempt.expiresAt) <= Date.now() ? "EXPIRED" : "SUBMITTED";
+      const nextStatus = attempt.expiresAt && Date.parse(attempt.expiresAt) <= Date.now() ? "EXPIRED" : "SUBMITTED";
       const result = finalizeMockAttemptSubmission(state, attempt, nextStatus);
       if (idemKey) {
         attempt.submitIdempotencyKeys[idemKey] = result;
@@ -2047,7 +2044,7 @@ export function dispatchExamV2MockRequest<T>(
   if (method === "GET" && attemptDetailMatch) {
     const attempt = state.attempts[attemptDetailMatch[1]!];
     if (!attempt) mockNotFound("Không tìm thấy lượt làm bài.");
-    if (attempt.status === "IN_PROGRESS" && Date.parse(attempt.expiresAt) <= Date.now()) {
+    if (attempt.status === "IN_PROGRESS" && attempt.expiresAt && Date.parse(attempt.expiresAt) <= Date.now()) {
       finalizeMockAttemptSubmission(state, attempt, "EXPIRED");
     }
     return { handled: true, data: toAttemptDetail(attempt) as T };

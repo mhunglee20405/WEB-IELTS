@@ -7,14 +7,14 @@ type LessonTimeSlice = Pick<
 
 /**
  * Computes the live lifecycle status of a lesson based on current wall-clock time.
- * Explicit "cancelled" status is always preserved.
+ * Explicit cancellation and completion take precedence over the schedule.
  */
 export function computeLiveLessonStatus(
   lesson: LessonTimeSlice,
   nowMs: number = Date.now(),
 ): LessonStatus {
-  if (lesson.status === "cancelled") {
-    return "cancelled";
+  if (lesson.status === "cancelled" || lesson.status === "completed") {
+    return lesson.status;
   }
 
   const startIso = lesson.startTime || lesson.startAt || "";

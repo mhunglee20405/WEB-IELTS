@@ -304,7 +304,7 @@ describe("Sprint 2 — Teacher Nav, /teacher/profile, Dynamic Policy Window & Le
     });
   });
 
-  it("preserves initialLesson.status === 'completed' on LessonModal edit unless isCancelled is checked", async () => {
+  it("preserves completed lessons on edit and allows cancellation only for unfinished lessons", async () => {
     const updateLessonSpy = vi.spyOn(lessonsApi, "update").mockImplementation(async (id, body) => ({
       id,
       courseId: "crs-01",
@@ -348,6 +348,7 @@ describe("Sprint 2 — Teacher Nav, /teacher/profile, Dynamic Policy Window & Le
       />,
     );
 
+    expect(screen.getByLabelText(/Không thể hủy buổi học đã hoàn thành/i)).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/Tiêu đề buổi học/i), {
       target: { value: "Buổi học đã hoàn thành — Đã cập nhật ghi chú" },
     });
@@ -359,12 +360,18 @@ describe("Sprint 2 — Teacher Nav, /teacher/profile, Dynamic Policy Window & Le
     expect(updateLessonSpy.mock.calls[0]?.[1]?.status).toBe("completed");
     unmount();
 
-    // Now verify checking isCancelled overrides completed -> cancelled
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const scheduledLesson: Lesson = {
+      ...completedLesson,
+      status: "scheduled",
+      startTime: tomorrow + "T12:30:00.000Z",
+      endTime: tomorrow + "T14:00:00.000Z",
+    };
     renderWithQuery(
       <LessonModal
         open={true}
         courses={sampleCourses}
-        initialLesson={completedLesson}
+        initialLesson={scheduledLesson}
         onClose={vi.fn()}
       />,
     );

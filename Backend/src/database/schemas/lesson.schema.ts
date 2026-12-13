@@ -47,6 +47,12 @@ export class Lesson {
   @Prop({ trim: true })
   scheduleSlotKey?: string;
 
+  @Prop()
+  deletedAt?: Date;
+
+  @Prop({ type: Types.ObjectId, ref: 'User' })
+  deletedBy?: Types.ObjectId;
+
   createdAt?: Date;
   updatedAt?: Date;
 }

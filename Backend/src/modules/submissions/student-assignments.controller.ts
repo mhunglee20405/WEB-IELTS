@@ -1,6 +1,7 @@
-import { canAttemptAssignment } from 'src/common/utils/assignment-window';
+import { canAttemptAssignment, displayScore } from 'src/common/utils/assignment-window';
 import {
   Controller,
+  Headers,
   Get,
   Post,
   Put,
@@ -28,6 +29,7 @@ import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   UserRole,
+  AssignmentStatus,
   StudentAssignmentStatus,
   TranslationSubmissionStatus,
   EnrollmentStatus,
@@ -157,6 +159,9 @@ export class StudentAssignmentsController {
     if (hasRole(user, UserRole.STUDENT)) {
       if (extractObjectId(sa.studentId) !== extractObjectId(user._id)) {
         throw new ForbiddenException('You cannot access another student’s assignment');
+      }
+      if (assignment?.status === AssignmentStatus.DRAFT) {
+        throw new NotFoundException('Assignment not found');
       }
       return 'student';
     }
@@ -514,7 +519,7 @@ export class StudentAssignmentsController {
       status: passed ? StudentAssignmentStatus.PASSED : sa.status,
       attemptsCount,
       canAttempt: canAttemptAssignment(assignment, sa.status, attemptsCount, effectiveDueAt, Date.now()),
-      bestScore: sa.bestScore ?? null,
+      bestScore: displayScore(sa.bestScore),
       passThreshold: exercisePublic.passThreshold,
       passed,
       answerReviewUnlocked: passed,
@@ -533,6 +538,7 @@ export class StudentAssignmentsController {
     @Param('id') id: string,
     @Body() body: SubmitStudentAssignmentAnswersDto,
     @CurrentUser() student: UserDocument,
+    @Headers('idempotency-key') key?: string,
   ) {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException('Student assignment not found');
@@ -568,6 +574,7 @@ export class StudentAssignmentsController {
       extractObjectId(sa.assignmentId),
       dto,
       student,
+      ...(key ? [key] : []),
     );
 
     return {
@@ -578,9 +585,9 @@ export class StudentAssignmentsController {
       scorePercent: result.scorePercent,
       passed: result.isPassed,
       isPassed: result.isPassed,
-      bestScore: sa.bestScore != null ? Math.max(sa.bestScore, result.scorePercent) : result.scorePercent,
-      answerReviewUnlocked: Boolean(result.isPassed),
-      translationAvailable: Boolean(result.isPassed),
+      bestScore: result.bestScore,
+      answerReviewUnlocked: result.answerReviewUnlocked,
+      translationAvailable: result.translationAvailable,
       submittedAt: result.submittedAt ? new Date(result.submittedAt).toISOString() : new Date().toISOString(),
       feedback: result.feedback,
     };
@@ -699,7 +706,7 @@ export class StudentAssignmentsController {
     return {
       studentAssignmentId: extractObjectId(sa._id),
       passed,
-      score: sa.bestScore ?? (submission?.scorePercent || 0),
+      score: displayScore(sa.bestScore) ?? (submission?.scorePercent || 0),
       title: assignment.title || assignment.exerciseSnapshot?.title || 'Assignment',
       exerciseType: readingCtx.exerciseType,
       ...(readingCtx.examTestId ? { examTestId: readingCtx.examTestId, testId: readingCtx.examTestId } : {}),

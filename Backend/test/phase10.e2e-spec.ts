@@ -450,7 +450,7 @@ describe('Phase 10: Daily Assignment Scheduling & Teacher-Configurable IELTS Ass
           courseId,
           exerciseId: readingTestId,
           title: `Group 1 Only Practice ${runSuffix}`,
-          assignedDate: '2026-11-29',
+          assignedDate: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
           requiredScope: 'PART',
           requiredPartId: passage1Id,
           selectedQuestionGroupIds: [group1Id],
@@ -469,7 +469,7 @@ describe('Phase 10: Daily Assignment Scheduling & Teacher-Configurable IELTS Ass
         courseId,
         exerciseId: readingTestId,
         title: `Idempotent Daily Assignment ${runSuffix}`,
-        assignedDate: '2026-11-30',
+        assignedDate: new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10),
         idempotencyKey: idemKey,
       };
 

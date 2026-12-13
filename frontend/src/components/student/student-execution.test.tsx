@@ -273,7 +273,7 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
 
     expect(await screen.findByText(/Đáp án chưa được mở khóa/i)).toBeInTheDocument();
     expect(
-      await screen.findByText(/Điểm cao nhất hiện tại của bạn: 50%/i),
+      await screen.findByText(/Điểm cao nhất hiện tại là 50%/i),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Làm lại bài tập/i })).toHaveAttribute(
       "href",

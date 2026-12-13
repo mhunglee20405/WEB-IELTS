@@ -67,7 +67,31 @@ export function canAttemptAssignment(
   if (!OPENABLE_STATUSES.includes(assignment.status) || isBeforeOpening(assignment, nowMs) ||
       !(nowMs < new Date(dueAt).getTime())) return false;
   if ([StudentAssignmentStatus.COMPLETED, StudentAssignmentStatus.EXCUSED, StudentAssignmentStatus.OVERDUE].includes(status)) return false;
+  return hasAttemptsLeft(assignment, status, attempts);
+}
+
+export function hasAttemptsLeft(
+  assignment: { allowRetake?: boolean; maxAttempts?: number },
+  status: StudentAssignmentStatus,
+  attempts: number,
+) {
   if (assignment.maxAttempts != null && attempts >= assignment.maxAttempts) return false;
   const submitted = attempts > 0 || status === StudentAssignmentStatus.SUBMITTED || status === StudentAssignmentStatus.PASSED;
   return !submitted || Boolean(assignment.allowRetake);
+}
+
+export function canExtendAssignment(
+  assignment: { status: AssignmentStatus; allowRetake?: boolean; maxAttempts?: number },
+  status: StudentAssignmentStatus,
+  attempts: number,
+  passed: boolean,
+): boolean {
+  return OPENABLE_STATUSES.includes(assignment.status) && !passed &&
+    ![StudentAssignmentStatus.EXCUSED, StudentAssignmentStatus.COMPLETED, StudentAssignmentStatus.PASSED].includes(status) &&
+    hasAttemptsLeft(assignment, status, attempts);
+}
+
+// Keep the exact percentage for grading. Round only when sending a score to the client.
+export function displayScore(score?: number | null) {
+  return score == null ? null : Math.round(score * 100) / 100;
 }

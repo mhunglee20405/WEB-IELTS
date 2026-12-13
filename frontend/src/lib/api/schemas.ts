@@ -462,6 +462,7 @@ export const AssignmentReadingPassageContextSchema = z.object({
 
 export const StudentAssignmentSummarySchema = z.object({
   canAttempt: z.boolean().optional(),
+  canExtend: z.boolean().optional(),
   studentAssignmentId: z.string(),
   assignmentId: z.string(),
   courseId: z.string(),
@@ -1049,7 +1050,7 @@ export const ExamActiveAttemptBannerSchema = z.object({
   mode: ExamModeSchema,
   partId: z.string().nullable().optional(),
   startedAt: z.string(),
-  expiresAt: z.string(),
+  expiresAt: z.string().nullable(),
   answeredCount: z.number(),
   totalQuestions: z.number(),
 });
@@ -1077,7 +1078,7 @@ export const ExamAttemptDetailSchema = z
     strictExamMode: z.boolean().optional(),
     revision: z.number(),
     startedAt: z.string(),
-    expiresAt: z.string(),
+    expiresAt: z.string().nullable(),
     serverTime: z.string(),
     remainingSeconds: z.number(),
     durationSeconds: z.number(),

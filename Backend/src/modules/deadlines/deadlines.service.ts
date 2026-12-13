@@ -1,3 +1,6 @@
+import { Enrollment } from 'src/database/schemas/enrollment.schema';
+import { ExamAttemptsService } from '../exam-attempts/exam-attempts.service';
+import { courseStatusFilter, effectiveCourseStatus } from 'src/common/utils/course-status';
 import { OPENABLE_STATUSES } from 'src/common/utils/assignment-window';
 import {
   Injectable,
@@ -26,12 +29,13 @@ import {
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   CourseStatus,
+  EnrollmentStatus,
   NotificationType,
   StudentAssignmentStatus,
   UserRole,
 } from 'src/database/schemas/enums';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
-import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { createVnDailyBounds, formatVnDateTime } from 'src/common/utils/timezone.util';
 import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { ProcessOverdueDto } from './dto/process-overdue.dto';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
@@ -83,11 +87,13 @@ export class DeadlinesService {
     private studentProfileModel: Model<StudentProfileDocument>,
     @InjectConnection() private connection: Connection,
     @Optional() private notificationsService?: NotificationsService,
+    @Optional() private attempts?: ExamAttemptsService,
+    @Optional() @InjectModel(Enrollment.name) private enrollments?: Model<Enrollment>,
   ) { }
 
   private async execOptional<T>(query: any): Promise<T | undefined> {
     if (!query) return undefined;
-    const selected = typeof query.select === 'function' ? query.select('_id status') : query;
+    const selected = typeof query.select === 'function' ? query.select('_id status startAt') : query;
     return typeof selected?.exec === 'function' ? await selected.exec() : await selected;
   }
 
@@ -112,6 +118,7 @@ export class DeadlinesService {
           StudentAssignmentStatus.SUBMITTED,
         ],
       },
+      isTargetAchieved: { $ne: true },
       effectiveDeadlineAt: { $lt: referenceDate },
     };
 
@@ -128,8 +135,9 @@ export class DeadlinesService {
         (await this.execOptional<any[]>(this.courseModel.find({ teacherId: actor._id }))) || [];
       const allTeacherCourseIds = teacherCourses.map((c) => c._id);
 
+      const endOfToday = createVnDailyBounds(referenceDate).deadlineAt;
       let activeCourseIds = teacherCourses
-        .filter((c) => !c.status || c.status === CourseStatus.ACTIVE)
+        .filter((c) => !c.status || effectiveCourseStatus(c, endOfToday) === CourseStatus.ACTIVE)
         .map((c) => c._id);
 
       if (dto.courseId) {
@@ -155,7 +163,7 @@ export class DeadlinesService {
       }
       const targetCourseOid = new Types.ObjectId(dto.courseId);
       const activeCourses = await this.execOptional<any[]>(
-        this.courseModel.find({ _id: targetCourseOid, status: CourseStatus.ACTIVE }),
+        this.courseModel.find({ _id: targetCourseOid, ...courseStatusFilter(CourseStatus.ACTIVE, referenceDate) }),
       );
       const effectiveCourseIds =
         activeCourses !== undefined ? activeCourses.map((c) => c._id) : [targetCourseOid];
@@ -175,7 +183,7 @@ export class DeadlinesService {
       filter.assignmentId = { $in: assignments.map((a) => a._id) };
     } else {
       const activeCourses = await this.execOptional<any[]>(
-        this.courseModel?.find?.({ status: CourseStatus.ACTIVE }),
+        this.courseModel?.find?.(courseStatusFilter(CourseStatus.ACTIVE, referenceDate)),
       );
       const activeCourseIds = activeCourses !== undefined ? activeCourses.map((c) => c._id) : null;
       if (activeCourseIds !== null && activeCourseIds.length === 0) {
@@ -213,10 +221,42 @@ export class DeadlinesService {
       .limit(limit)
       .exec();
 
+    // Old drops could leave failed submissions in SUBMITTED. Check membership
+    // for the whole batch before grading or charging anyone.
+    const inactive = new Set<string>();
+    if (this.enrollments && overdueList.length) {
+      const assignments = await this.assignmentModel.find({
+        _id: { $in: overdueList.map(row => row.assignmentId) },
+      }).select('courseId').lean().exec();
+      const courses = new Map(assignments.map(row => [String(row._id), String(row.courseId)]));
+      const memberships = await this.enrollments.find({
+        courseId: { $in: assignments.map(row => row.courseId) },
+        studentId: { $in: overdueList.map(row => row.studentId) },
+        status: EnrollmentStatus.ACTIVE,
+      }).select('courseId studentId').lean().exec();
+      const active = new Set(memberships.map(row => row.courseId + '/' + row.studentId));
+      const stale = overdueList.filter(row => !active.has(courses.get(String(row.assignmentId)) + '/' + row.studentId));
+      if (stale.length) {
+        await this.studentAssignmentModel.updateMany(
+          { ...filter, _id: { $in: stale.map(row => row._id) } },
+          { $set: { status: StudentAssignmentStatus.EXCUSED, excusedByDrop: true } },
+        );
+        for (const row of stale) inactive.add(String(row._id));
+      }
+    }
+
     let processedCount = 0;
     let newPenaltiesCount = 0;
 
     for (const sa of overdueList) {
+      if (inactive.has(String(sa._id))) continue;
+      // Grade saved work first. The conditional lock below skips newly passed rows.
+      try {
+        await this.attempts?.finalizeDueAttempts(sa._id as Types.ObjectId);
+      } catch (error) {
+        this.logger.error('Could not grade overdue CBT for ' + sa._id, error);
+        continue;
+      }
       const idempotencyKey = `penalty:overdue:${sa._id}`;
       let wasProcessed = false;
       let penaltyKey: string | undefined;
@@ -229,13 +269,8 @@ export class DeadlinesService {
           const updateResult = this.studentAssignmentModel.findOneAndUpdate(
             {
               _id: sa._id,
-              status: {
-                $nin: [
-                  StudentAssignmentStatus.PASSED,
-                  StudentAssignmentStatus.OVERDUE,
-                  StudentAssignmentStatus.EXCUSED,
-                ],
-              },
+              status: filter.status,
+              isTargetAchieved: { $ne: true },
               effectiveDeadlineAt: { $lt: referenceDate },
             },
             {

@@ -1,3 +1,4 @@
+import { AssignmentProgressService } from './assignment-progress.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken, getConnectionToken } from '@nestjs/mongoose';
 import {
@@ -158,6 +159,7 @@ describe('AssignmentsService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AssignmentsService,
+        { provide: AssignmentProgressService, useValue: { synchronize: jest.fn() } },
         { provide: getModelToken(Assignment.name), useValue: assignmentModel },
         { provide: getModelToken(Course.name), useValue: courseModel },
         { provide: getModelToken(Exercise.name), useValue: exerciseModel },
@@ -170,6 +172,8 @@ describe('AssignmentsService', () => {
   });
 
   describe('create', () => {
+    beforeEach(() => { jest.useFakeTimers().setSystemTime(new Date('2026-11-20T03:00:00Z')); });
+    afterEach(() => { jest.useRealTimers(); });
     it('throws ForbiddenException if actor is a student', async () => {
       await expect(
         service.create(
@@ -506,7 +510,8 @@ describe('AssignmentsService', () => {
       const mockAssignmentDoc: any = {
         _id: assignmentId,
         courseId,
-        deadlineAt: new Date('2026-11-20T23:59:59.999Z'),
+        status: AssignmentStatus.PUBLISHED,
+        deadlineAt: new Date(Date.now() + 86400000),
       };
       assignmentModel.findById.mockReturnValue({
         exec: jest.fn().mockResolvedValue(mockAssignmentDoc),
@@ -702,6 +707,7 @@ describe('AssignmentsService', () => {
       const module: TestingModule = await Test.createTestingModule({
         providers: [
           AssignmentsService,
+          { provide: AssignmentProgressService, useValue: { synchronize: jest.fn() } },
           { provide: getModelToken(Assignment.name), useValue: fullAssignmentModel },
           { provide: getModelToken(Course.name), useValue: fullCourseModel },
           { provide: getModelToken(Exercise.name), useValue: fullExerciseModel },

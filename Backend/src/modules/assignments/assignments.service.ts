@@ -1,5 +1,6 @@
+import { AssignmentProgressService } from './assignment-progress.service';
 import { ExamAttempt, ExamAttemptDocument } from 'src/database/schemas/exam-attempt.schema';
-import { canAttemptAssignment, isBeforeOpening, resolveAssignmentWindow } from 'src/common/utils/assignment-window';
+import { OPENABLE_STATUSES, canAttemptAssignment, canExtendAssignment, displayScore, isBeforeOpening, resolveAssignmentWindow } from 'src/common/utils/assignment-window';
 import {
   Injectable,
   NotFoundException,
@@ -11,7 +12,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel, InjectConnection } from '@nestjs/mongoose';
-import { Model, Connection, Types } from 'mongoose';
+import { ClientSession, Model, Connection, Types } from 'mongoose';
 import { Assignment, AssignmentDocument, ExerciseSnapshot } from 'src/database/schemas/assignment.schema';
 import { Course, CourseDocument } from 'src/database/schemas/course.schema';
 import { Exercise, ExerciseDocument } from 'src/database/schemas/exercise.schema';
@@ -131,6 +132,15 @@ export function computeStudentAssignmentLifecycleStatus(
     };
   }
 
+  if (assignment.status && !OPENABLE_STATUSES.includes(assignment.status)) {
+    return {
+      status: studentAssignment.status || StudentAssignmentStatus.NOT_STARTED,
+      scheduleStatus: String(assignment.status).toUpperCase(),
+      isAvailable: false,
+      remainingSeconds: 0,
+    };
+  }
+
   // If current time is earlier than assignment opening time (e.g. before 06:00 AM VN)
   if (nowMs < openMs) {
     return {
@@ -158,10 +168,9 @@ export function computeStudentAssignmentLifecycleStatus(
   };
 }
 
-function examSnapshot(
-  test: ExamTest,
-  scope: Pick<CreateAssignmentDto, 'requiredScope' | 'requiredPartId' | 'selectedQuestionGroupIds'>,
-): ExerciseSnapshot {
+type ExamScope = Pick<CreateAssignmentDto, 'requiredScope' | 'requiredPartId' | 'selectedQuestionGroupIds'>;
+
+function scopedExamParts(test: ExamTest, scope: ExamScope) {
   const mode = scope.requiredScope ?? 'FULL';
   if (test.allowedModes?.length && !test.allowedModes.some((value) => value === mode)) {
     throw new BadRequestException('Đề thi không hỗ trợ phạm vi đã chọn');
@@ -176,16 +185,23 @@ function examSnapshot(
     throw new BadRequestException('requiredPartId does not exist in this exam test');
   }
   const ids = new Set(scope.selectedQuestionGroupIds);
-  const groups = parts.flatMap((part) => part.questionGroups ?? [])
-    .filter((group) => !ids.size || ids.has(extractObjectId(group)));
-  if (ids.size && groups.length !== ids.size) {
+  const selected = parts.map((part) => ({
+    part,
+    groups: (part.questionGroups ?? []).filter((group) => !ids.size || ids.has(extractObjectId(group))),
+  }));
+  if (ids.size && selected.reduce((sum, item) => sum + item.groups.length, 0) !== ids.size) {
     throw new BadRequestException('Nhóm câu hỏi không thuộc phạm vi đã chọn');
   }
+  return selected;
+}
+
+function examSnapshot(test: ExamTest, scope: ExamScope): ExerciseSnapshot {
+  const parts = scopedExamParts(test, scope);
   return {
     title: test.title,
     type: test.skill.toLowerCase() as ExerciseSnapshot['type'],
-    passage: parts.map((part) => part.contentHtml || (part as any).passage).filter(Boolean).join('\n\n'),
-    questions: groups.flatMap((group) => group.questions ?? []) as unknown as ExerciseSnapshot['questions'],
+    passage: parts.map(({ part }) => part.contentHtml || (part as any).passage).filter(Boolean).join('\n\n'),
+    questions: parts.flatMap(({ groups }) => groups.flatMap((group) => group.questions ?? [])) as unknown as ExerciseSnapshot['questions'],
     passScore: test.passScore,
     version: test.version,
   };
@@ -196,6 +212,7 @@ export class AssignmentsService implements OnModuleInit {
   private readonly logger = new Logger(AssignmentsService.name);
 
   constructor(
+    private readonly progress: AssignmentProgressService,
     @InjectModel(Assignment.name) private assignmentModel: Model<AssignmentDocument>,
     @InjectModel(Course.name) private courseModel: Model<CourseDocument>,
     @InjectModel(Exercise.name) private exerciseModel: Model<ExerciseDocument>,
@@ -599,41 +616,22 @@ export class AssignmentsService implements OnModuleInit {
       if (!dto.durationSecondsOverride) {
         durationSeconds = examTest.fullDurationSeconds || 3600;
       }
-      if (dto.requiredScope === 'PART') {
-        const part = (examTest.parts || []).find((p: any) => extractObjectId(p._id) === dto.requiredPartId);
-        if (part) {
-          previewPassage = part.contentHtml || (part as any).passage;
-          if (!dto.durationSecondsOverride && part.durationSeconds) {
-            durationSeconds = part.durationSeconds;
-          }
-          let groups = part.questionGroups || [];
-          if (dto.selectedQuestionGroupIds && dto.selectedQuestionGroupIds.length > 0) {
-            groups = groups.filter((g: any) => dto.selectedQuestionGroupIds!.includes(extractObjectId(g._id)));
-          }
-          for (const g of groups) {
-            for (const q of g.questions || []) {
-              questionsPreview.push({
-                ...q,
-                groupTitle: g.title,
-                instruction: g.instruction,
-                groupType: g.type,
-              });
-            }
-          }
+      const parts = scopedExamParts(typeof examTest.toObject === 'function' ? examTest.toObject() : examTest, dto);
+      previewPassage = parts.map(({ part }) => part.contentHtml || (part as any).passage)
+        .filter(Boolean).join('\n\n');
+      for (const { part, groups } of parts) {
+        if (dto.requiredScope === 'PART' && !dto.durationSecondsOverride && part.durationSeconds) {
+          durationSeconds = part.durationSeconds;
         }
-      } else {
-        previewPassage = (examTest.parts || []).map((p: any) => p.contentHtml || (p as any).passage).filter(Boolean).join('\n\n');
-        for (const part of examTest.parts || []) {
-          for (const g of part.questionGroups || []) {
-            for (const q of g.questions || []) {
-              questionsPreview.push({
-                ...q,
-                partTitle: part.title,
-                groupTitle: g.title,
-                instruction: g.instruction,
-                groupType: g.type,
-              });
-            }
+        for (const group of groups) {
+          for (const question of group.questions ?? []) {
+            questionsPreview.push({
+              ...question,
+              ...(dto.requiredScope === 'PART' ? {} : { partTitle: part.title }),
+              groupTitle: group.title,
+              instruction: group.instruction,
+              groupType: group.type,
+            });
           }
         }
       }
@@ -866,6 +864,12 @@ export class AssignmentsService implements OnModuleInit {
         courseId: course._id,
         exerciseId: new Types.ObjectId(targetExerciseId),
         openAt,
+        requiredScope: dto.requiredScope ?? 'FULL',
+        requiredPartId: dto.requiredScope === 'PART' ? dto.requiredPartId : null,
+        selectedQuestionGroupIds: dto.selectedQuestionGroupIds?.length
+          ? { $all: dto.selectedQuestionGroupIds, $size: dto.selectedQuestionGroupIds.length }
+          : { $size: 0 },
+        customQuestionGroups: dto.customQuestionGroups ?? [],
         status: { $nin: [AssignmentStatus.ARCHIVED, AssignmentStatus.CLOSED] },
       });
       const duplicate = q?.populate
@@ -898,6 +902,9 @@ export class AssignmentsService implements OnModuleInit {
       status = AssignmentStatus.PUBLISHED;
     }
 
+    if (OPENABLE_STATUSES.includes(status) && deadlineAt <= now) {
+      throw new BadRequestException('Không thể giao bài đã hết hạn');
+    }
     const assignment = new this.assignmentModel({
       courseId: course._id,
       exerciseId: new Types.ObjectId(targetExerciseId),
@@ -1290,6 +1297,7 @@ export class AssignmentsService implements OnModuleInit {
         passed: isPassed,
         attemptsCount: actualAttempts,
         canAttempt,
+        canExtend: canExtendAssignment(assignment, sa.status, actualAttempts, isPassed),
         answerReviewUnlocked: isPassed,
         translationAvailable: Boolean(isPassed && isReadingEx),
         translationStatus: sa.translationStatus || 'not_started',
@@ -1298,7 +1306,7 @@ export class AssignmentsService implements OnModuleInit {
         scheduleStatus: studentLifecycle.scheduleStatus,
         isAvailable: studentLifecycle.isAvailable,
         remainingSeconds: studentLifecycle.remainingSeconds,
-        bestScore: sa.bestScore,
+        bestScore: displayScore(sa.bestScore),
         isTargetAchieved: isPassed,
         passedAt: sa.passedAt,
         lastSubmittedAt: sa.lastSubmittedAt,
@@ -1568,7 +1576,7 @@ export class AssignmentsService implements OnModuleInit {
         isAvailable: lifecycle.isAvailable,
         remainingSeconds: lifecycle.remainingSeconds,
         attemptsCount: actualAttempts,
-        bestScore: sa.bestScore ?? null,
+        bestScore: displayScore(sa.bestScore),
         targetScorePercent: targetScore,
         passThreshold: targetScore,
         passed: isPassed,
@@ -1632,7 +1640,18 @@ export class AssignmentsService implements OnModuleInit {
       throw new NotFoundException('Assignment not found');
     }
 
-    const assignment = await this.assignmentModel.findById(id).exec();
+    const { assignment, dispatched } = await this.runInTransaction(
+      (session) => this.applyEdit(id, dto, actor, session),
+    );
+    if (dispatched.length) this.notifyDispatchedStudents(assignment, dispatched);
+    const refs = await this.hydrateAssignmentRefs([assignment]);
+    return this.formatAssignment(assignment, true, refs);
+  }
+
+  private async applyEdit(id: string, dto: UpdateAssignmentDto, actor: UserDocument, session: ClientSession) {
+    const assignment = await this.execWithOptionalSession<AssignmentDocument | null>(
+      this.assignmentModel.findById(id), session,
+    );
     if (!assignment) {
       throw new NotFoundException('Assignment not found');
     }
@@ -1649,6 +1668,11 @@ export class AssignmentsService implements OnModuleInit {
       }
     }
 
+    const previous = {
+      deadlineAt: assignment.deadlineAt,
+      status: assignment.status,
+      targetScorePercent: assignment.targetScorePercent,
+    };
     if (dto.title !== undefined) {
       assignment.title = dto.title;
     }
@@ -1670,28 +1694,12 @@ export class AssignmentsService implements OnModuleInit {
     }
 
     if (dto.assignedDate != null || dto.openAt || dto.deadlineAt || dto.dueAt) {
-      const oldDeadline = assignment.deadlineAt;
       const bounds = resolveAssignmentWindow(dto, assignment);
       assignment.assignedDate = bounds.assignedDate;
       assignment.openAt = bounds.openAt;
-      const newDeadlineAt = bounds.deadlineAt;
-      assignment.deadlineAt = newDeadlineAt;
-
-      // Update student assignments whose deadline was synced with the assignment deadline
-      if (oldDeadline && newDeadlineAt.getTime() !== oldDeadline.getTime()) {
-        await this.studentAssignmentModel.updateMany(
-          {
-            assignmentId: assignment._id,
-            effectiveDeadlineAt: oldDeadline,
-          },
-          {
-            $set: { effectiveDeadlineAt: newDeadlineAt },
-          },
-        );
-      }
+      assignment.deadlineAt = bounds.deadlineAt;
     }
 
-    const prevStatus = assignment.status;
     let targetStatus = dto.status;
     if (dto.action === 'publish') {
       targetStatus = AssignmentStatus.PUBLISHED;
@@ -1701,21 +1709,18 @@ export class AssignmentsService implements OnModuleInit {
       targetStatus = AssignmentStatus.DRAFT;
     }
 
-    if (targetStatus && targetStatus !== prevStatus) {
-      assignment.status = targetStatus;
-      if (
-        prevStatus === AssignmentStatus.DRAFT &&
-        (targetStatus === AssignmentStatus.PUBLISHED ||
-          targetStatus === AssignmentStatus.SCHEDULED ||
-          targetStatus === AssignmentStatus.AVAILABLE)
-      ) {
-        await this.dispatchStudentAssignments(assignment);
-      }
+    if (targetStatus) assignment.status = targetStatus;
+    const now = new Date();
+    const publish = OPENABLE_STATUSES.includes(assignment.status) && !OPENABLE_STATUSES.includes(previous.status);
+    if (publish && assignment.deadlineAt <= now) {
+      throw new BadRequestException('Không thể giao bài đã hết hạn');
     }
-
-    await assignment.save();
-    const refs = await this.hydrateAssignmentRefs([assignment]);
-    return this.formatAssignment(assignment, true, refs);
+    const reopened = OPENABLE_STATUSES.includes(assignment.status) &&
+      previous.deadlineAt <= now && assignment.deadlineAt > now;
+    await assignment.save({ session });
+    await this.progress.synchronize(assignment, previous, actor._id as Types.ObjectId, session);
+    const dispatched = publish || reopened ? await this.dispatchStudentAssignmentsInternal(assignment, session, true) : [];
+    return { assignment, dispatched };
   }
 
   async getStudents(assignmentId: string, actor: UserDocument, page = 1, limit = 20) {
@@ -1861,7 +1866,7 @@ export class AssignmentsService implements OnModuleInit {
         timezone: asg.timezone || 'Asia/Ho_Chi_Minh',
         status: doc.status,
         attemptsCount,
-        bestScore: doc.bestScore ?? null,
+        bestScore: displayScore(doc.bestScore),
         passed: isPassed,
         answerReviewUnlocked: isPassed,
         translationAvailable: Boolean(mediaMeta.exerciseType === 'reading'),
@@ -1905,6 +1910,9 @@ export class AssignmentsService implements OnModuleInit {
       }
     }
 
+    if (!OPENABLE_STATUSES.includes(assignment.status) || assignment.deadlineAt <= new Date()) {
+      throw new BadRequestException('Bài tập chưa được giao hoặc đã hết hạn');
+    }
     const activeEnrollments = await this.enrollmentModel
       .find({
         courseId: assignment.courseId,
@@ -1922,7 +1930,7 @@ export class AssignmentsService implements OnModuleInit {
     );
 
     const missingEnrollments = activeEnrollments.filter(
-      (e) => !existingStudentIds.has(extractObjectId(e.studentId)),
+      (e) => (!e.joinedAt || e.joinedAt < assignment.deadlineAt) && !existingStudentIds.has(extractObjectId(e.studentId)),
     );
 
     if (missingEnrollments.length > 0) {
@@ -1943,20 +1951,10 @@ export class AssignmentsService implements OnModuleInit {
     };
   }
 
-  private async dispatchStudentAssignments(
-    assignment: AssignmentDocument,
-    session?: any,
-  ): Promise<number> {
-    const activeEnrollments = await this.dispatchStudentAssignmentsInternal(assignment, session);
-    if (activeEnrollments.length > 0) {
-      this.notifyDispatchedStudents(assignment, activeEnrollments);
-    }
-    return activeEnrollments.length;
-  }
-
   private async dispatchStudentAssignmentsInternal(
     assignment: AssignmentDocument,
     session?: any,
+    skipExisting = false,
   ): Promise<any[]> {
     const rawCourseId = assignment.courseId;
     const courseIdObj =
@@ -1967,7 +1965,15 @@ export class AssignmentsService implements OnModuleInit {
       courseId: { $in: [courseIdObj, courseIdObj.toHexString()] },
       status: EnrollmentStatus.ACTIVE,
     });
-    const activeEnrollments = await this.execWithOptionalSession<any[]>(enrollmentQuery, session);
+    let activeEnrollments = await this.execWithOptionalSession<any[]>(enrollmentQuery, session);
+    if (skipExisting) {
+      const assigned = await this.studentAssignmentModel.distinct('studentId', { assignmentId: assignment._id })
+        .session(session);
+      const existing = new Set(assigned.map(String));
+      activeEnrollments = activeEnrollments.filter((e) =>
+        (!e.joinedAt || e.joinedAt < assignment.deadlineAt) && !existing.has(String(e.studentId)),
+      );
+    }
 
     if (!activeEnrollments || activeEnrollments.length === 0) return [];
 
@@ -2178,7 +2184,7 @@ export class AssignmentsService implements OnModuleInit {
       scheduleStatus: studentLifecycle.scheduleStatus,
       isAvailable: studentLifecycle.isAvailable,
       remainingSeconds: studentLifecycle.remainingSeconds,
-      bestScore: rawSa.bestScore,
+      bestScore: displayScore(rawSa.bestScore),
       isTargetAchieved: rawSa.isTargetAchieved ?? false,
       passedAt: rawSa.passedAt,
       lastSubmittedAt: rawSa.lastSubmittedAt,

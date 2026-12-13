@@ -205,6 +205,22 @@ describe("Phase 3 Student Portal pages & domain safety", () => {
     updateByIdSpy.mockRestore();
   });
 
+  it("keeps review locked at a rounded threshold and hides actions when attempts run out", () => {
+    const nowMs = Date.parse("2026-12-05T10:00:00.000Z");
+    render(<AssignmentCard nowMs={nowMs} item={{
+      studentAssignmentId: "rounded", assignmentId: "a1", courseId: "c1", courseTitle: "IELTS",
+      title: "Reading", exerciseType: "reading", assignedDate: "2026-12-05",
+      openAt: new Date(nowMs - 60000).toISOString(), dueAt: new Date(nowMs + 60000).toISOString(),
+      effectiveDueAt: new Date(nowMs + 60000).toISOString(), timezone: "Asia/Ho_Chi_Minh",
+      status: "submitted", attemptsCount: 1, maxAttempts: 1, allowRetake: true, canAttempt: false,
+      bestScore: 66.67, passThreshold: 66.67, passed: false, answerReviewUnlocked: false,
+      translationAvailable: false, translationStatus: "not_started", penaltyApplied: false,
+    }} />);
+    expect(screen.getByText("Không còn lượt làm bài")).toBeInTheDocument();
+    expect(screen.queryByText("Đã đạt")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Xin gia hạn/i)).not.toBeInTheDocument();
+  });
+
   it("renders accurate Vocabulary and Grammar labels on AssignmentCard and StudentDashboardPage without mislabeling as Listening", async () => {
     const dashboardSpy = vi.spyOn(dashboardApi, "getStudentDashboard").mockResolvedValueOnce({
       todayExercises: [
@@ -317,6 +333,8 @@ describe("Phase 3 Student Portal pages & domain safety", () => {
       />,
     );
     expect(screen.getByText("Vocabulary")).toBeInTheDocument();
+    expect(screen.getByText("Đang mở")).toBeInTheDocument();
+    expect(screen.queryByText("Chưa mở")).not.toBeInTheDocument();
     unmount();
   });
 });

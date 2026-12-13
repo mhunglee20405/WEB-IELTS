@@ -448,6 +448,7 @@ export type AssignmentFilterTab = "all" | "today" | "open" | "upcoming" | "passe
 
 export interface StudentAssignmentSummary {
   canAttempt?: boolean;
+  canExtend?: boolean;
   studentAssignmentId: string;
   assignmentId: string;
   courseId: string;
@@ -953,7 +954,7 @@ export interface ExamActiveAttemptBanner {
   mode: ExamMode;
   partId?: string | null;
   startedAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
   answeredCount: number;
   totalQuestions: number;
 }
@@ -1007,7 +1008,7 @@ export interface ExamAttemptDetail {
   strictExamMode?: boolean;
   revision: number;
   startedAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
   serverTime: string;
   remainingSeconds: number;
   durationSeconds: number;
@@ -1130,7 +1131,7 @@ export interface ExamAttemptSummaryItem {
   scorePercent?: number | null;
   passed?: boolean | null;
   startedAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
   submittedAt?: string | null;
 }
 

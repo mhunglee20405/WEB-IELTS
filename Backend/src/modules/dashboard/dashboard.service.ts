@@ -1,3 +1,5 @@
+import { OPENABLE_STATUSES, canAttemptAssignment, canExtendAssignment, displayScore } from 'src/common/utils/assignment-window';
+import { courseStatusFilter, effectiveCourseStatus } from 'src/common/utils/course-status';
 import { estimateBandFromPercent } from 'src/common/utils/estimate-band';
 import {
   Injectable,
@@ -394,7 +396,7 @@ export class DashboardService {
           : courseFindQuery;
       const courseSelected =
         typeof (coursePopulated as any)?.select === 'function'
-          ? (coursePopulated as any).select('title startBand targetBand teacherId status')
+          ? (coursePopulated as any).select('title startBand targetBand teacherId status startAt')
           : coursePopulated;
 
       const [lessonDocs, enrolledCourses] = await Promise.all([
@@ -402,6 +404,7 @@ export class DashboardService {
           this.lessonModel
             .find({
               courseId: { $in: enrolledCourseIds },
+              deletedAt: null,
               status: { $ne: LessonStatus.CANCELLED },
               endAt: { $gte: now },
             })
@@ -447,7 +450,13 @@ export class DashboardService {
     ]);
 
     const submittedAtBySaId = new Map<string, string>();
-    const formattedAssignments = validSaDocs.map((sa: any) => {
+    const courseIds = new Set(enrolledCourses.map(c => extractObjectId(c._id)));
+    const visible = validSaDocs.filter((sa: any) => {
+      const { status, courseId } = sa.assignmentId;
+      return sa.status !== StudentAssignmentStatus.EXCUSED && OPENABLE_STATUSES.includes(status) &&
+        courseId && courseIds.has(extractObjectId(courseId));
+    });
+    const formattedAssignments = visible.map((sa: any) => {
       const asg = sa.assignmentId;
       const crs = asg.courseId;
       const rawExerciseId = asg.exerciseId != null ? extractObjectId(asg.exerciseId) : '';
@@ -486,6 +495,7 @@ export class DashboardService {
         ? new Date(sa.effectiveDeadlineAt).toISOString()
         : dueAt;
 
+      const attempts = Math.max(sa.attemptsCount ?? 0, sa.lastSubmittedAt ? 1 : 0);
       const saIdStr = extractObjectId(sa._id);
       const rawSubmittedAt = sa.lastSubmittedAt || sa.updatedAt || now;
       submittedAtBySaId.set(saIdStr, new Date(rawSubmittedAt).toISOString());
@@ -506,8 +516,12 @@ export class DashboardService {
         effectiveDueAt,
         timezone: 'Asia/Ho_Chi_Minh',
         status: sa.status,
-        attemptsCount: sa.attemptsCount || 0,
-        bestScore: sa.bestScore ?? null,
+        attemptsCount: attempts,
+        allowRetake: asg.allowRetake,
+        maxAttempts: asg.maxAttempts,
+        canAttempt: canAttemptAssignment(asg, sa.status, attempts, new Date(effectiveDueAt), nowMs),
+        canExtend: canExtendAssignment(asg, sa.status, attempts, passed),
+        bestScore: displayScore(sa.bestScore),
         passThreshold: targetScore,
         passed,
         answerReviewUnlocked: passed,
@@ -534,7 +548,7 @@ export class DashboardService {
       (a) => a.assignedDate === todayKey,
     );
     const upcomingDeadlines = formattedAssignments.filter(
-      (a) => !a.passed && Date.parse(a.openAt) <= nowMs,
+      (a) => !a.passed && Date.parse(a.openAt) <= nowMs && nowMs < Date.parse(a.effectiveDueAt),
     );
     const upcomingLessons = lessonDocs.map((l: any) =>
       this.mapLessonSummary(l, courseMetaMap.get(extractObjectId(l.courseId))),
@@ -592,7 +606,7 @@ export class DashboardService {
 
     // Resolve authoritative Band Journey from active enrolled course + StudentProfile + graded scores
     const primaryCourse =
-      enrolledCourses.find((c: any) => c.status === CourseStatus.ACTIVE) ??
+      enrolledCourses.find((c: any) => effectiveCourseStatus(c) === CourseStatus.ACTIVE) ??
       enrolledCourses[0];
     const overallGradedBand =
       gradedAssignments.length > 0
@@ -646,7 +660,7 @@ export class DashboardService {
       leanIfAvailable(
         this.courseModel.find({
           ...(isAdminActor(teacher) ? {} : { teacherId: teacher._id }),
-          status: CourseStatus.ACTIVE,
+          ...courseStatusFilter(CourseStatus.ACTIVE),
         }),
       ).exec(),
       this.notificationModel.countDocuments({
@@ -674,6 +688,7 @@ export class DashboardService {
         this.lessonModel
           .find({
             courseId: { $in: courseIds },
+            deletedAt: null,
             status: { $ne: LessonStatus.CANCELLED },
             endAt: { $gte: now },
           })
@@ -814,7 +829,7 @@ export class DashboardService {
     const courses = await leanIfAvailable(
       this.courseModel.find({
         ...(isAdminActor(teacher) ? {} : { teacherId: teacher._id }),
-        status: CourseStatus.ACTIVE,
+        ...courseStatusFilter(CourseStatus.ACTIVE),
       }),
     ).exec();
     const courseIds = courses.map((c: any) => c._id as Types.ObjectId);

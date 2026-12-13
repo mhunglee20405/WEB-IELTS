@@ -57,7 +57,7 @@ export interface PaginatedLessons {
 
 /**
  * Compute real-time lesson lifecycle status from timestamps.
- * Explicit CANCELLED status is always preserved.
+ * Explicit cancellation and completion take precedence over the schedule.
  */
 export function computeEffectiveLessonStatus(
   persistedStatus: LessonStatus | string | undefined,
@@ -65,8 +65,8 @@ export function computeEffectiveLessonStatus(
   endAt: Date | string | undefined,
   now: Date = new Date(),
 ): LessonStatus {
-  if (persistedStatus === LessonStatus.CANCELLED) {
-    return LessonStatus.CANCELLED;
+  if (persistedStatus === LessonStatus.CANCELLED || persistedStatus === LessonStatus.COMPLETED) {
+    return persistedStatus;
   }
 
   const startMs = startAt instanceof Date ? startAt.getTime() : Date.parse(String(startAt ?? ''));
@@ -240,7 +240,7 @@ export class LessonsService {
       .findById(id)
       .populate('courseId', 'code title teacherId')
       .exec();
-    if (!lesson) throw new NotFoundException('Lesson not found');
+    if (!lesson || lesson.deletedAt) throw new NotFoundException('Lesson not found');
 
     const courseId = extractObjectId(lesson.courseId);
     await this.coursesService.verifyCourseAccess(courseId, actor);
@@ -256,7 +256,7 @@ export class LessonsService {
     if (!Types.ObjectId.isValid(id)) throw new NotFoundException('Lesson not found');
 
     const lesson = await this.lessonModel.findById(id).exec();
-    if (!lesson) throw new NotFoundException('Lesson not found');
+    if (!lesson || lesson.deletedAt) throw new NotFoundException('Lesson not found');
 
     const course = await this.courseModel.findById(lesson.courseId).exec();
     if (!course) throw new NotFoundException('Course not found');
@@ -268,7 +268,8 @@ export class LessonsService {
       this.coursesService.assertTeacherOwns(course, extractObjectId(actor._id));
     }
 
-    if (dto.status === LessonStatus.CANCELLED && lesson.status === LessonStatus.COMPLETED) {
+    if (dto.status === LessonStatus.CANCELLED &&
+        computeEffectiveLessonStatus(lesson.status, lesson.startAt, lesson.endAt) === LessonStatus.COMPLETED) {
       throw new UnprocessableEntityException('Cannot cancel a completed lesson');
     }
 
@@ -305,7 +306,7 @@ export class LessonsService {
     if (!Types.ObjectId.isValid(id)) throw new NotFoundException('Lesson not found');
 
     const lesson = await this.lessonModel.findById(id).exec();
-    if (!lesson) throw new NotFoundException('Lesson not found');
+    if (!lesson || lesson.deletedAt) throw new NotFoundException('Lesson not found');
 
     const course = await this.courseModel.findById(lesson.courseId).exec();
     if (!course) throw new NotFoundException('Course not found');
@@ -330,7 +331,15 @@ export class LessonsService {
       }
     }
 
-    await this.lessonModel.findByIdAndDelete(id).exec();
+    const completed = computeEffectiveLessonStatus(
+      lesson.status, lesson.startAt, lesson.endAt,
+    ) === LessonStatus.COMPLETED;
+    await this.lessonModel.findByIdAndUpdate(id, { $set: {
+      deletedAt: new Date(),
+      deletedBy: actor._id,
+      isManuallyEdited: true,
+      status: completed ? LessonStatus.COMPLETED : LessonStatus.CANCELLED,
+    } }).exec();
     return { deleted: true, id };
   }
 
@@ -346,20 +355,29 @@ export class LessonsService {
   }
 
   private buildFilter(query: LessonQueryDto): Record<string, unknown> {
-    const filter: Record<string, unknown> = {};
+    const filter: Record<string, unknown> = { deletedAt: null };
 
     if (query.courseId) {
       filter['courseId'] = new Types.ObjectId(query.courseId);
     }
-    if (query.status) {
-      filter['status'] = query.status;
+    const now = new Date();
+    const running = { $nin: [LessonStatus.COMPLETED, LessonStatus.CANCELLED] };
+    if (query.status === LessonStatus.COMPLETED) {
+      filter.$or = [
+        { status: LessonStatus.COMPLETED },
+        { status: running, endAt: { $lte: now } },
+      ];
+    } else if (query.status === LessonStatus.SCHEDULED || query.status === LessonStatus.LIVE) {
+      filter.status = running;
+      filter.endAt = { $gt: now };
+      filter.$and = [{ startAt: query.status === LessonStatus.LIVE ? { $lte: now } : { $gt: now } }];
+    } else if (query.status) {
+      filter.status = query.status;
     }
 
     if (query.hidePast) {
-      filter['endAt'] = { $gt: new Date() };
-      if (!query.status) {
-        filter['status'] = { $ne: LessonStatus.CANCELLED };
-      }
+      filter.endAt = { $gt: now };
+      if (!query.status) filter.status = running;
     }
 
     if (query.from || query.to) {

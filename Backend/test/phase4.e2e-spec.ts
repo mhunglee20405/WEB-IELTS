@@ -463,6 +463,8 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
         .expect(403);
     });
 
+    const futureDay = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+    const followingDay = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
     it('creates assignment with Vietnam daily bounds (06:00 to 06:00 next day local) and snapshots exercise', async () => {
       const res = await request(app.getHttpServer())
         .post('/api/v1/assignments')
@@ -471,7 +473,7 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
           courseId: courseAId,
           exerciseId: publishedExerciseId,
           title: 'Day 1: Renewable Energy Assignment',
-          targetDate: '2026-11-20',
+          targetDate: futureDay,
           allowRetake: true,
           maxAttempts: 3,
           status: AssignmentStatus.PUBLISHED,
@@ -482,8 +484,8 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
       createdAssignmentIds.push(assignmentAId);
 
       expect(res.body.data.title).toBe('Day 1: Renewable Energy Assignment');
-      expect(res.body.data.openAtVn).toBe('2026-11-20T06:00:00+07:00');
-      expect(res.body.data.deadlineAtVn).toBe('2026-11-21T06:00:00+07:00');
+      expect(res.body.data.openAtVn).toBe(futureDay + 'T06:00:00+07:00');
+      expect(res.body.data.deadlineAtVn).toBe(followingDay + 'T06:00:00+07:00');
       expect(res.body.data.allowRetake).toBe(true);
       expect(res.body.data.maxAttempts).toBe(3);
     });
@@ -506,6 +508,9 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
   });
 
   describe('3. Student Assignment Tracking & Backfill', () => {
+    const day = new Date(Date.now() + 86400000);
+    const targetDate = day.toISOString().slice(0, 10);
+    const dueDate = new Date(day.getTime() + 86400000).toISOString().slice(0, 10);
     let testAssignmentId: string;
     let exerciseId: string;
 
@@ -550,7 +555,7 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
           courseId: courseAId,
           exerciseId,
           title: 'Assignment with Roster Tracking',
-          targetDate: '2026-11-25',
+          targetDate,
           status: AssignmentStatus.PUBLISHED,
         })
         .expect(201);
@@ -568,7 +573,7 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
       expect(res.body.data.total).toBe(1);
       expect(res.body.data.items[0].student.id).toBe(student1Id);
       expect(res.body.data.items[0].status).toBe(StudentAssignmentStatus.NOT_STARTED);
-      expect(res.body.data.items[0].effectiveDeadlineAtVn).toBe('2026-11-26T06:00:00+07:00');
+      expect(res.body.data.items[0].effectiveDeadlineAtVn).toBe(`${dueDate}T06:00:00+07:00`);
     });
 
     it('backfills student_assignments when Student 2 enrolls into Course A after assignment was published', async () => {
@@ -576,10 +581,11 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
       await enrollStudent(teacherAToken, courseAId, student2Id);
 
       // Remove auto-backfilled record once to verify manual /backfill-students recovery + idempotency
-      await connection.collection('student_assignments').deleteOne({
+      const removed = await connection.collection('student_assignments').deleteOne({
         assignmentId: new Types.ObjectId(testAssignmentId),
         studentId: new Types.ObjectId(student2Id),
       });
+      expect(removed.deletedCount).toBe(1);
 
       // 2. Trigger backfill
       const backfillRes = await request(app.getHttpServer())
@@ -613,7 +619,7 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
       expect(found).toBeDefined();
       expect(found.title).toBe('Assignment with Roster Tracking');
       expect(found.status).toBe(StudentAssignmentStatus.NOT_STARTED);
-      expect(found.effectiveDeadlineAtVn).toBe('2026-11-26T06:00:00+07:00');
+      expect(found.effectiveDeadlineAtVn).toBe(`${dueDate}T06:00:00+07:00`);
     });
   });
 
@@ -662,7 +668,8 @@ describe('Phase 4: Exercise Bank & Assignment Management (e2e)', () => {
           courseId: courseAId,
           exerciseId: secretExerciseId,
           title: 'Top Secret Assignment',
-          targetDate: '2026-11-30',
+          openAt: new Date(Date.now() - 60000).toISOString(),
+          deadlineAt: new Date(Date.now() + 3600000).toISOString(),
           status: AssignmentStatus.PUBLISHED,
         })
         .expect(201);

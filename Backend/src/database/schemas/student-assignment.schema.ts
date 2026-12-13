@@ -20,6 +20,12 @@ export class StudentAssignment {
   @Prop({ required: true })
   effectiveDeadlineAt: Date;
 
+  @Prop()
+  individualDeadlineAt?: Date;
+
+  @Prop()
+  excusedByDrop?: boolean;
+
   @Prop({
     type: String,
     enum: Object.values(StudentAssignmentStatus),

@@ -1,3 +1,4 @@
+import { ExamAttempt, ExamAttemptSchema } from 'src/database/schemas/exam-attempt.schema';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { EnrollmentsService } from './enrollments.service';
@@ -15,6 +16,7 @@ import { AuditModule } from 'src/modules/audit/audit.module';
 @Module({
   imports: [
     MongooseModule.forFeature([
+      { name: ExamAttempt.name, schema: ExamAttemptSchema },
       { name: Course.name, schema: CourseSchema },
       { name: Enrollment.name, schema: EnrollmentSchema },
       { name: User.name, schema: UserSchema },

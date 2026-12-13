@@ -1,3 +1,4 @@
+import { courseStatusFilter, courseStatusForStart, effectiveCourseStatus } from 'src/common/utils/course-status';
 import { createVnDailyBounds } from 'src/common/utils/timezone.util';
 import {
   Injectable,
@@ -68,10 +69,6 @@ export function extractObjectId(ref: unknown): string {
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function courseStatusForStart(startAt?: Date, endOfToday = createVnDailyBounds().deadlineAt): CourseStatus {
-  return startAt && new Date(startAt) > endOfToday ? CourseStatus.UPCOMING : CourseStatus.ACTIVE;
 }
 
 @Injectable()
@@ -366,9 +363,7 @@ export class CoursesService {
           : teacher?.toString() || '';
       const teacherNameStr =
         teacher && typeof teacher === 'object' ? teacher.fullName : undefined;
-      const displayStatus = raw.startAt && [CourseStatus.DRAFT, CourseStatus.ACTIVE, CourseStatus.UPCOMING].includes(raw.status)
-        ? courseStatusForStart(raw.startAt, endOfToday)
-        : raw.status;
+      const displayStatus = effectiveCourseStatus(raw, endOfToday);
       return {
         ...raw,
         id: courseIdStr,
@@ -386,16 +381,7 @@ export class CoursesService {
   ): void {
     if (query.status) {
       if (query.status === CourseStatus.UPCOMING || query.status === CourseStatus.ACTIVE) {
-        const endOfToday = createVnDailyBounds().deadlineAt;
-        conditions.push({
-          $or: [
-            { status: query.status, startAt: null },
-            {
-              status: { $in: [CourseStatus.DRAFT, CourseStatus.ACTIVE, CourseStatus.UPCOMING] },
-              startAt: query.status === CourseStatus.UPCOMING ? { $gt: endOfToday } : { $lte: endOfToday },
-            },
-          ],
-        });
+        conditions.push(courseStatusFilter(query.status));
       } else {
         conditions.push({ status: query.status });
       }
@@ -493,7 +479,7 @@ export class CoursesService {
     };
   }
 
-  async findById(id: string, actor: UserDocument): Promise<CourseDocument> {
+  async findById(id: string, actor: UserDocument): Promise<Course & { _id: Types.ObjectId; studentCount: number }> {
     if (!Types.ObjectId.isValid(id)) throw new NotFoundException('Course not found');
 
     const course = await this.courseModel
@@ -530,14 +516,8 @@ export class CoursesService {
           : await (cntQuery as any);
     }
 
-    if (typeof (course as any).toObject === 'function') {
-      const raw = (course as any).toObject();
-      return {
-        ...raw,
-        studentCount,
-      } as any;
-    }
-    return Object.assign(course, { studentCount });
+    const raw = typeof course.toObject === 'function' ? course.toObject() : course;
+    return { ...raw, studentCount, status: effectiveCourseStatus(raw) };
   }
 
   async update(id: string, dto: UpdateCourseDto, actor: UserDocument): Promise<CourseDocument> {
@@ -965,7 +945,7 @@ export class CoursesService {
     }
   }
 
-  async verifyCourseAccess(courseId: string, actor: UserDocument): Promise<CourseDocument> {
+  async verifyCourseAccess(courseId: string, actor: UserDocument) {
     return this.findById(courseId, actor);
   }
 

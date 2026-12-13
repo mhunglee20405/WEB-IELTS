@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatExamDurationSeconds } from "./question-meta";
 
 export interface UseExamTimerOptions {
-  expiresAt: string;
+  expiresAt: string | null;
   serverTime?: string;
   initialRemainingSeconds?: number;
   active: boolean;
@@ -60,7 +60,7 @@ export function useExamTimer({
   onExpire,
 }: UseExamTimerOptions): UseExamTimerResult {
   const onExpireRef = useRef(onExpire);
-  const expiresMs = useMemo(() => Date.parse(expiresAt), [expiresAt]);
+  const expiresMs = useMemo(() => expiresAt ? Date.parse(expiresAt) : Number.NaN, [expiresAt]);
   const offsetMsRef = useRef<number>(
     deriveOffsetMs(expiresMs, serverTime, initialRemainingSeconds),
   );
