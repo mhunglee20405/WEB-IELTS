@@ -47,8 +47,8 @@ export class UserVocabNotebook {
   @Prop({ trim: true })
   ipa?: string;
 
-  @Prop({ required: true, trim: true })
-  meaningVi: string;
+  @Prop({ required: false, trim: true, default: '' })
+  meaningVi?: string;
 
   @Prop({ trim: true })
   contextSentence?: string;

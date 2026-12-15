@@ -23,8 +23,21 @@ import {
   ImageAssetStatus,
   ImageStorageDriver,
 } from 'src/database/schemas/image-asset.schema';
+import { DictationExercise } from 'src/database/schemas/dictation-exercise.schema';
+import { Assignment } from 'src/database/schemas/assignment.schema';
+import { ExamAttempt } from 'src/database/schemas/exam-attempt.schema';
+import { ExamTest } from 'src/database/schemas/exam-test.schema';
+import { Exercise } from 'src/database/schemas/exercise.schema';
+import { StudentAssignment } from 'src/database/schemas/student-assignment.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
-import { UserRole, UserStatus } from 'src/database/schemas/enums';
+import {
+  AssignmentStatus,
+  ExamTestStatus,
+  ExerciseStatus,
+  StudentAssignmentStatus,
+  UserRole,
+  UserStatus,
+} from 'src/database/schemas/enums';
 import * as fs from 'fs';
 
 const TEST_SIGNING_SECRET = 'unit-test-jwt-access-secret-at-least-32-chars';
@@ -354,6 +367,7 @@ describe('MediaService & MediaController Security', () => {
           mimeType: 'audio/mpeg',
           durationSeconds: 245,
           status: AudioAssetStatus.READY,
+          uploadedBy: teacher._id,
         }),
       });
 
@@ -379,6 +393,288 @@ describe('MediaService & MediaController Security', () => {
 
       await expect(
         service.getPlaybackUrl(new Types.ObjectId().toHexString(), teacher),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('enforces strict AudioAsset playback authorization for Admin, owner teacher, published/assigned learners, and denies unauthorized draft/unattached access (R6)', async () => {
+      const student = {
+        _id: new Types.ObjectId(),
+        role: UserRole.STUDENT,
+        status: UserStatus.ACTIVE,
+      } as unknown as UserDocument;
+
+      const dictationModelMock = { findOne: jest.fn() };
+      const examTestModelMock = { find: jest.fn() };
+      const examAttemptModelMock = { findOne: jest.fn() };
+
+      const scopedModule: TestingModule = await Test.createTestingModule({
+        providers: [
+          MediaService,
+          { provide: getModelToken(AudioAsset.name), useValue: audioAssetModel },
+          { provide: getModelToken(ImageAsset.name), useValue: imageAssetModel },
+          { provide: getModelToken(DictationExercise.name), useValue: dictationModelMock },
+          { provide: getModelToken(ExamTest.name), useValue: examTestModelMock },
+          { provide: getModelToken(ExamAttempt.name), useValue: examAttemptModelMock },
+          { provide: getConnectionToken(), useValue: { db: null } },
+          { provide: ConfigService, useValue: configServiceMock },
+        ],
+      }).compile();
+      const scopedService = scopedModule.get<MediaService>(MediaService);
+
+      const assetId = new Types.ObjectId();
+      const objectKey = `${assetId.toHexString()}-private-draft.mp3`;
+
+      // 1. Non-READY asset -> BadRequestException
+      audioAssetModel.findOne.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: assetId,
+          objectKey,
+          filename: 'private-draft.mp3',
+          mimeType: 'audio/mpeg',
+          status: AudioAssetStatus.PENDING,
+          uploadedBy: teacher._id,
+        }),
+      });
+      await expect(
+        scopedService.getPlaybackUrl(assetId.toHexString(), teacher),
+      ).rejects.toThrow(BadRequestException);
+
+      // Ready asset owned by `teacher`
+      audioAssetModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: assetId,
+          objectKey,
+          filename: 'private-draft.mp3',
+          mimeType: 'audio/mpeg',
+          durationSeconds: 90,
+          status: AudioAssetStatus.READY,
+          uploadedBy: teacher._id,
+        }),
+      });
+      dictationModelMock.findOne.mockReturnValue({
+        lean: () => ({ exec: jest.fn().mockResolvedValue(null) }),
+      });
+      examTestModelMock.find.mockReturnValue({
+        select: () => ({ lean: () => ({ exec: jest.fn().mockResolvedValue([]) }) }),
+      });
+      examAttemptModelMock.findOne.mockReturnValue({
+        lean: () => ({ exec: jest.fn().mockResolvedValue(null) }),
+      });
+
+      // 2. Unauthenticated caller -> ForbiddenException
+      await expect(
+        scopedService.getPlaybackUrl(assetId.toHexString(), undefined as any),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 3. Owner teacher & Admin -> allowed even while unattached / in DRAFT
+      const ownerRes = await scopedService.getPlaybackUrl(assetId.toHexString(), teacher);
+      expect(ownerRes.assetId).toBe(assetId.toHexString());
+      const adminRes = await scopedService.getPlaybackUrl(assetId.toHexString(), admin);
+      expect(adminRes.assetId).toBe(assetId.toHexString());
+
+      // 4. Other teacher & Student -> denied (403) when asset is unattached or in unpublished draft!
+      await expect(
+        scopedService.getPlaybackUrl(assetId.toHexString(), otherTeacher),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        scopedService.getPlaybackUrl(assetId.toHexString(), student),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 5. Once attached to a PUBLISHED DictationExercise -> Student is allowed!
+      dictationModelMock.findOne.mockReturnValueOnce({
+        lean: () => ({
+          exec: jest.fn().mockResolvedValue({
+            _id: new Types.ObjectId(),
+            status: ExamTestStatus.PUBLISHED,
+            audioAssetId: assetId,
+          }),
+        }),
+      });
+      const studentDictRes = await scopedService.getPlaybackUrl(assetId.toHexString(), student);
+      expect(studentDictRes.streamUrl).toContain(encodeURIComponent(objectKey));
+
+      // 6. Attached to a DRAFT ExamTest -> Student without attempt denied, Student with active ExamAttempt allowed
+      const draftListeningTestId = new Types.ObjectId();
+      examTestModelMock.find.mockReturnValue({
+        select: () => ({
+          lean: () => ({
+            exec: jest.fn().mockResolvedValue([
+              {
+                _id: draftListeningTestId,
+                status: ExamTestStatus.DRAFT,
+                createdBy: teacher._id,
+              },
+            ]),
+          }),
+        }),
+      });
+      await expect(
+        scopedService.getPlaybackUrl(assetId.toHexString(), student),
+      ).rejects.toThrow(ForbiddenException);
+
+      examAttemptModelMock.findOne.mockReturnValueOnce({
+        lean: () => ({
+          exec: jest.fn().mockResolvedValue({
+            _id: new Types.ObjectId(),
+            studentId: student._id,
+            testId: draftListeningTestId,
+          }),
+        }),
+      });
+      const studentAttemptRes = await scopedService.getPlaybackUrl(
+        assetId.toHexString(),
+        student,
+      );
+      expect(studentAttemptRes.assetId).toBe(assetId.toHexString());
+    });
+
+    it('blocks unassigned students from teacher-bank Exercise audio, locks unopened scheduled ExamTest audio, prioritizes DB assets over section1 aliases, and rejects arbitrary URLs (FR-H2, FR-L3)', async () => {
+      const student = {
+        _id: new Types.ObjectId(),
+        role: UserRole.STUDENT,
+        status: UserStatus.ACTIVE,
+      } as unknown as UserDocument;
+
+      const mockQ = (val: any) => ({
+        select: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue(val),
+      });
+
+      const dictationModelMock = {
+        findOne: jest.fn().mockReturnValue(mockQ(null)),
+      };
+      const examTestModelMock = {
+        find: jest.fn().mockReturnValue(mockQ([])),
+      };
+      const examAttemptModelMock = {
+        findOne: jest.fn().mockReturnValue(mockQ(null)),
+      };
+      const exerciseModelMock = {
+        findOne: jest.fn(),
+      };
+      const assignmentModelMock = {
+        find: jest.fn(),
+      };
+      const studentAssignmentModelMock = {
+        findOne: jest.fn(),
+      };
+
+      const scopedModule: TestingModule = await Test.createTestingModule({
+        providers: [
+          MediaService,
+          { provide: getModelToken(AudioAsset.name), useValue: audioAssetModel },
+          { provide: getModelToken(ImageAsset.name), useValue: imageAssetModel },
+          { provide: getModelToken(DictationExercise.name), useValue: dictationModelMock },
+          { provide: getModelToken(ExamTest.name), useValue: examTestModelMock },
+          { provide: getModelToken(ExamAttempt.name), useValue: examAttemptModelMock },
+          { provide: getModelToken(Exercise.name), useValue: exerciseModelMock },
+          { provide: getModelToken(Assignment.name), useValue: assignmentModelMock },
+          { provide: getModelToken(StudentAssignment.name), useValue: studentAssignmentModelMock },
+          { provide: getConnectionToken(), useValue: { db: null } },
+          { provide: ConfigService, useValue: configServiceMock },
+        ],
+      }).compile();
+      const scopedService = scopedModule.get<MediaService>(MediaService);
+
+      const assetId = new Types.ObjectId();
+      // FR-L3: Filename contains "section1" — MUST still resolve & authorize the real DB AudioAsset!
+      const objectKey = `${assetId.toHexString()}-private_section1_master.mp3`;
+      const publishedExerciseId = new Types.ObjectId();
+
+      audioAssetModel.findOne.mockReturnValue(
+        mockQ({
+          _id: assetId,
+          objectKey,
+          filename: 'private_section1_master.mp3',
+          mimeType: 'audio/mpeg',
+          durationSeconds: 180,
+          status: AudioAssetStatus.READY,
+          uploadedBy: teacher._id,
+        }),
+      );
+
+      exerciseModelMock.findOne.mockReturnValue(
+        mockQ({
+          _id: publishedExerciseId,
+          status: ExerciseStatus.PUBLISHED,
+          createdBy: teacher._id,
+        }),
+      );
+      assignmentModelMock.find.mockReturnValue(mockQ([]));
+
+      // 1. Unassigned student is DENIED direct access to teacher-bank PUBLISHED Exercise audio (and NOT bypassed via section1 alias!)
+      await expect(
+        scopedService.getPlaybackUrl(objectKey, student),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 2. Fellow teacher IS allowed on teacher-bank PUBLISHED Exercise and gets the signed DB URL (not static /audio/ielts-listening-section1.wav)
+      const teacherBankRes = await scopedService.getPlaybackUrl(objectKey, otherTeacher);
+      expect(teacherBankRes.assetId).toBe(assetId.toHexString());
+      expect(teacherBankRes.streamUrl).toContain(encodeURIComponent(objectKey));
+
+      // 3. Assigned student with an opened Assignment (`assignedBy`) + non-excused StudentAssignment IS allowed
+      const openedAsgId = new Types.ObjectId();
+      assignmentModelMock.find.mockReturnValueOnce(
+        mockQ([
+          {
+            _id: openedAsgId,
+            status: AssignmentStatus.PUBLISHED,
+            openAt: new Date(Date.now() - 60_000),
+            assignedBy: otherTeacher._id,
+          },
+        ]),
+      );
+      studentAssignmentModelMock.findOne.mockReturnValueOnce(
+        mockQ({
+          _id: new Types.ObjectId(),
+          studentId: student._id,
+          assignmentId: openedAsgId,
+          status: StudentAssignmentStatus.NOT_STARTED,
+        }),
+      );
+      const assignedStudentRes = await scopedService.getPlaybackUrl(objectKey, student);
+      expect(assignedStudentRes.assetId).toBe(assetId.toHexString());
+
+      // 4. Student locked out of a PUBLISHED ExamTest when scheduled Assignment has NOT opened yet
+      exerciseModelMock.findOne.mockReturnValue(mockQ(null));
+      const scheduledTestId = new Types.ObjectId();
+      const unopenedAsgId = new Types.ObjectId();
+      examTestModelMock.find.mockReturnValue(
+        mockQ([
+          {
+            _id: scheduledTestId,
+            status: ExamTestStatus.PUBLISHED,
+            createdBy: teacher._id,
+          },
+        ]),
+      );
+      assignmentModelMock.find.mockReturnValueOnce(
+        mockQ([
+          {
+            _id: unopenedAsgId,
+            examTestId: scheduledTestId,
+            status: AssignmentStatus.PUBLISHED,
+            openAt: new Date(Date.now() + 3600_000),
+          },
+        ]),
+      );
+      studentAssignmentModelMock.findOne.mockReturnValueOnce(
+        mockQ({
+          _id: new Types.ObjectId(),
+          studentId: student._id,
+          assignmentId: unopenedAsgId,
+          status: StudentAssignmentStatus.NOT_STARTED,
+        }),
+      );
+      await expect(
+        scopedService.getPlaybackUrl(assetId.toHexString(), student),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 5. FR-L3: Arbitrary external http/https URLs are never reflected back
+      audioAssetModel.findOne.mockReturnValueOnce(mockQ(null));
+      await expect(
+        scopedService.getPlaybackUrl('https://evil.example/malicious.mp3', teacher),
       ).rejects.toThrow(NotFoundException);
     });
   });

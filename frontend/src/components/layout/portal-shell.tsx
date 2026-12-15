@@ -13,6 +13,7 @@ import {
   Clock,
   FileText,
   GraduationCap,
+  Headphones,
   LayoutDashboard,
   Languages,
   LogOut,
@@ -48,6 +49,7 @@ function renderNavIcon(href: string, icon?: string): ReactNode {
   if (href.endsWith("/courses")) return <BookOpen className="h-4 w-4" />;
   if (href.endsWith("/assignments")) return <ClipboardCheck className="h-4 w-4" />;
   if (href.endsWith("/practice")) return <BookOpen className="h-4 w-4" />;
+  if (href.endsWith("/dictation")) return <Headphones className="h-4 w-4" />;
   if (href.endsWith("/vocab-notebook")) return <BookMarked className="h-4 w-4" />;
   if (href.endsWith("/extensions")) return <Clock className="h-4 w-4" />;
   if (href.endsWith("/penalties")) return <AlertTriangle className="h-4 w-4" />;
@@ -73,7 +75,11 @@ function resolveNavGroup(portal: PortalRole, href: string): string | undefined {
     ) {
       return "Học tập";
     }
-    if (href.endsWith("/practice") || href.endsWith("/vocab-notebook")) {
+    if (
+      href.endsWith("/practice") ||
+      href.endsWith("/dictation") ||
+      href.endsWith("/vocab-notebook")
+    ) {
       return "Luyện thi";
     }
     return "Tiện ích & Hồ sơ";

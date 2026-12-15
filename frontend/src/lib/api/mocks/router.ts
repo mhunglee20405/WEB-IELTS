@@ -48,6 +48,10 @@ import {
   type MockStoreState,
 } from "./data";
 import { dispatchExamV2MockRequest } from "./exam-v2";
+import {
+  dispatchDictationMockRequest,
+  resetMockDictationState,
+} from "./dictation";
 
 export interface MockDispatchOptions {
   method: string;
@@ -61,6 +65,7 @@ let mockState: MockStoreState = createInitialMockState();
 
 export function resetMockStore(): void {
   mockState = createInitialMockState();
+  resetMockDictationState();
 }
 
 function paginate<T>(items: T[], searchParams: URLSearchParams): PaginatedResponse<T> {
@@ -2080,6 +2085,18 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       ...profile,
       dailyBreakdown: profile.dailyBreakdown.slice(-days),
     } as T;
+  }
+
+  // Dictation routes
+  const dictationRes = dispatchDictationMockRequest<T>({
+    method,
+    pathname,
+    searchParams: sp,
+    body: options.body,
+    userId: getCurrentUser().id,
+  });
+  if (dictationRes.handled) {
+    return dictationRes.data;
   }
 
   // Health

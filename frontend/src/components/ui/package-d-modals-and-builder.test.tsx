@@ -135,11 +135,12 @@ describe("Package D — ModalDialog Unification & God-Component Decomposition", 
     expect(triggerBtn).toHaveFocus();
   });
 
-  it("migrates StudentVocabNotebookPage create/edit modal onto native <dialog> ModalDialog with Escape close", async () => {
+  it("migrates StudentVocabNotebookPage edit modal onto native <dialog> ModalDialog with Escape close and hides manual word creation", async () => {
     renderWithQuery(<StudentVocabNotebookPage />);
 
     expect(await screen.findByText(/hiệu ứng đảo nhiệt đô thị/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Thêm từ mới/i }));
+    expect(screen.queryByRole("button", { name: /Thêm từ mới/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Sửa urban heat island/i }));
 
     const modal = await screen.findByTestId("vocab-notebook-edit-modal");
     expect(modal.tagName).toBe("DIALOG");
@@ -151,18 +152,9 @@ describe("Package D — ModalDialog Unification & God-Component Decomposition", 
     });
   });
 
-  it("migrates all 3 ReadingVocabWorkspace portals (Quick-Save, Drawer, Edit) onto native <dialog> ModalDialog with stacked Escape close", async () => {
+  it("migrates ReadingVocabWorkspace portals (Drawer & Edit) onto native <dialog> ModalDialog with stacked Escape close", async () => {
     function VocabHarness() {
       const [drawerOpen, setDrawerOpen] = useState(false);
-      const [candidate, setCandidate] = useState<{
-        word: string;
-        contextSentence: string;
-        rect: { top: number; left: number };
-      } | null>({
-        word: "microclimate",
-        contextSentence: "Urban microclimate shifts rapidly near green roofs.",
-        rect: { top: 80, left: 160 },
-      });
 
       return (
         <div>
@@ -178,8 +170,6 @@ describe("Package D — ModalDialog Unification & God-Component Decomposition", 
             enabled={true}
             drawerOpen={drawerOpen}
             onOpenDrawerChange={setDrawerOpen}
-            selectionCandidate={candidate}
-            onClearSelection={() => setCandidate(null)}
           />
         </div>
       );
@@ -187,19 +177,7 @@ describe("Package D — ModalDialog Unification & God-Component Decomposition", 
 
     renderWithQuery(<VocabHarness />);
 
-    // 1. Selection popover -> Quick-Save Modal (<dialog>)
-    const popover = await screen.findByTestId("vocab-selection-popover");
-    fireEvent.click(within(popover).getByRole("button", { name: /Lưu vào sổ từ/i }));
-
-    const quickSaveModal = await screen.findByTestId("vocab-quick-save-modal");
-    expect(quickSaveModal.tagName).toBe("DIALOG");
-
-    fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => {
-      expect(screen.queryByTestId("vocab-quick-save-modal")).not.toBeInTheDocument();
-    });
-
-    // 2. Contextual Vocab Drawer (<dialog>) + nested Edit Modal (<dialog>)
+    // Contextual Vocab Drawer (<dialog>) + nested Edit Modal (<dialog>)
     fireEvent.click(await screen.findByTestId("reading-vocab-drawer-btn"));
     const drawer = await screen.findByTestId("reading-vocab-drawer");
     expect(drawer.tagName).toBe("DIALOG");

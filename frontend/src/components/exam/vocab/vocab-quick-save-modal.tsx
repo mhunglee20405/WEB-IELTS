@@ -194,13 +194,13 @@ export function VocabEditModal({
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Từ / Cụm từ *
+                Từ / Cụm từ (đã đánh dấu từ bài đọc)
               </label>
               <input
-                required
+                readOnly
+                aria-readonly="true"
                 value={form.word}
-                onChange={(e) => setForm((p) => (p ? { ...p, word: e.target.value } : p))}
-                className="lms-input w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold"
+                className="lms-input w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-700"
               />
             </div>
             <div>
@@ -227,14 +227,14 @@ export function VocabEditModal({
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Nghĩa tiếng Việt *
+              Nghĩa tiếng Việt
             </label>
             <input
-              required
               value={form.meaningVi}
               onChange={(e) =>
                 setForm((p) => (p ? { ...p, meaningVi: e.target.value } : p))
               }
+              placeholder="Nhập nghĩa tiếng Việt (tuỳ chọn)..."
               className="lms-input w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
             />
           </div>

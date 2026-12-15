@@ -32,7 +32,28 @@ import {
 } from './dto/media.dto';
 import { S3StorageService } from './s3-storage.service';
 import { UserDocument } from 'src/database/schemas/user.schema';
-import { isAdminActor } from 'src/common/utils/role.util';
+import { hasRole, isAdminActor } from 'src/common/utils/role.util';
+import { isBeforeOpening } from 'src/common/utils/assignment-window';
+import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.schema';
+import {
+  DictationExercise,
+  DictationExerciseDocument,
+} from 'src/database/schemas/dictation-exercise.schema';
+import {
+  AssignmentStatus,
+  ExamTestStatus,
+  ExerciseStatus,
+  StudentAssignmentStatus,
+  UserRole,
+} from 'src/database/schemas/enums';
+import { ExamAttempt, ExamAttemptDocument } from 'src/database/schemas/exam-attempt.schema';
+import { ExamTest, ExamTestDocument } from 'src/database/schemas/exam-test.schema';
+import { Exercise, ExerciseDocument } from 'src/database/schemas/exercise.schema';
+import {
+  StudentAssignment,
+  StudentAssignmentDocument,
+} from 'src/database/schemas/student-assignment.schema';
+import { extractObjectId } from 'src/modules/exam-tests/mappers/exam-test.mapper';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -165,7 +186,302 @@ export class MediaService {
     private readonly configService?: ConfigService,
     @Optional()
     private readonly s3StorageService?: S3StorageService,
+    @Optional()
+    @InjectModel(DictationExercise.name)
+    private readonly dictationExerciseModel?: Model<DictationExerciseDocument>,
+    @Optional()
+    @InjectModel(ExamTest.name)
+    private readonly examTestModel?: Model<ExamTestDocument>,
+    @Optional()
+    @InjectModel(ExamAttempt.name)
+    private readonly examAttemptModel?: Model<ExamAttemptDocument>,
+    @Optional()
+    @InjectModel(Exercise.name)
+    private readonly exerciseModel?: Model<ExerciseDocument>,
+    @Optional()
+    @InjectModel(Assignment.name)
+    private readonly assignmentModel?: Model<AssignmentDocument>,
+    @Optional()
+    @InjectModel(StudentAssignment.name)
+    private readonly studentAssignmentModel?: Model<StudentAssignmentDocument>,
   ) {}
+
+  private async execModelQuery<T>(query: any): Promise<T> {
+    if (!query) return query;
+    const sel = typeof query.lean === 'function' ? query.lean() : query;
+    return typeof sel?.exec === 'function' ? await sel.exec() : await sel;
+  }
+
+  /**
+   * R6: Enforces strict playback authorization on AudioAsset resources.
+   * Grants access ONLY to:
+   *  1. Admin actors
+   *  2. The uploading owner teacher (`asset.uploadedBy`)
+   *  3. Content owners or authorized learners on PUBLISHED / active assigned Listening,
+   *     Dictation, Exercise, or ExamAttempt resources referencing this audio asset.
+   * Denies by default whenever ownership or published/authorized usage cannot be verified.
+   */
+  private async assertCanAccessAudioPlayback(params: {
+    actor: UserDocument | undefined;
+    assetId?: Types.ObjectId | string;
+    objectKey?: string;
+    uploadedBy?: Types.ObjectId | string;
+  }): Promise<void> {
+    const { actor, assetId, objectKey, uploadedBy } = params;
+    if (!actor || !actor._id) {
+      throw new ForbiddenException('Authentication is required to access audio playback.');
+    }
+    if (isAdminActor(actor)) {
+      return;
+    }
+
+    const actorIdStr = extractObjectId(actor._id);
+    if (!actorIdStr) {
+      throw new ForbiddenException('Invalid user identity for audio playback.');
+    }
+
+    if (uploadedBy && extractObjectId(uploadedBy) === actorIdStr) {
+      return;
+    }
+
+    const actorObjId = Types.ObjectId.isValid(actorIdStr)
+      ? new Types.ObjectId(actorIdStr)
+      : actor._id;
+    const assetIdStr = assetId ? extractObjectId(assetId) : '';
+    const assetObjId =
+      assetIdStr && Types.ObjectId.isValid(assetIdStr)
+        ? new Types.ObjectId(assetIdStr)
+        : undefined;
+
+    // 1. Check DictationExercise (live PUBLISHED audio for learners; live or draft for exercise creator)
+    if (
+      assetObjId &&
+      this.dictationExerciseModel &&
+      typeof this.dictationExerciseModel.findOne === 'function'
+    ) {
+      const dictationMatch = await this.execModelQuery<any>(
+        this.dictationExerciseModel.findOne({
+          $or: [
+            {
+              status: ExamTestStatus.PUBLISHED,
+              $or: [
+                { audioAssetId: assetObjId },
+                { 'sentences.audioAssetId': assetObjId },
+              ],
+            },
+            {
+              createdBy: actorObjId,
+              $or: [
+                { audioAssetId: assetObjId },
+                { 'sentences.audioAssetId': assetObjId },
+                { 'draft.audioAssetId': assetObjId },
+                { 'draft.sentences.audioAssetId': assetObjId },
+              ],
+            },
+          ],
+        }),
+      );
+      if (dictationMatch) {
+        return;
+      }
+    }
+
+    // 2. Check ExamTest (Listening sections: creator, PUBLISHED library test, active ExamAttempt, or opened Assignment)
+    if (
+      assetObjId &&
+      this.examTestModel &&
+      typeof this.examTestModel.find === 'function'
+    ) {
+      const q = this.examTestModel.find({ 'parts.audioAssetId': assetObjId });
+      const selQ =
+        typeof (q as any)?.select === 'function'
+          ? (q as any).select('_id status createdBy')
+          : q;
+      const matchingTests = (await this.execModelQuery<any[]>(selQ)) || [];
+
+      if (matchingTests.length > 0) {
+        const isCreator = matchingTests.some(
+          (t) => t?.createdBy && extractObjectId(t.createdBy) === actorIdStr,
+        );
+        if (isCreator) {
+          return;
+        }
+
+        const testObjIds = matchingTests
+          .map((t) => (t?._id ? extractObjectId(t._id) : ''))
+          .filter((id) => Types.ObjectId.isValid(id))
+          .map((id) => new Types.ObjectId(id));
+
+        if (
+          testObjIds.length > 0 &&
+          this.examAttemptModel &&
+          typeof this.examAttemptModel.findOne === 'function'
+        ) {
+          const attempt = await this.execModelQuery<any>(
+            this.examAttemptModel.findOne({
+              studentId: actorObjId,
+              testId: { $in: testObjIds },
+            }),
+          );
+          if (attempt) {
+            return;
+          }
+        }
+
+        let lockedByUnopenedAssignment = false;
+        if (
+          testObjIds.length > 0 &&
+          this.assignmentModel &&
+          typeof this.assignmentModel.find === 'function'
+        ) {
+          const assignments =
+            (await this.execModelQuery<any[]>(
+              this.assignmentModel.find({
+                status: { $ne: AssignmentStatus.DRAFT },
+                $or: [
+                  { examTestId: { $in: testObjIds } },
+                  { exerciseId: { $in: testObjIds } },
+                ],
+              }),
+            )) || [];
+
+          if (
+            assignments.some(
+              (a) =>
+                (a?.assignedBy && extractObjectId(a.assignedBy) === actorIdStr) ||
+                (a?.createdBy && extractObjectId(a.createdBy) === actorIdStr),
+            )
+          ) {
+            return;
+          }
+
+          const nowMs = Date.now();
+          const openedAssignmentIds = assignments
+            .filter((a) => a && !isBeforeOpening(a, nowMs))
+            .map((a) => extractObjectId(a._id))
+            .filter((id) => Types.ObjectId.isValid(id))
+            .map((id) => new Types.ObjectId(id));
+
+          if (
+            openedAssignmentIds.length > 0 &&
+            this.studentAssignmentModel &&
+            typeof this.studentAssignmentModel.findOne === 'function'
+          ) {
+            const sa = await this.execModelQuery<any>(
+              this.studentAssignmentModel.findOne({
+                studentId: actorObjId,
+                assignmentId: { $in: openedAssignmentIds },
+              }),
+            );
+            if (sa) {
+              return;
+            }
+          }
+
+          const unopenedAssignmentIds = assignments
+            .filter((a) => a && isBeforeOpening(a, nowMs))
+            .map((a) => extractObjectId(a._id))
+            .filter((id) => Types.ObjectId.isValid(id))
+            .map((id) => new Types.ObjectId(id));
+
+          if (
+            unopenedAssignmentIds.length > 0 &&
+            this.studentAssignmentModel &&
+            typeof this.studentAssignmentModel.findOne === 'function'
+          ) {
+            const lockedSa = await this.execModelQuery<any>(
+              this.studentAssignmentModel.findOne({
+                studentId: actorObjId,
+                assignmentId: { $in: unopenedAssignmentIds },
+                status: { $ne: StudentAssignmentStatus.EXCUSED },
+              }),
+            );
+            if (lockedSa) {
+              lockedByUnopenedAssignment = true;
+            }
+          }
+        }
+
+        if (
+          !lockedByUnopenedAssignment &&
+          matchingTests.some((t) => t?.status === ExamTestStatus.PUBLISHED)
+        ) {
+          return;
+        }
+      }
+    }
+
+    // 3. Check Exercise Bank (teacher-only bank!) & Assignment snapshots referencing objectKey (FR-H2)
+    const candidateKeys = Array.from(
+      new Set([objectKey, assetIdStr].filter((k): k is string => Boolean(k && k.trim()))),
+    );
+    if (candidateKeys.length > 0) {
+      const actorIsTeacher = hasRole(actor, UserRole.TEACHER);
+      if (
+        actorIsTeacher &&
+        this.exerciseModel &&
+        typeof this.exerciseModel.findOne === 'function'
+      ) {
+        const exMatch = await this.execModelQuery<any>(
+          this.exerciseModel.findOne({
+            'audioAssets.objectKey': { $in: candidateKeys },
+            $or: [
+              { status: ExerciseStatus.PUBLISHED },
+              { createdBy: actorObjId },
+            ],
+          }),
+        );
+        if (exMatch) {
+          return;
+        }
+      }
+
+      if (this.assignmentModel && typeof this.assignmentModel.find === 'function') {
+        const snapshotAssignments =
+          (await this.execModelQuery<any[]>(
+            this.assignmentModel.find({
+              status: { $ne: AssignmentStatus.DRAFT },
+              'exerciseSnapshot.audioAssets.objectKey': { $in: candidateKeys },
+            }),
+          )) || [];
+
+        if (
+          snapshotAssignments.some(
+            (a) =>
+              (a?.assignedBy && extractObjectId(a.assignedBy) === actorIdStr) ||
+              (a?.createdBy && extractObjectId(a.createdBy) === actorIdStr),
+          )
+        ) {
+          return;
+        }
+
+        const nowMs = Date.now();
+        const openSnapshotAsgIds = snapshotAssignments
+          .filter((a) => a && !isBeforeOpening(a, nowMs))
+          .map((a) => extractObjectId(a._id))
+          .filter((id) => Types.ObjectId.isValid(id))
+          .map((id) => new Types.ObjectId(id));
+
+        if (
+          openSnapshotAsgIds.length > 0 &&
+          this.studentAssignmentModel &&
+          typeof this.studentAssignmentModel.findOne === 'function'
+        ) {
+          const sa = await this.execModelQuery<any>(
+            this.studentAssignmentModel.findOne({
+              studentId: actorObjId,
+              assignmentId: { $in: openSnapshotAsgIds },
+            }),
+          );
+          if (sa) {
+            return;
+          }
+        }
+      }
+    }
+
+    throw new ForbiddenException('You do not have permission to access this audio asset.');
+  }
 
   private getApiPrefix(): string {
     return (this.configService?.get<string>('apiPrefix') || 'api/v1').replace(/^\/+|\/+$/g, '');
@@ -490,7 +806,10 @@ export class MediaService {
     };
   }
 
-  async getPlaybackUrl(assetId: string, _actor: UserDocument, requestOrigin?: string) {
+  async getPlaybackUrl(assetId: string, actor: UserDocument, requestOrigin?: string) {
+    if (!actor || !actor._id) {
+      throw new ForbiddenException('Authentication is required to access audio playback.');
+    }
     if (!assetId || !assetId.trim()) {
       throw new BadRequestException('Asset ID is required');
     }
@@ -499,25 +818,11 @@ export class MediaService {
     const id = trimmed.toLowerCase();
     const expiresAt = new Date(Date.now() + 3600 * 1000).toISOString();
 
-    if (id.includes('section1') || id === 'audio-list-s1' || id === 'audio-part-1' || id === 'audio-1') {
-      return { assetId: trimmed, streamUrl: '/audio/ielts-listening-section1.wav', mimeType: 'audio/wav', durationSeconds: 1800, expiresAt };
-    }
-    if (id.includes('section2') || id === 'audio-list-s2' || id === 'audio-part-2' || id === 'audio-2') {
-      return { assetId: trimmed, streamUrl: '/audio/ielts-listening-section2.wav', mimeType: 'audio/wav', durationSeconds: 1800, expiresAt };
-    }
-    if (id.includes('section3') || id === 'audio-list-s3' || id === 'audio-part-3' || id === 'audio-3') {
-      return { assetId: trimmed, streamUrl: '/audio/ielts-listening-section3.wav', mimeType: 'audio/wav', durationSeconds: 1800, expiresAt };
-    }
-    if (id.includes('section4') || id === 'audio-list-s4' || id === 'audio-part-4' || id === 'audio-4') {
-      return { assetId: trimmed, streamUrl: '/audio/ielts-listening-section4.wav', mimeType: 'audio/wav', durationSeconds: 1800, expiresAt };
-    }
-    if (id.includes('sound-check') || id === 'sound_check') {
-      return { assetId: trimmed, streamUrl: '/audio/sound-check.wav', mimeType: 'audio/wav', durationSeconds: 15, expiresAt };
-    }
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/audio/')) {
+    if (trimmed.startsWith('/audio/')) {
       return { assetId: trimmed, streamUrl: trimmed, mimeType: getMimeFromFilename(trimmed), durationSeconds: 1800, expiresAt };
     }
 
+    // FR-L3: Query database AudioAsset FIRST before matching static demo section aliases
     const asset = await this.audioAssetModel
       .findOne(
         Types.ObjectId.isValid(trimmed)
@@ -530,6 +835,12 @@ export class MediaService {
       if (asset.status !== AudioAssetStatus.READY) {
         throw new BadRequestException('Audio upload has not completed yet.');
       }
+      await this.assertCanAccessAudioPlayback({
+        actor,
+        assetId: asset._id,
+        objectKey: asset.objectKey,
+        uploadedBy: asset.uploadedBy,
+      });
       const resolvedMime = asset.mimeType || getMimeFromFilename(asset.filename);
       if (asset.storageDriver === AudioStorageDriver.S3 && this.s3StorageService?.isEnabled()) {
         const signedGetUrl = await this.s3StorageService.createPresignedGetUrl({
@@ -555,12 +866,35 @@ export class MediaService {
       };
     }
 
+    if (!Types.ObjectId.isValid(trimmed)) {
+      if (id.includes('section1') || id === 'audio-list-s1' || id === 'audio-part-1' || id === 'audio-1') {
+        return { assetId: trimmed, streamUrl: '/audio/ielts-listening-section1.wav', mimeType: 'audio/wav', durationSeconds: 1800, expiresAt };
+      }
+      if (id.includes('section2') || id === 'audio-list-s2' || id === 'audio-part-2' || id === 'audio-2') {
+        return { assetId: trimmed, streamUrl: '/audio/ielts-listening-section2.wav', mimeType: 'audio/wav', durationSeconds: 1800, expiresAt };
+      }
+      if (id.includes('section3') || id === 'audio-list-s3' || id === 'audio-part-3' || id === 'audio-3') {
+        return { assetId: trimmed, streamUrl: '/audio/ielts-listening-section3.wav', mimeType: 'audio/wav', durationSeconds: 1800, expiresAt };
+      }
+      if (id.includes('section4') || id === 'audio-list-s4' || id === 'audio-part-4' || id === 'audio-4') {
+        return { assetId: trimmed, streamUrl: '/audio/ielts-listening-section4.wav', mimeType: 'audio/wav', durationSeconds: 1800, expiresAt };
+      }
+      if (id.includes('sound-check') || id === 'sound_check') {
+        return { assetId: trimmed, streamUrl: '/audio/sound-check.wav', mimeType: 'audio/wav', durationSeconds: 15, expiresAt };
+      }
+    }
+
     const uploadsDir = this.getUploadDir('audio');
     if (fs.existsSync(uploadsDir)) {
       const expiresMs = new Date(expiresAt).getTime();
       const exactPath = path.join(uploadsDir, trimmed.replace(/[^a-zA-Z0-9._-]/g, '_'));
       if (fs.existsSync(exactPath)) {
         const fname = path.basename(exactPath);
+        await this.assertCanAccessAudioPlayback({
+          actor,
+          assetId: trimmed,
+          objectKey: fname,
+        });
         return {
           assetId: trimmed,
           streamUrl: this.buildSignedAudioStreamUrl(fname, requestOrigin, expiresMs),
@@ -571,6 +905,11 @@ export class MediaService {
       }
       const prefixMatch = fs.readdirSync(uploadsDir).find((f) => f.startsWith(`${trimmed}-`));
       if (prefixMatch) {
+        await this.assertCanAccessAudioPlayback({
+          actor,
+          assetId: trimmed,
+          objectKey: prefixMatch,
+        });
         return {
           assetId: trimmed,
           streamUrl: this.buildSignedAudioStreamUrl(prefixMatch, requestOrigin, expiresMs),

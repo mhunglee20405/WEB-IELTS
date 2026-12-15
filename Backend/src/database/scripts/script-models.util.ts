@@ -25,6 +25,8 @@ import { UserVocabNotebookSchema } from '../schemas/user-vocab-notebook.schema';
 import { SystemSettingsSchema } from '../schemas/system-settings.schema';
 import { FeedbackSchema } from '../schemas/feedback.schema';
 import { StudentStudyDailySchema } from '../schemas/student-study-daily.schema';
+import { DictationExerciseSchema } from '../schemas/dictation-exercise.schema';
+import { DictationProgressSchema } from '../schemas/dictation-progress.schema';
 import { redactMongoCredentials } from './r2-backup';
 
 export interface ScriptModelEntry {
@@ -82,6 +84,16 @@ export const SCRIPT_MODEL_DEFINITIONS: readonly ScriptModelEntry[] = [
     collection: 'student_study_daily',
     modelName: 'StudentStudyDaily',
     schema: StudentStudyDailySchema,
+  },
+  {
+    collection: 'dictation_exercises',
+    modelName: 'DictationExercise',
+    schema: DictationExerciseSchema,
+  },
+  {
+    collection: 'dictation_progresses',
+    modelName: 'DictationProgress',
+    schema: DictationProgressSchema,
   },
 ] as const;
 

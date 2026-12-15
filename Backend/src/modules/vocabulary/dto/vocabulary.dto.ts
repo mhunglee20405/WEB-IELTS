@@ -1,15 +1,17 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsEnum,
   IsInt,
+  IsMongoId,
   IsOptional,
   IsString,
   Max,
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { VocabPartOfSpeech } from 'src/database/schemas/passage-vocab.schema';
@@ -71,38 +73,38 @@ export class CreatePassageVocabItemDto {
 
 export class UpdatePassageVocabItemDto {
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MinLength(1)
   @MaxLength(160)
   word?: string;
 
   @ApiPropertyOptional({ enum: VocabPartOfSpeech })
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsEnum(VocabPartOfSpeech)
   partOfSpeech?: VocabPartOfSpeech;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(160)
   ipa?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MinLength(1)
   @MaxLength(500)
   meaningVi?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(500)
   paraphraseNote?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(1200)
   contextSentence?: string;
@@ -129,31 +131,34 @@ export class SyncPassageVocabDto {
 }
 
 export class CreateUserVocabDto {
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty({ description: 'Source Reading passage ObjectId (required)' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  passageId?: string;
+  @IsMongoId({ message: 'passageId không đúng định dạng ObjectId.' })
+  passageId: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
+  @ValidateIf((_o, v) => v !== undefined && v !== null && v !== '')
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsMongoId({ message: 'testId không đúng định dạng ObjectId.' })
   testId?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(240)
   sourcePassageTitle?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(240)
   sourceTestTitle?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
+  @ValidateIf((_o, v) => v !== undefined && v !== null && v !== '')
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsMongoId({ message: 'sourcePassageVocabId không đúng định dạng ObjectId.' })
   sourcePassageVocabId?: string;
 
   @ApiProperty({ example: 'ubiquitous' })
@@ -163,50 +168,51 @@ export class CreateUserVocabDto {
   word: string;
 
   @ApiPropertyOptional({ enum: VocabPartOfSpeech, default: VocabPartOfSpeech.NOUN })
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsEnum(VocabPartOfSpeech)
   partOfSpeech?: VocabPartOfSpeech;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(160)
   ipa?: string;
 
-  @ApiProperty({ example: 'phổ biến khắp nơi' })
+  @ApiPropertyOptional({ example: 'phổ biến khắp nơi' })
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
-  @MinLength(1)
   @MaxLength(500)
-  meaningVi: string;
+  meaningVi?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(1200)
   contextSentence?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(1000)
   personalNote?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(500)
   paraphraseNote?: string;
 
   @ApiPropertyOptional({ enum: VocabReviewStatus, default: VocabReviewStatus.LEARNING })
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsEnum(VocabReviewStatus)
   status?: VocabReviewStatus;
 }
 
 export class BulkSaveUserVocabDto {
-  @ApiProperty({ description: 'Reading passage ID' })
+  @ApiProperty({ description: 'Reading passage ObjectId' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @MinLength(1)
+  @IsMongoId({ message: 'passageId không đúng định dạng ObjectId.' })
   passageId: string;
 
   @ApiPropertyOptional()
@@ -233,51 +239,43 @@ export class BulkSaveUserVocabDto {
 }
 
 export class UpdateUserVocabDto {
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MinLength(1)
-  @MaxLength(160)
-  word?: string;
-
   @ApiPropertyOptional({ enum: VocabPartOfSpeech })
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsEnum(VocabPartOfSpeech)
   partOfSpeech?: VocabPartOfSpeech;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(160)
   ipa?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
-  @MinLength(1)
   @MaxLength(500)
   meaningVi?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(1200)
   contextSentence?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(1000)
   personalNote?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   @MaxLength(500)
   paraphraseNote?: string;
 
   @ApiPropertyOptional({ enum: VocabReviewStatus })
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsEnum(VocabReviewStatus)
   status?: VocabReviewStatus;
 }

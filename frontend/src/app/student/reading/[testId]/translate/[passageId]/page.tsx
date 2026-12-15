@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import * as NextNavigation from "next/navigation";
 import { useParams, useSearchParams } from "next/navigation";
@@ -8,9 +8,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, BookOpenCheck, CheckCircle2, Lock, Save, Send } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import {
+  ReadingAnnotationPopover,
+  ReadingAnnotationToolbarControls,
+  ReadingSelectionMenu,
+  useReadingPassageAnnotations,
+  type MarkWordFromPassagePayload,
+} from "@/components/exam/reading-annotations";
+import {
   ReadingVocabToolbarButton,
   ReadingVocabWorkspace,
-  usePassageSelectionCapture,
+  type MarkWordRequest,
 } from "@/components/exam/reading-vocab-workspace";
 import { Badge, Button, Card, PageHeader, QueryState, SafeHtml } from "@/components/ui";
 import { readingTranslationsApi } from "@/lib/api/endpoints";
@@ -86,12 +93,24 @@ function StudentReadingTranslationWorkspaceInner({
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [vocabDrawerOpen, setVocabDrawerOpen] = useState(false);
+  const [markRequest, setMarkRequest] = useState<MarkWordRequest | null>(null);
   const passageRef = useRef<HTMLDivElement>(null);
-  const {
-    candidate: selectionCandidate,
-    captureSelection,
-    clearCandidate,
-  } = usePassageSelectionCapture(passageRef, true);
+
+  const handleMarkWord = useCallback((payload: MarkWordFromPassagePayload) => {
+    setMarkRequest({
+      id: Date.now() + Math.random(),
+      annotationId: payload.annotationId,
+      passageId: payload.passageId,
+      word: payload.word,
+      contextSentence: payload.contextSentence,
+    });
+  }, []);
+
+  const ann = useReadingPassageAnnotations(passageRef, {
+    passageId,
+    enabled: Boolean(passageId),
+    onMarkWord: handleMarkWord,
+  });
 
   const studentAssignmentId =
     searchParams?.get("studentAssignmentId") ??
@@ -342,7 +361,14 @@ function StudentReadingTranslationWorkspaceInner({
                       {detail.passageTitle}
                     </h2>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ReadingAnnotationToolbarControls
+                      notes={ann.notes}
+                      highlightCount={ann.highlightCount}
+                      onOpenNote={ann.openNoteEditorById}
+                      onRemoveNote={ann.removeAnnotation}
+                      onClearHighlights={ann.clearHighlightsOnly}
+                    />
                     <ReadingVocabToolbarButton
                       passageId={passageId}
                       enabled
@@ -353,16 +379,21 @@ function StudentReadingTranslationWorkspaceInner({
                 </div>
 
                 <div
+                  data-reading-passage-id={passageId}
                   ref={passageRef}
-                  onMouseUp={captureSelection}
-                  onTouchEnd={captureSelection}
+                  onMouseUp={ann.captureSelection}
+                  onTouchEnd={ann.captureSelection}
+                  onClick={ann.handlePassageClick}
                   className="select-text"
                 >
                   {detail.paragraphs && detail.paragraphs.length > 0 ? (
                     <div className="font-reading reading-measure space-y-4">
                       {detail.paragraphs.map((p) => (
                         <div key={p.label} className="flex items-start gap-2.5">
-                          <span className="mt-1 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-xs border border-black/10 bg-[#F5F5F5] px-1.5 font-sans text-xs font-bold text-[#0A0A0A] dark:border-white/15 dark:bg-[#1C1C1C] dark:text-white">
+                          <span
+                            data-ielts-ignore-selection="true"
+                            className="mt-1 inline-flex h-6 min-w-6 shrink-0 select-none items-center justify-center rounded-xs border border-black/10 bg-[#F5F5F5] px-1.5 font-sans text-xs font-bold text-[#0A0A0A] dark:border-white/15 dark:bg-[#1C1C1C] dark:text-white"
+                          >
                             {p.label}
                           </span>
                           <p className="flex-1">{p.text}</p>
@@ -379,6 +410,21 @@ function StudentReadingTranslationWorkspaceInner({
                 </div>
               </Card>
 
+              <ReadingSelectionMenu
+                selection={ann.selectionMenu}
+                canMarkWord
+                onHighlight={ann.applyHighlight}
+                onNote={ann.startNoteFromSelection}
+                onMarkWord={ann.applyMarkWord}
+              />
+
+              <ReadingAnnotationPopover
+                popover={ann.activePopover}
+                onChangePopover={ann.setActivePopover}
+                onSaveNote={ann.saveNote}
+                onRemove={ann.removeAnnotation}
+              />
+
               <ReadingVocabWorkspace
                 passageId={passageId}
                 testId={testId}
@@ -387,8 +433,10 @@ function StudentReadingTranslationWorkspaceInner({
                 enabled
                 drawerOpen={vocabDrawerOpen}
                 onOpenDrawerChange={setVocabDrawerOpen}
-                selectionCandidate={selectionCandidate}
-                onClearSelection={clearCandidate}
+                markRequest={markRequest}
+                onMarkRequestHandled={() => setMarkRequest(null)}
+                onMarkWordConfirm={ann.confirmMarkedAnnotation}
+                onMarkWordRollback={ann.rollbackMarkedAnnotation}
               />
 
               {/* Right: Vietnamese Editor & Auto-Unlocked Sample Translation */}

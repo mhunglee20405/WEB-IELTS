@@ -273,13 +273,20 @@ async function run() {
       .exec();
     const demoCourseIds = demoCourses.map((c: any) => c._id);
 
-    // CBT ExamTests created by demo teachers/admins
+    // CBT ExamTests & DictationExercises created by demo teachers/admins
     const demoExamTests = await models.exam_tests
       .find({ createdBy: { $in: demoUserIds } })
       .select('_id')
       .lean()
       .exec();
     const demoExamTestIds = demoExamTests.map((t: any) => t._id);
+
+    const demoDictationExercises = await models.dictation_exercises
+      .find({ createdBy: { $in: demoUserIds } })
+      .select('_id')
+      .lean()
+      .exec();
+    const demoDictationIds = demoDictationExercises.map((d: any) => d._id);
 
     // Delete enrollments (EnrollmentSchema uses studentId), lessons, exercises (ExerciseSchema uses createdBy)
     await models.enrollments.deleteMany({
@@ -343,6 +350,10 @@ async function run() {
     await models.image_assets.deleteMany({ uploadedBy: { $in: demoUserIds } });
 
     await models.exam_tests.deleteMany({ createdBy: { $in: demoUserIds } });
+    await models.dictation_progresses.deleteMany({
+      $or: [{ studentId: { $in: demoUserIds } }, { exerciseId: { $in: demoDictationIds } }],
+    });
+    await models.dictation_exercises.deleteMany({ createdBy: { $in: demoUserIds } });
     await models.courses.deleteMany({ _id: { $in: demoCourseIds } });
 
     await models.extension_requests.deleteMany({

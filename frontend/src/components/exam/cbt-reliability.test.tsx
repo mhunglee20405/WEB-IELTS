@@ -546,9 +546,8 @@ describe("CBT Exam Room Reliability Fixes (Group 5)", () => {
 
     const readingRender = renderWithQuery(<ReadingHarness />);
     const p1Node = await screen.findByText("First passage highlightable sentence.");
-    fireEvent.click(screen.getByRole("switch", { name: /Highlight/i }));
 
-    // Select "highlightable" and trigger mouseUp
+    // Select "highlightable" and trigger mouseUp -> open real-exam selection menu -> click Highlight
     const textNode = p1Node.firstChild!;
     const range = document.createRange();
     range.setStart(textNode, 14);
@@ -557,6 +556,9 @@ describe("CBT Exam Room Reliability Fixes (Group 5)", () => {
     sel.removeAllRanges();
     sel.addRange(range);
     fireEvent.mouseUp(p1Node);
+
+    const selMenu = await screen.findByTestId("reading-selection-menu");
+    fireEvent.click(selMenu.querySelector("button")!);
 
     expect(readingRender.container.querySelector("mark[data-ielts-hl]")?.textContent).toBe(
       "highlightable",
@@ -569,8 +571,13 @@ describe("CBT Exam Room Reliability Fixes (Group 5)", () => {
     expect(preservedMark).not.toBeNull();
     expect(preservedMark?.textContent).toBe("highlightable");
 
-    // Unwrapping <mark> calls parent.normalize() so p1Node merges back into 1 text node
+    // Clicking <mark> opens highlight actions; clicking Xóa highlight calls parent.normalize()
     fireEvent.click(preservedMark!);
+    const actionsPopover = await screen.findByTestId("reading-highlight-actions");
+    const deleteBtn = Array.from(actionsPopover.querySelectorAll("button")).find((b) =>
+      /Xóa highlight/i.test(b.textContent ?? ""),
+    )!;
+    fireEvent.click(deleteBtn);
     expect(p1Node.childNodes.length).toBe(1);
     readingRender.unmount();
 
@@ -595,24 +602,24 @@ describe("CBT Exam Room Reliability Fixes (Group 5)", () => {
     sel.removeAllRanges();
     sel.addRange(bioRange);
 
-    // Touch selection opens floating popover
+    // Touch selection opens floating selection menu (Highlight -> Note -> Đánh dấu từ)
     fireEvent.touchEnd(bioPara);
-    expect(await screen.findByTestId("vocab-selection-popover")).toBeInTheDocument();
+    expect(await screen.findByTestId("reading-selection-menu")).toBeInTheDocument();
 
-    // Outside click dismisses popover
+    // Outside click dismisses menu
     fireEvent.mouseDown(document.body);
     await waitFor(() => {
-      expect(screen.queryByTestId("vocab-selection-popover")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("reading-selection-menu")).not.toBeInTheDocument();
     });
 
     // Re-open and dismiss on scroll
     sel.removeAllRanges();
     sel.addRange(bioRange);
     fireEvent.touchEnd(bioPara);
-    expect(await screen.findByTestId("vocab-selection-popover")).toBeInTheDocument();
+    expect(await screen.findByTestId("reading-selection-menu")).toBeInTheDocument();
     fireEvent.scroll(bioPara);
     await waitFor(() => {
-      expect(screen.queryByTestId("vocab-selection-popover")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("reading-selection-menu")).not.toBeInTheDocument();
     });
     readerRender.unmount();
 

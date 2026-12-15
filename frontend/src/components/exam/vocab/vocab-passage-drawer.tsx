@@ -191,7 +191,7 @@ export function VocabPassageDrawer({
                     Giảng viên chưa gắn từ vựng trọng tâm cho Passage này.
                   </p>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    Bạn có thể bôi đen trực tiếp từ bất kỳ trên bài đọc để tự lưu vào sổ tay!
+                    Bôi đen trực tiếp từ bất kỳ trên bài đọc và chọn &ldquo;Đánh dấu từ&rdquo; để lưu vào sổ tay!
                   </p>
                 </div>
               ) : (
@@ -334,7 +334,13 @@ export function VocabPassageDrawer({
                   </div>
                 </div>
 
-                <p className="text-xs font-medium text-slate-800">{entry.meaningVi}</p>
+                <p className="text-xs font-medium text-slate-800">
+                  {entry.meaningVi ? (
+                    entry.meaningVi
+                  ) : (
+                    <span className="italic text-slate-400">Chưa cập nhật nghĩa</span>
+                  )}
+                </p>
 
                 {entry.contextSentence && (
                   <p className="text-[11px] italic leading-relaxed text-slate-600">

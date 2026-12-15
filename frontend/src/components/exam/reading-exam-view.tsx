@@ -1,13 +1,20 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { BookOpen, Columns2, HelpCircle, Highlighter, RotateCcw, Type } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
+import { BookOpen, Columns2, HelpCircle, Type } from "lucide-react";
 import { SafeHtml } from "@/components/ui/safe-html";
 import { ExamQuestionGroupRenderer } from "./question-renderer-v2";
 import {
+  ReadingAnnotationPopover,
+  ReadingAnnotationToolbarControls,
+  ReadingSelectionMenu,
+  useReadingPassageAnnotations,
+  type MarkWordFromPassagePayload,
+} from "./reading-annotations";
+import {
   ReadingVocabToolbarButton,
   ReadingVocabWorkspace,
-  usePassageSelectionCapture,
+  type MarkWordRequest,
 } from "./reading-vocab-workspace";
 import type { ExamAnswerValue, ExamPartPublic } from "@/lib/api/types";
 import { isAnsweredValue } from "@/lib/exam/question-meta";
@@ -22,7 +29,7 @@ export interface ReadingExamViewProps {
   activeQuestionId: string | null;
   disabled?: boolean;
   readOnly?: boolean;
-  /** When false (timed Exam Mode), hides Contextual Vocab Drawer & Select-to-Save while keeping basic Highlighting */
+  /** When false (timed Exam Mode), hides Contextual Vocab Drawer & Mark Word while keeping Highlight & Note */
   enableVocabNotebook?: boolean;
   testId?: string;
   testTitle?: string;
@@ -38,53 +45,6 @@ const SPLIT_GRID_CLASS: Record<SplitRatio, string> = {
   "45/55": "lg:grid-cols-[45fr_55fr]",
   "60/40": "lg:grid-cols-[60fr_40fr]",
 };
-
-function wrapReadingSelectionInHighlight(container: HTMLElement): boolean {
-  if (typeof window === "undefined") return false;
-  const selection = window.getSelection();
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
-
-  const range = selection.getRangeAt(0);
-  if (!container.contains(range.commonAncestorContainer)) return false;
-
-  const textNodes: Text[] = [];
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
-  let node = walker.nextNode();
-  while (node) {
-    if (node.textContent && node.textContent.trim().length > 0 && range.intersectsNode(node)) {
-      textNodes.push(node as Text);
-    }
-    node = walker.nextNode();
-  }
-
-  let wrappedAny = false;
-  for (const textNode of textNodes) {
-    if (textNode.parentElement?.closest("mark[data-ielts-hl]")) continue;
-    const len = textNode.textContent?.length ?? 0;
-    const startOffset = textNode === range.startContainer ? range.startOffset : 0;
-    const endOffset = textNode === range.endContainer ? range.endOffset : len;
-    if (endOffset <= startOffset) continue;
-
-    const subRange = document.createRange();
-    subRange.setStart(textNode, startOffset);
-    subRange.setEnd(textNode, endOffset);
-
-    const mark = document.createElement("mark");
-    mark.setAttribute("data-ielts-hl", "true");
-    mark.className =
-      "cursor-pointer rounded-xs bg-amber-200/85 px-0.5 text-slate-900 hover:bg-amber-300/90";
-    mark.title = "Bấm để xóa highlight";
-    try {
-      subRange.surroundContents(mark);
-      wrappedAny = true;
-    } catch {
-      // Ignore partial node boundary error
-    }
-  }
-
-  selection.removeAllRanges();
-  return wrappedAny;
-}
 
 export function ReadingExamView({
   parts,
@@ -104,18 +64,27 @@ export function ReadingExamView({
   const [splitRatio, setSplitRatio] = useState<SplitRatio>("50/50");
   const [largeFont, setLargeFont] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>("passage");
-  const [highlightEnabled, setHighlightEnabled] = useState(false);
-  const [highlightResetCounter, setHighlightResetCounter] = useState(0);
   const [vocabDrawerOpen, setVocabDrawerOpen] = useState(false);
+  const [markRequest, setMarkRequest] = useState<MarkWordRequest | null>(null);
 
   const passageContainerRef = useRef<HTMLDivElement>(null);
   const activePart = parts.find((p) => p.id === activePartId) ?? parts[0];
 
-  const {
-    candidate: selectionCandidate,
-    captureSelection,
-    clearCandidate,
-  } = usePassageSelectionCapture(passageContainerRef, enableVocabNotebook && !highlightEnabled);
+  const handleMarkWord = useCallback((payload: MarkWordFromPassagePayload) => {
+    setMarkRequest({
+      id: Date.now() + Math.random(),
+      annotationId: payload.annotationId,
+      passageId: payload.passageId,
+      word: payload.word,
+      contextSentence: payload.contextSentence,
+    });
+  }, []);
+
+  const ann = useReadingPassageAnnotations(passageContainerRef, {
+    passageId: activePart?.id ?? "",
+    enabled: Boolean(activePart?.id),
+    onMarkWord: enableVocabNotebook ? handleMarkWord : undefined,
+  });
 
   if (!activePart) return null;
 
@@ -146,7 +115,11 @@ export function ReadingExamView({
                 type="button"
                 role="tab"
                 aria-selected={isSelected}
-                onClick={() => onSelectPart(part.id)}
+                onClick={() => {
+                  ann.clearSelectionMenu();
+                  ann.setActivePopover(null);
+                  onSelectPart(part.id);
+                }}
                 className={cn(
                   "inline-flex min-h-9 items-center gap-2 rounded-md border px-3 py-1 text-xs font-bold tracking-wider uppercase transition-colors",
                   isSelected
@@ -171,36 +144,14 @@ export function ReadingExamView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Basic Highlight Toggle (always available, including Exam Mode) */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={highlightEnabled}
-            onClick={() => {
-              setHighlightEnabled((v) => !v);
-              clearCandidate();
-            }}
-            className={cn(
-              "inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-              highlightEnabled
-                ? "border-amber-300 bg-amber-50 font-semibold text-amber-900"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
-            )}
-          >
-            <Highlighter className="h-3.5 w-3.5" />
-            Highlight
-          </button>
-
-          {highlightEnabled && (
-            <button
-              type="button"
-              onClick={() => setHighlightResetCounter((c) => c + 1)}
-              className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Xóa highlight
-            </button>
-          )}
+          {/* CBT Notes Summary & Clear Highlights */}
+          <ReadingAnnotationToolbarControls
+            notes={ann.notes}
+            highlightCount={ann.highlightCount}
+            onOpenNote={ann.openNoteEditorById}
+            onRemoveNote={ann.removeAnnotation}
+            onClearHighlights={ann.clearHighlightsOnly}
+          />
 
           {/* Contextual Vocabulary Notebook Button (hidden in timed Exam Mode) */}
           <ReadingVocabToolbarButton
@@ -289,9 +240,14 @@ export function ReadingExamView({
           )}
         >
           <header className="mb-5 max-w-[68ch] border-b border-[var(--border-subtle)] pb-3.5">
-            <p className="text-[12px] font-semibold tracking-[0.15em] text-[var(--text-secondary)] uppercase">
-              {activePart.title}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[12px] font-semibold tracking-[0.15em] text-[var(--text-secondary)] uppercase">
+                {activePart.title}
+              </p>
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                Bôi đen chữ để Highlight · Note{enableVocabNotebook ? " · Đánh dấu từ" : ""}
+              </span>
+            </div>
             <h2 className="mt-1 text-xl font-bold tracking-tight text-[var(--text-primary)] sm:text-2xl">
               {activePart.passageTitle ?? activePart.title}
             </h2>
@@ -305,29 +261,11 @@ export function ReadingExamView({
               const isCurrentPart = part.id === activePart.id;
               return (
                 <div
-                  key={`${part.id}-${highlightResetCounter}`}
-                  onMouseUp={(e) => {
-                    if (highlightEnabled) {
-                      wrapReadingSelectionInHighlight(e.currentTarget);
-                    } else if (enableVocabNotebook) {
-                      captureSelection();
-                    }
-                  }}
-                  onTouchEnd={() => {
-                    if (!highlightEnabled && enableVocabNotebook) {
-                      captureSelection();
-                    }
-                  }}
-                  onClick={(e) => {
-                    const target = e.target as HTMLElement;
-                    const mark = target.closest("mark[data-ielts-hl]");
-                    if (mark && mark.parentNode) {
-                      const parent = mark.parentNode;
-                      while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
-                      parent.removeChild(mark);
-                      parent.normalize();
-                    }
-                  }}
+                  key={part.id}
+                  data-reading-passage-id={part.id}
+                  onMouseUp={ann.captureSelection}
+                  onTouchEnd={ann.captureSelection}
+                  onClick={ann.handlePassageClick}
                   className={cn(
                     isCurrentPart ? "block" : "hidden",
                     "font-reading reading-measure select-text space-y-4 text-[var(--text-primary)] pb-28",
@@ -337,7 +275,10 @@ export function ReadingExamView({
                   {part.paragraphs && part.paragraphs.length > 0 ? (
                     part.paragraphs.map((para) => (
                       <div key={para.label} className="flex items-start gap-3">
-                        <span className="mt-1 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-xs border border-[var(--border-subtle)] bg-[var(--surface-page)] px-1.5 font-sans text-xs font-bold text-[var(--text-primary)]">
+                        <span
+                          data-ielts-ignore-selection="true"
+                          className="mt-1 inline-flex h-6 min-w-6 shrink-0 select-none items-center justify-center rounded-xs border border-[var(--border-subtle)] bg-[var(--surface-page)] px-1.5 font-sans text-xs font-bold text-[var(--text-primary)]"
+                        >
                           {para.label}
                         </span>
                         <p className="flex-1">{para.text}</p>
@@ -381,6 +322,23 @@ export function ReadingExamView({
         </div>
       </div>
 
+      {/* Real-exam IELTS CBT Selection Menu (Highlight -> Note -> Đánh dấu từ) */}
+      <ReadingSelectionMenu
+        selection={ann.selectionMenu}
+        canMarkWord={enableVocabNotebook}
+        onHighlight={ann.applyHighlight}
+        onNote={ann.startNoteFromSelection}
+        onMarkWord={ann.applyMarkWord}
+      />
+
+      {/* Active Highlight Actions / Note Editor Popover */}
+      <ReadingAnnotationPopover
+        popover={ann.activePopover}
+        onChangePopover={ann.setActivePopover}
+        onSaveNote={ann.saveNote}
+        onRemove={ann.removeAnnotation}
+      />
+
       <ReadingVocabWorkspace
         passageId={activePart.id}
         testId={testId}
@@ -389,8 +347,10 @@ export function ReadingExamView({
         enabled={enableVocabNotebook}
         drawerOpen={vocabDrawerOpen}
         onOpenDrawerChange={setVocabDrawerOpen}
-        selectionCandidate={selectionCandidate}
-        onClearSelection={clearCandidate}
+        markRequest={markRequest}
+        onMarkRequestHandled={() => setMarkRequest(null)}
+        onMarkWordConfirm={ann.confirmMarkedAnnotation}
+        onMarkWordRollback={ann.rollbackMarkedAnnotation}
       />
     </div>
   );

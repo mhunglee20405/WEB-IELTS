@@ -33,6 +33,7 @@ const PORTAL_NAV_ITEMS: Record<PortalRole, PortalNavEntry[]> = {
     { href: "/student/courses", label: "Khóa học" },
     { href: "/student/assignments", label: "Bài tập" },
     { href: "/student/practice", label: "Luyện thi IELTS" },
+    { href: "/student/dictation", label: "Nghe chép chính tả" },
     { href: "/student/vocab-notebook", label: "Sổ từ vựng" },
     { href: "/student/extensions", label: "Xin gia hạn" },
     { href: "/student/penalties", label: "Điểm phạt" },
@@ -46,6 +47,7 @@ const PORTAL_NAV_ITEMS: Record<PortalRole, PortalNavEntry[]> = {
     { href: "/teacher/students", label: "Học viên" },
     { href: "/teacher/courses", label: "Khóa học" },
     { href: "/teacher/question-bank", label: "Kho đề thi IELTS" },
+    { href: "/teacher/dictation", label: "Nghe chép chính tả" },
     // { href: "/teacher/exercises", label: "Ngân hàng đề" }, // Tạm ẩn menu Ngân hàng đề, ưu tiên Kho đề thi IELTS
     { href: "/teacher/assignments", label: "Giao bài tập" },
     { label: "Chấm bài dịch", href: "/teacher/translations", icon: "languages" },
@@ -149,6 +151,7 @@ const EXACT_ROUTE_TITLES: Record<string, string> = {
   "/student/courses": "Khóa học của tôi",
   "/student/assignments": "Bài tập hằng ngày",
   "/student/practice": "Thư viện luyện thi IELTS",
+  "/student/dictation": "Nghe chép chính tả (Dictation)",
   "/student/vocab-notebook": "Sổ từ vựng của tôi",
   "/student/extensions": "Xin gia hạn bài tập",
   "/student/penalties": "Điểm phạt quá hạn",
@@ -163,6 +166,8 @@ const EXACT_ROUTE_TITLES: Record<string, string> = {
   "/teacher/question-bank": "Kho đề thi IELTS",
   "/teacher/question-bank/new": "Tạo đề Passage / Section mới",
   "/teacher/question-bank/full-test-builder": "Ghép Full Test IELTS",
+  "/teacher/dictation": "Quản lý bài nghe chép chính tả",
+  "/teacher/dictation/new": "Tạo bài nghe chép chính tả",
   "/teacher/exercises": "Ngân hàng đề thi",
   "/teacher/exercises/new": "Tạo đề thi mới",
   "/teacher/assignments": "Quản lý giao bài tập",
@@ -199,6 +204,10 @@ export function getDocumentTitleForPathname(pathname: string): string {
     matched = "Làm bài luyện tập";
   } else if (/^\/student\/practice\/[^/]+$/.test(normalized)) {
     matched = "Chi tiết đề thi & Chọn chế độ";
+  } else if (/^\/student\/dictation\/[^/]+$/.test(normalized)) {
+    matched = "Luyện nghe chép chính tả";
+  } else if (/^\/teacher\/dictation\/[^/]+\/edit$/.test(normalized)) {
+    matched = "Chỉnh sửa bài nghe chép chính tả";
   } else if (/^\/student\/exam\/[^/]+\/result$/.test(normalized)) {
     matched = "Kết quả thi & Đánh giá";
   } else if (/^\/student\/exam\/[^/]+$/.test(normalized)) {

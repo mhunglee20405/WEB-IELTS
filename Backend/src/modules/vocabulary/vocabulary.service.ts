@@ -27,7 +27,9 @@ import {
 } from 'src/database/schemas/student-assignment.schema';
 import {
   AssignmentStatus,
+  ExamSkill,
   ExamTestStatus,
+  PartType,
   StudentAssignmentStatus,
   UserRole,
 } from 'src/database/schemas/enums';
@@ -46,22 +48,152 @@ import {
   UserVocabQueryDto,
 } from './dto/vocabulary.dto';
 
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  lsquo: "'",
+  rsquo: "'",
+  sbquo: "'",
+  ldquo: '"',
+  rdquo: '"',
+  bdquo: '"',
+  ndash: '-',
+  mdash: '-',
+  minus: '-',
+  hellip: '...',
+  shy: '',
+  eacute: 'é',
+  egrave: 'è',
+  ecirc: 'ê',
+  euml: 'ë',
+  aacute: 'á',
+  agrave: 'à',
+  acirc: 'â',
+  auml: 'ä',
+  iacute: 'í',
+  icirc: 'î',
+  iuml: 'ï',
+  oacute: 'ó',
+  ocirc: 'ô',
+  ouml: 'ö',
+  uacute: 'ú',
+  ucirc: 'û',
+  uuml: 'ü',
+  ccedil: 'ç',
+  ntilde: 'ñ',
+  pound: '£',
+  euro: '€',
+  yen: '¥',
+  cent: '¢',
+  copy: '©',
+  reg: '®',
+  deg: '°',
+  times: '×',
+  divide: '÷',
+};
+
+const BLOCK_OR_BREAK_TAG_REGEX =
+  /<\/?(?:address|article|aside|blockquote|br|caption|dd|div|dl|dt|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|table|tbody|td|tfoot|th|thead|tr|ul)\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi;
+
+function decodeHtmlEntities(raw: string): string {
+  return raw.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (full, entity: string) => {
+    if (entity.startsWith('#x') || entity.startsWith('#X')) {
+      const code = Number.parseInt(entity.slice(2), 16);
+      if (Number.isInteger(code) && code > 0 && code <= 0x10ffff) {
+        try {
+          return String.fromCodePoint(code);
+        } catch {
+          return full;
+        }
+      }
+      return full;
+    }
+    if (entity.startsWith('#')) {
+      const code = Number.parseInt(entity.slice(1), 10);
+      if (Number.isInteger(code) && code > 0 && code <= 0x10ffff) {
+        try {
+          return String.fromCodePoint(code);
+        } catch {
+          return full;
+        }
+      }
+      return full;
+    }
+    const mapped = NAMED_HTML_ENTITIES[entity.toLowerCase()];
+    return mapped !== undefined ? mapped : full;
+  });
+}
+
+function normalizeVisibleTypography(raw: string): string {
+  return raw
+    .normalize('NFC')
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
+    .replace(/[’‘`ʼʹ]/g, "'")
+    .replace(/[“”„«»]/g, '"')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 function normalizeWordValue(raw: string): string {
-  return raw.trim().replace(/\s+/g, ' ').toLowerCase();
+  return normalizeVisibleTypography(raw);
 }
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/**
+ * R12: Extracts normalized visible text from passage HTML without inserting artificial
+ * spaces across inline tags (so `micro<em>scope</em>` -> `microscope`) while preserving
+ * block boundaries, decoding named & numeric HTML entities, stripping non-visible elements
+ * (`script`, `style`, comments), and normalizing Unicode/apostrophes/whitespace.
+ */
+export function extractVisiblePassageText(html: string): string {
+  if (!html || typeof html !== 'string') return '';
+  const withoutHidden = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  const withBlockSpaces = withoutHidden.replace(BLOCK_OR_BREAK_TAG_REGEX, ' ');
+  // Remove inline HTML tags WITHOUT inserting spaces between adjacent character spans (quote-aware for `>` inside attributes)
+  const withoutInlineTags = withBlockSpaces.replace(
+    /<\/?[a-zA-Z](?:"[^"]*"|'[^']*'|[^'">])*>/g,
+    '',
+  );
+  const decoded = decodeHtmlEntities(withoutInlineTags);
+  return normalizeVisibleTypography(decoded);
+}
+
+function passageContainsWholeWordOrPhrase(
+  normalizedPassage: string,
+  normalizedTarget: string,
+): boolean {
+  if (!normalizedPassage || !normalizedTarget) return false;
+  const boundaryPattern = new RegExp(
+    `(^|[^\\p{L}\\p{N}])${escapeRegex(normalizedTarget)}(?=$|[^\\p{L}\\p{N}])`,
+    'u',
+  );
+  return boundaryPattern.test(normalizedPassage);
+}
+
 export interface ResolvedPassageInfo {
   passageId: string;
+  found?: boolean;
   testId?: string;
   testTitle?: string;
+  testSkill?: string;
   testStatus?: string;
   createdBy?: string;
   passageTitle?: string;
+  partType?: string;
   partNumber?: number;
+  passageContentHtml?: string;
 }
 
 @Injectable()
@@ -212,7 +344,7 @@ export class VocabularyService {
       word: doc.word,
       partOfSpeech: doc.partOfSpeech ?? VocabPartOfSpeech.NOUN,
       ipa: doc.ipa || undefined,
-      meaningVi: doc.meaningVi,
+      meaningVi: doc.meaningVi ?? '',
       paraphraseNote: doc.paraphraseNote || undefined,
       contextSentence: doc.contextSentence || undefined,
       order: doc.order ?? 0,
@@ -237,7 +369,7 @@ export class VocabularyService {
       word: doc.word,
       partOfSpeech: doc.partOfSpeech ?? VocabPartOfSpeech.NOUN,
       ipa: doc.ipa || undefined,
-      meaningVi: doc.meaningVi,
+      meaningVi: doc.meaningVi ?? '',
       contextSentence: doc.contextSentence || undefined,
       personalNote: doc.personalNote || undefined,
       paraphraseNote: doc.paraphraseNote || undefined,
@@ -250,29 +382,51 @@ export class VocabularyService {
   private async resolvePassageMetadata(passageId: string): Promise<ResolvedPassageInfo> {
     const cleanId = passageId.trim();
     if (!this.examTestModel || !Types.ObjectId.isValid(cleanId)) {
-      return { passageId: cleanId };
+      return { passageId: cleanId, found: false };
     }
 
     const test = await this.examTestModel
       .findOne({ 'parts._id': new Types.ObjectId(cleanId) })
-      .select('title status createdBy parts._id parts.title parts.ordinal')
+      .select(
+        'title skill status createdBy parts._id parts.type parts.title parts.ordinal parts.contentHtml',
+      )
       .lean()
       .exec();
 
     if (!test) {
-      return { passageId: cleanId };
+      return { passageId: cleanId, found: false };
     }
 
     const part = (test.parts || []).find((p: any) => extractObjectId(p._id) === cleanId);
+    if (!part) {
+      return { passageId: cleanId, found: false };
+    }
+
     return {
       passageId: cleanId,
+      found: true,
       testId: extractObjectId(test._id),
       testTitle: test.title,
+      testSkill: (test as any).skill,
       testStatus: test.status,
       createdBy: test.createdBy ? extractObjectId(test.createdBy) : undefined,
-      passageTitle: part?.title,
-      partNumber: part?.ordinal,
+      passageTitle: part.title,
+      partType: (part as any).type,
+      partNumber: part.ordinal,
+      passageContentHtml: (part as any).contentHtml,
     };
+  }
+
+  private assertValidReadingPassageSource(meta: ResolvedPassageInfo): void {
+    if (!meta.found || !meta.testId) {
+      throw new NotFoundException('Không tìm thấy bài đọc Reading hợp lệ cho passageId này.');
+    }
+    if (meta.testSkill && meta.testSkill !== ExamSkill.READING) {
+      throw new BadRequestException('Nguồn đã chọn không phải là bài thi IELTS Reading hợp lệ.');
+    }
+    if (meta.partType && meta.partType !== PartType.PASSAGE) {
+      throw new BadRequestException('Phần nội dung đã chọn không phải là đoạn văn Reading.');
+    }
   }
 
   private async assertTeacherOwnsPassage(
@@ -280,9 +434,27 @@ export class VocabularyService {
     actor?: UserDocument,
     explicitTestId?: string,
   ): Promise<void> {
+    const cleanId = passageId.trim();
+    if (!Types.ObjectId.isValid(cleanId)) {
+      throw new BadRequestException('passageId không đúng định dạng ObjectId.');
+    }
+
     if (isAdminActor(actor)) {
+      if (this.examTestModel && explicitTestId && explicitTestId.trim()) {
+        if (!Types.ObjectId.isValid(explicitTestId.trim())) {
+          throw new BadRequestException('testId không đúng định dạng ObjectId.');
+        }
+        const q = this.examTestModel.findOne({ 'parts._id': new Types.ObjectId(cleanId) });
+        const sel = typeof (q as any)?.select === 'function' ? (q as any).select('_id parts._id') : q;
+        const ln = typeof (sel as any)?.lean === 'function' ? (sel as any).lean() : sel;
+        const parentTest: any = typeof (ln as any)?.exec === 'function' ? await (ln as any).exec() : await ln;
+        if (parentTest && extractObjectId(parentTest._id) !== explicitTestId.trim()) {
+          throw new ForbiddenException('testId does not match the parent test of this passage');
+        }
+      }
       return;
     }
+
     if (!actor || !hasRole(actor, UserRole.TEACHER)) {
       throw new ForbiddenException('Only teachers or admins can manage passage vocabulary');
     }
@@ -290,27 +462,37 @@ export class VocabularyService {
       throw new ForbiddenException('Cannot verify passage ownership');
     }
 
-    const cleanId = passageId.trim();
-    let test: any = null;
+    // FR-H1: Always resolve parent ExamTest strictly by `parts._id === cleanId` so a teacher
+    // can NEVER pass their own `explicitTestId` to overwrite another teacher's `passageId`!
+    const q = this.examTestModel.findOne({ 'parts._id': new Types.ObjectId(cleanId) });
+    const sel =
+      typeof (q as any)?.select === 'function'
+        ? (q as any).select('_id createdBy status parts._id')
+        : q;
+    const ln = typeof (sel as any)?.lean === 'function' ? (sel as any).lean() : sel;
+    const test: any =
+      typeof (ln as any)?.exec === 'function' ? await (ln as any).exec() : await ln;
+
+    const containsPart =
+      Boolean(test) &&
+      Array.isArray(test.parts) &&
+      test.parts.some((p: any) => extractObjectId(p._id) === cleanId);
+
     if (
-      explicitTestId &&
-      Types.ObjectId.isValid(explicitTestId) &&
-      typeof this.examTestModel.findById === 'function'
+      !test ||
+      !containsPart ||
+      extractObjectId(test.createdBy) !== extractObjectId(actor._id)
     ) {
-      const q = this.examTestModel.findById(explicitTestId);
-      const sel = typeof (q as any)?.select === 'function' ? (q as any).select('createdBy status parts._id') : q;
-      const ln = typeof (sel as any)?.lean === 'function' ? (sel as any).lean() : sel;
-      test = typeof (ln as any)?.exec === 'function' ? await (ln as any).exec() : await ln;
-    }
-    if (!test && Types.ObjectId.isValid(cleanId)) {
-      const q = this.examTestModel.findOne({ 'parts._id': new Types.ObjectId(cleanId) });
-      const sel = typeof (q as any)?.select === 'function' ? (q as any).select('createdBy status parts._id') : q;
-      const ln = typeof (sel as any)?.lean === 'function' ? (sel as any).lean() : sel;
-      test = typeof (ln as any)?.exec === 'function' ? await (ln as any).exec() : await ln;
+      throw new ForbiddenException('You do not have permission to manage vocabulary for this passage');
     }
 
-    if (!test || extractObjectId(test.createdBy) !== extractObjectId(actor._id)) {
-      throw new ForbiddenException('You do not have permission to manage vocabulary for this passage');
+    if (explicitTestId && explicitTestId.trim()) {
+      if (
+        !Types.ObjectId.isValid(explicitTestId.trim()) ||
+        extractObjectId(test._id) !== explicitTestId.trim()
+      ) {
+        throw new ForbiddenException('testId does not match the parent test of this passage');
+      }
     }
   }
 
@@ -386,10 +568,14 @@ export class VocabularyService {
   ) {
     const cleanPassageId = passageId.trim();
     await this.assertTeacherOwnsPassage(cleanPassageId, actor, dto.testId);
-    const cleanWord = dto.word.trim().replace(/\s+/g, ' ');
+    const cleanWord = dto.word
+      .normalize('NFC')
+      .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+      .trim()
+      .replace(/\s+/g, ' ');
     const normalizedWord = normalizeWordValue(cleanWord);
     const cleanMeaning = dto.meaningVi.trim();
-    if (!cleanWord || !cleanMeaning) {
+    if (!cleanWord || !normalizedWord || !cleanMeaning) {
       throw new BadRequestException('Từ vựng và nghĩa tiếng Việt không được để trống.');
     }
 
@@ -401,12 +587,7 @@ export class VocabularyService {
     }
 
     const meta = await this.resolvePassageMetadata(cleanPassageId);
-    const resolvedTestId =
-      dto.testId && Types.ObjectId.isValid(dto.testId)
-        ? new Types.ObjectId(dto.testId)
-        : meta.testId
-          ? new Types.ObjectId(meta.testId)
-          : undefined;
+    const resolvedTestId = meta.testId ? new Types.ObjectId(meta.testId) : undefined;
 
     const currentCount = await this.passageVocabModel
       .countDocuments({ passageId: cleanPassageId })
@@ -438,12 +619,7 @@ export class VocabularyService {
     const cleanPassageId = passageId.trim();
     await this.assertTeacherOwnsPassage(cleanPassageId, actor, dto.testId);
     const meta = await this.resolvePassageMetadata(cleanPassageId);
-    const resolvedTestId =
-      dto.testId && Types.ObjectId.isValid(dto.testId)
-        ? new Types.ObjectId(dto.testId)
-        : meta.testId
-          ? new Types.ObjectId(meta.testId)
-          : undefined;
+    const resolvedTestId = meta.testId ? new Types.ObjectId(meta.testId) : undefined;
     const partNumber = dto.partNumber ?? meta.partNumber;
 
     const existingIds = new Set<string>();
@@ -474,10 +650,14 @@ export class VocabularyService {
 
     for (let idx = 0; idx < (dto.items || []).length; idx++) {
       const rawItem = dto.items[idx]!;
-      const cleanWord = rawItem.word.trim().replace(/\s+/g, ' ');
+      const cleanWord = rawItem.word
+        .normalize('NFC')
+        .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+        .trim()
+        .replace(/\s+/g, ' ');
       const normalized = normalizeWordValue(cleanWord);
       const cleanMeaning = rawItem.meaningVi.trim();
-      if (!cleanWord || !cleanMeaning || seen.has(normalized)) {
+      if (!cleanWord || !normalized || !cleanMeaning || seen.has(normalized)) {
         continue;
       }
       seen.add(normalized);
@@ -539,12 +719,27 @@ export class VocabularyService {
       throw new NotFoundException('Không tìm thấy từ vựng bài đọc.');
     }
 
+    if (
+      dto.word === null ||
+      dto.partOfSpeech === null ||
+      dto.ipa === null ||
+      dto.meaningVi === null ||
+      dto.paraphraseNote === null ||
+      dto.contextSentence === null
+    ) {
+      throw new BadRequestException('Dữ liệu cập nhật từ vựng bài đọc không được là null.');
+    }
+
     if (dto.word !== undefined) {
-      const cleanWord = dto.word.trim().replace(/\s+/g, ' ');
-      if (!cleanWord) {
+      const cleanWord = dto.word
+        .normalize('NFC')
+        .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+        .trim()
+        .replace(/\s+/g, ' ');
+      const nextNormalized = normalizeWordValue(cleanWord);
+      if (!cleanWord || !nextNormalized) {
         throw new BadRequestException('Từ vựng không được để trống.');
       }
-      const nextNormalized = normalizeWordValue(cleanWord);
       if (nextNormalized !== doc.normalizedWord) {
         const dup = await this.passageVocabModel
           .findOne({
@@ -732,66 +927,175 @@ export class VocabularyService {
   }
 
   async createStudentNotebookEntry(actor: UserDocument, dto: CreateUserVocabDto) {
-    const cleanWord = dto.word.trim().replace(/\s+/g, ' ');
-    const cleanMeaning = dto.meaningVi.trim();
-    if (!cleanWord || !cleanMeaning) {
-      throw new BadRequestException('Từ vựng và nghĩa tiếng Việt không được để trống.');
+    if (typeof dto.word !== 'string') {
+      throw new BadRequestException('Từ vựng không hợp lệ.');
+    }
+    if (dto.meaningVi === null) {
+      throw new BadRequestException('Nghĩa tiếng Việt không hợp lệ.');
+    }
+
+    const cleanWord = dto.word
+      .normalize('NFC')
+      .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+      .trim()
+      .replace(/\s+/g, ' ');
+    if (!cleanWord) {
+      throw new BadRequestException('Từ vựng không được để trống.');
+    }
+
+    const cleanPassageId = typeof dto.passageId === 'string' ? dto.passageId.trim() : '';
+    if (!cleanPassageId) {
+      throw new BadRequestException(
+        'Chỉ được đánh dấu từ vựng trực tiếp từ bài đọc Reading (thiếu passageId).',
+      );
+    }
+    if (!Types.ObjectId.isValid(cleanPassageId)) {
+      throw new BadRequestException('passageId không đúng định dạng ObjectId.');
     }
 
     const normalizedWord = normalizeWordValue(cleanWord);
-    const cleanPassageId = dto.passageId?.trim() || undefined;
+    if (!normalizedWord || !/[\p{L}\p{N}]/u.test(normalizedWord)) {
+      throw new BadRequestException('Từ vựng phải chứa ít nhất một chữ cái hoặc chữ số hợp lệ.');
+    }
+
+    // R3: Passage MUST exist and resolve to a real Reading passage on the server
+    const meta = await this.resolvePassageMetadata(cleanPassageId);
+    this.assertValidReadingPassageSource(meta);
+
+    if (dto.testId !== undefined && dto.testId !== null && String(dto.testId).trim() !== '') {
+      const providedTestId = String(dto.testId).trim();
+      if (!Types.ObjectId.isValid(providedTestId) || providedTestId !== meta.testId) {
+        throw new BadRequestException('testId không thuộc bài đọc Reading đã chọn.');
+      }
+    }
+
+    await this.assertStudentPassageVocabAccessible(meta, [], actor);
+
+    let matchedTeacherVocab: any = null;
+    if (
+      dto.sourcePassageVocabId !== undefined &&
+      dto.sourcePassageVocabId !== null &&
+      String(dto.sourcePassageVocabId).trim() !== ''
+    ) {
+      const providedVocabId = String(dto.sourcePassageVocabId).trim();
+      if (!Types.ObjectId.isValid(providedVocabId)) {
+        throw new BadRequestException('sourcePassageVocabId không đúng định dạng ObjectId.');
+      }
+      const vocabById: any =
+        this.passageVocabModel && typeof this.passageVocabModel.findOne === 'function'
+          ? await this.execOptionalQuery(
+              this.passageVocabModel.findOne({
+                _id: new Types.ObjectId(providedVocabId),
+              }),
+            )
+          : null;
+      if (
+        !vocabById ||
+        String(vocabById.passageId) !== cleanPassageId ||
+        normalizeWordValue(String(vocabById.word || '')) !== normalizedWord
+      ) {
+        throw new BadRequestException(
+          'sourcePassageVocabId không thuộc bài đọc hoặc từ vựng đã chọn.',
+        );
+      }
+      matchedTeacherVocab = vocabById;
+    }
+
+    if (
+      !matchedTeacherVocab &&
+      this.passageVocabModel &&
+      typeof this.passageVocabModel.findOne === 'function'
+    ) {
+      matchedTeacherVocab = await this.execOptionalQuery(
+        this.passageVocabModel.findOne({
+          passageId: cleanPassageId,
+          normalizedWord,
+        }),
+      );
+    }
+
+    // R3 & R12: Strictly verify the word/phrase exists in visible passage text or verified PassageVocab.
+    // Never skip validation when contentHtml is empty, undefined, or whitespace-only HTML!
+    if (!matchedTeacherVocab) {
+      const plainPassage = extractVisiblePassageText(meta.passageContentHtml ?? '');
+      if (!plainPassage) {
+        throw new BadRequestException(
+          'Bài đọc không có nội dung văn bản hợp lệ để đối chiếu từ vựng.',
+        );
+      }
+      if (!passageContainsWholeWordOrPhrase(plainPassage, normalizedWord)) {
+        throw new BadRequestException(
+          'Từ hoặc cụm từ được chọn không nằm trong nội dung bài đọc này.',
+        );
+      }
+    }
 
     const dupFilter: Record<string, any> = {
       userId: actor._id,
       normalizedWord,
-      ...(cleanPassageId ? { passageId: cleanPassageId } : { passageId: { $exists: false } }),
+      passageId: cleanPassageId,
     };
 
     const existing = await this.notebookModel.findOne(dupFilter).exec();
     if (existing) {
-      throw new ConflictException(
-        cleanPassageId
-          ? `Từ "${cleanWord}" đã được lưu trong bài đọc này.`
-          : `Từ "${cleanWord}" đã có trong sổ tay từ vựng của bạn.`,
-      );
+      throw new ConflictException(`Từ "${cleanWord}" đã được lưu trong bài đọc này.`);
     }
 
-    const meta = cleanPassageId ? await this.resolvePassageMetadata(cleanPassageId) : undefined;
+    // R3: Derive source metadata strictly from verified server records, never trusting client titles/IDs
     const resolvedTestId =
-      dto.testId && Types.ObjectId.isValid(dto.testId)
-        ? new Types.ObjectId(dto.testId)
-        : meta?.testId && Types.ObjectId.isValid(meta.testId)
-          ? new Types.ObjectId(meta.testId)
-          : undefined;
+      meta.testId && Types.ObjectId.isValid(meta.testId)
+        ? new Types.ObjectId(meta.testId)
+        : undefined;
 
-    const created = await this.notebookModel.create({
-      userId: actor._id,
-      ...(cleanPassageId ? { passageId: cleanPassageId } : {}),
-      testId: resolvedTestId,
-      sourcePassageTitle: dto.sourcePassageTitle?.trim() || meta?.passageTitle || undefined,
-      sourceTestTitle: dto.sourceTestTitle?.trim() || meta?.testTitle || undefined,
-      sourcePassageVocabId:
-        dto.sourcePassageVocabId && Types.ObjectId.isValid(dto.sourcePassageVocabId)
-          ? new Types.ObjectId(dto.sourcePassageVocabId)
-          : undefined,
-      word: cleanWord,
-      normalizedWord,
-      partOfSpeech: dto.partOfSpeech ?? VocabPartOfSpeech.NOUN,
-      ipa: dto.ipa?.trim() || undefined,
-      meaningVi: cleanMeaning,
-      contextSentence: dto.contextSentence?.trim() || undefined,
-      personalNote: dto.personalNote?.trim() || undefined,
-      paraphraseNote: dto.paraphraseNote?.trim() || undefined,
-      status: dto.status ?? VocabReviewStatus.LEARNING,
-    });
+    const cleanMeaning =
+      typeof dto.meaningVi === 'string' && dto.meaningVi.trim()
+        ? dto.meaningVi.trim()
+        : matchedTeacherVocab?.meaningVi ?? '';
 
-    return this.mapNotebookItem(created);
+    const resolvedSourceVocabId = matchedTeacherVocab?._id
+      ? new Types.ObjectId(extractObjectId(matchedTeacherVocab._id))
+      : undefined;
+
+    try {
+      const created = await this.notebookModel.create({
+        userId: actor._id,
+        passageId: cleanPassageId,
+        testId: resolvedTestId,
+        sourcePassageTitle: meta.passageTitle || undefined,
+        sourceTestTitle: meta.testTitle || undefined,
+        sourcePassageVocabId: resolvedSourceVocabId,
+        word: matchedTeacherVocab?.word ?? cleanWord,
+        normalizedWord,
+        partOfSpeech:
+          dto.partOfSpeech ??
+          matchedTeacherVocab?.partOfSpeech ??
+          (cleanWord.includes(' ') ? VocabPartOfSpeech.PHRASE : VocabPartOfSpeech.NOUN),
+        ipa: dto.ipa?.trim() || matchedTeacherVocab?.ipa || undefined,
+        meaningVi: cleanMeaning,
+        contextSentence:
+          dto.contextSentence?.trim() || matchedTeacherVocab?.contextSentence || undefined,
+        personalNote: dto.personalNote?.trim() || undefined,
+        paraphraseNote:
+          dto.paraphraseNote?.trim() || matchedTeacherVocab?.paraphraseNote || undefined,
+        status: dto.status ?? VocabReviewStatus.LEARNING,
+      });
+
+      return this.mapNotebookItem(created);
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        throw new ConflictException(`Từ "${cleanWord}" đã được lưu trong bài đọc này.`);
+      }
+      throw err;
+    }
   }
 
   async bulkSaveFromPassage(actor: UserDocument, dto: BulkSaveUserVocabDto) {
-    const cleanPassageId = dto.passageId.trim();
+    const cleanPassageId = typeof dto.passageId === 'string' ? dto.passageId.trim() : '';
     if (!cleanPassageId) {
       throw new BadRequestException('Thiếu mã bài đọc (passageId).');
+    }
+    if (!Types.ObjectId.isValid(cleanPassageId)) {
+      throw new BadRequestException('passageId không đúng định dạng ObjectId.');
     }
 
     const [teacherVocabs, meta, existingDocs] = await Promise.all([
@@ -807,8 +1111,18 @@ export class VocabularyService {
         .exec(),
     ]);
 
-    await this.assertStudentPassageVocabAccessible(meta, teacherVocabs, actor, dto.testId);
+    this.assertValidReadingPassageSource(meta);
 
+    if (dto.testId !== undefined && dto.testId !== null && String(dto.testId).trim() !== '') {
+      const providedTestId = String(dto.testId).trim();
+      if (!Types.ObjectId.isValid(providedTestId) || providedTestId !== meta.testId) {
+        throw new BadRequestException('testId không thuộc bài đọc Reading đã chọn.');
+      }
+    }
+
+    await this.assertStudentPassageVocabAccessible(meta, teacherVocabs, actor);
+
+    // Strictly save only from server-authored PassageVocab list (H7 & R3)
     const sourceList: Array<{
       id?: Types.ObjectId;
       word: string;
@@ -817,35 +1131,21 @@ export class VocabularyService {
       meaningVi: string;
       paraphraseNote?: string;
       contextSentence?: string;
-      testId?: Types.ObjectId;
-    }> =
-      teacherVocabs.length > 0
-        ? teacherVocabs.map((v) => ({
-            id: v._id as Types.ObjectId,
-            word: v.word,
-            partOfSpeech: v.partOfSpeech,
-            ipa: v.ipa,
-            meaningVi: v.meaningVi,
-            paraphraseNote: v.paraphraseNote,
-            contextSentence: v.contextSentence,
-            testId: v.testId,
-          }))
-        : (dto.items || []).map((v) => ({
-            word: v.word,
-            partOfSpeech: v.partOfSpeech,
-            ipa: v.ipa,
-            meaningVi: v.meaningVi,
-            paraphraseNote: v.paraphraseNote,
-            contextSentence: v.contextSentence,
-          }));
+    }> = teacherVocabs.map((v) => ({
+      id: v._id as Types.ObjectId,
+      word: v.word,
+      partOfSpeech: v.partOfSpeech,
+      ipa: v.ipa,
+      meaningVi: v.meaningVi,
+      paraphraseNote: v.paraphraseNote,
+      contextSentence: v.contextSentence,
+    }));
 
     const existingWords = new Set(existingDocs.map((d: any) => String(d.normalizedWord || '')));
     const resolvedTestId =
-      dto.testId && Types.ObjectId.isValid(dto.testId)
-        ? new Types.ObjectId(dto.testId)
-        : meta.testId && Types.ObjectId.isValid(meta.testId)
-          ? new Types.ObjectId(meta.testId)
-          : undefined;
+      meta.testId && Types.ObjectId.isValid(meta.testId)
+        ? new Types.ObjectId(meta.testId)
+        : undefined;
 
     const toInsert: Record<string, any>[] = [];
     let skippedCount = 0;
@@ -865,9 +1165,9 @@ export class VocabularyService {
       toInsert.push({
         userId: actor._id,
         passageId: cleanPassageId,
-        testId: item.testId ?? resolvedTestId,
-        sourcePassageTitle: dto.sourcePassageTitle?.trim() || meta.passageTitle || undefined,
-        sourceTestTitle: dto.sourceTestTitle?.trim() || meta.testTitle || undefined,
+        testId: resolvedTestId,
+        sourcePassageTitle: meta.passageTitle || undefined,
+        sourceTestTitle: meta.testTitle || undefined,
         sourcePassageVocabId: item.id,
         word: cleanWord,
         normalizedWord,
@@ -880,7 +1180,37 @@ export class VocabularyService {
       });
     }
 
-    const inserted = toInsert.length > 0 ? await this.notebookModel.insertMany(toInsert) : [];
+    let inserted: any[] = [];
+    if (toInsert.length > 0) {
+      try {
+        inserted = await this.notebookModel.insertMany(toInsert, { ordered: false });
+      } catch (err: any) {
+        if (err?.code === 11000 || err?.name === 'MongoBulkWriteError') {
+          if (Array.isArray(err?.insertedDocs)) {
+            inserted = err.insertedDocs;
+            skippedCount += Math.max(0, toInsert.length - inserted.length);
+          } else if (typeof this.notebookModel.create === 'function') {
+            for (const docToSave of toInsert) {
+              try {
+                const one = await this.notebookModel.create(docToSave);
+                inserted.push(one);
+              } catch (innerErr: any) {
+                if (innerErr?.code === 11000) {
+                  skippedCount++;
+                } else {
+                  throw innerErr;
+                }
+              }
+            }
+          } else {
+            skippedCount += toInsert.length;
+          }
+        } else {
+          throw err;
+        }
+      }
+    }
+
     return {
       savedCount: inserted.length,
       skippedCount,
@@ -905,36 +1235,25 @@ export class VocabularyService {
       throw new ForbiddenException('Bạn không có quyền chỉnh sửa từ vựng này.');
     }
 
-    if (dto.word !== undefined) {
-      const cleanWord = dto.word.trim().replace(/\s+/g, ' ');
-      if (!cleanWord) {
-        throw new BadRequestException('Từ vựng không được để trống.');
-      }
-      const nextNormalized = normalizeWordValue(cleanWord);
-      if (nextNormalized !== doc.normalizedWord) {
-        const dupFilter: Record<string, any> = {
-          userId: actor._id,
-          normalizedWord: nextNormalized,
-          _id: { $ne: doc._id },
-          ...(doc.passageId ? { passageId: doc.passageId } : { passageId: { $exists: false } }),
-        };
-        const dup = await this.notebookModel.findOne(dupFilter).exec();
-        if (dup) {
-          throw new ConflictException(`Từ "${cleanWord}" đã tồn tại trong bài đọc này.`);
-        }
-      }
-      doc.word = cleanWord;
-      doc.normalizedWord = nextNormalized;
+    if ((dto as any).word !== undefined) {
+      throw new BadRequestException('Không thể thay đổi từ gốc đã đánh dấu từ bài đọc.');
+    }
+    if (
+      dto.partOfSpeech === null ||
+      dto.ipa === null ||
+      dto.meaningVi === null ||
+      dto.contextSentence === null ||
+      dto.personalNote === null ||
+      dto.paraphraseNote === null ||
+      dto.status === null
+    ) {
+      throw new BadRequestException('Dữ liệu cập nhật từ vựng không được nhận giá trị null.');
     }
 
     if (dto.partOfSpeech !== undefined) doc.partOfSpeech = dto.partOfSpeech;
     if (dto.ipa !== undefined) doc.ipa = dto.ipa.trim() || undefined;
     if (dto.meaningVi !== undefined) {
-      const cleanMeaning = dto.meaningVi.trim();
-      if (!cleanMeaning) {
-        throw new BadRequestException('Nghĩa tiếng Việt không được để trống.');
-      }
-      doc.meaningVi = cleanMeaning;
+      doc.meaningVi = dto.meaningVi.trim();
     }
     if (dto.contextSentence !== undefined) {
       doc.contextSentence = dto.contextSentence.trim() || undefined;

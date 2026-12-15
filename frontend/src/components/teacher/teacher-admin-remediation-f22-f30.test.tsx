@@ -432,6 +432,12 @@ describe("Remediation F-22..F-30 — Teacher/Admin Portals, Modals & Accessibili
   });
 
   it("F-26: renders Vocabulary and Grammar labels via getExerciseTypeLabel on teacher assignments, dashboard, and calendar", async () => {
+    const todayDateKey = new Date().toLocaleDateString("en-CA", {
+      timeZone: "Asia/Ho_Chi_Minh",
+    });
+    const openIso = new Date(Date.now() - 3600_000).toISOString();
+    const dueIso = new Date(Date.now() + 86_400_000).toISOString();
+
     vi.spyOn(teacherDataHelpers, "fetchAllTeacherAssignments").mockResolvedValue([
       {
         id: "asg-vocab-1",
@@ -440,9 +446,9 @@ describe("Remediation F-22..F-30 — Teacher/Admin Portals, Modals & Accessibili
         exerciseId: "ex-voc-1",
         exerciseType: "vocabulary",
         title: "Academic Collocations Drill",
-        assignedDate: "2026-12-10",
-        openAt: "2026-12-09T23:00:00.000Z",
-        dueAt: "2026-12-10T23:00:00.000Z",
+        assignedDate: todayDateKey,
+        openAt: openIso,
+        dueAt: dueIso,
         timezone: "Asia/Ho_Chi_Minh",
         passThreshold: 70,
         status: "published",
@@ -454,9 +460,9 @@ describe("Remediation F-22..F-30 — Teacher/Admin Portals, Modals & Accessibili
         exerciseId: "ex-gram-1",
         exerciseType: "grammar",
         title: "Inversion & Cleft Sentences",
-        assignedDate: "2026-12-10",
-        openAt: "2026-12-09T23:00:00.000Z",
-        dueAt: "2026-12-10T23:00:00.000Z",
+        assignedDate: todayDateKey,
+        openAt: openIso,
+        dueAt: dueIso,
         timezone: "Asia/Ho_Chi_Minh",
         passThreshold: 70,
         status: "published",

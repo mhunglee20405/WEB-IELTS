@@ -120,6 +120,25 @@ export const vocabKeys = {
   teacherPassage: (passageId: string) => ["vocabulary", "teacher-passage", passageId] as const,
   studentPassage: (passageId: string) => ["vocabulary", "student-passage", passageId] as const,
   notebookRoot: ["vocabulary", "notebook"] as const,
-  notebookList: (search?: string, passageId?: string, status?: string, page = 1) =>
-    ["vocabulary", "notebook", search ?? "", passageId ?? "ALL", status ?? "ALL", page] as const,
+  notebookList: (search?: string, passageId?: string, status?: string, page = 1, limit = 20) =>
+    [
+      "vocabulary",
+      "notebook",
+      search ?? "",
+      passageId ?? "ALL",
+      status ?? "ALL",
+      page,
+      limit,
+    ] as const,
+};
+
+export const dictationKeys = {
+  root: ["dictation"] as const,
+  studentList: (difficulty?: string, search?: string, page = 1) =>
+    ["dictation", "student", "list", difficulty ?? "ALL", search ?? "", page] as const,
+  studentDetail: (id: string) => ["dictation", "student", "detail", id] as const,
+  teacherRoot: ["dictation", "teacher"] as const,
+  teacherList: (status?: string, difficulty?: string, search?: string, page = 1) =>
+    ["dictation", "teacher", "list", status ?? "ALL", difficulty ?? "ALL", search ?? "", page] as const,
+  teacherDetail: (id: string) => ["dictation", "teacher", "detail", id] as const,
 };

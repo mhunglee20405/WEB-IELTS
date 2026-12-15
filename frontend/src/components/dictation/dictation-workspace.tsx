@@ -1,0 +1,2206 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  CornerDownLeft,
+  Gauge,
+  Headphones,
+  Keyboard,
+  Languages,
+  Lightbulb,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Volume2,
+  XCircle,
+} from "lucide-react";
+import { Badge, Button, Card } from "@/components/ui";
+import { resolveBackendMediaUrl } from "@/lib/api/client";
+import { dictationApi, mediaApi } from "@/lib/api/endpoints";
+import { getFriendlyErrorMessage, normalizeApiError } from "@/lib/api/error";
+import { dictationKeys } from "@/lib/api/query-keys";
+import { tokenStore } from "@/lib/api/token-store";
+import type {
+  DictationExerciseDetail,
+  DictationSentence,
+  DictationSentenceStat,
+} from "@/lib/api/types";
+import {
+  compareDictationInput,
+  computeDictationHint,
+  DICTATION_HINT_STEP,
+  MAX_DICTATION_LISTENS,
+  type DictationComparisonResult,
+} from "@/lib/dictation/dictation-engine";
+import { isMockApiMode } from "@/lib/env";
+import { cn } from "@/lib/utils/cn";
+
+type DictationPhase = "typing" | "checked_wrong" | "checked_correct" | "finished";
+
+const SPEED_OPTIONS = [0.75, 1, 1.25] as const;
+const HINT_MILESTONES = [10, 20, 30, 40, 50] as const;
+const LOCAL_DRAFT_PREFIX = "ielts-dictation-progress-v2";
+
+const DIFFICULTY_LABELS: Record<string, string> = {
+  FOUNDATION: "Nền tảng (5.0–5.5)",
+  INTERMEDIATE: "Trung cấp (6.0)",
+  TARGET_65: "Mục tiêu 6.5",
+  TARGET_75_PLUS: "Nâng cao 7.5+",
+};
+
+interface SessionSnapshot {
+  currentIndex: number;
+  completedIndices: number[];
+  statsByIndex: Record<number, DictationSentenceStat>;
+  resetCount: number;
+}
+
+interface StoredLocalDictationDraft extends SessionSnapshot {
+  contentVersion?: number;
+  completedSentenceIds?: string[];
+  ackedSignature?: string;
+}
+
+interface SignedAudioCacheEntry {
+  url: string;
+  expiresAtMs: number;
+}
+
+export type ResolvedDictationAudioSource =
+  | { kind: "asset"; assetId: string; useExerciseSegment: boolean }
+  | { kind: "url"; url: string; useExerciseSegment: boolean }
+  | { kind: "tts" };
+
+/**
+ * R8: Strict 5-tier audio resolution order:
+ *   1. sentence.audioAssetId
+ *   2. sentence.audioPlaybackUrl
+ *   3. exercise.audioAssetId (with exercise segment startTime/endTime)
+ *   4. exercise.audioPlaybackUrl (with exercise segment startTime/endTime)
+ *   5. Browser TTS fallback
+ */
+export function resolveSentenceAudioSource(
+  sentence: DictationSentence,
+  exercise: Pick<DictationExerciseDetail, "audioAssetId" | "audioPlaybackUrl">,
+): ResolvedDictationAudioSource {
+  if (sentence.audioAssetId) {
+    return {
+      kind: "asset",
+      assetId: sentence.audioAssetId,
+      useExerciseSegment: false,
+    };
+  }
+  if (sentence.audioPlaybackUrl) {
+    return {
+      kind: "url",
+      url: resolveBackendMediaUrl(sentence.audioPlaybackUrl),
+      useExerciseSegment: false,
+    };
+  }
+  if (exercise.audioAssetId) {
+    return {
+      kind: "asset",
+      assetId: exercise.audioAssetId,
+      useExerciseSegment: true,
+    };
+  }
+  if (exercise.audioPlaybackUrl) {
+    return {
+      kind: "url",
+      url: resolveBackendMediaUrl(exercise.audioPlaybackUrl),
+      useExerciseSegment: true,
+    };
+  }
+  return { kind: "tts" };
+}
+
+function areSameMediaUrls(currentSrc: string, targetUrl: string): boolean {
+  if (!currentSrc || !targetUrl) return false;
+  if (currentSrc === targetUrl) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    return (
+      new URL(currentSrc, window.location.href).href ===
+      new URL(targetUrl, window.location.href).href
+    );
+  } catch {
+    return currentSrc === targetUrl;
+  }
+}
+
+interface ActiveAudioMeta {
+  requestId: number;
+  sentenceIndex: number;
+  rate: number;
+  source: Exclude<ResolvedDictationAudioSource, { kind: "tts" }>;
+  targetStart: number;
+  targetEnd: number | null;
+  retried: boolean;
+  retryInProgress: boolean;
+}
+
+function buildLocalDraftKey(
+  exerciseId: string,
+  contentVersion: number,
+  resetCount: number,
+): string {
+  const userId = tokenStore.getSession()?.user.id ?? "anon";
+  return `${LOCAL_DRAFT_PREFIX}:${userId}:${exerciseId}:v${contentVersion}:r${resetCount}`;
+}
+
+function readLocalDraft(key: string): Partial<StoredLocalDictationDraft> | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as Partial<StoredLocalDictationDraft>;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalDraft(
+  key: string,
+  snapshot: SessionSnapshot,
+  sentences: DictationSentence[],
+  contentVersion: number,
+  ackedSignature?: string,
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const completedSentenceIds = snapshot.completedIndices
+      .map((idx) => sentences[idx]?.id)
+      .filter((id): id is string => Boolean(id));
+    const payload: StoredLocalDictationDraft = {
+      ...snapshot,
+      contentVersion,
+      completedSentenceIds,
+      ...(ackedSignature !== undefined ? { ackedSignature } : {}),
+    };
+    window.localStorage.setItem(key, JSON.stringify(payload));
+  } catch {
+    // Ignore localStorage quota errors
+  }
+}
+
+function removeLocalDraft(key: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore
+  }
+}
+
+function computeCanonicalSessionSignature(
+  sentences: DictationSentence[],
+  snap: SessionSnapshot,
+  contentVersion: number,
+): string {
+  const totalSentences = sentences.length;
+  const completedSet = new Set(
+    snap.completedIndices.filter((idx) => idx >= 0 && idx < totalSentences),
+  );
+  for (const st of Object.values(snap.statsByIndex)) {
+    if (st && st.completed && st.sentenceIndex >= 0 && st.sentenceIndex < totalSentences) {
+      completedSet.add(st.sentenceIndex);
+    }
+  }
+  const sortedCompletedIndices = Array.from(completedSet).sort((a, b) => a - b);
+  const completedSentenceIds = sortedCompletedIndices
+    .map((idx) => sentences[idx]?.id)
+    .filter((id): id is string => Boolean(id));
+
+  const normalizedStats = Object.values(snap.statsByIndex)
+    .filter(
+      (st) =>
+        Boolean(st) &&
+        st.sentenceIndex >= 0 &&
+        st.sentenceIndex < totalSentences &&
+        (st.listenCount > 0 ||
+          st.attempts > 0 ||
+          st.hintsUsed > 0 ||
+          st.completed ||
+          completedSet.has(st.sentenceIndex) ||
+          Boolean(st.userText?.trim())),
+    )
+    .map((st) => {
+      const isDone = Boolean(st.completed) || completedSet.has(st.sentenceIndex);
+      return {
+        sentenceId: sentences[st.sentenceIndex]?.id ?? st.sentenceId ?? "",
+        sentenceIndex: st.sentenceIndex,
+        listenCount: Math.min(MAX_DICTATION_LISTENS, Math.max(0, st.listenCount || 0)),
+        attempts: Math.max(isDone ? 1 : 0, st.attempts || 0),
+        hintsUsed: Math.min(5, Math.max(0, st.hintsUsed || 0)),
+        completed: isDone,
+        userText: (st.userText ?? "").trim(),
+      };
+    })
+    .sort((a, b) => a.sentenceIndex - b.sentenceIndex);
+
+  return JSON.stringify({
+    contentVersion,
+    resetCount: snap.resetCount,
+    currentSentenceIndex: snap.currentIndex,
+    completed: totalSentences > 0 && completedSentenceIds.length >= totalSentences,
+    completedSentenceIds,
+    sentenceStats: normalizedStats,
+  });
+}
+
+function buildServerOnlySession(exercise: DictationExerciseDetail): SessionSnapshot {
+  const sentences = exercise.sentences;
+  const totalSentences = sentences.length;
+  const resetCount = Math.max(0, exercise.progress?.resetCount ?? 0);
+  const contentVersion = exercise.contentVersion ?? 1;
+  const idToIndex = new Map<string, number>();
+  sentences.forEach((s, idx) => idToIndex.set(s.id, idx));
+
+  const completedSet = new Set<number>();
+  const statsByIndex: Record<number, DictationSentenceStat> = {};
+
+  const serverProgress = exercise.progress;
+  if (serverProgress) {
+    const hasIdTracking =
+      Array.isArray(serverProgress.completedSentenceIds)
+        ? serverProgress.completedSentenceIds.length > 0 ||
+          (serverProgress.sentenceStats ?? []).some((st) => Boolean(st.sentenceId)) ||
+          serverProgress.contentVersion !== undefined
+        : (serverProgress.sentenceStats ?? []).some((st) => Boolean(st.sentenceId));
+    const canFallbackIndex =
+      (serverProgress.contentVersion ?? contentVersion) === contentVersion;
+
+    if (hasIdTracking) {
+      for (const sid of serverProgress.completedSentenceIds ?? []) {
+        const idx = idToIndex.get(sid);
+        if (idx !== undefined) completedSet.add(idx);
+      }
+    } else if (canFallbackIndex) {
+      for (const idx of serverProgress.completedSentenceIndices ?? []) {
+        if (idx >= 0 && idx < totalSentences) completedSet.add(idx);
+      }
+    }
+
+    for (const st of serverProgress.sentenceStats ?? []) {
+      let idx: number | undefined;
+      if (st.sentenceId && st.sentenceId.trim()) {
+        idx = idToIndex.get(st.sentenceId.trim());
+      } else if (!hasIdTracking && canFallbackIndex && st.sentenceIndex >= 0 && st.sentenceIndex < totalSentences) {
+        idx = st.sentenceIndex;
+      }
+      if (idx === undefined) continue;
+      const completed = Boolean(st.completed) || completedSet.has(idx);
+      if (completed) completedSet.add(idx);
+      statsByIndex[idx] = {
+        sentenceId: sentences[idx]!.id,
+        sentenceIndex: idx,
+        listenCount: Math.min(MAX_DICTATION_LISTENS, Math.max(0, st.listenCount)),
+        attempts: Math.max(completed ? 1 : 0, st.attempts),
+        hintsUsed: Math.min(5, Math.max(0, st.hintsUsed)),
+        completed,
+        userText: st.userText,
+      };
+    }
+
+    for (const idx of completedSet) {
+      if (!statsByIndex[idx]) {
+        statsByIndex[idx] = {
+          sentenceId: sentences[idx]!.id,
+          sentenceIndex: idx,
+          listenCount: 0,
+          attempts: 1,
+          hintsUsed: 0,
+          completed: true,
+        };
+      }
+    }
+  }
+
+  const completedIndices = Array.from(completedSet).sort((a, b) => a - b);
+  const isFinished = totalSentences > 0 && completedIndices.length >= totalSentences;
+
+  let currentIndex = 0;
+  if (isFinished) {
+    currentIndex = Math.max(0, totalSentences - 1);
+  } else {
+    const candidateIdx = serverProgress?.currentSentenceIndex ?? 0;
+    if (
+      candidateIdx >= 0 &&
+      candidateIdx < totalSentences &&
+      !completedSet.has(candidateIdx)
+    ) {
+      currentIndex = candidateIdx;
+    } else {
+      const firstIncomplete = sentences.findIndex((_s, idx) => !completedSet.has(idx));
+      currentIndex = firstIncomplete >= 0 ? firstIncomplete : 0;
+    }
+  }
+
+  return {
+    currentIndex,
+    completedIndices,
+    statsByIndex,
+    resetCount,
+  };
+}
+
+function buildInitialSession(exercise: DictationExerciseDetail): SessionSnapshot {
+  const sentences = exercise.sentences;
+  const totalSentences = sentences.length;
+  const resetCount = Math.max(0, exercise.progress?.resetCount ?? 0);
+  const contentVersion = exercise.contentVersion ?? 1;
+  const idToIndex = new Map<string, number>();
+  sentences.forEach((s, idx) => idToIndex.set(s.id, idx));
+
+  const serverSession = buildServerOnlySession(exercise);
+  const completedSet = new Set<number>(serverSession.completedIndices);
+  const statsByIndex: Record<number, DictationSentenceStat> = {
+    ...serverSession.statsByIndex,
+  };
+
+  // Merge local draft monotonically when resetCount & contentVersion match (H3 & R5)
+  const local = readLocalDraft(buildLocalDraftKey(exercise.id, contentVersion, resetCount));
+  const localMatchesSession =
+    local &&
+    (local.resetCount ?? resetCount) === resetCount &&
+    (local.contentVersion ?? contentVersion) === contentVersion;
+
+  if (localMatchesSession) {
+    if (Array.isArray(local.completedSentenceIds)) {
+      for (const sid of local.completedSentenceIds) {
+        const idx = idToIndex.get(sid);
+        if (idx !== undefined) completedSet.add(idx);
+      }
+    } else {
+      for (const idx of local.completedIndices ?? []) {
+        if (idx >= 0 && idx < totalSentences) completedSet.add(idx);
+      }
+    }
+
+    for (const st of Object.values(local.statsByIndex ?? {})) {
+      if (!st) continue;
+      let idx: number | undefined;
+      if (st.sentenceId && st.sentenceId.trim()) {
+        // R1: Never fall back to sentenceIndex when sentenceId is unknown
+        idx = idToIndex.get(st.sentenceId.trim());
+      } else if (st.sentenceIndex >= 0 && st.sentenceIndex < totalSentences) {
+        idx = st.sentenceIndex;
+      }
+      if (idx === undefined) continue;
+      const prev = statsByIndex[idx];
+      const completed = Boolean(st.completed || prev?.completed || completedSet.has(idx));
+      if (completed) completedSet.add(idx);
+      const resolvedUserText =
+        prev?.completed && !st.completed
+          ? prev.userText || st.userText
+          : st.userText || prev?.userText;
+      statsByIndex[idx] = {
+        sentenceId: sentences[idx]!.id,
+        sentenceIndex: idx,
+        listenCount: Math.min(
+          MAX_DICTATION_LISTENS,
+          Math.max(prev?.listenCount ?? 0, st.listenCount ?? 0),
+        ),
+        attempts: Math.max(completed ? 1 : 0, prev?.attempts ?? 0, st.attempts ?? 0),
+        hintsUsed: Math.min(5, Math.max(prev?.hintsUsed ?? 0, st.hintsUsed ?? 0)),
+        completed,
+        userText: resolvedUserText,
+      };
+    }
+
+    for (const idx of completedSet) {
+      const existingStat = statsByIndex[idx];
+      if (!existingStat) {
+        statsByIndex[idx] = {
+          sentenceId: sentences[idx]!.id,
+          sentenceIndex: idx,
+          listenCount: 0,
+          attempts: 1,
+          hintsUsed: 0,
+          completed: true,
+        };
+      } else if (!existingStat.completed) {
+        statsByIndex[idx] = {
+          ...existingStat,
+          completed: true,
+          attempts: Math.max(1, existingStat.attempts),
+        };
+      }
+    }
+  }
+
+  const completedIndices = Array.from(completedSet).sort((a, b) => a - b);
+  const isFinished = totalSentences > 0 && completedIndices.length >= totalSentences;
+
+  let currentIndex = 0;
+  if (isFinished) {
+    currentIndex = Math.max(0, totalSentences - 1);
+  } else {
+    const candidateIdx =
+      (localMatchesSession ? local?.currentIndex : undefined) ??
+      exercise.progress?.currentSentenceIndex ??
+      0;
+    if (
+      candidateIdx >= 0 &&
+      candidateIdx < totalSentences &&
+      !completedSet.has(candidateIdx)
+    ) {
+      currentIndex = candidateIdx;
+    } else {
+      const firstIncomplete = sentences.findIndex((_s, idx) => !completedSet.has(idx));
+      currentIndex = firstIncomplete >= 0 ? firstIncomplete : 0;
+    }
+  }
+
+  return {
+    currentIndex,
+    completedIndices,
+    statsByIndex,
+    resetCount,
+  };
+}
+
+function remapLocalSnapshotAcrossContentVersion(
+  prevSnap: SessionSnapshot,
+  prevSentences: DictationSentence[],
+  freshExercise: DictationExerciseDetail,
+): SessionSnapshot {
+  const serverBase = buildServerOnlySession(freshExercise);
+  const nextSentences = freshExercise.sentences;
+  const totalSentences = nextSentences.length;
+  const idToNewIndex = new Map<string, number>();
+  nextSentences.forEach((s, idx) => idToNewIndex.set(s.id, idx));
+
+  const completedSet = new Set<number>(serverBase.completedIndices);
+  const statsByIndex: Record<number, DictationSentenceStat> = {
+    ...serverBase.statsByIndex,
+  };
+
+  for (const oldIdx of prevSnap.completedIndices) {
+    const oldSentenceId = prevSentences[oldIdx]?.id;
+    if (!oldSentenceId) continue;
+    const newIdx = idToNewIndex.get(oldSentenceId);
+    if (newIdx !== undefined) {
+      completedSet.add(newIdx);
+    }
+  }
+
+  for (const st of Object.values(prevSnap.statsByIndex)) {
+    if (!st) continue;
+    const oldSentenceId = st.sentenceId || prevSentences[st.sentenceIndex]?.id;
+    if (!oldSentenceId) continue;
+    const newIdx = idToNewIndex.get(oldSentenceId);
+    if (newIdx === undefined) continue;
+
+    const prev = statsByIndex[newIdx];
+    const completed = Boolean(st.completed || prev?.completed || completedSet.has(newIdx));
+    if (completed) completedSet.add(newIdx);
+    statsByIndex[newIdx] = {
+      sentenceId: nextSentences[newIdx]!.id,
+      sentenceIndex: newIdx,
+      listenCount: Math.min(
+        MAX_DICTATION_LISTENS,
+        Math.max(prev?.listenCount ?? 0, st.listenCount ?? 0),
+      ),
+      attempts: Math.max(completed ? 1 : 0, prev?.attempts ?? 0, st.attempts ?? 0),
+      hintsUsed: Math.min(5, Math.max(prev?.hintsUsed ?? 0, st.hintsUsed ?? 0)),
+      completed,
+      userText:
+        prev?.completed && !st.completed
+          ? prev.userText || st.userText
+          : st.userText || prev?.userText,
+    };
+  }
+
+  const completedIndices = Array.from(completedSet).sort((a, b) => a - b);
+  const isFinished = totalSentences > 0 && completedIndices.length >= totalSentences;
+  const firstIncomplete = nextSentences.findIndex((_s, idx) => !completedSet.has(idx));
+  const currentIndex = isFinished
+    ? Math.max(0, totalSentences - 1)
+    : firstIncomplete >= 0
+      ? firstIncomplete
+      : 0;
+
+  return {
+    currentIndex,
+    completedIndices,
+    statsByIndex,
+    resetCount: Math.max(0, freshExercise.progress?.resetCount ?? prevSnap.resetCount),
+  };
+}
+
+export interface DictationWorkspaceProps {
+  exercise: DictationExerciseDetail;
+  /** Optional test hook called whenever audio playback starts for a sentence */
+  onAudioPlay?: (sentenceIndex: number, playbackRate: number) => void;
+}
+
+export function DictationWorkspace({
+  exercise: exerciseProp,
+  onAudioPlay,
+}: DictationWorkspaceProps) {
+  const queryClient = useQueryClient();
+  const [exercise, setExercise] = useState<DictationExerciseDetail>(exerciseProp);
+  const liveExerciseRef = useRef<DictationExerciseDetail>(exerciseProp);
+
+  const totalSentences = exercise.sentences.length;
+
+  const initialServerSession = useMemo(
+    () => buildServerOnlySession(exerciseProp),
+    [exerciseProp],
+  );
+  const initialSession = useMemo(
+    () => buildInitialSession(exerciseProp),
+    [exerciseProp],
+  );
+  const initialServerSignature = useMemo(
+    () =>
+      computeCanonicalSessionSignature(
+        exerciseProp.sentences,
+        initialServerSession,
+        exerciseProp.contentVersion ?? 1,
+      ),
+    [exerciseProp.contentVersion, exerciseProp.sentences, initialServerSession],
+  );
+  const initialHydratedSignature = useMemo(
+    () =>
+      computeCanonicalSessionSignature(
+        exerciseProp.sentences,
+        initialSession,
+        exerciseProp.contentVersion ?? 1,
+      ),
+    [exerciseProp.contentVersion, exerciseProp.sentences, initialSession],
+  );
+
+  const sessionRef = useRef<SessionSnapshot>(initialSession);
+  const ackedSignatureRef = useRef<string>(initialServerSignature);
+  const serverRevisionRef = useRef<number>(exerciseProp.progress?.revision ?? 0);
+  const localMutationSeqRef = useRef<number>(0);
+  const isMountedRef = useRef<boolean>(true);
+  const conflictSyncInFlightRef = useRef<boolean>(false);
+
+  const [currentIndex, setCurrentIndex] = useState<number>(initialSession.currentIndex);
+  const [completedIndices, setCompletedIndices] = useState<number[]>(
+    initialSession.completedIndices,
+  );
+  const [statsByIndex, setStatsByIndex] = useState<
+    Record<number, DictationSentenceStat>
+  >(initialSession.statsByIndex);
+
+  const initialIsFinished =
+    totalSentences > 0 && initialSession.completedIndices.length >= totalSentences;
+
+  const [inputValue, setInputValue] = useState("");
+  const [phase, setPhase] = useState<DictationPhase>(
+    initialIsFinished ? "finished" : "typing",
+  );
+  const [comparison, setComparison] = useState<DictationComparisonResult | null>(null);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
+  const [showTranslations, setShowTranslations] = useState(true);
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [isResetting, setIsResetting] = useState(false);
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const segmentEndRef = useRef<number | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
+  const signedAudioCacheRef = useRef<Record<string, SignedAudioCacheEntry>>({});
+  const playRequestIdRef = useRef<number>(0);
+  const countedPlayRequestIdRef = useRef<number>(0);
+  const activeAudioMetaRef = useRef<ActiveAudioMeta | null>(null);
+
+  // Serialized save queue refs (prevents M3 & R2 concurrent save races)
+  const resetEpochRef = useRef<number>(0);
+  const saveInFlightRef = useRef<boolean>(false);
+  const saveDirtyRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+
+  const currentSentence: DictationSentence | undefined =
+    exercise.sentences[currentIndex];
+  const currentStat: DictationSentenceStat = statsByIndex[currentIndex] ?? {
+    sentenceId: currentSentence?.id,
+    sentenceIndex: currentIndex,
+    listenCount: 0,
+    attempts: 0,
+    hintsUsed: 0,
+    completed: completedIndices.includes(currentIndex),
+  };
+
+  const hint = useMemo(
+    () =>
+      computeDictationHint(
+        currentSentence?.text ?? "",
+        currentStat.listenCount,
+      ),
+    [currentSentence?.text, currentStat.listenCount],
+  );
+
+  const completedSentences = useMemo(
+    () =>
+      completedIndices
+        .slice()
+        .sort((a, b) => a - b)
+        .map((idx) => ({
+          index: idx,
+          sentence: exercise.sentences[idx],
+        }))
+        .filter(
+          (
+            entry,
+          ): entry is {
+            index: number;
+            sentence: DictationSentence;
+          } => Boolean(entry.sentence),
+        ),
+    [completedIndices, exercise.sentences],
+  );
+
+  const progressPercent =
+    totalSentences > 0
+      ? Math.round((completedIndices.length / totalSentences) * 100)
+      : 0;
+
+  const focusInput = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+  }, []);
+
+  useEffect(() => {
+    if (phase !== "finished") {
+      focusInput();
+    }
+  }, [currentIndex, phase, focusInput]);
+
+  useEffect(() => {
+    if (completedSentences.length > 0 && transcriptEndRef.current) {
+      if (typeof transcriptEndRef.current.scrollIntoView === "function") {
+        transcriptEndRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
+      }
+    }
+  }, [completedSentences.length]);
+
+  const stopAudio = useCallback(() => {
+    playRequestIdRef.current += 1;
+    activeAudioMetaRef.current = null;
+    pendingSeekRef.current = null;
+    segmentEndRef.current = null;
+
+    if (audioRef.current && audioRef.current.src && !audioRef.current.paused) {
+      audioRef.current.pause();
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+    setIsPlayingAudio(false);
+  }, []);
+
+  const applyFreshServerExercise = useCallback(
+    (freshExercise: DictationExerciseDetail): boolean => {
+      const prevExercise = liveExerciseRef.current;
+      const prevVersion = prevExercise.contentVersion ?? 1;
+      const prevSnap = sessionRef.current;
+
+      const freshVersion = freshExercise.contentVersion ?? 1;
+      const freshResetCount = Math.max(0, freshExercise.progress?.resetCount ?? 0);
+      const freshServerSnap = buildServerOnlySession(freshExercise);
+      const freshServerSig = computeCanonicalSessionSignature(
+        freshExercise.sentences,
+        freshServerSnap,
+        freshVersion,
+      );
+
+      stopAudio();
+      removeLocalDraft(
+        buildLocalDraftKey(prevExercise.id, prevVersion, prevSnap.resetCount),
+      );
+
+      let nextSnap: SessionSnapshot;
+      let needsFollowUpSync = false;
+
+      if (freshResetCount !== prevSnap.resetCount) {
+        // R2 & R5: Server Reset occurred -> discard stale session completely, never revive old progress
+        removeLocalDraft(
+          buildLocalDraftKey(freshExercise.id, freshVersion, freshResetCount),
+        );
+        nextSnap = freshServerSnap;
+      } else {
+        // R1: Content version changed or revision conflict -> remap strictly by valid sentenceId only
+        nextSnap = remapLocalSnapshotAcrossContentVersion(
+          prevSnap,
+          prevExercise.sentences,
+          freshExercise,
+        );
+        const remappedSig = computeCanonicalSessionSignature(
+          freshExercise.sentences,
+          nextSnap,
+          freshVersion,
+        );
+        needsFollowUpSync = remappedSig !== freshServerSig;
+      }
+
+      liveExerciseRef.current = freshExercise;
+      ackedSignatureRef.current = freshServerSig;
+      serverRevisionRef.current = freshExercise.progress?.revision ?? 0;
+      sessionRef.current = nextSnap;
+
+      writeLocalDraft(
+        buildLocalDraftKey(freshExercise.id, freshVersion, nextSnap.resetCount),
+        nextSnap,
+        freshExercise.sentences,
+        freshVersion,
+        freshServerSig,
+      );
+
+      if (isMountedRef.current) {
+        setExercise(freshExercise);
+        setCurrentIndex(nextSnap.currentIndex);
+        setCompletedIndices(nextSnap.completedIndices);
+        setStatsByIndex(nextSnap.statsByIndex);
+        setInputValue("");
+        setComparison(null);
+        const nextFinished =
+          freshExercise.sentences.length > 0 &&
+          nextSnap.completedIndices.length >= freshExercise.sentences.length;
+        setPhase(nextFinished ? "finished" : "typing");
+        setSaveError(null);
+      }
+
+      queryClient.setQueryData(
+        dictationKeys.studentDetail(freshExercise.id),
+        freshExercise,
+      );
+      void queryClient.invalidateQueries({
+        queryKey: [...dictationKeys.root, "student", "list"],
+      });
+
+      return needsFollowUpSync;
+    },
+    [queryClient, stopAudio],
+  );
+
+  const flushSaveQueue = useCallback(async () => {
+    if (saveInFlightRef.current || !saveDirtyRef.current || conflictSyncInFlightRef.current) {
+      return;
+    }
+    saveInFlightRef.current = true;
+
+    while (saveDirtyRef.current && !conflictSyncInFlightRef.current) {
+      saveDirtyRef.current = false;
+      const epoch = resetEpochRef.current;
+      const activeEx = liveExerciseRef.current;
+      const activeVersion = activeEx.contentVersion ?? 1;
+      const activeSentences = activeEx.sentences;
+      const activeTotalSentences = activeSentences.length;
+      const snap = sessionRef.current;
+      const sentSeq = localMutationSeqRef.current;
+      const sentSignature = computeCanonicalSessionSignature(
+        activeSentences,
+        snap,
+        activeVersion,
+      );
+
+      if (sentSignature === ackedSignatureRef.current) {
+        continue;
+      }
+
+      const statsList = Object.values(snap.statsByIndex)
+        .filter((st) => st.sentenceIndex >= 0 && st.sentenceIndex < activeTotalSentences)
+        .map((st) => ({
+          ...st,
+          sentenceId: activeSentences[st.sentenceIndex]?.id ?? st.sentenceId,
+          ...(st.userText ? { userText: st.userText.slice(0, 1200) } : {}),
+        }));
+      const totalListens = statsList.reduce((acc, s) => acc + s.listenCount, 0);
+      const completedSentenceIds = snap.completedIndices
+        .map((idx) => activeSentences[idx]?.id)
+        .filter((id): id is string => Boolean(id));
+      const isFinished =
+        activeTotalSentences > 0 && completedSentenceIds.length >= activeTotalSentences;
+
+      try {
+        const savedProgress = await dictationApi.saveProgress(activeEx.id, {
+          currentSentenceIndex: snap.currentIndex,
+          completedSentenceIndices: snap.completedIndices,
+          completedSentenceIds,
+          sentenceStats: statsList,
+          totalListens,
+          completed: isFinished,
+          resetCount: snap.resetCount,
+          contentVersion: activeVersion,
+          expectedRevision: serverRevisionRef.current,
+        });
+
+        // FR-M1: If a Reset epoch occurred while this old save was in flight, do NOT break — continue loop for the new epoch!
+        if (epoch !== resetEpochRef.current) {
+          continue;
+        }
+
+        ackedSignatureRef.current = sentSignature;
+        serverRevisionRef.current = Math.max(
+          serverRevisionRef.current,
+          savedProgress.revision ?? 0,
+        );
+        writeLocalDraft(
+          buildLocalDraftKey(
+            liveExerciseRef.current.id,
+            liveExerciseRef.current.contentVersion ?? 1,
+            sessionRef.current.resetCount,
+          ),
+          sessionRef.current,
+          liveExerciseRef.current.sentences,
+          liveExerciseRef.current.contentVersion ?? 1,
+          sentSignature,
+        );
+
+        // FR-H4: Always update studentDetail cache AND invalidate studentList EVEN IF user just navigated away!
+        queryClient.setQueryData(dictationKeys.studentDetail(activeEx.id), {
+          ...liveExerciseRef.current,
+          progress: savedProgress,
+        });
+        void queryClient.invalidateQueries({
+          queryKey: [...dictationKeys.root, "student", "list"],
+        });
+
+        if (!isMountedRef.current) {
+          break;
+        }
+
+        setSaveError(null);
+
+        const latestSig = computeCanonicalSessionSignature(
+          liveExerciseRef.current.sentences,
+          sessionRef.current,
+          liveExerciseRef.current.contentVersion ?? 1,
+        );
+        if (
+          localMutationSeqRef.current !== sentSeq ||
+          latestSig !== ackedSignatureRef.current
+        ) {
+          saveDirtyRef.current = true;
+        }
+      } catch (err) {
+        if (!isMountedRef.current) {
+          break;
+        }
+        if (epoch !== resetEpochRef.current) {
+          // FR-M1: Ignore failure of pre-reset request and continue flushing any post-reset dirty state
+          continue;
+        }
+        const normalized = normalizeApiError(err);
+        if (normalized.statusCode === 409) {
+          // R1 & R2: Handle 409 Conflict cleanly by fetching latest server state once (no infinite retry!)
+          conflictSyncInFlightRef.current = true;
+          saveDirtyRef.current = false;
+          let shouldFlushRemapped = false;
+          try {
+            const fresh = await dictationApi.getById(activeEx.id);
+            if (isMountedRef.current && epoch === resetEpochRef.current) {
+              shouldFlushRemapped = applyFreshServerExercise(fresh);
+            }
+          } catch (refetchErr) {
+            if (isMountedRef.current && epoch === resetEpochRef.current) {
+              setSaveError(getFriendlyErrorMessage(refetchErr));
+            }
+          } finally {
+            conflictSyncInFlightRef.current = false;
+          }
+          if (shouldFlushRemapped && isMountedRef.current) {
+            saveDirtyRef.current = true;
+            continue;
+          }
+          break;
+        }
+
+        setSaveError(getFriendlyErrorMessage(err));
+        break;
+      }
+    }
+
+    saveInFlightRef.current = false;
+  }, [applyFreshServerExercise, queryClient]);
+
+  // R1, R5 & FR-H4: Sync workspace cleanly if parent prop delivers a newer contentVersion, resetCount, or server revision
+  useEffect(() => {
+    const curEx = liveExerciseRef.current;
+    const propVersion = exerciseProp.contentVersion ?? 1;
+    const curVersion = curEx.contentVersion ?? 1;
+    const propResetCount = Math.max(0, exerciseProp.progress?.resetCount ?? 0);
+    const curResetCount = sessionRef.current.resetCount;
+    const propRevision = exerciseProp.progress?.revision ?? 0;
+
+    if (
+      exerciseProp.id === curEx.id &&
+      propVersion === curVersion &&
+      propResetCount === curResetCount &&
+      propRevision <= serverRevisionRef.current
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      resetEpochRef.current += 1;
+      saveDirtyRef.current = false;
+      const needsFollowUp = applyFreshServerExercise(exerciseProp);
+      if (needsFollowUp && isMountedRef.current) {
+        saveDirtyRef.current = true;
+        void flushSaveQueue();
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [applyFreshServerExercise, exerciseProp, flushSaveQueue]);
+
+  /**
+   * Single atomic session state transition so rapid actions (e.g. 2nd Enter + autoplay)
+   * NEVER overwrite previous updates with stale render closures (H3, H4, R5).
+   */
+  const commitSessionUpdate = useCallback(
+    (
+      updater: (prev: SessionSnapshot) => SessionSnapshot,
+      options: { persistServer?: boolean } = {},
+    ): SessionSnapshot => {
+      const activeEx = liveExerciseRef.current;
+      const activeVersion = activeEx.contentVersion ?? 1;
+      const next = updater(sessionRef.current);
+      sessionRef.current = next;
+      localMutationSeqRef.current += 1;
+      setCurrentIndex(next.currentIndex);
+      setCompletedIndices(next.completedIndices);
+      setStatsByIndex(next.statsByIndex);
+      writeLocalDraft(
+        buildLocalDraftKey(activeEx.id, activeVersion, next.resetCount),
+        next,
+        activeEx.sentences,
+        activeVersion,
+        ackedSignatureRef.current,
+      );
+
+      if (options.persistServer !== false) {
+        saveDirtyRef.current = true;
+        void flushSaveQueue();
+      }
+      return next;
+    },
+    [flushSaveQueue],
+  );
+
+  // R5: Sync local draft on mount whenever ANY persisted field differs from server-acknowledged state
+  // (completedSentenceIds, completed, attempts, hintsUsed, listenCount, userText, currentSentenceIndex)
+  useEffect(() => {
+    if (initialHydratedSignature === initialServerSignature) return;
+    const timer = window.setTimeout(() => {
+      if (!isMountedRef.current) return;
+      const curSig = computeCanonicalSessionSignature(
+        liveExerciseRef.current.sentences,
+        sessionRef.current,
+        liveExerciseRef.current.contentVersion ?? 1,
+      );
+      if (curSig !== ackedSignatureRef.current) {
+        saveDirtyRef.current = true;
+        void flushSaveQueue();
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [flushSaveQueue, initialHydratedSignature, initialServerSignature]);
+
+  useEffect(() => {
+    return () => {
+      stopAudio();
+    };
+  }, [stopAudio]);
+
+  const resolveFreshAssetUrl = useCallback(
+    async (assetId: string, forceRefresh = false): Promise<string> => {
+      const cached = signedAudioCacheRef.current[assetId];
+      if (!forceRefresh && cached && Date.now() < cached.expiresAtMs - 60_000) {
+        return cached.url;
+      }
+      const res = await mediaApi.getAudioPlayback(assetId);
+      const url = resolveBackendMediaUrl(res.streamUrl || "");
+      const parsedExp = res.expiresAt ? Date.parse(res.expiresAt) : NaN;
+      const expiresAtMs = Number.isFinite(parsedExp)
+        ? parsedExp
+        : Date.now() + 50 * 60_000;
+      signedAudioCacheRef.current[assetId] = { url, expiresAtMs };
+      return url;
+    },
+    [],
+  );
+
+  const recordSuccessfulListen = useCallback(
+    (requestId: number, targetIndex: number, activeRate: number) => {
+      if (countedPlayRequestIdRef.current === requestId) return;
+      countedPlayRequestIdRef.current = requestId;
+
+      const sentence = exercise.sentences[targetIndex];
+      if (!sentence) return;
+
+      commitSessionUpdate(
+        (prev) => {
+          const prevStat = prev.statsByIndex[targetIndex];
+          const existingCount = prevStat?.listenCount ?? 0;
+          const nextCount = Math.min(MAX_DICTATION_LISTENS, existingCount + 1);
+          const nextHintLevel = Math.min(5, Math.floor(nextCount / DICTATION_HINT_STEP));
+          return {
+            ...prev,
+            statsByIndex: {
+              ...prev.statsByIndex,
+              [targetIndex]: {
+                sentenceId: sentence.id,
+                sentenceIndex: targetIndex,
+                listenCount: nextCount,
+                attempts: prevStat?.attempts ?? 0,
+                hintsUsed: Math.max(prevStat?.hintsUsed ?? 0, nextHintLevel),
+                completed: prevStat?.completed ?? prev.completedIndices.includes(targetIndex),
+                userText: prevStat?.userText,
+              },
+            },
+          };
+        },
+        { persistServer: true },
+      );
+
+      onAudioPlay?.(targetIndex, activeRate);
+    },
+    [commitSessionUpdate, exercise.sentences, onAudioPlay],
+  );
+
+  const attemptHtmlPlayback = useCallback(
+    async (meta: ActiveAudioMeta, initialForceRefresh: boolean): Promise<void> => {
+      const executeOnce = async (forceRefresh: boolean): Promise<void> => {
+        if (!isMountedRef.current || playRequestIdRef.current !== meta.requestId) {
+          return;
+        }
+
+        const resolvedUrl =
+          meta.source.kind === "asset"
+            ? await resolveFreshAssetUrl(meta.source.assetId, forceRefresh)
+            : meta.source.url;
+
+        if (!isMountedRef.current || playRequestIdRef.current !== meta.requestId) {
+          return;
+        }
+
+        const el = audioRef.current;
+        if (!el || !resolvedUrl) {
+          throw new Error("Không tải được đường dẫn âm thanh.");
+        }
+
+        // R7: Always restore exact segment bounds and playbackRate on both initial play and retry
+        segmentEndRef.current = meta.targetEnd;
+        pendingSeekRef.current = meta.targetStart;
+
+        if (!areSameMediaUrls(el.src, resolvedUrl)) {
+          el.src = resolvedUrl;
+        }
+        el.defaultPlaybackRate = meta.rate;
+        el.playbackRate = meta.rate;
+
+        try {
+          el.currentTime = meta.targetStart;
+          if (el.readyState >= 1 && Math.abs(el.currentTime - meta.targetStart) < 0.25) {
+            pendingSeekRef.current = null;
+          }
+        } catch {
+          // Will complete seek inside onLoadedMetadata
+        }
+
+        await el.play();
+
+        if (!isMountedRef.current || playRequestIdRef.current !== meta.requestId) {
+          if (!el.paused) {
+            el.pause();
+          }
+          return;
+        }
+
+        el.defaultPlaybackRate = meta.rate;
+        el.playbackRate = meta.rate;
+        if (
+          meta.targetStart > 0 &&
+          Math.abs(el.currentTime - meta.targetStart) >= 0.5 &&
+          el.currentTime < meta.targetStart
+        ) {
+          try {
+            el.currentTime = meta.targetStart;
+          } catch {
+            // onLoadedMetadata handles deferred seek
+          }
+        }
+
+        setIsPlayingAudio(true);
+        recordSuccessfulListen(meta.requestId, meta.sentenceIndex, meta.rate);
+      };
+
+      try {
+        await executeOnce(initialForceRefresh);
+      } catch {
+        if (!isMountedRef.current || playRequestIdRef.current !== meta.requestId) {
+          return;
+        }
+        if (meta.source.kind === "asset" && !meta.retried && !meta.retryInProgress) {
+          meta.retried = true;
+          meta.retryInProgress = true;
+          try {
+            await executeOnce(true);
+            return;
+          } catch {
+            // Fall through to failure notice after single retry
+          } finally {
+            meta.retryInProgress = false;
+          }
+        } else if (meta.retryInProgress) {
+          return;
+        }
+        if (!isMountedRef.current || playRequestIdRef.current !== meta.requestId) {
+          return;
+        }
+        setIsPlayingAudio(false);
+        setAudioNotice(
+          "Không thể phát tệp âm thanh. Vui lòng bấm Nghe lại (Tab) để thử lại.",
+        );
+      }
+    },
+    [recordSuccessfulListen, resolveFreshAssetUrl],
+  );
+
+  const handleAudioElementError = useCallback(() => {
+    if (!isMountedRef.current) return;
+    setIsPlayingAudio(false);
+    const meta = activeAudioMetaRef.current;
+    if (!meta || playRequestIdRef.current !== meta.requestId) return;
+
+    // R7: Unified single retry path so onError and play().catch never issue two concurrent retries
+    if (meta.source.kind === "asset" && !meta.retried && !meta.retryInProgress) {
+      meta.retried = true;
+      meta.retryInProgress = true;
+      void attemptHtmlPlayback(meta, true).finally(() => {
+        meta.retryInProgress = false;
+      });
+      return;
+    }
+    if (meta.retryInProgress) {
+      return;
+    }
+    setAudioNotice("Đường dẫn âm thanh đã hết hạn. Vui lòng bấm Nghe lại.");
+  }, [attemptHtmlPlayback]);
+
+  const playSentenceAudio = useCallback(
+    (targetIndex: number, rateOverride?: number) => {
+      const activeEx = liveExerciseRef.current;
+      const sentence = activeEx.sentences[targetIndex];
+      if (!sentence) return;
+
+      const existingCount =
+        sessionRef.current.statsByIndex[targetIndex]?.listenCount ?? 0;
+      if (existingCount >= MAX_DICTATION_LISTENS) {
+        setAudioNotice(
+          `Đã đạt tối đa ${MAX_DICTATION_LISTENS} lần nghe cho câu này — đáp án đầy đủ đã được mở ở khung gợi ý.`,
+        );
+        return;
+      }
+
+      stopAudio();
+      const requestId = playRequestIdRef.current + 1;
+      playRequestIdRef.current = requestId;
+      setAudioNotice(null);
+
+      const activeRate = rateOverride ?? playbackRate;
+      const resolvedSource = resolveSentenceAudioSource(sentence, activeEx);
+
+      if (resolvedSource.kind !== "tts") {
+        const useSegment =
+          resolvedSource.useExerciseSegment &&
+          sentence.startTime !== undefined &&
+          sentence.endTime !== undefined;
+        const targetStart = useSegment ? sentence.startTime! : 0;
+        const targetEnd = useSegment ? sentence.endTime! : null;
+
+        const meta: ActiveAudioMeta = {
+          requestId,
+          sentenceIndex: targetIndex,
+          rate: activeRate,
+          source: resolvedSource,
+          targetStart,
+          targetEnd,
+          retried: false,
+          retryInProgress: false,
+        };
+        activeAudioMetaRef.current = meta;
+        void attemptHtmlPlayback(meta, false);
+        return;
+      }
+
+      // Priority 5: Browser Web Speech API (TTS) when neither sentence nor exercise has an audio file
+      if (
+        typeof window !== "undefined" &&
+        "speechSynthesis" in window &&
+        typeof window.SpeechSynthesisUtterance !== "undefined"
+      ) {
+        try {
+          const utter = new window.SpeechSynthesisUtterance(sentence.text);
+          utter.lang = "en-US";
+          utter.rate = activeRate;
+          utter.onstart = () => {
+            if (!isMountedRef.current || playRequestIdRef.current !== requestId) return;
+            setIsPlayingAudio(true);
+            recordSuccessfulListen(requestId, targetIndex, activeRate);
+          };
+          utter.onend = () => {
+            if (isMountedRef.current && playRequestIdRef.current === requestId) {
+              setIsPlayingAudio(false);
+            }
+          };
+          utter.onerror = () => {
+            if (isMountedRef.current && playRequestIdRef.current === requestId) {
+              setIsPlayingAudio(false);
+              setAudioNotice("Không thể phát giọng đọc tự động. Vui lòng thử lại.");
+            }
+          };
+          window.speechSynthesis.speak(utter);
+          return;
+        } catch {
+          setIsPlayingAudio(false);
+          setAudioNotice("Không thể phát giọng đọc tự động trên trình duyệt này.");
+          return;
+        }
+      }
+
+      // Headless / unit-test environment fallback when mock mode or test callback is active
+      if (onAudioPlay || isMockApiMode()) {
+        recordSuccessfulListen(requestId, targetIndex, activeRate);
+        return;
+      }
+
+      setAudioNotice("Trình duyệt này không hỗ trợ phát giọng đọc tự động (TTS).");
+    },
+    [
+      attemptHtmlPlayback,
+      onAudioPlay,
+      playbackRate,
+      recordSuccessfulListen,
+      stopAudio,
+    ],
+  );
+
+  const handleResetProgress = useCallback(async () => {
+    if (isResetting) return;
+    setIsResetting(true);
+    resetEpochRef.current += 1;
+    saveDirtyRef.current = false;
+    stopAudio();
+
+    const activeEx = liveExerciseRef.current;
+    const activeVersion = activeEx.contentVersion ?? 1;
+    const prevResetCount = sessionRef.current.resetCount;
+    try {
+      const resetRes = await dictationApi.resetProgress(activeEx.id);
+      removeLocalDraft(
+        buildLocalDraftKey(activeEx.id, activeVersion, prevResetCount),
+      );
+      const nextResetCount =
+        resetRes.resetCount !== undefined ? resetRes.resetCount : prevResetCount + 1;
+      removeLocalDraft(
+        buildLocalDraftKey(activeEx.id, activeVersion, nextResetCount),
+      );
+      const freshSnap: SessionSnapshot = {
+        currentIndex: 0,
+        completedIndices: [],
+        statsByIndex: {},
+        resetCount: nextResetCount,
+      };
+      const freshSig = computeCanonicalSessionSignature(
+        activeEx.sentences,
+        freshSnap,
+        activeVersion,
+      );
+      ackedSignatureRef.current = freshSig;
+      serverRevisionRef.current = resetRes.revision ?? serverRevisionRef.current + 1;
+      localMutationSeqRef.current += 1;
+      sessionRef.current = freshSnap;
+      setCurrentIndex(0);
+      setCompletedIndices([]);
+      setStatsByIndex({});
+      setInputValue("");
+      setComparison(null);
+      setPhase("typing");
+      setAudioNotice(null);
+      setSaveError(null);
+      queryClient.setQueryData(dictationKeys.studentDetail(activeEx.id), {
+        ...activeEx,
+        progress: resetRes,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: [...dictationKeys.root, "student", "list"],
+      });
+      focusInput();
+    } catch (err) {
+      setSaveError(getFriendlyErrorMessage(err));
+    } finally {
+      setIsResetting(false);
+    }
+  }, [focusInput, isResetting, queryClient, stopAudio]);
+
+  const advanceToNextSentence = useCallback(() => {
+    const activeIdx = sessionRef.current.currentIndex;
+    const sentence = exercise.sentences[activeIdx];
+    if (!sentence) return;
+
+    const typedAnswer = (inputValue.trim() || sentence.text).slice(0, 1200);
+
+    let nextIdxForPlay: number | null = null;
+    let finishedNow = false;
+
+    commitSessionUpdate(
+      (prev) => {
+        const nextCompleted = prev.completedIndices.includes(activeIdx)
+          ? prev.completedIndices
+          : [...prev.completedIndices, activeIdx].sort((a, b) => a - b);
+
+        const prevStat = prev.statsByIndex[activeIdx];
+        const updatedCurrentStat: DictationSentenceStat = {
+          sentenceId: sentence.id,
+          sentenceIndex: activeIdx,
+          listenCount: prevStat?.listenCount ?? 0,
+          attempts: Math.max(1, prevStat?.attempts ?? 1),
+          hintsUsed: prevStat?.hintsUsed ?? 0,
+          completed: true,
+          userText: typedAnswer,
+        };
+
+        const nextIncompleteAfter = exercise.sentences.findIndex(
+          (_s, idx) => idx > activeIdx && !nextCompleted.includes(idx),
+        );
+        const fallbackIncomplete =
+          nextIncompleteAfter >= 0
+            ? nextIncompleteAfter
+            : exercise.sentences.findIndex((_s, idx) => !nextCompleted.includes(idx));
+
+        const isFinished =
+          nextCompleted.length >= totalSentences || fallbackIncomplete === -1;
+        const resolvedNextIndex = isFinished ? activeIdx : fallbackIncomplete;
+
+        finishedNow = isFinished;
+        nextIdxForPlay = isFinished ? null : resolvedNextIndex;
+
+        return {
+          ...prev,
+          currentIndex: resolvedNextIndex,
+          completedIndices: nextCompleted,
+          statsByIndex: {
+            ...prev.statsByIndex,
+            [activeIdx]: updatedCurrentStat,
+          },
+        };
+      },
+      { persistServer: true },
+    );
+
+    setInputValue("");
+    setComparison(null);
+    setAudioNotice(null);
+
+    if (finishedNow) {
+      stopAudio();
+      setPhase("finished");
+      return;
+    }
+
+    setPhase("typing");
+    if (nextIdxForPlay !== null) {
+      // Uses sessionRef.current which ALREADY holds sentence 1's completed=true (fixes H4!)
+      playSentenceAudio(nextIdxForPlay);
+    }
+    focusInput();
+  }, [
+    commitSessionUpdate,
+    exercise.sentences,
+    focusInput,
+    inputValue,
+    playSentenceAudio,
+    stopAudio,
+    totalSentences,
+  ]);
+
+  const handleCheckCurrentInput = useCallback(() => {
+    const activeIdx = sessionRef.current.currentIndex;
+    const sentence = exercise.sentences[activeIdx];
+    if (!sentence) return;
+
+    if (!inputValue.trim()) {
+      playSentenceAudio(activeIdx);
+      return;
+    }
+
+    const result = compareDictationInput(inputValue, sentence.text);
+    setComparison(result);
+
+    commitSessionUpdate(
+      (prev) => {
+        const prevStat = prev.statsByIndex[activeIdx];
+        return {
+          ...prev,
+          statsByIndex: {
+            ...prev.statsByIndex,
+            [activeIdx]: {
+              sentenceId: sentence.id,
+              sentenceIndex: activeIdx,
+              listenCount: prevStat?.listenCount ?? 0,
+              attempts: (prevStat?.attempts ?? 0) + 1,
+              hintsUsed: prevStat?.hintsUsed ?? 0,
+              completed: prevStat?.completed ?? false,
+              userText: inputValue.trim().slice(0, 1200),
+            },
+          },
+        };
+      },
+      { persistServer: true },
+    );
+
+    if (result.isExactMatch) {
+      setPhase("checked_correct");
+    } else {
+      setPhase("checked_wrong");
+    }
+    focusInput();
+  }, [
+    commitSessionUpdate,
+    exercise.sentences,
+    focusInput,
+    inputValue,
+    playSentenceAudio,
+  ]);
+
+  const cycleSpeed = useCallback(() => {
+    setPlaybackRate((prev) => {
+      const idx = SPEED_OPTIONS.indexOf(prev as (typeof SPEED_OPTIONS)[number]);
+      const next = SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length] ?? 1;
+      if (activeAudioMetaRef.current) {
+        activeAudioMetaRef.current.rate = next;
+      }
+      if (audioRef.current) {
+        audioRef.current.defaultPlaybackRate = next;
+        audioRef.current.playbackRate = next;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleKeyAction = useCallback(
+    (e: KeyboardEvent | React.KeyboardEvent) => {
+      if (phase === "finished") return;
+
+      // M1: Ignore IME composition keystrokes (Vietnamese Telex/VNI)
+      const isComposing =
+        ("nativeEvent" in e && e.nativeEvent.isComposing) ||
+        ("isComposing" in e && Boolean(e.isComposing)) ||
+        ("keyCode" in e && e.keyCode === 229);
+      if (isComposing) return;
+
+      const isActionShortcut =
+        e.key === "Enter" ||
+        e.key === "Tab" ||
+        e.key === "F2" ||
+        e.key === "Escape" ||
+        (e.ctrlKey && e.code === "Space");
+
+      // M1: Block auto-repeat when holding down action keys
+      if (isActionShortcut && e.repeat) {
+        e.preventDefault();
+        return;
+      }
+
+      // Tab / Ctrl+Space / F2 => Replay current sentence audio
+      if (
+        (e.key === "Tab" && !e.shiftKey) ||
+        (e.ctrlKey && e.code === "Space") ||
+        e.key === "F2"
+      ) {
+        e.preventDefault();
+        playSentenceAudio(sessionRef.current.currentIndex);
+        focusInput();
+        return;
+      }
+
+      // Shift+Tab => Cycle speed
+      if (e.key === "Tab" && e.shiftKey) {
+        e.preventDefault();
+        cycleSpeed();
+        focusInput();
+        return;
+      }
+
+      // Escape => Stop audio in checked_correct; clear input in typing/wrong; blur when empty to allow Tab navigation (M1, L3)
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (phase === "checked_correct") {
+          stopAudio();
+          focusInput();
+          return;
+        }
+        if (inputValue) {
+          setInputValue("");
+          setComparison(null);
+          setPhase("typing");
+          focusInput();
+        } else {
+          stopAudio();
+          inputRef.current?.blur();
+        }
+        return;
+      }
+
+      // Enter => 1st Enter checks, 2nd Enter advances to next sentence & auto-plays audio
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        if (phase === "checked_correct") {
+          advanceToNextSentence();
+        } else {
+          handleCheckCurrentInput();
+        }
+      }
+    },
+    [
+      advanceToNextSentence,
+      cycleSpeed,
+      focusInput,
+      handleCheckCurrentInput,
+      inputValue,
+      phase,
+      playSentenceAudio,
+      stopAudio,
+    ],
+  );
+
+  // Window-level shortcut handler only for Enter/F2/Ctrl+Space when focus is on body (leaves Tab free for toolbar keyboard navigation after Esc — L3)
+  useEffect(() => {
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (document.activeElement === inputRef.current) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === "BUTTON" ||
+        tag === "A" ||
+        tag === "INPUT" ||
+        tag === "SELECT" ||
+        tag === "TEXTAREA" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (e.key === "Tab") {
+        // Allow normal Tab focus traversal when user intentionally blurred out via Esc
+        return;
+      }
+      handleKeyAction(e);
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [handleKeyAction]);
+
+  return (
+    <div
+      data-testid="dictation-workspace"
+      className="flex h-screen h-dvh max-h-dvh w-full flex-col overflow-hidden bg-[#F7F6FA] text-slate-900 dark:bg-[#0E0D12] dark:text-white"
+    >
+      <audio
+        ref={audioRef}
+        preload="metadata"
+        className="sr-only"
+        onLoadedMetadata={(e) => {
+          const activeMeta = activeAudioMetaRef.current;
+          if (activeMeta && playRequestIdRef.current === activeMeta.requestId) {
+            e.currentTarget.defaultPlaybackRate = activeMeta.rate;
+            e.currentTarget.playbackRate = activeMeta.rate;
+          }
+          if (pendingSeekRef.current !== null) {
+            const desired = pendingSeekRef.current;
+            pendingSeekRef.current = null;
+            try {
+              if (Math.abs(e.currentTarget.currentTime - desired) >= 0.25) {
+                e.currentTarget.currentTime = desired;
+              }
+            } catch {
+              // Ignore
+            }
+          }
+        }}
+        onTimeUpdate={(e) => {
+          if (pendingSeekRef.current !== null || e.currentTarget.seeking) {
+            return;
+          }
+          if (
+            segmentEndRef.current !== null &&
+            e.currentTarget.currentTime >= segmentEndRef.current
+          ) {
+            e.currentTarget.pause();
+            segmentEndRef.current = null;
+            setIsPlayingAudio(false);
+          }
+        }}
+        onEnded={() => setIsPlayingAudio(false)}
+        onPause={() => setIsPlayingAudio(false)}
+        onError={handleAudioElementError}
+      />
+
+      {/* Compact Top Header Bar */}
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5 dark:border-[#2B2936] dark:bg-[#17161C] sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <Link
+            href="/student/dictation"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-slate-200"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Danh sách bài
+          </Link>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="truncate text-sm font-bold sm:text-base">
+                {exercise.title}
+              </h1>
+              <Badge variant="info">
+                {DIFFICULTY_LABELS[exercise.difficulty] ?? exercise.difficulty}
+              </Badge>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Hoàn thành{" "}
+              <strong className="font-semibold text-slate-900 tabular-nums dark:text-white">
+                {completedIndices.length}/{totalSentences}
+              </strong>{" "}
+              câu ({progressPercent}%)
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setShowTranslations((v) => !v);
+              focusInput();
+            }}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors",
+              showTranslations
+                ? "border-[#5538EE]/30 bg-[#ECE9FD] text-[#3A22C4] dark:bg-[#5538EE]/20 dark:text-[#A998FF]"
+                : "border-slate-200 bg-white text-slate-600 dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-slate-300",
+            )}
+          >
+            <Languages className="h-3.5 w-3.5" aria-hidden="true" />
+            Dịch nghĩa
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              cycleSpeed();
+              focusInput();
+            }}
+            title="Đổi tốc độ phát (Shift+Tab)"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-slate-200"
+          >
+            <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="tabular-nums">{playbackRate}x</span>
+          </button>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            loading={isResetting}
+            onClick={() => void handleResetProgress()}
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            Làm lại
+          </Button>
+        </div>
+      </header>
+
+      {/* Thin Progress Bar */}
+      <div className="h-1 w-full shrink-0 bg-slate-200 dark:bg-[#2B2936]">
+        <div
+          className="h-full bg-[#5538EE] transition-all duration-300"
+          style={{ width: `${progressPercent}%` }}
+        />
+      </div>
+
+      {saveError && (
+        <div
+          role="alert"
+          className="mx-auto mt-2 flex w-full max-w-5xl items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-medium text-rose-800"
+        >
+          <span className="flex items-center gap-1.5">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Chưa đồng bộ được tiến độ lên máy chủ: {saveError}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              saveDirtyRef.current = true;
+              void flushSaveQueue();
+            }}
+            className="inline-flex items-center gap-1 font-bold underline"
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+            Thử lưu lại
+          </button>
+        </div>
+      )}
+
+      {/* TWO-FRAME VERTICAL LAYOUT: Top = Đoạn đã chép | Bottom = Câu đang gõ */}
+      <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-3 overflow-hidden p-4 sm:p-5">
+        {/* TOP PANE: Đoạn đã chép */}
+        <section
+          aria-label="Đoạn đã chép"
+          data-testid="dictation-transcript-pane"
+          className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs dark:border-[#2B2936] dark:bg-[#17161C]"
+        >
+          <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 dark:border-[#2B2936] dark:bg-[#1E1C26]">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+              <h2 className="text-xs font-bold tracking-wider text-slate-700 uppercase dark:text-slate-200">
+                Đoạn đã chép ({completedSentences.length}/{totalSentences} câu)
+              </h2>
+            </div>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Các câu chép chính xác sẽ ghép thành đoạn hoàn chỉnh tại đây
+            </span>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            {completedSentences.length === 0 ? (
+              <div className="flex h-full min-h-[110px] flex-col items-center justify-center text-center">
+                <Headphones
+                  className="mb-2 h-7 w-7 text-slate-300 dark:text-slate-600"
+                  aria-hidden="true"
+                />
+                <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                  Chưa có câu nào được chép xong.
+                </p>
+                <p className="mt-0.5 text-xs text-slate-400 dark:text-slate-500">
+                  Nhấn{" "}
+                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                    Tab
+                  </kbd>{" "}
+                  hoặc{" "}
+                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                    F2
+                  </kbd>{" "}
+                  để nghe câu đầu tiên, gõ vào khung dưới rồi nhấn{" "}
+                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                    Enter
+                  </kbd>
+                  .
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p
+                  data-testid="dictation-completed-paragraph"
+                  className="font-reading text-[16px] leading-relaxed text-slate-900 dark:text-slate-100"
+                >
+                  {completedSentences.map(({ index, sentence }, idx) => (
+                    <span
+                      key={sentence.id}
+                      className={cn(
+                        idx === completedSentences.length - 1
+                          ? "rounded-xs bg-emerald-50 px-1 py-0.5 text-emerald-950 dark:bg-emerald-900/30 dark:text-emerald-100"
+                          : "",
+                      )}
+                    >
+                      <span className="mr-1 font-mono text-[11px] font-bold text-slate-400">
+                        [{index + 1}]
+                      </span>
+                      {sentence.text}{" "}
+                    </span>
+                  ))}
+                </p>
+
+                {showTranslations &&
+                  completedSentences.some((s) => s.sentence.translationVi) && (
+                    <div className="space-y-1.5 border-t border-slate-100 pt-3 dark:border-[#2B2936]">
+                      <p className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+                        Bản dịch tham khảo
+                      </p>
+                      {completedSentences.map(({ index, sentence }) =>
+                        sentence.translationVi ? (
+                          <p
+                            key={`${sentence.id}-vi`}
+                            className="text-xs leading-relaxed text-slate-600 dark:text-slate-300"
+                          >
+                            <span className="mr-1.5 font-mono font-semibold text-slate-400">
+                              [{index + 1}]
+                            </span>
+                            {sentence.translationVi}
+                          </p>
+                        ) : null,
+                      )}
+                    </div>
+                  )}
+                <div ref={transcriptEndRef} />
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* BOTTOM PANE: Câu đang gõ */}
+        <section
+          aria-label="Câu đang gõ"
+          data-testid="dictation-typing-pane"
+          className="flex shrink-0 flex-col gap-3 rounded-xl border-2 border-[#5538EE]/25 bg-white p-4 shadow-sm dark:border-[#5538EE]/40 dark:bg-[#17161C] sm:p-5"
+        >
+          {phase === "finished" ? (
+            <Card className="border-emerald-200 bg-emerald-50/70 text-center dark:border-emerald-800 dark:bg-emerald-950/30">
+              <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-2">
+                <Sparkles className="h-8 w-8 text-emerald-600" aria-hidden="true" />
+                <h2 className="text-lg font-bold text-emerald-950 dark:text-emerald-100">
+                  Chúc mừng! Bạn đã hoàn thành toàn bộ {totalSentences} câu!
+                </h2>
+                <p className="text-xs text-emerald-800 dark:text-emerald-200">
+                  Toàn bộ đoạn văn đã được ghép hoàn chỉnh ở khung trên. Bạn có thể đọc lại hoặc làm lại bài để tăng tốc độ phản xạ.
+                </p>
+                <div className="mt-2 flex flex-wrap justify-center gap-2">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={isResetting}
+                    onClick={() => void handleResetProgress()}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Chép lại từ đầu
+                  </Button>
+                  <Link
+                    href="/student/dictation"
+                    className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    Chọn bài khác
+                  </Link>
+                </div>
+              </div>
+            </Card>
+          ) : currentSentence ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="inline-flex items-center rounded-md bg-slate-900 px-2.5 py-1 font-mono text-xs font-bold text-white dark:bg-white dark:text-black">
+                    Câu {currentIndex + 1} / {totalSentences}
+                  </span>
+
+                  <button
+                    type="button"
+                    data-testid="dictation-play-btn"
+                    onClick={() => {
+                      if (isPlayingAudio) {
+                        stopAudio();
+                      } else {
+                        playSentenceAudio(currentIndex);
+                      }
+                      focusInput();
+                    }}
+                    disabled={hint.isMaxListensReached && !isPlayingAudio}
+                    className={cn(
+                      "inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold text-white shadow-xs transition-colors disabled:cursor-not-allowed disabled:bg-slate-400",
+                      isPlayingAudio
+                        ? "bg-rose-600 hover:bg-rose-700"
+                        : "bg-[#5538EE] hover:bg-[#462CD0]",
+                    )}
+                  >
+                    {isPlayingAudio ? (
+                      <>
+                        <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                        Đang phát...
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                        Nghe lại (Tab)
+                      </>
+                    )}
+                  </button>
+
+                  {!exercise.hasAudio && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Giọng đọc chuẩn (TTS)
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    data-testid="dictation-listen-count"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-mono text-xs font-bold tabular-nums",
+                      hint.isMaxListensReached
+                        ? "border-amber-300 bg-amber-50 text-amber-900"
+                        : "border-slate-200 bg-slate-50 text-slate-700 dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-slate-200",
+                    )}
+                  >
+                    <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+                    {hint.listenCount} / {hint.maxListens} lần nghe
+                  </span>
+
+                  <div
+                    aria-label="Các mốc mở khóa gợi ý"
+                    className="hidden items-center gap-1 sm:flex"
+                  >
+                    {HINT_MILESTONES.map((milestone) => {
+                      const unlocked = hint.listenCount >= milestone;
+                      return (
+                        <span
+                          key={milestone}
+                          title={`Mốc ${milestone} lần nghe: Gợi ý cấp ${milestone / 10}/5`}
+                          className={cn(
+                            "rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums transition-colors",
+                            unlocked
+                              ? "bg-amber-500 text-white"
+                              : "bg-slate-100 text-slate-400 dark:bg-[#2B2936] dark:text-slate-500",
+                          )}
+                        >
+                          {milestone}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {hint.hintText ? (
+                <div
+                  data-testid="dictation-hint-box"
+                  className={cn(
+                    "rounded-lg border px-3.5 py-2.5 text-xs",
+                    hint.isFullReveal
+                      ? "border-amber-400 bg-amber-50 text-amber-950"
+                      : "border-amber-200 bg-amber-50/70 text-amber-950",
+                  )}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-amber-900">
+                      <Lightbulb className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                      {hint.label}
+                    </span>
+                    {hint.nextMilestone !== null ? (
+                      <span className="text-[11px] text-amber-800">
+                        Còn <strong>{hint.listensUntilNextHint}</strong> lần nghe để mở mốc{" "}
+                        {hint.nextMilestone}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-amber-900">
+                        Đã đạt giới hạn 50 lần nghe — Hãy chép lại đáp án chuẩn
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    data-testid="dictation-hint-text"
+                    className="mt-1.5 font-mono text-sm font-semibold tracking-wide text-slate-900"
+                  >
+                    {hint.hintText}
+                  </p>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-1.5 text-[11px] text-slate-500 dark:border-[#2B2936] dark:bg-[#1E1C26] dark:text-slate-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Lightbulb className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                    Gợi ý tự động mở sau mỗi <strong>10 lần nghe</strong> (tối đa 50 lần)
+                  </span>
+                  <span className="tabular-nums">
+                    Còn <strong>{hint.listensUntilNextHint}</strong> lần nghe để mở gợi ý 1/5
+                  </span>
+                </div>
+              )}
+
+              {audioNotice && (
+                <p role="status" className="text-xs font-medium text-amber-800">
+                  {audioNotice}
+                </p>
+              )}
+
+              {phase === "checked_correct" && (
+                <div
+                  role="status"
+                  data-testid="dictation-feedback-correct"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-emerald-950"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                      Chính xác 100%!
+                    </div>
+                    <p className="text-sm font-semibold text-emerald-950">
+                      {currentSentence.text}
+                    </p>
+                    {showTranslations && currentSentence.translationVi && (
+                      <p className="text-xs italic text-emerald-800">
+                        {currentSentence.translationVi}
+                      </p>
+                    )}
+                  </div>
+                  <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs">
+                    <CornerDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    Nhấn Enter lần 2 để qua câu mới &amp; tự phát audio
+                  </div>
+                </div>
+              )}
+
+              {phase === "checked_wrong" && comparison && (
+                <div
+                  role="status"
+                  data-testid="dictation-feedback-wrong"
+                  className="space-y-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3.5 py-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-rose-800">
+                      <XCircle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+                      Chưa chính xác ({comparison.matchedCount}/{comparison.totalTargetWords} từ đúng · {comparison.accuracyPercent}%)
+                    </span>
+                    <span className="text-[11px] text-rose-700">
+                      Sửa trực tiếp rồi nhấn <strong>Enter</strong> để kiểm tra lại, hoặc{" "}
+                      <strong>Tab / F2</strong> để nghe lại
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 font-mono text-xs">
+                    {comparison.tokens.map((tok, idx) => (
+                      <span
+                        key={idx}
+                        className={cn(
+                          "rounded px-1.5 py-0.5 font-semibold",
+                          tok.status === "correct" &&
+                            "bg-emerald-100 text-emerald-900",
+                          tok.status === "wrong" &&
+                            "bg-rose-200/80 text-rose-900 line-through",
+                          tok.status === "extra" &&
+                            "bg-rose-100 text-rose-800 underline decoration-wavy",
+                          tok.status === "missing" &&
+                            "border border-dashed border-amber-400 bg-amber-50 text-amber-900",
+                        )}
+                      >
+                        {tok.display}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <label htmlFor="dictation-typing-input" className="sr-only">
+                  Nhập câu bạn nghe được
+                </label>
+                <input
+                  id="dictation-typing-input"
+                  ref={inputRef}
+                  data-testid="dictation-input"
+                  type="text"
+                  maxLength={1200}
+                  autoFocus
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  readOnly={phase === "checked_correct"}
+                  value={inputValue}
+                  onChange={(e) => {
+                    setInputValue(e.target.value);
+                    if (phase === "checked_wrong") {
+                      setPhase("typing");
+                    }
+                  }}
+                  onKeyDown={handleKeyAction}
+                  placeholder={
+                    phase === "checked_correct"
+                      ? "Nhấn Enter để chuyển câu tiếp theo và tự phát audio..."
+                      : "Gõ chính xác câu bạn nghe được rồi nhấn Enter để kiểm tra..."
+                  }
+                  className={cn(
+                    "h-12 w-full flex-1 rounded-xl border-2 px-4 text-base font-medium transition-colors focus:outline-hidden",
+                    phase === "checked_correct"
+                      ? "border-emerald-500 bg-emerald-50/50 text-emerald-950"
+                      : phase === "checked_wrong"
+                        ? "border-rose-400 bg-white text-slate-900 focus:border-rose-500"
+                        : "border-slate-300 bg-white text-slate-900 focus:border-[#5538EE] dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-white",
+                  )}
+                />
+                <Button
+                  type="button"
+                  variant={phase === "checked_correct" ? "primary" : "secondary"}
+                  size="md"
+                  onClick={() => {
+                    if (phase === "checked_correct") {
+                      advanceToNextSentence();
+                    } else {
+                      handleCheckCurrentInput();
+                    }
+                  }}
+                >
+                  <CornerDownLeft className="h-4 w-4" aria-hidden="true" />
+                  {phase === "checked_correct" ? "Câu tiếp (Enter)" : "Kiểm tra (Enter)"}
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
+                  <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
+                  Phím tắt:
+                </span>
+                <span>
+                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
+                    Enter
+                  </kbd>{" "}
+                  Kiểm tra → Enter lần 2 qua câu mới &amp; tự phát
+                </span>
+                <span>
+                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
+                    Tab
+                  </kbd>{" "}
+                  /{" "}
+                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
+                    F2
+                  </kbd>{" "}
+                  /{" "}
+                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
+                    Ctrl+Space
+                  </kbd>{" "}
+                  Nghe lại
+                </span>
+                <span>
+                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
+                    Shift+Tab
+                  </kbd>{" "}
+                  Đổi tốc độ
+                </span>
+                <span>
+                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
+                    Esc
+                  </kbd>{" "}
+                  Xóa dòng (nhấn lần 2 khi trống để chuyển focus thanh công cụ)
+                </span>
+              </div>
+            </>
+          ) : null}
+        </section>
+      </div>
+    </div>
+  );
+}

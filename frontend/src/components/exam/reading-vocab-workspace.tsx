@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookMarked, BookOpen } from "lucide-react";
+import { AlertCircle, BookMarked, BookOpen, CheckCircle2, X } from "lucide-react";
 import { Card, ConfirmDialog, SafeHtml } from "@/components/ui";
 import { vocabularyApi } from "@/lib/api/endpoints/vocabulary";
-import { getFriendlyErrorMessage } from "@/lib/api/error";
+import { getFriendlyErrorMessage, normalizeApiError } from "@/lib/api/error";
 import { vocabKeys } from "@/lib/api/query-keys";
 import type {
   PassageVocabItem,
@@ -15,19 +15,31 @@ import type {
 } from "@/lib/api/types";
 import { cn } from "@/lib/utils/cn";
 import {
-  VocabSelectionPopover,
+  ReadingAnnotationPopover,
+  ReadingAnnotationToolbarControls,
+  ReadingSelectionMenu,
+  useReadingPassageAnnotations,
+  type MarkWordFromPassagePayload,
+} from "./reading-annotations";
+import {
   usePassageSelectionCapture,
   type SelectedVocabCandidate,
 } from "./vocab/use-passage-selection-capture";
 import { VocabPassageDrawer } from "./vocab/vocab-passage-drawer";
 import {
   VocabEditModal,
-  VocabQuickSaveModal,
   type VocabEditFormState,
-  type VocabQuickSaveFormState,
 } from "./vocab/vocab-quick-save-modal";
 
 export { usePassageSelectionCapture, type SelectedVocabCandidate };
+
+export interface MarkWordRequest {
+  id: number;
+  annotationId?: string;
+  passageId?: string;
+  word: string;
+  contextSentence?: string;
+}
 
 export interface ReadingVocabWorkspaceProps {
   passageId: string;
@@ -38,9 +50,17 @@ export interface ReadingVocabWorkspaceProps {
   enabled: boolean;
   drawerOpen: boolean;
   onOpenDrawerChange: (open: boolean) => void;
-  selectionCandidate: SelectedVocabCandidate | null;
-  onClearSelection: () => void;
+  markRequest?: MarkWordRequest | null;
+  onMarkRequestHandled?: () => void;
+  /** Called when saving a marked word succeeds (2xx or 409) to finalize optimistic mark (R11) */
+  onMarkWordConfirm?: (annotationId: string, passageId: string) => void;
+  /** Called if saving a marked word fails so the passage DOM mark is rolled back (M7 & R11) */
+  onMarkWordRollback?: (annotationId: string, passageId: string) => void;
+  selectionCandidate?: SelectedVocabCandidate | null;
+  onClearSelection?: () => void;
 }
+
+const DRAWER_NOTEBOOK_LIMIT = 100;
 
 export function ReadingVocabToolbarButton({
   passageId,
@@ -60,8 +80,15 @@ export function ReadingVocabToolbarButton({
   });
 
   const savedNotebookQuery = useQuery({
-    queryKey: vocabKeys.notebookList(undefined, passageId, undefined, 1),
-    queryFn: () => vocabularyApi.listNotebook({ passageId, limit: 100 }),
+    queryKey: vocabKeys.notebookList(
+      undefined,
+      passageId,
+      undefined,
+      1,
+      DRAWER_NOTEBOOK_LIMIT,
+    ),
+    queryFn: () =>
+      vocabularyApi.listNotebook({ passageId, page: 1, limit: DRAWER_NOTEBOOK_LIMIT }),
     enabled: enabled && Boolean(passageId),
   });
 
@@ -109,25 +136,25 @@ export function ReadingVocabWorkspace({
   enabled,
   drawerOpen,
   onOpenDrawerChange,
-  selectionCandidate,
+  markRequest,
+  onMarkRequestHandled,
+  onMarkWordConfirm,
+  onMarkWordRollback,
   onClearSelection,
 }: ReadingVocabWorkspaceProps) {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<"teacher" | "saved">("teacher");
-  const [quickSaveOpen, setQuickSaveOpen] = useState(false);
-  const [quickForm, setQuickForm] = useState<VocabQuickSaveFormState>({
-    word: "",
-    partOfSpeech: "n",
-    meaningVi: "",
-    contextSentence: "",
-    personalNote: "",
-  });
   const [editingEntry, setEditingEntry] = useState<UserVocabNotebookEntry | null>(null);
   const [editForm, setEditForm] = useState<VocabEditFormState | null>(null);
   const [deletingEntry, setDeletingEntry] = useState<UserVocabNotebookEntry | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
     null,
   );
+  const [toast, setToast] = useState<{ type: "success" | "info" | "error"; text: string } | null>(
+    null,
+  );
+  const lastHandledMarkIdRef = useRef<number | null>(null);
+  const latestMarkSeqByKeyRef = useRef<Record<string, number>>({});
 
   const passageVocabsQuery = useQuery({
     queryKey: vocabKeys.studentPassage(passageId),
@@ -136,17 +163,32 @@ export function ReadingVocabWorkspace({
   });
 
   const savedInPassageQuery = useQuery({
-    queryKey: vocabKeys.notebookList(undefined, passageId, undefined, 1),
-    queryFn: () => vocabularyApi.listNotebook({ passageId, limit: 100 }),
+    queryKey: vocabKeys.notebookList(
+      undefined,
+      passageId,
+      undefined,
+      1,
+      DRAWER_NOTEBOOK_LIMIT,
+    ),
+    queryFn: () =>
+      vocabularyApi.listNotebook({ passageId, page: 1, limit: DRAWER_NOTEBOOK_LIMIT }),
     enabled: enabled && Boolean(passageId),
   });
 
-  const invalidateVocabQueries = () => {
-    void queryClient.invalidateQueries({ queryKey: vocabKeys.notebookRoot });
-    void queryClient.invalidateQueries({ queryKey: vocabKeys.studentPassage(passageId) });
-  };
+  const invalidateVocabQueries = useCallback(
+    (targetPassageId = passageId) => {
+      void queryClient.invalidateQueries({ queryKey: vocabKeys.notebookRoot });
+      void queryClient.invalidateQueries({
+        queryKey: vocabKeys.studentPassage(targetPassageId),
+      });
+    },
+    [passageId, queryClient],
+  );
 
-  const teacherVocabs = passageVocabsQuery.data?.items ?? initialItems ?? [];
+  const teacherVocabs = useMemo(
+    () => passageVocabsQuery.data?.items ?? initialItems ?? [],
+    [initialItems, passageVocabsQuery.data?.items],
+  );
   const savedEntries = useMemo(
     () => savedInPassageQuery.data?.items ?? [],
     [savedInPassageQuery.data?.items],
@@ -163,32 +205,150 @@ export function ReadingVocabWorkspace({
 
   const saveOneMutation = useMutation({
     mutationFn: (payload: {
+      requestSeq?: number;
+      wordKey?: string;
+      targetPassageId: string;
+      annotationId?: string;
       word: string;
       partOfSpeech: VocabPartOfSpeech;
       ipa?: string;
-      meaningVi: string;
+      meaningVi?: string;
       contextSentence?: string;
       personalNote?: string;
       paraphraseNote?: string;
       sourcePassageVocabId?: string;
-    }) =>
-      vocabularyApi.createNotebookEntry({
-        passageId,
+    }) => {
+      return vocabularyApi.createNotebookEntry({
+        passageId: payload.targetPassageId,
         testId: resolvedTestId,
         sourcePassageTitle: resolvedPassageTitle,
         sourceTestTitle: resolvedTestTitle,
-        ...payload,
-      }),
-    onSuccess: (created) => {
-      invalidateVocabQueries();
-      setFeedback({ type: "success", text: `Đã lưu "${created.word}" vào sổ tay từ vựng.` });
-      setQuickSaveOpen(false);
-      onClearSelection();
+        word: payload.word,
+        partOfSpeech: payload.partOfSpeech,
+        ipa: payload.ipa,
+        meaningVi: payload.meaningVi,
+        contextSentence: payload.contextSentence,
+        personalNote: payload.personalNote,
+        paraphraseNote: payload.paraphraseNote,
+        sourcePassageVocabId: payload.sourcePassageVocabId,
+      });
     },
-    onError: (err) => {
-      setFeedback({ type: "error", text: getFriendlyErrorMessage(err) });
+    onSuccess: (created, variables) => {
+      if (variables.annotationId) {
+        onMarkWordConfirm?.(variables.annotationId, variables.targetPassageId);
+      }
+      invalidateVocabQueries(variables.targetPassageId);
+      const isSuperseded =
+        variables.wordKey !== undefined &&
+        variables.requestSeq !== undefined &&
+        (latestMarkSeqByKeyRef.current[variables.wordKey] ?? 0) > variables.requestSeq;
+      if (!isSuperseded) {
+        const msg = `Đã đánh dấu "${created.word}" vào Sổ từ vựng.`;
+        setFeedback({ type: "success", text: msg });
+        setToast({ type: "success", text: msg });
+      }
+      onClearSelection?.();
+    },
+    onError: (err, variables) => {
+      const normalized = normalizeApiError(err);
+      const isSuperseded =
+        variables.wordKey !== undefined &&
+        variables.requestSeq !== undefined &&
+        (latestMarkSeqByKeyRef.current[variables.wordKey] ?? 0) > variables.requestSeq;
+      if (normalized.statusCode === 409) {
+        // M7 & R11: Confirm mark and refresh cache on 409 so already-saved entry appears in Drawer immediately
+        if (variables.annotationId) {
+          onMarkWordConfirm?.(variables.annotationId, variables.targetPassageId);
+        }
+        invalidateVocabQueries(variables.targetPassageId);
+        if (!isSuperseded) {
+          const msg = `Từ "${variables.word}" đã có trong Sổ từ vựng bài này.`;
+          setFeedback({ type: "success", text: msg });
+          setToast({ type: "info", text: msg });
+        }
+        return;
+      }
+      // M7 & R11: Roll back ONLY this specific annotationId (never rolls back a newer annotationId!)
+      if (variables.annotationId) {
+        onMarkWordRollback?.(variables.annotationId, variables.targetPassageId);
+      }
+      if (!isSuperseded) {
+        const friendly = getFriendlyErrorMessage(err);
+        setFeedback({ type: "error", text: friendly });
+        setToast({ type: "error", text: friendly });
+      }
     },
   });
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const mutateSaveOne = saveOneMutation.mutate;
+
+  useEffect(() => {
+    if (!enabled || !markRequest) return;
+    if (lastHandledMarkIdRef.current === markRequest.id) return;
+    lastHandledMarkIdRef.current = markRequest.id;
+
+    const targetPassageId = markRequest.passageId || passageId;
+    const cleanWord = markRequest.word.trim().replace(/\s+/g, " ");
+    if (!cleanWord) {
+      if (markRequest.annotationId) {
+        onMarkWordRollback?.(markRequest.annotationId, targetPassageId);
+      }
+      onMarkRequestHandled?.();
+      return;
+    }
+
+    const normalizedWord = cleanWord.toLowerCase();
+    const wordKey = `${targetPassageId}:${normalizedWord}`;
+    const nextSeq = (latestMarkSeqByKeyRef.current[wordKey] ?? 0) + 1;
+    latestMarkSeqByKeyRef.current[wordKey] = nextSeq;
+
+    const matchedTeacherVocab =
+      targetPassageId === passageId
+        ? teacherVocabs.find((v) => v.word.trim().toLowerCase() === normalizedWord)
+        : undefined;
+
+    if (matchedTeacherVocab) {
+      mutateSaveOne({
+        requestSeq: nextSeq,
+        wordKey,
+        targetPassageId,
+        annotationId: markRequest.annotationId,
+        word: matchedTeacherVocab.word,
+        partOfSpeech: matchedTeacherVocab.partOfSpeech,
+        ipa: matchedTeacherVocab.ipa,
+        meaningVi: matchedTeacherVocab.meaningVi,
+        contextSentence: markRequest.contextSentence || matchedTeacherVocab.contextSentence,
+        paraphraseNote: matchedTeacherVocab.paraphraseNote,
+        sourcePassageVocabId: matchedTeacherVocab.id,
+      });
+    } else {
+      mutateSaveOne({
+        requestSeq: nextSeq,
+        wordKey,
+        targetPassageId,
+        annotationId: markRequest.annotationId,
+        word: cleanWord,
+        partOfSpeech: cleanWord.includes(" ") ? "phrase" : "n",
+        meaningVi: "",
+        contextSentence: markRequest.contextSentence?.trim() || undefined,
+      });
+    }
+    onMarkRequestHandled?.();
+  }, [
+    enabled,
+    markRequest,
+    mutateSaveOne,
+    onMarkRequestHandled,
+    onMarkWordRollback,
+    passageId,
+    teacherVocabs,
+  ]);
 
   const bulkSaveMutation = useMutation({
     mutationFn: () =>
@@ -197,14 +357,6 @@ export function ReadingVocabWorkspace({
         testId: resolvedTestId,
         sourcePassageTitle: resolvedPassageTitle,
         sourceTestTitle: resolvedTestTitle,
-        items: teacherVocabs.map((v) => ({
-          word: v.word,
-          partOfSpeech: v.partOfSpeech,
-          ipa: v.ipa,
-          meaningVi: v.meaningVi,
-          paraphraseNote: v.paraphraseNote,
-          contextSentence: v.contextSentence,
-        })),
       }),
     onSuccess: (res) => {
       invalidateVocabQueries();
@@ -233,8 +385,8 @@ export function ReadingVocabWorkspace({
       if (!editingEntry || !editForm) {
         throw new Error("Thiếu dữ liệu chỉnh sửa.");
       }
+      // H7: Do NOT send `word` — marked word is immutable!
       return vocabularyApi.updateNotebookEntry(editingEntry.id, {
-        word: editForm.word.trim(),
         partOfSpeech: editForm.partOfSpeech,
         meaningVi: editForm.meaningVi.trim(),
         contextSentence: editForm.contextSentence.trim(),
@@ -263,23 +415,10 @@ export function ReadingVocabWorkspace({
 
   if (!enabled) return null;
 
-  const openQuickSaveFromSelection = () => {
-    if (!selectionCandidate) return;
-    setFeedback(null);
-    setQuickForm({
-      word: selectionCandidate.word,
-      partOfSpeech: selectionCandidate.word.includes(" ") ? "phrase" : "n",
-      meaningVi: "",
-      contextSentence: selectionCandidate.contextSentence,
-      personalNote: "",
-    });
-    setQuickSaveOpen(true);
-    window.getSelection()?.removeAllRanges();
-  };
-
   const handleSaveTeacherVocab = (item: PassageVocabItem) => {
     setFeedback(null);
     saveOneMutation.mutate({
+      targetPassageId: passageId,
       word: item.word,
       partOfSpeech: item.partOfSpeech,
       ipa: item.ipa,
@@ -296,30 +435,46 @@ export function ReadingVocabWorkspace({
 
   return (
     <>
-      <VocabSelectionPopover
-        candidate={selectionCandidate}
-        hidden={quickSaveOpen}
-        onQuickSave={openQuickSaveFromSelection}
-      />
-
-      <VocabQuickSaveModal
-        open={quickSaveOpen}
-        passageTitle={resolvedPassageTitle}
-        form={quickForm}
-        setForm={setQuickForm}
-        errorMessage={feedback?.type === "error" ? feedback.text : null}
-        isSaving={saveOneMutation.isPending}
-        onClose={() => setQuickSaveOpen(false)}
-        onSubmit={() => {
-          saveOneMutation.mutate({
-            word: quickForm.word.trim(),
-            partOfSpeech: quickForm.partOfSpeech,
-            meaningVi: quickForm.meaningVi.trim(),
-            contextSentence: quickForm.contextSentence.trim() || undefined,
-            personalNote: quickForm.personalNote.trim() || undefined,
-          });
-        }}
-      />
+      {toast && !drawerOpen && (
+        <div
+          role={toast.type === "error" ? "alert" : "status"}
+          data-testid="vocab-mark-toast"
+          className={cn(
+            "fixed right-5 bottom-5 z-[92] flex max-w-sm items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium shadow-xl",
+            toast.type === "error"
+              ? "border-rose-200 bg-rose-50 text-rose-900"
+              : "border-indigo-200 bg-slate-900 text-white",
+          )}
+        >
+          {toast.type === "error" ? (
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+          )}
+          <span className="flex-1">{toast.text}</span>
+          {toast.type !== "error" && (
+            <button
+              type="button"
+              onClick={() => {
+                setToast(null);
+                setActiveTab("saved");
+                onOpenDrawerChange(true);
+              }}
+              className="shrink-0 rounded-md bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+            >
+              Xem sổ từ
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="Đóng thông báo"
+            onClick={() => setToast(null)}
+            className="rounded p-0.5 opacity-70 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       <VocabPassageDrawer
         open={drawerOpen}
@@ -410,8 +565,9 @@ export interface ContextualPassageReaderProps {
 }
 
 /**
- * Shared contextual Reading passage reader with multi-passage selector, Select-to-Save
- * floating popover, and Slide-over Vocabulary Notebook Drawer for Assignment workspaces.
+ * Shared contextual Reading passage reader with IELTS CBT selection menu
+ * (Highlight -> Note -> Đánh dấu từ) and Slide-over Vocabulary Notebook Drawer.
+ * Keeps all passages mounted (hidden/block) so DOM highlights & notes persist across switches (M5).
  */
 export function ContextualPassageReader({
   passages,
@@ -424,13 +580,14 @@ export function ContextualPassageReader({
   onOpenDrawerChange,
   showHeader = false,
   headerTitle = "Đọc lại bài & Sổ tay từ vựng theo ngữ cảnh",
-  headerSubtitle = "Bôi đen từ bất kỳ trên bài đọc để lưu vào sổ cá nhân hoặc mở Sổ từ vựng gợi ý từ Giảng viên.",
+  headerSubtitle = "Bôi đen văn bản để Highlight, tạo Note ghi chú hoặc Đánh dấu từ trực tiếp vào Sổ từ vựng.",
   passageContainerClassName,
 }: ContextualPassageReaderProps) {
   const [internalPassageId, setInternalPassageId] = useState<string>(
     passages[0]?.passageId ?? "",
   );
   const [internalDrawerOpen, setInternalDrawerOpen] = useState(false);
+  const [markRequest, setMarkRequest] = useState<MarkWordRequest | null>(null);
 
   const effectivePassageId =
     controlledPassageId ??
@@ -446,10 +603,22 @@ export function ContextualPassageReader({
     passages.find((p) => p.passageId === effectivePassageId) ?? passages[0];
 
   const passageRef = useRef<HTMLDivElement>(null);
-  const { candidate, captureSelection, clearCandidate } = usePassageSelectionCapture(
-    passageRef,
-    enableVocab && Boolean(activePassage?.passageId),
-  );
+
+  const handleMarkWord = useCallback((payload: MarkWordFromPassagePayload) => {
+    setMarkRequest({
+      id: Date.now() + Math.random(),
+      annotationId: payload.annotationId,
+      passageId: payload.passageId,
+      word: payload.word,
+      contextSentence: payload.contextSentence,
+    });
+  }, []);
+
+  const ann = useReadingPassageAnnotations(passageRef, {
+    passageId: activePassage?.passageId ?? "",
+    enabled: Boolean(activePassage?.passageId),
+    onMarkWord: enableVocab ? handleMarkWord : undefined,
+  });
 
   if (!activePassage) {
     return null;
@@ -457,14 +626,15 @@ export function ContextualPassageReader({
 
   const passageSelector =
     passages.length > 1 ? (
-      <div className="mb-3 flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2">
         {passages.map((p) => (
           <button
             key={p.passageId}
             type="button"
             onClick={() => {
               setEffectivePassageId(p.passageId);
-              clearCandidate();
+              ann.clearSelectionMenu();
+              ann.setActivePopover(null);
             }}
             className={cn(
               "rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
@@ -481,24 +651,58 @@ export function ContextualPassageReader({
 
   const body = (
     <>
-      {passageSelector}
-      <div
-        ref={passageRef}
-        onMouseUp={captureSelection}
-        onTouchEnd={captureSelection}
-        className={cn("select-text", passageContainerClassName)}
-      >
-        {passages.length > 1 && (
-          <p className="mb-2 text-sm font-bold text-slate-900">
-            {activePassage.passageTitle ?? activePassage.title}
-          </p>
-        )}
-        <SafeHtml
-          html={activePassage.passageHtml || "<p>Không có nội dung bài đọc.</p>"}
-          lang="en"
-          preset="richText"
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        {passageSelector ?? <div />}
+        <ReadingAnnotationToolbarControls
+          notes={ann.notes}
+          highlightCount={ann.highlightCount}
+          onOpenNote={ann.openNoteEditorById}
+          onRemoveNote={ann.removeAnnotation}
+          onClearHighlights={ann.clearHighlightsOnly}
         />
       </div>
+
+      <div ref={passageRef} className={cn("select-text", passageContainerClassName)}>
+        {passages.map((p) => {
+          const isCurrent = p.passageId === activePassage.passageId;
+          return (
+            <div
+              key={p.passageId}
+              data-reading-passage-id={p.passageId}
+              onMouseUp={ann.captureSelection}
+              onTouchEnd={ann.captureSelection}
+              onClick={ann.handlePassageClick}
+              className={isCurrent ? "block" : "hidden"}
+            >
+              {passages.length > 1 && (
+                <p className="mb-2 text-sm font-bold text-slate-900">
+                  {p.passageTitle ?? p.title}
+                </p>
+              )}
+              <SafeHtml
+                html={p.passageHtml || "<p>Không có nội dung bài đọc.</p>"}
+                lang="en"
+                preset="richText"
+              />
+            </div>
+          );
+        })}
+      </div>
+
+      <ReadingSelectionMenu
+        selection={ann.selectionMenu}
+        canMarkWord={enableVocab}
+        onHighlight={ann.applyHighlight}
+        onNote={ann.startNoteFromSelection}
+        onMarkWord={ann.applyMarkWord}
+      />
+
+      <ReadingAnnotationPopover
+        popover={ann.activePopover}
+        onChangePopover={ann.setActivePopover}
+        onSaveNote={ann.saveNote}
+        onRemove={ann.removeAnnotation}
+      />
 
       <ReadingVocabWorkspace
         passageId={activePassage.passageId}
@@ -509,8 +713,10 @@ export function ContextualPassageReader({
         enabled={enableVocab}
         drawerOpen={isDrawerOpen}
         onOpenDrawerChange={setIsDrawerOpen}
-        selectionCandidate={candidate}
-        onClearSelection={clearCandidate}
+        markRequest={markRequest}
+        onMarkRequestHandled={() => setMarkRequest(null)}
+        onMarkWordConfirm={ann.confirmMarkedAnnotation}
+        onMarkWordRollback={ann.rollbackMarkedAnnotation}
       />
     </>
   );

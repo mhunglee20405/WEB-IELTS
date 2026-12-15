@@ -1411,7 +1411,7 @@ export interface UserVocabNotebookListResponse {
 }
 
 export interface CreateUserVocabRequest {
-  passageId?: string;
+  passageId: string;
   testId?: string;
   sourcePassageTitle?: string;
   sourceTestTitle?: string;
@@ -1419,7 +1419,7 @@ export interface CreateUserVocabRequest {
   word: string;
   partOfSpeech?: VocabPartOfSpeech;
   ipa?: string;
-  meaningVi: string;
+  meaningVi?: string;
   contextSentence?: string;
   personalNote?: string;
   paraphraseNote?: string;
@@ -1427,7 +1427,6 @@ export interface CreateUserVocabRequest {
 }
 
 export interface UpdateUserVocabRequest {
-  word?: string;
   partOfSpeech?: VocabPartOfSpeech;
   ipa?: string;
   meaningVi?: string;
@@ -1496,6 +1495,109 @@ export interface FeedbackListResponse extends PaginatedResponse<FeedbackItem> {
 export interface UpdateFeedbackStatusRequest {
   status: FeedbackStatus;
   adminNote?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Dictation (Nghe chép chính tả) Types
+// ---------------------------------------------------------------------------
+
+export interface DictationSentence {
+  id: string;
+  order: number;
+  text: string;
+  startTime?: number;
+  endTime?: number;
+  audioAssetId?: string;
+  audioPlaybackUrl?: string;
+  translationVi?: string;
+}
+
+export interface DictationSentenceStat {
+  sentenceId?: string;
+  sentenceIndex: number;
+  listenCount: number;
+  attempts: number;
+  hintsUsed: number;
+  completed: boolean;
+  userText?: string;
+}
+
+export interface DictationProgress {
+  currentSentenceIndex: number;
+  completedSentenceIds?: string[];
+  completedSentenceIndices: number[];
+  completedCount: number;
+  totalSentences: number;
+  sentenceStats: DictationSentenceStat[];
+  totalListens: number;
+  revision?: number;
+  resetCount?: number;
+  contentVersion?: number;
+  isCompleted: boolean;
+  completedAt?: string;
+}
+
+export interface DictationExerciseSummary {
+  id: string;
+  title: string;
+  subtitle?: string;
+  description?: string;
+  difficulty: ExamDifficulty;
+  tags: string[];
+  status: ExamTestStatus;
+  contentVersion?: number;
+  editRevision?: number;
+  hasUnpublishedDraft?: boolean;
+  hasAudio: boolean;
+  sentenceCount: number;
+  createdAt?: string;
+  updatedAt?: string;
+  publishedAt?: string;
+  progress?: DictationProgress;
+}
+
+export interface DictationExerciseDetail extends DictationExerciseSummary {
+  audioAssetId?: string;
+  audioPlaybackUrl?: string;
+  sentences: DictationSentence[];
+}
+
+export interface DictationSentenceInput {
+  id?: string | null;
+  order?: number;
+  text: string;
+  startTime?: number | null;
+  endTime?: number | null;
+  audioAssetId?: string | null;
+  audioPlaybackUrl?: string | null;
+  translationVi?: string | null;
+}
+
+export interface CreateDictationExerciseRequest {
+  title: string;
+  subtitle?: string | null;
+  description?: string | null;
+  difficulty?: ExamDifficulty;
+  tags?: string[];
+  audioAssetId?: string | null;
+  audioPlaybackUrl?: string | null;
+  sentences: DictationSentenceInput[];
+}
+
+export type UpdateDictationExerciseRequest = Partial<CreateDictationExerciseRequest> & {
+  expectedEditRevision?: number;
+};
+
+export interface SaveDictationProgressRequest {
+  currentSentenceIndex: number;
+  completedSentenceIndices: number[];
+  completedSentenceIds?: string[];
+  sentenceStats?: DictationSentenceStat[];
+  totalListens?: number;
+  completed?: boolean;
+  resetCount?: number;
+  contentVersion?: number;
+  expectedRevision?: number;
 }
 
 export interface StudyHeartbeatRequest {

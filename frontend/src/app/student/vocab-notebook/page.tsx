@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -13,7 +13,6 @@ import {
   Clock,
   ExternalLink,
   Pencil,
-  Plus,
   Trash2,
 } from "lucide-react";
 import {
@@ -59,8 +58,7 @@ export default function StudentVocabNotebookPage() {
   );
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
-  // Add / Edit Modal state
-  const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
+  // Edit Modal state (manual word creation removed — words are marked directly from Reading passages)
   const [editingEntry, setEditingEntry] = useState<UserVocabNotebookEntry | null>(null);
   const [formState, setFormState] = useState<{
     word: string;
@@ -85,6 +83,7 @@ export default function StudentVocabNotebookPage() {
       passageFilter || undefined,
       statusFilter || undefined,
       page,
+      limit,
     ),
     queryFn: () =>
       vocabularyApi.listNotebook({
@@ -116,29 +115,24 @@ export default function StudentVocabNotebookPage() {
 
   const saveModalMutation = useMutation({
     mutationFn: async () => {
+      if (!editingEntry) {
+        throw new Error("Không tìm thấy từ vựng cần cập nhật.");
+      }
       const payload = {
-        word: formState.word.trim(),
         partOfSpeech: formState.partOfSpeech,
         meaningVi: formState.meaningVi.trim(),
         contextSentence: formState.contextSentence.trim(),
         personalNote: formState.personalNote.trim(),
         status: formState.status,
       };
-      if (modalMode === "edit" && editingEntry) {
-        return vocabularyApi.updateNotebookEntry(editingEntry.id, payload);
-      }
-      return vocabularyApi.createNotebookEntry(payload);
+      return vocabularyApi.updateNotebookEntry(editingEntry.id, payload);
     },
     onSuccess: (saved) => {
       void queryClient.invalidateQueries({ queryKey: vocabKeys.notebookRoot });
-      setModalMode(null);
       setEditingEntry(null);
       setBanner({
         type: "success",
-        text:
-          modalMode === "edit"
-            ? `Đã cập nhật từ "${saved.word}" thành công.`
-            : `Đã thêm từ "${saved.word}" vào sổ từ vựng.`,
+        text: `Đã cập nhật từ "${saved.word}" thành công.`,
       });
     },
     onError: (err) => {
@@ -163,20 +157,6 @@ export default function StudentVocabNotebookPage() {
     },
   });
 
-  const openCreateModal = () => {
-    setBanner(null);
-    setEditingEntry(null);
-    setFormState({
-      word: "",
-      partOfSpeech: "n",
-      meaningVi: "",
-      contextSentence: "",
-      personalNote: "",
-      status: "learning",
-    });
-    setModalMode("create");
-  };
-
   const openEditModal = (entry: UserVocabNotebookEntry) => {
     setBanner(null);
     setEditingEntry(entry);
@@ -188,11 +168,24 @@ export default function StudentVocabNotebookPage() {
       personalNote: entry.personalNote ?? "",
       status: entry.status,
     });
-    setModalMode("edit");
   };
 
   const data = notebookQuery.data;
   const items = data?.items ?? [];
+  const isAdjustingOutOfBoundsPage = Boolean(
+    data && page > Math.max(1, data.totalPages || 1),
+  );
+
+  // FR-M4 / R13: Step back to nearest valid page when deleting or toggling status of the last item on page > 1
+  useEffect(() => {
+    if (!data) return;
+    const maxValidPage = Math.max(1, data.totalPages || 1);
+    if (page <= maxValidPage) return;
+    const timer = window.setTimeout(() => {
+      setPage(maxValidPage);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [data, page]);
   const stats = data?.stats ?? { total: 0, learningCount: 0, masteredCount: 0 };
   const sources = data?.sources ?? [];
   const masteryPercent =
@@ -204,13 +197,7 @@ export default function StudentVocabNotebookPage() {
       <PageHeader
         lead="Sổ từ vựng"
         title="của tôi"
-        subtitle="Từ vựng học thuật đã lưu theo ngữ cảnh từ các bài đọc IELTS Reading."
-        actions={
-          <Button type="button" variant="primary" size="md" onClick={openCreateModal}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Thêm từ mới
-          </Button>
-        }
+        subtitle="Từ vựng được đánh dấu trực tiếp từ các bài đọc IELTS Reading bằng menu bôi đen (Highlight → Note → Đánh dấu từ)."
       />
 
       {/* Balanced 3-Column Brand 2.0 KPI Strip */}
@@ -347,12 +334,12 @@ export default function StudentVocabNotebookPage() {
 
       {/* Balanced Brand 2.0 Vocabulary Table */}
       <QueryState
-        isLoading={notebookQuery.isLoading}
+        isLoading={notebookQuery.isLoading || isAdjustingOutOfBoundsPage}
         isError={notebookQuery.isError}
         error={notebookQuery.error}
-        isEmpty={items.length === 0}
+        isEmpty={!isAdjustingOutOfBoundsPage && items.length === 0}
         emptyTitle="Chưa có từ vựng nào phù hợp"
-        emptyDescription="Hãy mở một bài đọc IELTS Reading ở chế độ luyện tập, chữa bài hoặc dịch Passage và bôi đen từ để lưu vào sổ tay nhé!"
+        emptyDescription={'Hãy mở một bài đọc IELTS Reading, bôi đen từ vựng cần học rồi chọn "Đánh dấu từ" để tự động lưu vào sổ tay nhé!'}
         onRetry={() => void notebookQuery.refetch()}
       >
         <Card className="overflow-hidden p-0">
@@ -408,7 +395,13 @@ export default function StudentVocabNotebookPage() {
                       </td>
 
                       <td className="text-sm font-medium text-black dark:text-white">
-                        {entry.meaningVi}
+                        {entry.meaningVi ? (
+                          entry.meaningVi
+                        ) : (
+                          <span className="text-xs font-normal italic text-[#66636F] dark:text-[#A5A2B2]">
+                            Chưa cập nhật nghĩa
+                          </span>
+                        )}
                       </td>
 
                       <td className="text-[13px] leading-[22px] text-[#47454F] dark:text-[#C9C7D1]">
@@ -547,20 +540,19 @@ export default function StudentVocabNotebookPage() {
         </Card>
       </QueryState>
 
-      {/* Create / Edit Modal */}
+      {/* Edit Modal */}
       <ModalDialog
-        open={Boolean(modalMode)}
+        open={Boolean(editingEntry)}
         onClose={() => {
-          setModalMode(null);
           setEditingEntry(null);
         }}
-        title={modalMode === "edit" ? "Chỉnh sửa từ vựng" : "Thêm từ vựng vào sổ tay"}
+        title="Chỉnh sửa từ vựng"
         data-testid="vocab-notebook-edit-modal"
       >
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!formState.word.trim() || !formState.meaningVi.trim()) return;
+            if (!formState.word.trim()) return;
             saveModalMutation.mutate();
           }}
           className="space-y-4"
@@ -568,13 +560,13 @@ export default function StudentVocabNotebookPage() {
           <div className="grid gap-3.5 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="mb-1.5 block text-sm font-medium text-black dark:text-white">
-                Từ / Cụm từ *
+                Từ / Cụm từ (đánh dấu từ bài đọc)
               </label>
               <input
-                required
+                readOnly
+                aria-readonly="true"
                 value={formState.word}
-                onChange={(e) => setFormState((p) => ({ ...p, word: e.target.value }))}
-                className="lms-input font-semibold"
+                className="lms-input cursor-not-allowed bg-slate-100 font-semibold text-slate-700 dark:bg-[#22202B] dark:text-[#C9C7D1]"
               />
             </div>
 
@@ -603,12 +595,12 @@ export default function StudentVocabNotebookPage() {
 
           <div>
             <label className="mb-1.5 block text-sm font-medium text-black dark:text-white">
-              Nghĩa tiếng Việt *
+              Nghĩa tiếng Việt
             </label>
             <input
-              required
               value={formState.meaningVi}
               onChange={(e) => setFormState((p) => ({ ...p, meaningVi: e.target.value }))}
+              placeholder="Nhập nghĩa tiếng Việt (tuỳ chọn)..."
               className="lms-input"
             />
           </div>
@@ -666,7 +658,6 @@ export default function StudentVocabNotebookPage() {
               type="button"
               variant="secondary"
               onClick={() => {
-                setModalMode(null);
                 setEditingEntry(null);
               }}
             >
@@ -676,9 +667,9 @@ export default function StudentVocabNotebookPage() {
               type="submit"
               variant="primary"
               loading={saveModalMutation.isPending}
-              disabled={!formState.word.trim() || !formState.meaningVi.trim()}
+              disabled={!formState.word.trim()}
             >
-              {modalMode === "edit" ? "Lưu thay đổi" : "Lưu từ mới"}
+              Lưu thay đổi
             </Button>
           </div>
         </form>

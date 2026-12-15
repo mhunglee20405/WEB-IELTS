@@ -127,7 +127,7 @@ describe("Contextual Vocabulary Notebook — Context Extraction, Reading Modes &
     }
 
     const { rerender } = renderWithQuery(<Harness enableVocab={false} />);
-    expect(screen.getByRole("switch", { name: /Highlight/i })).toBeInTheDocument();
+    expect(screen.getByTestId("reading-notes-toggle-btn")).toBeInTheDocument();
     expect(screen.queryByTestId("reading-vocab-drawer-btn")).not.toBeInTheDocument();
 
     rerender(

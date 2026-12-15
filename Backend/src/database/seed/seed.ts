@@ -69,6 +69,7 @@ async function seed() {
   const ExtensionModel = allModels.extension_requests;
   const PenaltyModel = allModels.penalty_transactions;
   const NotificationModel = allModels.notifications;
+  const DictationExerciseModel = allModels.dictation_exercises;
 
   // Password hashes cache
   const adminHash = await argon2.hash('Admin@123456', { type: argon2.argon2id });
@@ -1886,6 +1887,89 @@ To foster ecological resilience, scientists are trialing artificial reefs [Q39] 
     }
   }
   console.log(`  ✅ Seeded Notifications`);
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // DICTATION EXERCISES
+  // ─────────────────────────────────────────────────────────────────────────────
+  const dictationSeeds = [
+    {
+      title: 'IELTS Listening Part 1 — Campus Library Orientation',
+      subtitle: 'Luyện nghe chép thông tin đăng ký thẻ thư viện và thời gian mở cửa',
+      description: 'Đoạn hội thoại ngắn giữa sinh viên năm nhất và nhân viên thư viện đại học.',
+      difficulty: ExamDifficulty.FOUNDATION,
+      tags: ['Listening Part 1', 'Campus', 'Library'],
+      status: ExamTestStatus.PUBLISHED,
+      createdBy: teacherA._id,
+      publishedAt: new Date(),
+      sentences: [
+        {
+          order: 1,
+          text: 'Welcome to the university library orientation desk.',
+          translationVi: 'Chào mừng bạn đến quầy hướng dẫn thư viện đại học.',
+        },
+        {
+          order: 2,
+          text: 'All new students need to activate their library cards before borrowing books.',
+          translationVi: 'Tất cả sinh viên mới cần kích hoạt thẻ thư viện trước khi mượn sách.',
+        },
+        {
+          order: 3,
+          text: "The main reading room stays open until ten o'clock every evening.",
+          translationVi: 'Phòng đọc chính mở cửa đến mười giờ mỗi tối.',
+        },
+        {
+          order: 4,
+          text: 'You can reserve a quiet study booth online up to three days in advance.',
+          translationVi: 'Bạn có thể đặt phòng học yên tĩnh trực tuyến trước tối đa ba ngày.',
+        },
+        {
+          order: 5,
+          text: 'Please remember to return reference journals within forty-eight hours.',
+          translationVi: 'Vui lòng nhớ trả tạp chí tham khảo trong vòng bốn mươi tám giờ.',
+        },
+      ],
+    },
+    {
+      title: 'IELTS Listening Part 4 — Urban Microclimates & Green Roofs',
+      subtitle: 'Nghe chép học thuật chủ đề kiến trúc xanh và biến đổi khí hậu đô thị',
+      description: 'Bài giảng ngắn chuẩn IELTS Part 4 giúp luyện phản xạ từ vựng học thuật và chính tả.',
+      difficulty: ExamDifficulty.TARGET_65,
+      tags: ['Listening Part 4', 'Environment', 'Academic'],
+      status: ExamTestStatus.PUBLISHED,
+      createdBy: teacherA._id,
+      publishedAt: new Date(),
+      sentences: [
+        {
+          order: 1,
+          text: 'Dense metropolitan areas absorb far more solar radiation than rural landscapes.',
+          translationVi: 'Các khu đô thị đông đúc hấp thụ bức xạ mặt trời nhiều hơn nhiều so với vùng nông thôn.',
+        },
+        {
+          order: 2,
+          text: 'This phenomenon creates localized pockets of heat known as urban heat islands.',
+          translationVi: 'Hiện tượng này tạo ra các vùng nhiệt cục bộ gọi là đảo nhiệt đô thị.',
+        },
+        {
+          order: 3,
+          text: 'Architects increasingly install vegetated rooftops to cool commercial buildings naturally.',
+          translationVi: 'Các kiến trúc sư ngày càng lắp đặt mái nhà phủ cây xanh để làm mát tòa nhà thương mại một cách tự nhiên.',
+        },
+        {
+          order: 4,
+          text: 'In addition to lowering energy bills, green roofs capture heavy seasonal rainfall.',
+          translationVi: 'Ngoài việc giảm hóa đơn tiền điện, mái nhà xanh còn giữ lại lượng mưa lớn theo mùa.',
+        },
+      ],
+    },
+  ];
+
+  for (const dSeed of dictationSeeds) {
+    const existingDict = await DictationExerciseModel.findOne({ title: dSeed.title }).exec();
+    if (!existingDict) {
+      await DictationExerciseModel.create(dSeed);
+    }
+  }
+  console.log(`  ✅ Seeded Dictation Exercises`);
 
   // ─────────────────────────────────────────────────────────────────────────────
   // SUMMARY REPORT

@@ -1,4 +1,10 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
@@ -14,6 +20,11 @@ import {
 import { ExamTestStatus, UserRole, UserStatus } from 'src/database/schemas/enums';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { VocabularyService } from './vocabulary.service';
+import {
+  CreateUserVocabDto,
+  UpdatePassageVocabItemDto,
+  UpdateUserVocabDto,
+} from './dto/vocabulary.dto';
 
 describe('VocabularyService', () => {
   let service: VocabularyService;
@@ -77,15 +88,24 @@ describe('VocabularyService', () => {
     examTestModel = {
       find: jest.fn().mockReturnValue(mockExecQuery([])),
       findById: jest.fn().mockReturnValue(mockExecQuery(null)),
-      findOne: jest.fn().mockReturnValue(
-        mockExecQuery({
+      findOne: jest.fn().mockImplementation((filter?: any) => {
+        const requestedPartId = filter?.['parts._id'] ?? new Types.ObjectId();
+        return mockExecQuery({
           _id: new Types.ObjectId(),
           title: 'Owned Test',
           status: ExamTestStatus.PUBLISHED,
           createdBy: teacher._id,
-          parts: [],
-        }),
-      ),
+          parts: [
+            {
+              _id: requestedPartId,
+              title: 'Passage 1',
+              ordinal: 1,
+              contentHtml:
+                '<p>Ubiquitous species thrive in endemic forest habitat and urban microclimate canopies.</p>',
+            },
+          ],
+        });
+      }),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -259,6 +279,104 @@ describe('VocabularyService', () => {
         (service as any).getStudentPassageVocabs(passageId, student),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it('blocks cross-teacher IDOR via spoofed testId and rejects null/whitespace-only updates on UpdatePassageVocabItemDto (FR-H1, FR-M3)', async () => {
+      const victimTestId = new Types.ObjectId();
+      const victimPassageId = new Types.ObjectId().toHexString();
+      const attackerTestId = new Types.ObjectId();
+
+      examTestModel.findOne.mockImplementation((filter?: any) => {
+        const requestedPartId = filter?.['parts._id'];
+        if (String(requestedPartId) === victimPassageId) {
+          return mockExecQuery({
+            _id: victimTestId,
+            title: 'Victim Teacher Test',
+            status: ExamTestStatus.PUBLISHED,
+            createdBy: teacher._id,
+            parts: [{ _id: new Types.ObjectId(victimPassageId), title: 'Victim P1', ordinal: 1 }],
+          });
+        }
+        return mockExecQuery(null);
+      });
+
+      // Attacker passes their own testId alongside victim's passageId -> MUST throw ForbiddenException!
+      await expect(
+        service.syncTeacherPassageVocabs(
+          victimPassageId,
+          {
+            testId: attackerTestId.toHexString(),
+            items: [{ word: 'hijack', meaningVi: 'chiếm quyền' }],
+          },
+          otherTeacher,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.createTeacherPassageVocab(
+          victimPassageId,
+          {
+            testId: attackerTestId.toHexString(),
+            word: 'hijack',
+            meaningVi: 'chiếm quyền',
+          },
+          otherTeacher,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Even the legitimate owner passing a mismatched foreign testId is rejected
+      await expect(
+        service.createTeacherPassageVocab(
+          victimPassageId,
+          {
+            testId: attackerTestId.toHexString(),
+            word: 'mismatch',
+            meaningVi: 'sai đề',
+          },
+          teacher,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // FR-M3: UpdatePassageVocabItemDto rejects null fields under ValidationPipe
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+      await expect(
+        pipe.transform(
+          { word: null },
+          { type: 'body', metatype: UpdatePassageVocabItemDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        pipe.transform(
+          { meaningVi: null },
+          { type: 'body', metatype: UpdatePassageVocabItemDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Whitespace-only meaningVi is rejected by updateTeacherPassageVocab
+      const vocabId = new Types.ObjectId();
+      passageVocabModel.findOne.mockReturnValueOnce(
+        mockExecQuery({
+          _id: vocabId,
+          passageId: victimPassageId,
+          word: 'ubiquitous',
+          normalizedWord: 'ubiquitous',
+          meaningVi: 'phổ biến',
+          save: jest.fn(),
+        }),
+      );
+      await expect(
+        service.updateTeacherPassageVocab(
+          victimPassageId,
+          vocabId.toHexString(),
+          { meaningVi: '   ' },
+          teacher,
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
   });
 
   describe('Student Notebook', () => {
@@ -406,6 +524,412 @@ describe('VocabularyService', () => {
       await expect(service.bulkSaveFromPassage(student, { passageId })).rejects.toThrow(
         ForbiddenException,
       );
+      // H7: Single mark-word endpoint MUST also enforce strictExamMode lock!
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId,
+          word: 'microclimate',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('rejects manual arbitrary word creation/renaming, auto-enriches from teacher PassageVocab, handles 11000 duplicate race, and rejects null meaningVi (H7, M7, M10)', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+
+      // H7: CreateUserVocabDto requires passageId
+      await expect(
+        pipe.transform({ word: 'manual' }, { type: 'body', metatype: CreateUserVocabDto }),
+      ).rejects.toThrow(BadRequestException);
+
+      // H7: UpdateUserVocabDto forbids mutating `word`
+      await expect(
+        pipe.transform(
+          { word: 'tampered', meaningVi: 'sửa lậu' },
+          { type: 'body', metatype: UpdateUserVocabDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // M10: UpdateUserVocabDto rejects null meaningVi while allowing empty string ""
+      await expect(
+        pipe.transform({ meaningVi: null }, { type: 'body', metatype: UpdateUserVocabDto }),
+      ).rejects.toThrow(BadRequestException);
+      const validEmpty = await pipe.transform(
+        { meaningVi: '' },
+        { type: 'body', metatype: UpdateUserVocabDto },
+      );
+      expect(validEmpty.meaningVi).toBe('');
+
+      const passageId = new Types.ObjectId().toHexString();
+      examTestModel.findOne.mockReturnValue(
+        mockExecQuery({
+          _id: new Types.ObjectId(),
+          title: 'Published Reading',
+          status: ExamTestStatus.PUBLISHED,
+          createdBy: teacher._id,
+          parts: [
+            {
+              _id: new Types.ObjectId(passageId),
+              title: 'Passage 1',
+              ordinal: 1,
+              contentHtml:
+                '<p>Urban microclimate shifts rapidly near green roofs and resilient facades.</p>',
+            },
+          ],
+        }),
+      );
+
+      // H7: Word outside passage contentHtml is rejected
+      passageVocabModel.findOne.mockReturnValue(mockExecQuery(null));
+      notebookModel.findOne.mockReturnValue(mockExecQuery(null));
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId,
+          word: 'cryptocurrency',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // M7: Word matching teacher PassageVocab is auto-enriched on the server even with empty meaningVi
+      const teacherVocabId = new Types.ObjectId();
+      passageVocabModel.findOne.mockReturnValue(
+        mockExecQuery({
+          _id: teacherVocabId,
+          passageId,
+          word: 'microclimate',
+          normalizedWord: 'microclimate',
+          partOfSpeech: VocabPartOfSpeech.NOUN,
+          ipa: '/ˈmaɪ.krəʊˌklaɪ.mət/',
+          meaningVi: 'vi khí hậu',
+          paraphraseNote: 'local climate',
+        }),
+      );
+      notebookModel.create.mockImplementation(async (doc: any) => ({
+        _id: new Types.ObjectId(),
+        ...doc,
+      }));
+
+      const enriched = await service.createStudentNotebookEntry(student, {
+        passageId,
+        word: 'microclimate',
+        meaningVi: '',
+      });
+      expect(enriched.meaningVi).toBe('vi khí hậu');
+      expect(enriched.ipa).toBe('/ˈmaɪ.krəʊˌklaɪ.mət/');
+      expect(enriched.sourcePassageVocabId).toBe(teacherVocabId.toHexString());
+
+      // M7: Concurrent MongoDB duplicate key (11000) translates to 409 ConflictException
+      notebookModel.create.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: 11000 }));
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId,
+          word: 'microclimate',
+        }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('strictly enforces server-side passage existence, non-empty visible HTML, source metadata verification, and bulk duplicate safety (R3)', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+
+      // 1. Invalid passageId format rejected by DTO & service
+      await expect(
+        pipe.transform(
+          { passageId: 'not-an-objectid', word: 'habitat' },
+          { type: 'body', metatype: CreateUserVocabDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId: 'not-an-objectid',
+          word: 'habitat',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 2. Non-existent passageId rejected with NotFoundException (never bypassed!)
+      const missingPassageId = new Types.ObjectId().toHexString();
+      examTestModel.findOne.mockReturnValueOnce(mockExecQuery(null));
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId: missingPassageId,
+          word: 'arbitraryword',
+        }),
+      ).rejects.toThrow(NotFoundException);
+
+      // 3. Passage with empty/undefined contentHtml and no matching PassageVocab -> rejected!
+      const emptyPassageId = new Types.ObjectId().toHexString();
+      examTestModel.findOne.mockReturnValueOnce(
+        mockExecQuery({
+          _id: new Types.ObjectId(),
+          title: 'Empty Content Test',
+          status: ExamTestStatus.PUBLISHED,
+          createdBy: teacher._id,
+          parts: [{ _id: new Types.ObjectId(emptyPassageId), title: 'Empty P1', ordinal: 1 }],
+        }),
+      );
+      passageVocabModel.findOne.mockReturnValueOnce(mockExecQuery(null));
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId: emptyPassageId,
+          word: 'arbitraryword',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 4. Passage containing only blank HTML and hidden script/style -> rejected!
+      const blankHtmlPassageId = new Types.ObjectId().toHexString();
+      examTestModel.findOne.mockReturnValueOnce(
+        mockExecQuery({
+          _id: new Types.ObjectId(),
+          title: 'Blank HTML Test',
+          status: ExamTestStatus.PUBLISHED,
+          createdBy: teacher._id,
+          parts: [
+            {
+              _id: new Types.ObjectId(blankHtmlPassageId),
+              title: 'Blank P1',
+              ordinal: 1,
+              contentHtml: '<p>   &nbsp; <br/> </p><script>hiddenword</script><style>.x{}</style>',
+            },
+          ],
+        }),
+      );
+      passageVocabModel.findOne.mockReturnValueOnce(mockExecQuery(null));
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId: blankHtmlPassageId,
+          word: 'hiddenword',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 5. Foreign testId or foreign sourcePassageVocabId rejected; spoofed titles overwritten by server metadata
+      const realTestId = new Types.ObjectId();
+      const foreignTestId = new Types.ObjectId();
+      const validPassageId = new Types.ObjectId().toHexString();
+      const foreignVocabId = new Types.ObjectId();
+
+      examTestModel.findOne.mockReturnValue(
+        mockExecQuery({
+          _id: realTestId,
+          title: 'Verified Server Test Title',
+          status: ExamTestStatus.PUBLISHED,
+          createdBy: teacher._id,
+          parts: [
+            {
+              _id: new Types.ObjectId(validPassageId),
+              title: 'Verified Server Passage Title',
+              ordinal: 1,
+              contentHtml: '<p>Photosynthesis converts sunlight into chemical energy.</p>',
+            },
+          ],
+        }),
+      );
+
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId: validPassageId,
+          testId: foreignTestId.toHexString(),
+          word: 'photosynthesis',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      passageVocabModel.findOne.mockReturnValueOnce(
+        mockExecQuery({
+          _id: foreignVocabId,
+          passageId: new Types.ObjectId().toHexString(), // different passage!
+          word: 'photosynthesis',
+        }),
+      );
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId: validPassageId,
+          sourcePassageVocabId: foreignVocabId.toHexString(),
+          word: 'photosynthesis',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      passageVocabModel.findOne.mockReturnValueOnce(mockExecQuery(null));
+      notebookModel.findOne.mockReturnValueOnce(mockExecQuery(null));
+      notebookModel.create.mockImplementationOnce(async (doc: any) => ({
+        _id: new Types.ObjectId(),
+        ...doc,
+      }));
+      const savedEntry = await service.createStudentNotebookEntry(student, {
+        passageId: validPassageId,
+        sourcePassageTitle: 'SPOOFED CLIENT PASSAGE',
+        sourceTestTitle: 'SPOOFED CLIENT TEST',
+        word: 'photosynthesis',
+      });
+      expect(savedEntry.testId).toBe(realTestId.toHexString());
+      expect(savedEntry.sourcePassageTitle).toBe('Verified Server Passage Title');
+      expect(savedEntry.sourceTestTitle).toBe('Verified Server Test Title');
+      expect(savedEntry.meaningVi).toBe('');
+
+      // 6. Bulk save ignores client-supplied items[] and handles concurrent 11000 duplicate key gracefully
+      passageVocabModel.find.mockReturnValueOnce(
+        mockExecQuery([
+          {
+            _id: new Types.ObjectId(),
+            passageId: validPassageId,
+            word: 'photosynthesis',
+            partOfSpeech: VocabPartOfSpeech.NOUN,
+            meaningVi: 'quang hợp',
+          },
+        ]),
+      );
+      notebookModel.find.mockReturnValueOnce(mockExecQuery([]));
+      notebookModel.insertMany.mockRejectedValueOnce(
+        Object.assign(new Error('E11000 bulk dup'), { code: 11000, insertedDocs: [] }),
+      );
+      const bulkDupRes = await service.bulkSaveFromPassage(student, {
+        passageId: validPassageId,
+        items: [
+          {
+            word: 'client-injected-fake-word',
+            meaningVi: 'từ giả mạo từ client',
+          },
+        ],
+      });
+      expect(bulkDupRes.savedCount).toBe(0);
+      expect(bulkDupRes.skippedCount).toBe(1);
+    });
+
+    it('normalizes inline HTML tags, block tags, HTML entities, and smart apostrophes consistently without loosening validation (R12)', async () => {
+      const passageId = new Types.ObjectId().toHexString();
+      examTestModel.findOne.mockReturnValue(
+        mockExecQuery({
+          _id: new Types.ObjectId(),
+          title: 'Inline HTML Reading',
+          status: ExamTestStatus.PUBLISHED,
+          createdBy: teacher._id,
+          parts: [
+            {
+              _id: new Types.ObjectId(passageId),
+              title: 'Passage Inline',
+              ordinal: 1,
+              contentHtml:
+                '<p>Using a micro<em>scope</em>, <strong>climate</strong> change researchers analyzed John&rsquo;s R&amp;D&#160;samples and <span>bi</span><b>o</b><i>luminescence</i>&#33;</p><p>Next paragraph starts cleanly.</p>',
+            },
+          ],
+        }),
+      );
+      passageVocabModel.findOne.mockReturnValue(mockExecQuery(null));
+      notebookModel.findOne.mockReturnValue(mockExecQuery(null));
+      notebookModel.create.mockImplementation(async (doc: any) => ({
+        _id: new Types.ObjectId(),
+        ...doc,
+      }));
+
+      // 1. micro<em>scope</em> -> microscope
+      const m1 = await service.createStudentNotebookEntry(student, {
+        passageId,
+        word: 'microscope',
+      });
+      expect(m1.word).toBe('microscope');
+
+      // 2. <strong>climate</strong> change -> climate change
+      const m2 = await service.createStudentNotebookEntry(student, {
+        passageId,
+        word: 'climate change',
+      });
+      expect(m2.word).toBe('climate change');
+
+      // 3. John's and John’s both match John&rsquo;s
+      const m3a = await service.createStudentNotebookEntry(student, {
+        passageId,
+        word: "John's",
+      });
+      expect(m3a.word).toBe("John's");
+
+      const m3b = await service.createStudentNotebookEntry(student, {
+        passageId,
+        word: 'John’s',
+      });
+      expect(m3b.word).toBe('John’s');
+
+      // 4. &amp;, &#160; (NBSP), numeric HTML entities -> R&D samples
+      const m4 = await service.createStudentNotebookEntry(student, {
+        passageId,
+        word: 'R&D samples',
+      });
+      expect(m4.word).toBe('R&D samples');
+
+      // 5. Word spanning multiple inline tags: <span>bi</span><b>o</b><i>luminescence</i>
+      const m5 = await service.createStudentNotebookEntry(student, {
+        passageId,
+        word: 'bioluminescence',
+      });
+      expect(m5.word).toBe('bioluminescence');
+
+      // 6. Block boundary between </p><p> preserves space (does NOT concatenate into "bioluminescence!next")
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId,
+          word: 'nonexistentword',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('enforces Unicode whole-word boundaries, rejects pure punctuation tokens, and decodes extended HTML entities (FR-M3)', async () => {
+      const passageId = new Types.ObjectId().toHexString();
+      examTestModel.findOne.mockReturnValue(
+        mockExecQuery({
+          _id: new Types.ObjectId(),
+          title: 'Boundary & Entities Reading',
+          status: ExamTestStatus.PUBLISHED,
+          createdBy: teacher._id,
+          parts: [
+            {
+              _id: new Types.ObjectId(passageId),
+              title: 'Passage Entities',
+              ordinal: 1,
+              contentHtml:
+                '<p>Photosynthesis illuminates the historic fa&ccedil;ade of the caf&eacute;.</p>',
+            },
+          ],
+        }),
+      );
+      passageVocabModel.findOne.mockReturnValue(mockExecQuery(null));
+      notebookModel.findOne.mockReturnValue(mockExecQuery(null));
+      notebookModel.create.mockImplementation(async (doc: any) => ({
+        _id: new Types.ObjectId(),
+        ...doc,
+      }));
+
+      // 1. Pure punctuation token "." rejected
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId,
+          word: '.',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 2. Arbitrary mid-word substring "tosynthe" rejected
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId,
+          word: 'tosynthe',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 3. Extended named HTML entities &ccedil; and &eacute; match whole words cleanly
+      const facadeEntry = await service.createStudentNotebookEntry(student, {
+        passageId,
+        word: 'façade',
+      });
+      expect(facadeEntry.word).toBe('façade');
+
+      const cafeEntry = await service.createStudentNotebookEntry(student, {
+        passageId,
+        word: 'café',
+      });
+      expect(cafeEntry.word).toBe('café');
     });
   });
 });

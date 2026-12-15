@@ -2987,12 +2987,20 @@ export function dispatchExamV2MockRequest<T>(
 
   if (pathname === "/vocabulary/notebook" && method === "POST") {
     const req = (body ?? {}) as Partial<CreateUserVocabRequest>;
+    const cleanPassageId = req.passageId?.trim();
+    if (!cleanPassageId) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "PASSAGE_REQUIRED",
+        message: "Chỉ được đánh dấu từ vựng trực tiếp từ bài đọc Reading.",
+      });
+    }
     const normalized = String(req.word || "").trim().replace(/\s+/g, " ").toLowerCase();
     const dup = state.userVocabNotebooks.find(
       (n) =>
         n.userId === currentUser.id &&
         n.word.trim().toLowerCase() === normalized &&
-        (n.passageId ?? undefined) === (req.passageId?.trim() || undefined),
+        (n.passageId ?? undefined) === cleanPassageId,
     );
     if (dup) {
       throw new ApiError({
@@ -3001,22 +3009,30 @@ export function dispatchExamV2MockRequest<T>(
         message: `Từ "${req.word}" đã được lưu trong bài đọc này.`,
       });
     }
+    const matchedTeacher = (state.passageVocabs[cleanPassageId] ?? []).find(
+      (v) => v.word.trim().toLowerCase() === normalized,
+    );
     const nowIso = new Date().toISOString();
     const created: UserVocabNotebookEntry = {
       id: `uvoc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       userId: currentUser.id,
-      passageId: req.passageId?.trim() || undefined,
-      testId: req.testId,
+      passageId: cleanPassageId,
+      testId: req.testId ?? matchedTeacher?.testId,
       sourcePassageTitle: req.sourcePassageTitle,
       sourceTestTitle: req.sourceTestTitle,
-      sourcePassageVocabId: req.sourcePassageVocabId,
-      word: String(req.word || "").trim(),
-      partOfSpeech: req.partOfSpeech ?? "n",
-      ipa: req.ipa?.trim() || undefined,
-      meaningVi: String(req.meaningVi || "").trim(),
-      contextSentence: req.contextSentence?.trim() || undefined,
+      sourcePassageVocabId: req.sourcePassageVocabId ?? matchedTeacher?.id,
+      word: matchedTeacher?.word ?? String(req.word || "").trim(),
+      partOfSpeech:
+        req.partOfSpeech ??
+        matchedTeacher?.partOfSpeech ??
+        (normalized.includes(" ") ? "phrase" : "n"),
+      ipa: req.ipa?.trim() || matchedTeacher?.ipa || undefined,
+      meaningVi: String(req.meaningVi || "").trim() || matchedTeacher?.meaningVi || "",
+      contextSentence:
+        req.contextSentence?.trim() || matchedTeacher?.contextSentence || undefined,
       personalNote: req.personalNote?.trim() || undefined,
-      paraphraseNote: req.paraphraseNote?.trim() || undefined,
+      paraphraseNote:
+        req.paraphraseNote?.trim() || matchedTeacher?.paraphraseNote || undefined,
       status: req.status ?? "learning",
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -3031,11 +3047,10 @@ export function dispatchExamV2MockRequest<T>(
       testId?: string;
       sourcePassageTitle?: string;
       sourceTestTitle?: string;
-      items?: Array<UpsertPassageVocabInput & { id?: string }>;
     };
     const passageId = String(req.passageId || "").trim();
     const sourceItems: Array<UpsertPassageVocabInput & { id?: string }> =
-      state.passageVocabs[passageId] ?? req.items ?? [];
+      state.passageVocabs[passageId] ?? [];
     const existingSet = new Set(
       state.userVocabNotebooks
         .filter((n) => n.userId === currentUser.id && n.passageId === passageId)
@@ -3095,9 +3110,17 @@ export function dispatchExamV2MockRequest<T>(
     );
     if (idx === -1) mockNotFound("Không tìm thấy mục từ vựng.");
     if (method === "PATCH") {
+      const rawPatch = (body ?? {}) as Record<string, unknown>;
+      if ("word" in rawPatch) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "IMMUTABLE_WORD",
+          message: "Không thể thay đổi từ gốc đã đánh dấu từ bài đọc.",
+        });
+      }
       state.userVocabNotebooks[idx] = {
         ...state.userVocabNotebooks[idx]!,
-        ...((body ?? {}) as UpdateUserVocabRequest),
+        ...(rawPatch as UpdateUserVocabRequest),
         updatedAt: new Date().toISOString(),
       };
       return { handled: true, data: state.userVocabNotebooks[idx] as T };

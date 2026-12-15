@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -16,9 +16,16 @@ import {
 } from "lucide-react";
 import { ExamListeningPlayer } from "@/components/exam/exam-listening-player";
 import {
+  ReadingAnnotationPopover,
+  ReadingAnnotationToolbarControls,
+  ReadingSelectionMenu,
+  useReadingPassageAnnotations,
+  type MarkWordFromPassagePayload,
+} from "@/components/exam/reading-annotations";
+import {
   ReadingVocabToolbarButton,
   ReadingVocabWorkspace,
-  usePassageSelectionCapture,
+  type MarkWordRequest,
 } from "@/components/exam/reading-vocab-workspace";
 import {
   AnimatedCount,
@@ -43,12 +50,18 @@ export default function StudentExamResultPage() {
   const [selectedTranscriptPartId, setSelectedTranscriptPartId] = useState<string>("");
   const [selectedReadingPartId, setSelectedReadingPartId] = useState<string>("");
   const [vocabDrawerOpen, setVocabDrawerOpen] = useState(false);
+  const [markRequest, setMarkRequest] = useState<MarkWordRequest | null>(null);
   const readingReviewPassageRef = useRef<HTMLDivElement>(null);
-  const {
-    candidate: readingSelectionCandidate,
-    captureSelection: captureReadingSelection,
-    clearCandidate: clearReadingSelection,
-  } = usePassageSelectionCapture(readingReviewPassageRef, true);
+
+  const handleMarkWord = useCallback((payload: MarkWordFromPassagePayload) => {
+    setMarkRequest({
+      id: Date.now() + Math.random(),
+      annotationId: payload.annotationId,
+      passageId: payload.passageId,
+      word: payload.word,
+      contextSentence: payload.contextSentence,
+    });
+  }, []);
 
   const resultQuery = useQuery({
     queryKey: examKeys.attemptResult(attemptId),
@@ -86,6 +99,11 @@ export default function StudentExamResultPage() {
     reviewParts.find((p) => p.id === selectedTranscriptPartId) ?? reviewParts[0];
   const activeReadingPart =
     reviewParts.find((p) => p.id === selectedReadingPartId) ?? reviewParts[0];
+  const readingAnn = useReadingPassageAnnotations(readingReviewPassageRef, {
+    passageId: activeReadingPart?.id ?? "",
+    enabled: Boolean(activeReadingPart?.id),
+    onMarkWord: handleMarkWord,
+  });
   const filteredReviewItems =
     reviewFilter === "WRONG_ONLY"
       ? reviewItems.filter((item) => !item.isCorrect)
@@ -384,14 +402,23 @@ export default function StudentExamResultPage() {
                       </h2>
                     </div>
                     <p className="mt-0.5 text-xs text-slate-600">
-                      Bôi đen từ bất kỳ trên bài đọc để lưu vào sổ cá nhân hoặc mở Sổ từ vựng gợi ý từ Giảng viên.
+                      Bôi đen chữ trên bài đọc để Highlight, thêm Note hoặc Đánh dấu từ trực tiếp vào Sổ từ vựng.
                     </p>
                   </div>
-                  <ReadingVocabToolbarButton
-                    passageId={activeReadingPart.id}
-                    enabled
-                    onClick={() => setVocabDrawerOpen(true)}
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ReadingAnnotationToolbarControls
+                      notes={readingAnn.notes}
+                      highlightCount={readingAnn.highlightCount}
+                      onOpenNote={readingAnn.openNoteEditorById}
+                      onRemoveNote={readingAnn.removeAnnotation}
+                      onClearHighlights={readingAnn.clearHighlightsOnly}
+                    />
+                    <ReadingVocabToolbarButton
+                      passageId={activeReadingPart.id}
+                      enabled
+                      onClick={() => setVocabDrawerOpen(true)}
+                    />
+                  </div>
                 </div>
 
                 {reviewParts.length > 1 && (
@@ -416,21 +443,48 @@ export default function StudentExamResultPage() {
 
                 <div
                   ref={readingReviewPassageRef}
-                  onMouseUp={captureReadingSelection}
-                  onTouchEnd={captureReadingSelection}
                   className="max-h-[420px] select-text overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 text-[15px] leading-7 text-slate-800 shadow-2xs"
                 >
-                  <p className="mb-3 text-sm font-bold text-slate-900">
-                    {activeReadingPart.passageTitle ?? activeReadingPart.title}
-                  </p>
-                  {activeReadingPart.passageHtml ? (
-                    <SafeHtml html={activeReadingPart.passageHtml} preset="richText" />
-                  ) : (
-                    <p className="text-xs italic text-slate-500">
-                      Nội dung bài đọc không có sẵn ở chế độ xem tóm tắt này.
-                    </p>
-                  )}
+                  {reviewParts.map((part) => {
+                    const isCurrent = part.id === activeReadingPart.id;
+                    return (
+                      <div
+                        key={part.id}
+                        data-reading-passage-id={part.id}
+                        onMouseUp={readingAnn.captureSelection}
+                        onTouchEnd={readingAnn.captureSelection}
+                        onClick={readingAnn.handlePassageClick}
+                        className={isCurrent ? "block" : "hidden"}
+                      >
+                        <p className="mb-3 text-sm font-bold text-slate-900">
+                          {part.passageTitle ?? part.title}
+                        </p>
+                        {part.passageHtml ? (
+                          <SafeHtml html={part.passageHtml} preset="richText" />
+                        ) : (
+                          <p className="text-xs italic text-slate-500">
+                            Nội dung bài đọc không có sẵn ở chế độ xem tóm tắt này.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
+
+                <ReadingSelectionMenu
+                  selection={readingAnn.selectionMenu}
+                  canMarkWord
+                  onHighlight={readingAnn.applyHighlight}
+                  onNote={readingAnn.startNoteFromSelection}
+                  onMarkWord={readingAnn.applyMarkWord}
+                />
+
+                <ReadingAnnotationPopover
+                  popover={readingAnn.activePopover}
+                  onChangePopover={readingAnn.setActivePopover}
+                  onSaveNote={readingAnn.saveNote}
+                  onRemove={readingAnn.removeAnnotation}
+                />
 
                 <ReadingVocabWorkspace
                   passageId={activeReadingPart.id}
@@ -440,8 +494,10 @@ export default function StudentExamResultPage() {
                   enabled
                   drawerOpen={vocabDrawerOpen}
                   onOpenDrawerChange={setVocabDrawerOpen}
-                  selectionCandidate={readingSelectionCandidate}
-                  onClearSelection={clearReadingSelection}
+                  markRequest={markRequest}
+                  onMarkRequestHandled={() => setMarkRequest(null)}
+                  onMarkWordConfirm={readingAnn.confirmMarkedAnnotation}
+                  onMarkWordRollback={readingAnn.rollbackMarkedAnnotation}
                 />
               </Card>
             )}
