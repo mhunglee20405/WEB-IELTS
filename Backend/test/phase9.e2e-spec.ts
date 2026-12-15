@@ -37,6 +37,7 @@ describe('Phase 9: IELTS Exam Modes, Question Bank & Reading Translation (e2e)',
 
   let readingTestId: string;
   let listeningTestId: string;
+  let uploadedAudioAssetId: string;
   let passage1Id: string;
   let passage2Id: string;
   let section1Id: string;
@@ -161,6 +162,11 @@ describe('Phase 9: IELTS Exam Modes, Question Bank & Reading Translation (e2e)',
 
   afterAll(async () => {
     if (connection) {
+      if (uploadedAudioAssetId && Types.ObjectId.isValid(uploadedAudioAssetId)) {
+        await connection
+          .collection('audio_assets')
+          .deleteMany({ _id: new Types.ObjectId(uploadedAudioAssetId) });
+      }
       await connection.collection('exam_tests').deleteMany({ title: new RegExp(`.*${runSuffix}.*`) });
       await connection.collection('exam_attempts').deleteMany({ studentId: new Types.ObjectId(student1Id) });
       await connection.collection('translation_submissions').deleteMany({ studentId: new Types.ObjectId(student1Id) });
@@ -333,11 +339,12 @@ describe('Phase 9: IELTS Exam Modes, Question Bank & Reading Translation (e2e)',
 
       expect(upRes.body.data).toHaveProperty('uploadUrl');
       const assetId = upRes.body.data.assetId;
+      uploadedAudioAssetId = assetId;
 
       // Playback before upload completes is rejected with 400
       await request(app.getHttpServer())
         .get(`/api/v1/media/audio/${assetId}/playback`)
-        .set('Authorization', `Bearer ${student1Token}`)
+        .set('Authorization', `Bearer ${teacher1Token}`)
         .expect(400);
 
       // 2. Teacher streams valid MP3 binary (ID3 header) to HMAC-signed uploadUrl
@@ -352,7 +359,74 @@ describe('Phase 9: IELTS Exam Modes, Question Bank & Reading Translation (e2e)',
         .send(mp3Buffer)
         .expect(200);
 
-      // 3. Student retrieves signed playback URL once asset is READY
+      // 3. Owner teacher can preview READY asset immediately, while Student is denied (403) until asset is published
+      const ownerPlayRes = await request(app.getHttpServer())
+        .get(`/api/v1/media/audio/${assetId}/playback`)
+        .set('Authorization', `Bearer ${teacher1Token}`)
+        .expect(200);
+      expect(ownerPlayRes.body.data).toHaveProperty('streamUrl');
+
+      await request(app.getHttpServer())
+        .get(`/api/v1/media/audio/${assetId}/playback`)
+        .set('Authorization', `Bearer ${student1Token}`)
+        .expect(403);
+
+      // 4. Teacher attaches asset to a Listening test and publishes it -> Student retrieves signed playback URL (200)
+      const listTestRes = await request(app.getHttpServer())
+        .post('/api/v1/teacher/exam-tests')
+        .set('Authorization', `Bearer ${teacher1Token}`)
+        .send({
+          title: `IELTS Listening Audio Test ${runSuffix}`,
+          skill: ExamSkill.LISTENING,
+          allowedModes: [ExamMode.PART, ExamMode.FULL],
+          passScore: 70,
+          fullDurationSeconds: 900,
+          examPreset: ExamPreset.CUSTOM,
+          description: 'Listening Section Playback Authorization Check',
+        })
+        .expect(201);
+      listeningTestId = listTestRes.body.data._id || listTestRes.body.data.id;
+
+      const secRes = await request(app.getHttpServer())
+        .post(`/api/v1/teacher/exam-tests/${listeningTestId}/parts`)
+        .set('Authorization', `Bearer ${teacher1Token}`)
+        .send({
+          type: PartType.SECTION,
+          ordinal: 1,
+          title: 'Section 1: Campus Library Audio',
+          audioAssetId: assetId,
+          durationSeconds: 900,
+        })
+        .expect(201);
+      section1Id = secRes.body.data.parts[0].id;
+
+      await request(app.getHttpServer())
+        .post(
+          `/api/v1/teacher/exam-tests/${listeningTestId}/parts/${section1Id}/question-groups`,
+        )
+        .set('Authorization', `Bearer ${teacher1Token}`)
+        .send({
+          title: 'Question 1',
+          instruction: 'Write NO MORE THAN ONE WORD AND/OR A NUMBER.',
+          type: ExamQuestionType.SHORT_ANSWER,
+          order: 1,
+          questions: [
+            {
+              number: 1,
+              prompt: 'Library opening hour:',
+              type: ExamQuestionType.SHORT_ANSWER,
+              points: 1,
+              grading: { acceptedKeys: ['9am'] },
+            },
+          ],
+        })
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/teacher/exam-tests/${listeningTestId}/publish`)
+        .set('Authorization', `Bearer ${teacher1Token}`)
+        .expect(200);
+
       const playRes = await request(app.getHttpServer())
         .get(`/api/v1/media/audio/${assetId}/playback`)
         .set('Authorization', `Bearer ${student1Token}`)
