@@ -1,7 +1,12 @@
 import { canAttemptAssignment } from "@/lib/student/assignment-access";
 import type { AssignmentFilterTab } from "../types";
 import { estimateBandFromPercent as estimateBand } from "../../estimate-band";
-import { getMonthKeyInTimezone, getVnDailyWindowSync, getZonedDateParts } from "@/lib/time/vn-time";
+import {
+  addDaysToDateKey,
+  getMonthKeyInTimezone,
+  getVnDailyWindowSync,
+  getZonedDateParts,
+} from "@/lib/time/vn-time";
 import { ApiError } from "../error";
 import type { BootstrapAdminPayload } from "../endpoints/system";
 import {
@@ -117,24 +122,24 @@ function getOrCreateMockTranslationWorkspace(
     : [];
   const passages = v2Test
     ? scopedParts.map((p) => ({
-        passageId: p.id,
-        partNumber: p.partNumber,
-        title: p.title,
-        passageTitle: p.passageTitle ?? p.title,
-        passageHtml: p.passageHtml ?? "",
-        passageVocabs: mockState.examV2.passageVocabs[p.id] ?? [],
-      }))
+      passageId: p.id,
+      partNumber: p.partNumber,
+      title: p.title,
+      passageTitle: p.passageTitle ?? p.title,
+      passageHtml: p.passageHtml ?? "",
+      passageVocabs: mockState.examV2.passageVocabs[p.id] ?? [],
+    }))
     : exercise
       ? [
-          {
-            passageId: exercise.id,
-            partNumber: 1,
-            title: exercise.title,
-            passageTitle: exercise.title,
-            passageHtml: exercise.passageHtml ?? "",
-            passageVocabs: mockState.examV2.passageVocabs[exercise.id] ?? [],
-          },
-        ]
+        {
+          passageId: exercise.id,
+          partNumber: 1,
+          title: exercise.title,
+          passageTitle: exercise.title,
+          passageHtml: exercise.passageHtml ?? "",
+          passageVocabs: mockState.examV2.passageVocabs[exercise.id] ?? [],
+        },
+      ]
       : [];
   const workspace = (mockState.translations[saId] ??= {
     translationId: `tr-${saId}`,
@@ -663,8 +668,68 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         requestId: `mock-${Date.now()}`,
       });
     }
+    const rawBody = body as CreateCourseRequest & {
+      startAt?: string | null;
+      endAt?: string | null;
+    };
+    const toMockVnDateKey = (val: string): string => {
+      const trimmed = val.trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        const parsed = new Date(`${trimmed}T00:00:00Z`);
+        if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== trimmed) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "INVALID_COURSE_DATE",
+            message: "Định dạng ngày khóa học không hợp lệ.",
+            requestId: `mock-${Date.now()}`,
+          });
+        }
+        return trimmed;
+      }
+      const parsed = new Date(trimmed);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "INVALID_COURSE_DATE",
+          message: "Định dạng ngày khóa học không hợp lệ.",
+          requestId: `mock-${Date.now()}`,
+        });
+      }
+      return getZonedDateParts(parsed).dateKey;
+    };
+    const createStartRaw =
+      typeof body.startDate === "string" && body.startDate.trim()
+        ? body.startDate.trim()
+        : typeof rawBody.startAt === "string" && rawBody.startAt.trim()
+          ? rawBody.startAt.trim()
+          : undefined;
+    const createEndRaw =
+      typeof body.endDate === "string" && body.endDate.trim()
+        ? body.endDate.trim()
+        : typeof rawBody.endAt === "string" && rawBody.endAt.trim()
+          ? rawBody.endAt.trim()
+          : undefined;
+    const createStartKey = createStartRaw ? toMockVnDateKey(createStartRaw) : undefined;
+    const createEndKey = createEndRaw ? toMockVnDateKey(createEndRaw) : undefined;
+    const resolvedCreateEnd = createEndRaw ?? (createStartKey ? addDaysToDateKey(createStartKey, 84) : undefined);
+    if (createStartKey && resolvedCreateEnd && createStartKey > toMockVnDateKey(resolvedCreateEnd)) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "INVALID_COURSE_DATE_RANGE",
+        message: "Ngày khai giảng không được lớn hơn ngày kết thúc.",
+        requestId: `mock-${Date.now()}`,
+      });
+    }
+    const todayKeyForCreate = getZonedDateParts(new Date()).dateKey;
+    const requestedCreateStatus = (body.status ?? "active") as CourseStatus;
+    const effectiveCreateStatus: CourseStatus =
+      requestedCreateStatus === "active" || requestedCreateStatus === "upcoming"
+        ? createStartKey && createStartKey > todayKeyForCreate
+          ? "upcoming"
+          : "active"
+        : requestedCreateStatus;
     const created = {
-      id: `crs-${Date.now()}`,
+      id: `crs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       code: body.code,
       title: body.title,
       description: body.description,
@@ -673,11 +738,11 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       targetBand: body.targetBand,
       teacherId: body.teacherId,
       teacherName: mockState.users.find((u) => u.id === body.teacherId)?.fullName,
-      status: (body.status ?? "active") as CourseStatus,
+      status: effectiveCreateStatus,
       timezone: body.timezone ?? "Asia/Ho_Chi_Minh",
       studentCount: 0,
-      startDate: body.startDate ?? undefined,
-      endDate: body.endDate ?? undefined,
+      startDate: createStartRaw,
+      endDate: resolvedCreateEnd ?? createEndKey,
       defaultMeetUrl: body.defaultMeetUrl ?? undefined,
       weeklySchedule: body.weeklySchedule ?? [],
       createdAt: new Date().toISOString(),
@@ -774,6 +839,54 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       };
       list.push(entry);
       course.studentCount = list.filter((s) => s.status === "active").length;
+      if (entry.status === "active") {
+        const nowMs = Date.now();
+        const existingAssignments = mockState.assignments.filter(
+          (a) =>
+            a.courseId === courseId &&
+            (a.status === "active" || a.status === "scheduled") &&
+            Date.parse(a.dueAt) > nowMs,
+        );
+        for (const asg of existingAssignments) {
+          const alreadyHas = mockState.studentAssignments.some(
+            (sa) => sa.assignmentId === asg.id && sa.studentId === student.id,
+          );
+          if (!alreadyHas) {
+            mockState.studentAssignments.unshift({
+              studentAssignmentId: `sa-${Date.now()}-${asg.id}-${student.id}`,
+              assignmentId: asg.id,
+              courseId: asg.courseId,
+              courseTitle: course.title,
+              studentId: student.id,
+              studentName: student.fullName,
+              title: asg.title,
+              exerciseType: asg.exerciseType ?? "reading",
+              assignedDate: asg.assignedDate,
+              openAt: asg.openAt,
+              dueAt: asg.dueAt,
+              effectiveDueAt: asg.dueAt,
+              timezone: asg.timezone,
+              status: "not_started",
+              attemptsCount: 0,
+              bestScore: null,
+              passed: false,
+              answerReviewUnlocked: false,
+              translationAvailable: false,
+              translationStatus: "not_started",
+              penaltyApplied: false,
+              examTestId: asg.examTestId,
+              testId: asg.examTestId,
+              requiredScope: asg.requiredScope,
+              requiredPartId: asg.requiredPartId ?? null,
+              allowedModes: asg.allowedModes,
+              durationSecondsOverride: asg.durationSecondsOverride ?? null,
+              maxAttempts: asg.maxAttempts ?? null,
+              allowRetake: asg.allowRetake ?? true,
+              strictExamMode: Boolean(asg.strictExamMode),
+            });
+          }
+        }
+      }
       return entry as T;
     }
     if (method === "DELETE" && studentId) {
@@ -801,7 +914,146 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
           requestId: `mock-${Date.now()}`,
         });
       }
-      Object.assign(course, patch);
+      const rawPatch = patch as UpdateCourseRequest & {
+        startAt?: string | null;
+        endAt?: string | null;
+      };
+      const normPatchField = (val: unknown): string | null | undefined => {
+        if (val === undefined) return undefined;
+        if (val === null) return null;
+        if (typeof val !== "string") {
+          throw new ApiError({
+            statusCode: 400,
+            code: "INVALID_COURSE_DATE",
+            message: "Định dạng ngày khóa học không hợp lệ.",
+            requestId: `mock-${Date.now()}`,
+          });
+        }
+        const t = val.trim();
+        return t === "" ? null : t;
+      };
+      const parseMockDateKey = (val: string): string => {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+          const d = new Date(`${val}T00:00:00Z`);
+          if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== val) {
+            throw new ApiError({
+              statusCode: 400,
+              code: "INVALID_COURSE_DATE",
+              message: "Định dạng ngày khóa học không hợp lệ.",
+              requestId: `mock-${Date.now()}`,
+            });
+          }
+          return val;
+        }
+        const d = new Date(val);
+        if (Number.isNaN(d.getTime())) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "INVALID_COURSE_DATE",
+            message: "Định dạng ngày khóa học không hợp lệ.",
+            requestId: `mock-${Date.now()}`,
+          });
+        }
+        return getZonedDateParts(d).dateKey;
+      };
+
+      const normStartDate = normPatchField(patch.startDate);
+      const normStartAt = normPatchField(rawPatch.startAt);
+      if (normStartDate !== undefined && normStartAt !== undefined) {
+        if ((normStartDate === null) !== (normStartAt === null)) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "CONFLICTING_COURSE_DATES",
+            message: "startAt và startDate mâu thuẫn.",
+            requestId: `mock-${Date.now()}`,
+          });
+        }
+        if (normStartDate && normStartAt && parseMockDateKey(normStartDate) !== parseMockDateKey(normStartAt)) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "CONFLICTING_COURSE_DATES",
+            message: "startAt và startDate mâu thuẫn.",
+            requestId: `mock-${Date.now()}`,
+          });
+        }
+      }
+
+      const normEndDate = normPatchField(patch.endDate);
+      const normEndAt = normPatchField(rawPatch.endAt);
+      if (normEndDate !== undefined && normEndAt !== undefined) {
+        if ((normEndDate === null) !== (normEndAt === null)) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "CONFLICTING_COURSE_DATES",
+            message: "endAt và endDate mâu thuẫn.",
+            requestId: `mock-${Date.now()}`,
+          });
+        }
+        if (normEndDate && normEndAt && parseMockDateKey(normEndDate) !== parseMockDateKey(normEndAt)) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "CONFLICTING_COURSE_DATES",
+            message: "endAt và endDate mâu thuẫn.",
+            requestId: `mock-${Date.now()}`,
+          });
+        }
+      }
+
+      const isClearingStart = normStartDate === null || normStartAt === null;
+      const rawNewStart = !isClearingStart ? (normStartDate ?? normStartAt) : undefined;
+      if (rawNewStart) parseMockDateKey(rawNewStart);
+      const resolvedStartDate = isClearingStart
+        ? undefined
+        : rawNewStart
+          ? rawNewStart
+          : course.startDate;
+      const resolvedStartKey = resolvedStartDate ? parseMockDateKey(resolvedStartDate) : undefined;
+
+      const isClearingEnd = normEndDate === null || normEndAt === null;
+      const rawNewEnd = !isClearingEnd ? (normEndDate ?? normEndAt) : undefined;
+      if (rawNewEnd) parseMockDateKey(rawNewEnd);
+      const default12wEnd = resolvedStartKey ? addDaysToDateKey(resolvedStartKey, 84) : undefined;
+      const isAddingStartToUndated = !course.startDate && !course.endDate && Boolean(rawNewStart);
+      const resolvedEndDate = rawNewEnd
+        ? rawNewEnd
+        : isClearingEnd
+          ? default12wEnd
+          : isAddingStartToUndated
+            ? default12wEnd
+            : course.endDate;
+      if (resolvedStartKey && resolvedEndDate && resolvedStartKey > parseMockDateKey(resolvedEndDate)) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "INVALID_COURSE_DATE_RANGE",
+          message: "Ngày khai giảng không được lớn hơn ngày kết thúc.",
+          requestId: `mock-${Date.now()}`,
+        });
+      }
+
+      const prevStartKey = course.startDate ? parseMockDateKey(course.startDate) : undefined;
+      const requestedPatchStatus = (patch.status ?? course.status) as CourseStatus;
+      const todayKeyForPatch = getZonedDateParts(new Date()).dateKey;
+      const resolvedStatus: CourseStatus =
+        (resolvedStartKey !== prevStartKey || isClearingStart || patch.status !== undefined) &&
+          (requestedPatchStatus === "active" || requestedPatchStatus === "upcoming")
+          ? resolvedStartKey && resolvedStartKey > todayKeyForPatch
+            ? "upcoming"
+            : "active"
+          : requestedPatchStatus;
+      const cleanPatch: Record<string, unknown> = { ...patch };
+      delete cleanPatch.startAt;
+      delete cleanPatch.endAt;
+      Object.assign(course, cleanPatch, {
+        status: resolvedStatus,
+        startDate: resolvedStartDate,
+        endDate: resolvedEndDate,
+        defaultMeetUrl:
+          patch.defaultMeetUrl === null
+            ? undefined
+            : patch.defaultMeetUrl !== undefined
+              ? patch.defaultMeetUrl || undefined
+              : course.defaultMeetUrl,
+      });
       if (patch.teacherId) {
         course.teacherName =
           mockState.users.find((u) => u.id === patch.teacherId)?.fullName ?? course.teacherName;
@@ -1323,13 +1575,13 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         const passages =
           v2Test.skill === "READING"
             ? scopedParts.map((p) => ({
-                passageId: p.id,
-                partNumber: p.partNumber,
-                title: p.title,
-                passageTitle: p.passageTitle ?? p.title,
-                passageHtml: p.passageHtml ?? "",
-                passageVocabs: mockState.examV2.passageVocabs[p.id] ?? [],
-              }))
+              passageId: p.id,
+              partNumber: p.partNumber,
+              title: p.title,
+              passageTitle: p.passageTitle ?? p.title,
+              passageHtml: p.passageHtml ?? "",
+              passageVocabs: mockState.examV2.passageVocabs[p.id] ?? [],
+            }))
             : [];
         const flatQs = scopedParts.flatMap((p) =>
           p.questionGroups.flatMap((g) => g.questions),
@@ -1381,21 +1633,21 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         exerciseType: exercise!.type,
         ...(exercise!.type === "reading"
           ? {
-              passageId: exercise!.id,
-              passageTitle: exercise!.title,
-              passageHtml: exercise!.passageHtml ?? "",
-              passages: [
-                {
-                  passageId: exercise!.id,
-                  partNumber: 1,
-                  title: exercise!.title,
-                  passageTitle: exercise!.title,
-                  passageHtml: exercise!.passageHtml ?? "",
-                  passageVocabs: exVocabs,
-                },
-              ],
-              passageVocabs: exVocabs,
-            }
+            passageId: exercise!.id,
+            passageTitle: exercise!.title,
+            passageHtml: exercise!.passageHtml ?? "",
+            passages: [
+              {
+                passageId: exercise!.id,
+                partNumber: 1,
+                title: exercise!.title,
+                passageTitle: exercise!.title,
+                passageHtml: exercise!.passageHtml ?? "",
+                passageVocabs: exVocabs,
+              },
+            ],
+            passageVocabs: exVocabs,
+          }
           : {}),
         strictExamMode: Boolean(assignment?.strictExamMode),
         items: exercise!.questions.map((q) => ({
@@ -1839,6 +2091,31 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     headers: options.headers,
     currentUser: getCurrentUser(),
     strictExamModeByStudentAssignmentId,
+    legacyExercises: mockState.exercises.map((ex) => ({
+      id: ex.id,
+      title: ex.title,
+      type: ex.type,
+      status: ex.status,
+      passageHtml: ex.passageHtml,
+    })),
+    assignments: mockState.assignments.map((a) => ({
+      id: a.id,
+      exerciseId: a.exerciseId,
+      examTestId: a.examTestId ?? undefined,
+      status: a.status,
+      openAt: a.openAt,
+      strictExamMode: Boolean(a.strictExamMode),
+      passThreshold: a.passThreshold,
+    })),
+    studentAssignments: mockState.studentAssignments.map((sa) => ({
+      studentAssignmentId: sa.studentAssignmentId,
+      assignmentId: sa.assignmentId,
+      studentId: sa.studentId ?? "stu-01",
+      status: sa.status,
+      passed: Boolean(sa.passed),
+      bestScore: sa.bestScore ?? null,
+      strictExamMode: Boolean(sa.strictExamMode),
+    })),
   });
   if (v2Result.handled) {
     return v2Result.data as T;

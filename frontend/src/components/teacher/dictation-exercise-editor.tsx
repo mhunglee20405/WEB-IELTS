@@ -257,8 +257,12 @@ export function DictationExerciseEditor({
   }, [editRevision, initialExercise, syncEditorWithSavedDetail]);
 
   const saveMutation = useMutation({
-    mutationFn: async (publishAfterSave: boolean) => {
-      const payload = buildPayload();
+    mutationFn: async (vars: {
+      publishAfterSave: boolean;
+      build: typeof buildPayload;
+      currentExerciseId: string | undefined;
+    }) => {
+      const payload = vars.build();
       if (!payload.title) {
         throw createValidationError("Vui lòng nhập tiêu đề bài nghe chép chính tả.");
       }
@@ -266,9 +270,9 @@ export function DictationExerciseEditor({
         throw createValidationError("Vui lòng nhập ít nhất 1 câu nghe chép.");
       }
 
-      const wasCreatingNew = !effectiveExerciseId;
-      const saved = effectiveExerciseId
-        ? await dictationApi.teacherUpdate(effectiveExerciseId, payload)
+      const wasCreatingNew = !vars.currentExerciseId;
+      const saved = vars.currentExerciseId
+        ? await dictationApi.teacherUpdate(vars.currentExerciseId, payload)
         : await dictationApi.teacherCreate(payload);
 
       // FR-H3: Immediately sync local ID, sentence IDs, and editRevision after Step 1 succeeds
@@ -279,20 +283,20 @@ export function DictationExerciseEditor({
         router.replace(`/teacher/dictation/${encodeURIComponent(saved.id)}/edit`);
       }
 
-      if (publishAfterSave) {
+      if (vars.publishAfterSave) {
         const published = await dictationApi.teacherPublish(saved.id);
         queryClient.setQueryData(dictationKeys.teacherDetail(published.id), published);
         return published;
       }
       return saved;
     },
-    onSuccess: (saved, publishAfterSave) => {
+    onSuccess: (saved, vars) => {
       syncEditorWithSavedDetail(saved);
       queryClient.setQueryData(dictationKeys.teacherDetail(saved.id), saved);
       void queryClient.invalidateQueries({ queryKey: dictationKeys.root });
       setBanner({
         type: "success",
-        text: publishAfterSave
+        text: vars.publishAfterSave
           ? `Đã lưu và xuất bản bài "${saved.title}".`
           : saved.status === "PUBLISHED" || saved.hasUnpublishedDraft
             ? `Đã lưu bản nháp chỉnh sửa cho bài "${saved.title}" (bản đang xuất bản của học viên chưa bị thay đổi cho đến khi bấm Xuất bản).`
@@ -706,7 +710,13 @@ export function DictationExerciseEditor({
             variant="secondary"
             disabled={isUploadingAudio}
             loading={saveMutation.isPending}
-            onClick={() => saveMutation.mutate(false)}
+            onClick={() =>
+              saveMutation.mutate({
+                publishAfterSave: false,
+                build: buildPayload,
+                currentExerciseId: effectiveExerciseId,
+              })
+            }
           >
             <Save className="h-4 w-4" aria-hidden="true" />
             Lưu bản nháp
@@ -716,7 +726,13 @@ export function DictationExerciseEditor({
             variant="primary"
             disabled={isUploadingAudio}
             loading={saveMutation.isPending}
-            onClick={() => saveMutation.mutate(true)}
+            onClick={() =>
+              saveMutation.mutate({
+                publishAfterSave: true,
+                build: buildPayload,
+                currentExerciseId: effectiveExerciseId,
+              })
+            }
           >
             <Send className="h-4 w-4" aria-hidden="true" />
             {(currentStatus ?? initialExercise?.status) === "PUBLISHED"

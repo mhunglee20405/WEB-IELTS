@@ -202,10 +202,67 @@ export class CoursesService {
       courseType = CourseType.GROUP;
     }
 
-    const rawStart = dto.startAt || dto.startDate;
-    const startAtDate = rawStart ? new Date(rawStart) : undefined;
-    const rawEnd = dto.endAt || dto.endDate;
-    const endAtDate = rawEnd ? new Date(rawEnd) : undefined;
+    const normalizeCreateDate = (val: unknown): string | undefined => {
+      if (val === undefined || val === null) return undefined;
+      if (typeof val !== 'string') {
+        throw new BadRequestException('Invalid date format');
+      }
+      const trimmed = val.trim();
+      return trimmed === '' ? undefined : trimmed;
+    };
+    const parseCreateDate = (raw: string | undefined, label: string): Date | undefined => {
+      if (!raw) return undefined;
+      const parsed = new Date(raw);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new BadRequestException(`Invalid ${label} date`);
+      }
+      return parsed;
+    };
+    const normCreateStartAt = normalizeCreateDate(dto.startAt);
+    const normCreateStartDate = normalizeCreateDate(dto.startDate);
+    if (
+      normCreateStartAt &&
+      normCreateStartDate &&
+      new Date(normCreateStartAt.length === 10 ? `${normCreateStartAt}T00:00:00Z` : normCreateStartAt)
+        .getTime() !==
+        new Date(
+          normCreateStartDate.length === 10
+            ? `${normCreateStartDate}T00:00:00Z`
+            : normCreateStartDate,
+        ).getTime()
+    ) {
+      const k1 = new Date(parseCreateDate(normCreateStartAt, 'startAt')!.getTime() + 7 * 3600_000)
+        .toISOString()
+        .slice(0, 10);
+      const k2 = new Date(
+        parseCreateDate(normCreateStartDate, 'startDate')!.getTime() + 7 * 3600_000,
+      )
+        .toISOString()
+        .slice(0, 10);
+      if (k1 !== k2) {
+        throw new BadRequestException('Conflicting startAt and startDate values');
+      }
+    }
+    const normCreateEndAt = normalizeCreateDate(dto.endAt);
+    const normCreateEndDate = normalizeCreateDate(dto.endDate);
+    if (normCreateEndAt && normCreateEndDate) {
+      const k1 = new Date(parseCreateDate(normCreateEndAt, 'endAt')!.getTime() + 7 * 3600_000)
+        .toISOString()
+        .slice(0, 10);
+      const k2 = new Date(parseCreateDate(normCreateEndDate, 'endDate')!.getTime() + 7 * 3600_000)
+        .toISOString()
+        .slice(0, 10);
+      if (k1 !== k2) {
+        throw new BadRequestException('Conflicting endAt and endDate values');
+      }
+    }
+    const rawStart = normCreateStartAt ?? normCreateStartDate;
+    const startAtDate = parseCreateDate(rawStart, 'startAt');
+    const rawEnd = normCreateEndAt ?? normCreateEndDate;
+    let endAtDate = parseCreateDate(rawEnd, 'endAt');
+    if (startAtDate && !endAtDate) {
+      endAtDate = new Date(startAtDate.getTime() + 84 * 24 * 60 * 60 * 1000);
+    }
 
     if (startAtDate && endAtDate && startAtDate > endAtDate) {
       throw new BadRequestException('startAt must be before or equal to endAt');
@@ -592,41 +649,112 @@ export class CoursesService {
     if (dto.startBand !== undefined) validateBand(dto.startBand, 'startBand');
     if (dto.targetBand !== undefined) validateBand(dto.targetBand, 'targetBand');
 
-    const isClearingStart = dto.startAt === null || dto.startDate === null;
-    const isClearingEnd = dto.endAt === null || dto.endDate === null;
+    const normalizePatchDate = (val: unknown): string | null | undefined => {
+      if (val === undefined) return undefined;
+      if (val === null) return null;
+      if (typeof val !== 'string') {
+        throw new BadRequestException('Invalid date format');
+      }
+      const trimmed = val.trim();
+      return trimmed === '' ? null : trimmed;
+    };
+    const parsePatchDate = (raw: string, label: string): Date => {
+      const parsed = new Date(raw);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new BadRequestException(`Invalid ${label} date`);
+      }
+      return parsed;
+    };
+    const toVnDateKeyLocal = (d: Date): string =>
+      new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+
+    const normStartAt = normalizePatchDate(dto.startAt);
+    const normStartDate = normalizePatchDate(dto.startDate);
+    if (normStartAt !== undefined && normStartDate !== undefined) {
+      if ((normStartAt === null) !== (normStartDate === null)) {
+        throw new BadRequestException('Conflicting startAt and startDate values');
+      }
+      if (
+        normStartAt &&
+        normStartDate &&
+        toVnDateKeyLocal(parsePatchDate(normStartAt, 'startAt')) !==
+          toVnDateKeyLocal(parsePatchDate(normStartDate, 'startDate'))
+      ) {
+        throw new BadRequestException('Conflicting startAt and startDate values');
+      }
+    }
+
+    const normEndAt = normalizePatchDate(dto.endAt);
+    const normEndDate = normalizePatchDate(dto.endDate);
+    if (normEndAt !== undefined && normEndDate !== undefined) {
+      if ((normEndAt === null) !== (normEndDate === null)) {
+        throw new BadRequestException('Conflicting endAt and endDate values');
+      }
+      if (
+        normEndAt &&
+        normEndDate &&
+        toVnDateKeyLocal(parsePatchDate(normEndAt, 'endAt')) !==
+          toVnDateKeyLocal(parsePatchDate(normEndDate, 'endDate'))
+      ) {
+        throw new BadRequestException('Conflicting endAt and endDate values');
+      }
+    }
+
+    const isClearingStart = normStartAt === null || normStartDate === null;
+    const isClearingEnd = normEndAt === null || normEndDate === null;
     const isClearingMeetUrl =
       dto.defaultMeetUrl === null ||
       (typeof dto.defaultMeetUrl === 'string' && dto.defaultMeetUrl.trim() === '');
 
-    const rawUpdateStart = !isClearingStart ? dto.startAt || dto.startDate : undefined;
+    const rawUpdateStart = !isClearingStart ? (normStartAt ?? normStartDate) : undefined;
     const startAt = isClearingStart
       ? undefined
       : rawUpdateStart
-        ? new Date(rawUpdateStart)
+        ? parsePatchDate(rawUpdateStart, 'startAt')
         : course.startAt;
-    const rawUpdateEnd = !isClearingEnd ? dto.endAt || dto.endDate : undefined;
-    const endAt = isClearingEnd
-      ? undefined
-      : rawUpdateEnd
-        ? new Date(rawUpdateEnd)
-        : course.endAt;
+    const rawUpdateEnd = !isClearingEnd ? (normEndAt ?? normEndDate) : undefined;
+    const default12WeekEnd =
+      startAt && !Number.isNaN(new Date(startAt).getTime())
+        ? new Date(new Date(startAt).getTime() + 84 * 24 * 60 * 60 * 1000)
+        : undefined;
+    const isAddingStartToUndatedCourse =
+      !course.startAt && !course.endAt && Boolean(rawUpdateStart);
+    const endAt = rawUpdateEnd
+      ? parsePatchDate(rawUpdateEnd, 'endAt')
+      : isClearingEnd
+        ? default12WeekEnd
+        : isAddingStartToUndatedCourse
+          ? default12WeekEnd
+          : course.endAt;
     if (startAt && endAt && startAt > endAt) {
       throw new BadRequestException('startAt must be before or equal to endAt');
     }
 
+    const prevStartKey = course.startAt ? toVnDateKeyLocal(new Date(course.startAt)) : undefined;
+    const nextStartKey = startAt ? toVnDateKeyLocal(new Date(startAt)) : undefined;
+    const prevEndKey = course.endAt ? toVnDateKeyLocal(new Date(course.endAt)) : undefined;
+    const nextEndKey = endAt ? toVnDateKeyLocal(new Date(endAt)) : undefined;
+    const prevMeetUrl = course.defaultMeetUrl || undefined;
+    const nextMeetUrl =
+      dto.defaultMeetUrl !== undefined
+        ? typeof dto.defaultMeetUrl === 'string' && !isClearingMeetUrl
+          ? dto.defaultMeetUrl.trim()
+          : undefined
+        : prevMeetUrl;
+
     const shouldSyncSchedule =
       dto.weeklySchedule !== undefined ||
-      dto.defaultMeetUrl !== undefined ||
-      dto.startAt !== undefined ||
-      dto.startDate !== undefined ||
-      dto.endAt !== undefined ||
-      dto.endDate !== undefined;
+      nextMeetUrl !== prevMeetUrl ||
+      nextStartKey !== prevStartKey ||
+      nextEndKey !== prevEndKey;
 
     const updatePayload: Record<string, unknown> = { ...dto };
     const requestedStatus = dto.status ?? course.status;
-    if ((rawUpdateStart || isClearingStart || dto.status) &&
-        (requestedStatus === CourseStatus.ACTIVE || requestedStatus === CourseStatus.UPCOMING) &&
-        (startAt || isClearingStart)) {
+    if (
+      (nextStartKey !== prevStartKey || isClearingStart || dto.status) &&
+      (requestedStatus === CourseStatus.ACTIVE || requestedStatus === CourseStatus.UPCOMING) &&
+      (startAt || isClearingStart)
+    ) {
       updatePayload.status = courseStatusForStart(startAt);
     }
     const unsetPayload: Record<string, string> = {};
@@ -641,13 +769,16 @@ export class CoursesService {
     if (dto.teacherId) updatePayload['teacherId'] = new Types.ObjectId(dto.teacherId);
     if (isClearingStart) {
       unsetPayload['startAt'] = '';
-    } else if (startAt) {
+    } else if (rawUpdateStart && startAt) {
       updatePayload['startAt'] = startAt;
     }
-    if (isClearingEnd) {
-      unsetPayload['endAt'] = '';
-    } else if (endAt) {
+    if (
+      endAt &&
+      (Boolean(rawUpdateEnd) || isClearingEnd || isAddingStartToUndatedCourse)
+    ) {
       updatePayload['endAt'] = endAt;
+    } else if (isClearingEnd) {
+      unsetPayload['endAt'] = '';
     }
     if (dto.defaultMeetUrl !== undefined) {
       if (isClearingMeetUrl) {
@@ -973,26 +1104,9 @@ export class CoursesService {
         ? course._id
         : new Types.ObjectId(extractObjectId(course._id));
 
-    if (options?.replaceUntouchedFuture && typeof (this.lessonModel as any).deleteMany === 'function') {
-      const delQuery = (this.lessonModel as any).deleteMany({
-        courseId: courseObjectId,
-        isAutoGenerated: true,
-        isManuallyEdited: { $ne: true },
-        startAt: { $gt: now },
-      });
-      if (typeof delQuery?.exec === 'function') {
-        await delQuery.exec();
-      } else {
-        await delQuery;
-      }
-    }
-
     const slots: WeeklyScheduleSlotDto[] = Array.isArray(course.weeklySchedule)
       ? course.weeklySchedule
       : [];
-    if (slots.length === 0) {
-      return 0;
-    }
 
     const toVnDateKey = (d: Date): string =>
       new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
@@ -1023,15 +1137,12 @@ export class CoursesService {
       toKey = endVnKey < maxCapKey ? endVnKey : maxCapKey;
     }
 
-    if (fromKey > toKey) {
-      return 0;
-    }
-
     const skipSlotKeys = new Set<string>(
       Array.isArray(course.deletedScheduleSlotKeys)
         ? course.deletedScheduleSlotKeys
         : [],
     );
+    const untouchedFutureBackup: Record<string, unknown>[] = [];
 
     if (typeof (this.lessonModel as any).find === 'function') {
       let existingQuery = (this.lessonModel as any).find({
@@ -1039,7 +1150,9 @@ export class CoursesService {
         scheduleSlotKey: { $exists: true, $ne: null },
       });
       if (typeof existingQuery?.select === 'function') {
-        existingQuery = existingQuery.select('scheduleSlotKey isManuallyEdited');
+        existingQuery = existingQuery.select(
+          'courseId title startAt endAt meetUrl type status isAutoGenerated isManuallyEdited scheduleSlotKey',
+        );
       }
       if (typeof existingQuery?.lean === 'function') {
         existingQuery = existingQuery.lean();
@@ -1049,6 +1162,19 @@ export class CoursesService {
           ? await existingQuery.exec()
           : await existingQuery;
       for (const item of existingDocs || []) {
+        const isReplaceableUntouchedFuture =
+          Boolean(options?.replaceUntouchedFuture) &&
+          item?.isAutoGenerated === true &&
+          item?.isManuallyEdited !== true &&
+          Boolean(item?.startAt) &&
+          new Date(item.startAt) > now;
+        if (isReplaceableUntouchedFuture) {
+          const backupCopy: Record<string, unknown> = { ...item };
+          delete backupCopy['_id'];
+          delete backupCopy['__v'];
+          untouchedFutureBackup.push(backupCopy);
+          continue;
+        }
         if (item?.scheduleSlotKey) {
           skipSlotKeys.add(String(item.scheduleSlotKey));
         }
@@ -1066,42 +1192,71 @@ export class CoursesService {
     ];
     const docsToInsert: Record<string, unknown>[] = [];
 
-    let curKey = fromKey;
-    while (curKey <= toKey) {
-      const dow = dayOfWeekKey(curKey);
-      for (const slot of slots) {
-        if (Number(slot.dayOfWeek) !== dow) continue;
-        const slotKey = `${curKey}|${slot.dayOfWeek}|${slot.startTimeHm}`;
-        if (skipSlotKeys.has(slotKey)) continue;
+    if (slots.length > 0 && fromKey <= toKey) {
+      let curKey = fromKey;
+      while (curKey <= toKey) {
+        const dow = dayOfWeekKey(curKey);
+        for (const slot of slots) {
+          if (Number(slot.dayOfWeek) !== dow) continue;
+          const startHm = slot.startTimeHm ?? (slot as unknown as { startTime?: string }).startTime;
+          const endHm = slot.endTimeHm ?? (slot as unknown as { endTime?: string }).endTime;
+          if (!startHm || !endHm) continue;
+          const slotKey = `${curKey}|${slot.dayOfWeek}|${startHm}`;
+          if (skipSlotKeys.has(slotKey)) continue;
 
-        const startAt = new Date(`${curKey}T${slot.startTimeHm}:00+07:00`);
-        const endAt = new Date(`${curKey}T${slot.endTimeHm}:00+07:00`);
-        if (Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime()) || startAt >= endAt) {
-          continue;
+          const startAt = new Date(`${curKey}T${startHm}:00+07:00`);
+          const endAt = new Date(`${curKey}T${endHm}:00+07:00`);
+          if (Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime()) || startAt >= endAt) {
+            continue;
+          }
+
+          const resolvedMeetUrl =
+            slot.meetUrl?.trim() || course.defaultMeetUrl?.trim() || undefined;
+          const dayLabel = dayLabels[dow] ?? 'Buổi học';
+          const lessonTitle = slot.title?.trim()
+            ? `${slot.title.trim()} (${course.code})`
+            : `Buổi học ${dayLabel} — ${course.title}`;
+
+          docsToInsert.push({
+            courseId: courseObjectId,
+            title: lessonTitle,
+            startAt,
+            endAt,
+            meetUrl: resolvedMeetUrl,
+            type: resolvedMeetUrl ? LessonType.LIVE_MEET : LessonType.WORKSHOP,
+            status: LessonStatus.SCHEDULED,
+            isAutoGenerated: true,
+            isManuallyEdited: false,
+            scheduleSlotKey: slotKey,
+          });
+          skipSlotKeys.add(slotKey);
         }
-
-        const resolvedMeetUrl =
-          slot.meetUrl?.trim() || course.defaultMeetUrl?.trim() || undefined;
-        const dayLabel = dayLabels[dow] ?? 'Buổi học';
-        const lessonTitle = slot.title?.trim()
-          ? `${slot.title.trim()} (${course.code})`
-          : `Buổi học ${dayLabel} — ${course.title}`;
-
-        docsToInsert.push({
-          courseId: courseObjectId,
-          title: lessonTitle,
-          startAt,
-          endAt,
-          meetUrl: resolvedMeetUrl,
-          type: resolvedMeetUrl ? LessonType.LIVE_MEET : LessonType.WORKSHOP,
-          status: LessonStatus.SCHEDULED,
-          isAutoGenerated: true,
-          isManuallyEdited: false,
-          scheduleSlotKey: slotKey,
-        });
-        skipSlotKeys.add(slotKey);
+        curKey = addDaysKey(curKey, 1);
       }
-      curKey = addDaysKey(curKey, 1);
+    }
+
+    // C-01: Validate target generation window & computed lessons BEFORE deleting untouched future lessons
+    const shouldDeleteUntouchedFuture =
+      Boolean(options?.replaceUntouchedFuture) &&
+      typeof (this.lessonModel as any).deleteMany === 'function' &&
+      (slots.length === 0 || Boolean(course.endAt) || docsToInsert.length > 0);
+
+    if (shouldDeleteUntouchedFuture) {
+      const delQuery = (this.lessonModel as any).deleteMany({
+        courseId: courseObjectId,
+        isAutoGenerated: true,
+        isManuallyEdited: { $ne: true },
+        startAt: { $gt: now },
+      });
+      if (typeof delQuery?.exec === 'function') {
+        await delQuery.exec();
+      } else {
+        await delQuery;
+      }
+    }
+
+    if (slots.length === 0 || fromKey > toKey) {
+      return 0;
     }
 
     if (docsToInsert.length > 0) {
@@ -1119,6 +1274,15 @@ export class CoursesService {
               err.writeErrors.every((we: any) => we?.code === 11000));
           if (isAllDuplicateKey) {
             return Array.isArray(err?.insertedDocs) ? err.insertedDocs.length : 0;
+          }
+          if (untouchedFutureBackup.length > 0) {
+            try {
+              await (this.lessonModel as any).insertMany(untouchedFutureBackup, {
+                ordered: false,
+              });
+            } catch {
+              // Best-effort rollback of untouched future auto-generated lessons
+            }
           }
           throw err;
         }

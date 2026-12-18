@@ -275,7 +275,7 @@ export function computeDictationHint(
       listensUntilNextHint: 0,
       isMaxListensReached: true,
       isFullReveal: true,
-      label: "Gợi ý cấp 5/5 (50 lần nghe — Đáp án đầy đủ)",
+      label: "Gợi ý cấp 5/5 (50 lần nghe — Chưa hoàn thành · Mở đáp án đầy đủ)",
       hintText: targetText.trim(),
     };
   }

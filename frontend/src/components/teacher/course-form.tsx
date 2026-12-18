@@ -21,7 +21,12 @@ import type {
   CourseStatus,
   CourseWeeklySlot,
 } from "@/lib/api/types";
-import { DEFAULT_TIMEZONE } from "@/lib/time/vn-time";
+import {
+  addDaysToDateKey,
+  DEFAULT_TIMEZONE,
+  formatDateKeyVi,
+  getZonedDateParts,
+} from "@/lib/time/vn-time";
 import { cn } from "@/lib/utils/cn";
 
 const WEEKDAY_OPTIONS: ReadonlyArray<{ value: number; shortLabel: string; label: string }> = [
@@ -93,6 +98,15 @@ function getInitials(name: string): string {
   return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
 }
 
+function toVnCourseDateKey(raw?: string | null): string {
+  if (!raw || !raw.trim()) return "";
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return getZonedDateParts(parsed, DEFAULT_TIMEZONE).dateKey;
+}
+
 export function CourseForm({
   mode,
   actorRole = "admin",
@@ -120,6 +134,19 @@ export function CourseForm({
         ? "completed"
         : (initialCourse?.status ?? "active");
 
+  const initialStartKey = useMemo(
+    () => toVnCourseDateKey(initialCourse?.startDate),
+    [initialCourse?.startDate],
+  );
+  const initialEndKey = useMemo(
+    () => toVnCourseDateKey(initialCourse?.endDate),
+    [initialCourse?.endDate],
+  );
+  const initialMeetUrl = useMemo(
+    () => initialCourse?.defaultMeetUrl?.trim() ?? "",
+    [initialCourse?.defaultMeetUrl],
+  );
+
   const [values, setValues] = useState<CourseFormValues>(() => ({
     code: initialCourse?.code ?? "",
     title: initialCourse?.title ?? "",
@@ -133,8 +160,8 @@ export function CourseForm({
       currentUserCard?.id ||
       defaultTeacherId,
     timezone: initialCourse?.timezone ?? DEFAULT_TIMEZONE,
-    startDate: initialCourse?.startDate?.slice(0, 10) ?? "",
-    endDate: initialCourse?.endDate?.slice(0, 10) ?? "",
+    startDate: toVnCourseDateKey(initialCourse?.startDate),
+    endDate: toVnCourseDateKey(initialCourse?.endDate),
     defaultMeetUrl: initialCourse?.defaultMeetUrl ?? "",
     weeklySchedule: initialCourse?.weeklySchedule?.map((s) => ({ ...s })) ?? [],
   }));
@@ -300,11 +327,18 @@ export function CourseForm({
 
     setFieldErrors({});
     if (mode === "edit") {
+      const resolvedStartDate =
+        parsed.data.startDate ?? (initialStartKey ? null : undefined);
+      const resolvedEndDate =
+        parsed.data.endDate ?? (initialEndKey ? null : undefined);
+      const resolvedMeetUrl =
+        parsed.data.defaultMeetUrl ?? (initialMeetUrl ? null : undefined);
+
       await onSubmit({
         ...parsed.data,
-        startDate: parsed.data.startDate ?? null,
-        endDate: parsed.data.endDate ?? null,
-        defaultMeetUrl: parsed.data.defaultMeetUrl ?? null,
+        startDate: resolvedStartDate,
+        endDate: resolvedEndDate,
+        defaultMeetUrl: resolvedMeetUrl,
       });
       return;
     }
@@ -628,7 +662,7 @@ export function CourseForm({
             htmlFor="end-date"
             className="block text-xs font-semibold text-slate-800 sm:text-sm dark:text-slate-200"
           >
-            Ngày kết thúc dự kiến (để trống nếu học cuốn chiếu)
+            Ngày kết thúc dự kiến (để trống mặc định 12 tuần)
           </label>
           <input
             id="end-date"
@@ -644,6 +678,19 @@ export function CourseForm({
             <p id="end-date-err" className="mt-1 text-xs font-medium text-red-700 dark:text-red-400">
               {fieldErrors.endDate}
             </p>
+          ) : values.startDate && !values.endDate && /^\d{4}-\d{2}-\d{2}$/.test(values.startDate) ? (
+            mode === "edit" && Boolean(initialStartKey) && !initialEndKey ? (
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                Khóa học cuốn chiếu (chưa giới hạn ngày kết thúc — giữ nguyên khi lưu).
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                Mặc định 12 tuần tính từ ngày khai giảng:{" "}
+                <strong className="font-semibold text-slate-800 dark:text-slate-200">
+                  {formatDateKeyVi(addDaysToDateKey(values.startDate, 84))}
+                </strong>
+              </p>
+            )
           ) : null}
         </div>
       </div>

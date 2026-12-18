@@ -55,6 +55,7 @@ import {
 } from 'src/database/schemas/enums';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import {
+  createVnDailyBounds,
   formatVnDateTime,
   createVnMonthBounds,
 } from 'src/common/utils/timezone.util';
@@ -97,7 +98,7 @@ export class DashboardService {
     @Optional()
     @InjectModel(Exercise.name)
     private readonly exerciseModel?: Model<ExerciseDocument>,
-  ) {}
+  ) { }
 
   private async execQuery<T>(query: any): Promise<T> {
     if (!query) return query;
@@ -116,9 +117,9 @@ export class DashboardService {
     const teacherName =
       courseMeta?.teacherName ||
       (l.courseId &&
-      typeof l.courseId === 'object' &&
-      l.courseId.teacherId &&
-      typeof l.courseId.teacherId === 'object'
+        typeof l.courseId === 'object' &&
+        l.courseId.teacherId &&
+        typeof l.courseId.teacherId === 'object'
         ? l.courseId.teacherId.fullName
         : undefined);
     return {
@@ -264,20 +265,28 @@ export class DashboardService {
     const isAdmin = isAdminActor(teacher);
     const authoredQuery = this.examTestModel
       ? this.examTestModel.find(
-          isAdmin ? {} : { createdBy: teacher._id },
-        )
+        isAdmin ? {} : { createdBy: teacher._id },
+      )
       : null;
     const selectedAuthoredQuery =
       authoredQuery && typeof (authoredQuery as any).select === 'function'
         ? (authoredQuery as any).select('_id title skill passScore createdBy')
         : authoredQuery;
 
-    const [courseAssignments, authoredTests] = await Promise.all([
+    const [rawCourseAssignments, authoredTests] = await Promise.all([
       leanIfAvailable(this.assignmentModel.find({ courseId: { $in: courseIds } })).exec(),
       selectedAuthoredQuery
         ? leanIfAvailable(selectedAuthoredQuery).exec()
         : Promise.resolve([]),
     ]);
+    const seenAssignmentIds = new Set<string>();
+    const courseAssignments = ((rawCourseAssignments as any[]) || []).filter((a: any) => {
+      if (!a?._id) return false;
+      const key = extractObjectId(a._id);
+      if (seenAssignmentIds.has(key)) return false;
+      seenAssignmentIds.add(key);
+      return true;
+    });
 
     const assignmentIds = courseAssignments.map((a: any) => a._id as Types.ObjectId);
     const usedTestIds = courseAssignments
@@ -329,15 +338,15 @@ export class DashboardService {
         translationOrConditions.length === 0
           ? Promise.resolve(0)
           : this.translationModel.countDocuments({
-              status: TranslationSubmissionStatus.SUBMITTED,
-              $or: translationOrConditions,
-            }),
+            status: TranslationSubmissionStatus.SUBMITTED,
+            $or: translationOrConditions,
+          }),
         !includeOverdueCount || assignmentIds.length === 0
           ? Promise.resolve(0)
           : this.studentAssignmentModel.countDocuments({
-              assignmentId: { $in: assignmentIds },
-              status: StudentAssignmentStatus.OVERDUE,
-            }),
+            assignmentId: { $in: assignmentIds },
+            status: StudentAssignmentStatus.OVERDUE,
+          }),
       ]);
 
     return {
@@ -434,8 +443,8 @@ export class DashboardService {
         }),
         typeof this.studentProfileModel?.findOne === 'function'
           ? this.execQuery<any>(
-              leanIfAvailable(this.studentProfileModel.findOne({ userId: student._id })),
-            )
+            leanIfAvailable(this.studentProfileModel.findOne({ userId: student._id })),
+          )
           : Promise.resolve(null),
       ]);
 
@@ -463,19 +472,19 @@ export class DashboardService {
       const rawExamTestId = asg.examTestId != null ? extractObjectId(asg.examTestId) : '';
       const exe =
         asg.exerciseId &&
-        typeof asg.exerciseId === 'object' &&
-        (asg.exerciseId.title || asg.exerciseId.type)
+          typeof asg.exerciseId === 'object' &&
+          (asg.exerciseId.title || asg.exerciseId.type)
           ? asg.exerciseId
           : rawExerciseId
             ? refs.exerciseMap.get(rawExerciseId)
             : undefined;
       const examTest =
         asg.examTestId &&
-        typeof asg.examTestId === 'object' &&
-        (asg.examTestId.title || asg.examTestId.skill)
+          typeof asg.examTestId === 'object' &&
+          (asg.examTestId.title || asg.examTestId.skill)
           ? asg.examTestId
           : (rawExamTestId ? refs.examTestMap.get(rawExamTestId) : undefined) ||
-            (rawExerciseId ? refs.examTestMap.get(rawExerciseId) : undefined);
+          (rawExerciseId ? refs.examTestMap.get(rawExerciseId) : undefined);
       const resolvedExerciseType = String(
         exe?.type ?? examTest?.skill?.toLowerCase() ?? 'reading',
       ).toLowerCase();
@@ -484,8 +493,8 @@ export class DashboardService {
         asg.targetScorePercent ?? exe?.passScore ?? examTest?.passScore ?? defaultPassScore;
       const passed = Boolean(
         sa.isTargetAchieved ||
-          sa.status === StudentAssignmentStatus.PASSED ||
-          (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= targetScore),
+        sa.status === StudentAssignmentStatus.PASSED ||
+        (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= targetScore),
       );
       const openAt = asg.openAt ? new Date(asg.openAt).toISOString() : new Date().toISOString();
       const dueAt = asg.deadlineAt
@@ -611,9 +620,9 @@ export class DashboardService {
     const overallGradedBand =
       gradedAssignments.length > 0
         ? estimateBandFromPercent(
-            gradedAssignments.reduce((sum, a) => sum + a.bestScore!, 0) /
-              gradedAssignments.length,
-          )
+          gradedAssignments.reduce((sum, a) => sum + a.bestScore!, 0) /
+          gradedAssignments.length,
+        )
         : null;
     const entryBand =
       typeof primaryCourse?.startBand === 'number'
@@ -653,16 +662,46 @@ export class DashboardService {
     };
   }
 
+  private async findTeacherAssignableCourses(teacher: UserDocument, now = new Date()) {
+    const rawCourses =
+      (await leanIfAvailable(
+        this.courseModel.find({
+          ...(isAdminActor(teacher) ? {} : { teacherId: teacher._id }),
+          status: { $in: [CourseStatus.ACTIVE, CourseStatus.UPCOMING] },
+        }),
+      ).exec()) || [];
+
+    const endOfToday = createVnDailyBounds(now).deadlineAt;
+    const seenCourseIds = new Set<string>();
+    const courses: any[] = [];
+    let activeCoursesCount = 0;
+
+    for (const c of rawCourses as any[]) {
+      if (!c?._id) continue;
+      const idKey = extractObjectId(c._id);
+      if (seenCourseIds.has(idKey)) continue;
+      seenCourseIds.add(idKey);
+
+      const effStatus = c.status
+        ? effectiveCourseStatus(c, endOfToday)
+        : CourseStatus.ACTIVE;
+      if (effStatus !== CourseStatus.ACTIVE && effStatus !== CourseStatus.UPCOMING) {
+        continue;
+      }
+      courses.push(c);
+      if (effStatus === CourseStatus.ACTIVE) {
+        activeCoursesCount += 1;
+      }
+    }
+
+    return { courses, activeCoursesCount };
+  }
+
   async getTeacherDashboard(teacher: UserDocument) {
     const now = new Date();
 
-    const [courses, unreadNotificationsCount] = await Promise.all([
-      leanIfAvailable(
-        this.courseModel.find({
-          ...(isAdminActor(teacher) ? {} : { teacherId: teacher._id }),
-          ...courseStatusFilter(CourseStatus.ACTIVE),
-        }),
-      ).exec(),
+    const [{ courses, activeCoursesCount }, unreadNotificationsCount] = await Promise.all([
+      this.findTeacherAssignableCourses(teacher, now),
       this.notificationModel.countDocuments({
         userId: teacher._id,
         isRead: false,
@@ -734,19 +773,19 @@ export class DashboardService {
       const rawExamTestId = a.examTestId != null ? extractObjectId(a.examTestId) : '';
       const exe =
         a.exerciseId &&
-        typeof a.exerciseId === 'object' &&
-        (a.exerciseId.title || a.exerciseId.type)
+          typeof a.exerciseId === 'object' &&
+          (a.exerciseId.title || a.exerciseId.type)
           ? a.exerciseId
           : rawExerciseId
             ? refs.exerciseMap.get(rawExerciseId)
             : undefined;
       const examTest =
         a.examTestId &&
-        typeof a.examTestId === 'object' &&
-        (a.examTestId.title || a.examTestId.skill)
+          typeof a.examTestId === 'object' &&
+          (a.examTestId.title || a.examTestId.skill)
           ? a.examTestId
           : (rawExamTestId ? refs.examTestMap.get(rawExamTestId) : undefined) ||
-            (rawExerciseId ? refs.examTestMap.get(rawExerciseId) : undefined);
+          (rawExerciseId ? refs.examTestMap.get(rawExerciseId) : undefined);
       const candidateSkill = String(
         exe?.type ?? examTest?.skill?.toLowerCase() ?? a.exerciseSnapshot?.type ?? 'reading',
       ).toLowerCase();
@@ -779,7 +818,7 @@ export class DashboardService {
     );
 
     return {
-      activeCoursesCount: courses.length,
+      activeCoursesCount,
       pendingExtensionsCount: scopedCounts.pendingExtensionsCount,
       pendingTranslationsCount: scopedCounts.pendingTranslationsCount,
       overdueStudentsCount: scopedCounts.overdueStudentsCount,
@@ -826,12 +865,10 @@ export class DashboardService {
   }
 
   async getTeacherProfile(teacher: UserDocument) {
-    const courses = await leanIfAvailable(
-      this.courseModel.find({
-        ...(isAdminActor(teacher) ? {} : { teacherId: teacher._id }),
-        ...courseStatusFilter(CourseStatus.ACTIVE),
-      }),
-    ).exec();
+    const { courses, activeCoursesCount } = await this.findTeacherAssignableCourses(
+      teacher,
+      new Date(),
+    );
     const courseIds = courses.map((c: any) => c._id as Types.ObjectId);
     const scopedCounts = await this.getTeacherScopedData(teacher, courseIds, false);
 
@@ -846,7 +883,7 @@ export class DashboardService {
         timezone: 'Asia/Ho_Chi_Minh',
       },
       specialization: 'IELTS Academic Reading & Listening',
-      activeCoursesCount: courses.length,
+      activeCoursesCount,
       pendingExtensionsCount: scopedCounts.pendingExtensionsCount,
       pendingTranslationsCount: scopedCounts.pendingTranslationsCount,
     };

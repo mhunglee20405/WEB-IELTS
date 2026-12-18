@@ -42,7 +42,12 @@ import {
 import { isMockApiMode } from "@/lib/env";
 import { cn } from "@/lib/utils/cn";
 
-type DictationPhase = "typing" | "checked_wrong" | "checked_correct" | "finished";
+type DictationPhase =
+  | "typing"
+  | "checked_wrong"
+  | "checked_correct"
+  | "checked_incomplete"
+  | "finished";
 
 const SPEED_OPTIONS = [0.75, 1, 1.25] as const;
 const HINT_MILESTONES = [10, 20, 30, 40, 50] as const;
@@ -58,14 +63,38 @@ const DIFFICULTY_LABELS: Record<string, string> = {
 interface SessionSnapshot {
   currentIndex: number;
   completedIndices: number[];
+  incompleteIndices: number[];
   statsByIndex: Record<number, DictationSentenceStat>;
   resetCount: number;
+}
+
+interface PendingCompletionCheckpoint {
+  sentenceId: string;
+  listenCount: number;
+  attempts: number;
+  hintsUsed: number;
+  userText: string;
 }
 
 interface StoredLocalDictationDraft extends SessionSnapshot {
   contentVersion?: number;
   completedSentenceIds?: string[];
+  incompleteSentenceIds?: string[];
   ackedSignature?: string;
+  pendingCompletionCheckpoints?: Record<string, PendingCompletionCheckpoint>;
+}
+
+function isValidPre50Checkpoint(
+  cp: PendingCompletionCheckpoint | undefined,
+): cp is PendingCompletionCheckpoint {
+  return Boolean(
+    cp &&
+      typeof cp.sentenceId === "string" &&
+      cp.sentenceId.trim().length > 0 &&
+      Number.isFinite(cp.listenCount) &&
+      cp.listenCount >= 0 &&
+      cp.listenCount < MAX_DICTATION_LISTENS,
+  );
 }
 
 interface SignedAudioCacheEntry {
@@ -172,17 +201,26 @@ function writeLocalDraft(
   sentences: DictationSentence[],
   contentVersion: number,
   ackedSignature?: string,
+  pendingCompletionCheckpoints?: Record<string, PendingCompletionCheckpoint>,
 ): void {
   if (typeof window === "undefined") return;
   try {
     const completedSentenceIds = snapshot.completedIndices
       .map((idx) => sentences[idx]?.id)
       .filter((id): id is string => Boolean(id));
+    const incompleteSentenceIds = snapshot.incompleteIndices
+      .map((idx) => sentences[idx]?.id)
+      .filter((id): id is string => Boolean(id));
+    const hasCheckpoints =
+      pendingCompletionCheckpoints &&
+      Object.keys(pendingCompletionCheckpoints).length > 0;
     const payload: StoredLocalDictationDraft = {
       ...snapshot,
       contentVersion,
       completedSentenceIds,
+      incompleteSentenceIds,
       ...(ackedSignature !== undefined ? { ackedSignature } : {}),
+      ...(hasCheckpoints ? { pendingCompletionCheckpoints } : {}),
     };
     window.localStorage.setItem(key, JSON.stringify(payload));
   } catch {
@@ -208,13 +246,29 @@ function computeCanonicalSessionSignature(
   const completedSet = new Set(
     snap.completedIndices.filter((idx) => idx >= 0 && idx < totalSentences),
   );
+  const incompleteSet = new Set(
+    (snap.incompleteIndices ?? []).filter((idx) => idx >= 0 && idx < totalSentences),
+  );
   for (const st of Object.values(snap.statsByIndex)) {
-    if (st && st.completed && st.sentenceIndex >= 0 && st.sentenceIndex < totalSentences) {
+    if (!st || st.sentenceIndex < 0 || st.sentenceIndex >= totalSentences) continue;
+    if (st.completed && !st.incomplete) {
       completedSet.add(st.sentenceIndex);
+      incompleteSet.delete(st.sentenceIndex);
+    } else if (st.incomplete || (!st.completed && st.listenCount >= MAX_DICTATION_LISTENS)) {
+      completedSet.delete(st.sentenceIndex);
     }
+  }
+  for (const idx of incompleteSet) {
+    completedSet.delete(idx);
   }
   const sortedCompletedIndices = Array.from(completedSet).sort((a, b) => a - b);
   const completedSentenceIds = sortedCompletedIndices
+    .map((idx) => sentences[idx]?.id)
+    .filter((id): id is string => Boolean(id));
+  const sortedIncompleteIndices = Array.from(incompleteSet)
+    .filter((idx) => !completedSet.has(idx))
+    .sort((a, b) => a - b);
+  const incompleteSentenceIds = sortedIncompleteIndices
     .map((idx) => sentences[idx]?.id)
     .filter((id): id is string => Boolean(id));
 
@@ -228,11 +282,18 @@ function computeCanonicalSessionSignature(
           st.attempts > 0 ||
           st.hintsUsed > 0 ||
           st.completed ||
+          Boolean(st.incomplete) ||
           completedSet.has(st.sentenceIndex) ||
+          incompleteSet.has(st.sentenceIndex) ||
           Boolean(st.userText?.trim())),
     )
     .map((st) => {
-      const isDone = Boolean(st.completed) || completedSet.has(st.sentenceIndex);
+      const isIncomplete =
+        !completedSet.has(st.sentenceIndex) &&
+        (Boolean(st.incomplete) ||
+          incompleteSet.has(st.sentenceIndex) ||
+          (!st.completed && (st.listenCount || 0) >= MAX_DICTATION_LISTENS));
+      const isDone = !isIncomplete && (Boolean(st.completed) || completedSet.has(st.sentenceIndex));
       return {
         sentenceId: sentences[st.sentenceIndex]?.id ?? st.sentenceId ?? "",
         sentenceIndex: st.sentenceIndex,
@@ -240,6 +301,7 @@ function computeCanonicalSessionSignature(
         attempts: Math.max(isDone ? 1 : 0, st.attempts || 0),
         hintsUsed: Math.min(5, Math.max(0, st.hintsUsed || 0)),
         completed: isDone,
+        incomplete: isIncomplete,
         userText: (st.userText ?? "").trim(),
       };
     })
@@ -251,8 +313,30 @@ function computeCanonicalSessionSignature(
     currentSentenceIndex: snap.currentIndex,
     completed: totalSentences > 0 && completedSentenceIds.length >= totalSentences,
     completedSentenceIds,
+    incompleteSentenceIds,
     sentenceStats: normalizedStats,
   });
+}
+
+function resolveInitialPhase(
+  snap: SessionSnapshot,
+  totalSentences: number,
+): DictationPhase {
+  if (
+    totalSentences > 0 &&
+    snap.completedIndices.length + snap.incompleteIndices.length >= totalSentences
+  ) {
+    return "finished";
+  }
+  const activeStat = snap.statsByIndex[snap.currentIndex];
+  if (
+    activeStat &&
+    !activeStat.completed &&
+    (activeStat.incomplete || activeStat.listenCount >= MAX_DICTATION_LISTENS)
+  ) {
+    return "checked_incomplete";
+  }
+  return "typing";
 }
 
 function buildServerOnlySession(exercise: DictationExerciseDetail): SessionSnapshot {
@@ -264,13 +348,16 @@ function buildServerOnlySession(exercise: DictationExerciseDetail): SessionSnaps
   sentences.forEach((s, idx) => idToIndex.set(s.id, idx));
 
   const completedSet = new Set<number>();
+  const incompleteSet = new Set<number>();
   const statsByIndex: Record<number, DictationSentenceStat> = {};
 
   const serverProgress = exercise.progress;
   if (serverProgress) {
     const hasIdTracking =
-      Array.isArray(serverProgress.completedSentenceIds)
-        ? serverProgress.completedSentenceIds.length > 0 ||
+      Array.isArray(serverProgress.completedSentenceIds) ||
+      Array.isArray(serverProgress.incompleteSentenceIds)
+        ? (serverProgress.completedSentenceIds?.length ?? 0) > 0 ||
+          (serverProgress.incompleteSentenceIds?.length ?? 0) > 0 ||
           (serverProgress.sentenceStats ?? []).some((st) => Boolean(st.sentenceId)) ||
           serverProgress.contentVersion !== undefined
         : (serverProgress.sentenceStats ?? []).some((st) => Boolean(st.sentenceId));
@@ -282,9 +369,16 @@ function buildServerOnlySession(exercise: DictationExerciseDetail): SessionSnaps
         const idx = idToIndex.get(sid);
         if (idx !== undefined) completedSet.add(idx);
       }
+      for (const sid of serverProgress.incompleteSentenceIds ?? []) {
+        const idx = idToIndex.get(sid);
+        if (idx !== undefined) incompleteSet.add(idx);
+      }
     } else if (canFallbackIndex) {
       for (const idx of serverProgress.completedSentenceIndices ?? []) {
         if (idx >= 0 && idx < totalSentences) completedSet.add(idx);
+      }
+      for (const idx of serverProgress.incompleteSentenceIndices ?? []) {
+        if (idx >= 0 && idx < totalSentences) incompleteSet.add(idx);
       }
     }
 
@@ -296,17 +390,31 @@ function buildServerOnlySession(exercise: DictationExerciseDetail): SessionSnaps
         idx = st.sentenceIndex;
       }
       if (idx === undefined) continue;
-      const completed = Boolean(st.completed) || completedSet.has(idx);
-      if (completed) completedSet.add(idx);
+      const listenCount = Math.min(MAX_DICTATION_LISTENS, Math.max(0, st.listenCount));
+      const forcedIncomplete =
+        !st.completed && (Boolean(st.incomplete) || incompleteSet.has(idx) || listenCount >= MAX_DICTATION_LISTENS);
+      const completed = forcedIncomplete ? false : Boolean(st.completed) || completedSet.has(idx);
+      const incomplete = completed ? false : forcedIncomplete;
+      if (completed) {
+        completedSet.add(idx);
+        incompleteSet.delete(idx);
+      } else if (incomplete) {
+        completedSet.delete(idx);
+      }
       statsByIndex[idx] = {
         sentenceId: sentences[idx]!.id,
         sentenceIndex: idx,
-        listenCount: Math.min(MAX_DICTATION_LISTENS, Math.max(0, st.listenCount)),
+        listenCount,
         attempts: Math.max(completed ? 1 : 0, st.attempts),
         hintsUsed: Math.min(5, Math.max(0, st.hintsUsed)),
         completed,
+        incomplete,
         userText: st.userText,
       };
+    }
+
+    for (const idx of incompleteSet) {
+      completedSet.delete(idx);
     }
 
     for (const idx of completedSet) {
@@ -318,34 +426,43 @@ function buildServerOnlySession(exercise: DictationExerciseDetail): SessionSnaps
           attempts: 1,
           hintsUsed: 0,
           completed: true,
+          incomplete: false,
         };
       }
     }
   }
 
   const completedIndices = Array.from(completedSet).sort((a, b) => a - b);
-  const isFinished = totalSentences > 0 && completedIndices.length >= totalSentences;
+  const candidateIdx = serverProgress?.currentSentenceIndex ?? 0;
+  for (const st of Object.values(statsByIndex)) {
+    if (st?.incomplete && !completedSet.has(st.sentenceIndex) && st.sentenceIndex !== candidateIdx) {
+      incompleteSet.add(st.sentenceIndex);
+    }
+  }
+  const incompleteIndices = Array.from(incompleteSet)
+    .filter((idx) => !completedSet.has(idx) && idx !== candidateIdx)
+    .sort((a, b) => a - b);
+  const resolvedSet = new Set<number>([...completedIndices, ...incompleteIndices]);
+  const isFinished = totalSentences > 0 && resolvedSet.size >= totalSentences;
 
   let currentIndex = 0;
   if (isFinished) {
     currentIndex = Math.max(0, totalSentences - 1);
+  } else if (
+    candidateIdx >= 0 &&
+    candidateIdx < totalSentences &&
+    !resolvedSet.has(candidateIdx)
+  ) {
+    currentIndex = candidateIdx;
   } else {
-    const candidateIdx = serverProgress?.currentSentenceIndex ?? 0;
-    if (
-      candidateIdx >= 0 &&
-      candidateIdx < totalSentences &&
-      !completedSet.has(candidateIdx)
-    ) {
-      currentIndex = candidateIdx;
-    } else {
-      const firstIncomplete = sentences.findIndex((_s, idx) => !completedSet.has(idx));
-      currentIndex = firstIncomplete >= 0 ? firstIncomplete : 0;
-    }
+    const firstUnresolved = sentences.findIndex((_s, idx) => !resolvedSet.has(idx));
+    currentIndex = firstUnresolved >= 0 ? firstUnresolved : 0;
   }
 
   return {
     currentIndex,
     completedIndices,
+    incompleteIndices,
     statsByIndex,
     resetCount,
   };
@@ -360,12 +477,15 @@ function buildInitialSession(exercise: DictationExerciseDetail): SessionSnapshot
   sentences.forEach((s, idx) => idToIndex.set(s.id, idx));
 
   const serverSession = buildServerOnlySession(exercise);
+  const serverCompletedSet = new Set<number>(serverSession.completedIndices);
+  const serverIncompleteSet = new Set<number>(serverSession.incompleteIndices);
   const completedSet = new Set<number>(serverSession.completedIndices);
+  const incompleteSet = new Set<number>(serverSession.incompleteIndices);
   const statsByIndex: Record<number, DictationSentenceStat> = {
     ...serverSession.statsByIndex,
   };
 
-  // Merge local draft monotonically when resetCount & contentVersion match (H3 & R5)
+  // Merge local draft monotonically when resetCount & contentVersion match (H3, R5 & H-03)
   const local = readLocalDraft(buildLocalDraftKey(exercise.id, contentVersion, resetCount));
   const localMatchesSession =
     local &&
@@ -376,11 +496,26 @@ function buildInitialSession(exercise: DictationExerciseDetail): SessionSnapshot
     if (Array.isArray(local.completedSentenceIds)) {
       for (const sid of local.completedSentenceIds) {
         const idx = idToIndex.get(sid);
-        if (idx !== undefined) completedSet.add(idx);
+        if (idx !== undefined && !serverIncompleteSet.has(idx)) {
+          completedSet.add(idx);
+        }
       }
     } else {
       for (const idx of local.completedIndices ?? []) {
-        if (idx >= 0 && idx < totalSentences) completedSet.add(idx);
+        if (idx >= 0 && idx < totalSentences && !serverIncompleteSet.has(idx)) {
+          completedSet.add(idx);
+        }
+      }
+    }
+
+    if (Array.isArray(local.incompleteSentenceIds)) {
+      for (const sid of local.incompleteSentenceIds) {
+        const idx = idToIndex.get(sid);
+        if (idx !== undefined && !completedSet.has(idx)) incompleteSet.add(idx);
+      }
+    } else {
+      for (const idx of local.incompleteIndices ?? []) {
+        if (idx >= 0 && idx < totalSentences && !completedSet.has(idx)) incompleteSet.add(idx);
       }
     }
 
@@ -394,9 +529,39 @@ function buildInitialSession(exercise: DictationExerciseDetail): SessionSnapshot
         idx = st.sentenceIndex;
       }
       if (idx === undefined) continue;
+      const sid = sentences[idx]!.id;
       const prev = statsByIndex[idx];
-      const completed = Boolean(st.completed || prev?.completed || completedSet.has(idx));
-      if (completed) completedSet.add(idx);
+      const listenCount = Math.min(
+        MAX_DICTATION_LISTENS,
+        Math.max(prev?.listenCount ?? 0, st.listenCount ?? 0),
+      );
+      const localCheckpoint = local.pendingCompletionCheckpoints?.[sid];
+      const hasValidPre50Checkpoint =
+        !serverIncompleteSet.has(idx) && isValidPre50Checkpoint(localCheckpoint);
+      const wasCompletedBefore50 =
+        serverCompletedSet.has(idx) ||
+        Boolean(prev?.completed) ||
+        hasValidPre50Checkpoint ||
+        (!serverIncompleteSet.has(idx) &&
+          Boolean(st.completed) &&
+          !st.incomplete &&
+          listenCount < MAX_DICTATION_LISTENS);
+      const forcedIncomplete =
+        !wasCompletedBefore50 &&
+        (Boolean(prev?.incomplete) ||
+          Boolean(st.incomplete) ||
+          incompleteSet.has(idx) ||
+          listenCount >= MAX_DICTATION_LISTENS);
+      const completed = forcedIncomplete
+        ? false
+        : Boolean(st.completed || prev?.completed || completedSet.has(idx));
+      const incomplete = completed ? false : forcedIncomplete;
+      if (completed) {
+        completedSet.add(idx);
+        incompleteSet.delete(idx);
+      } else if (incomplete) {
+        completedSet.delete(idx);
+      }
       const resolvedUserText =
         prev?.completed && !st.completed
           ? prev.userText || st.userText
@@ -404,15 +569,17 @@ function buildInitialSession(exercise: DictationExerciseDetail): SessionSnapshot
       statsByIndex[idx] = {
         sentenceId: sentences[idx]!.id,
         sentenceIndex: idx,
-        listenCount: Math.min(
-          MAX_DICTATION_LISTENS,
-          Math.max(prev?.listenCount ?? 0, st.listenCount ?? 0),
-        ),
+        listenCount,
         attempts: Math.max(completed ? 1 : 0, prev?.attempts ?? 0, st.attempts ?? 0),
         hintsUsed: Math.min(5, Math.max(prev?.hintsUsed ?? 0, st.hintsUsed ?? 0)),
         completed,
+        incomplete,
         userText: resolvedUserText,
       };
+    }
+
+    for (const idx of incompleteSet) {
+      completedSet.delete(idx);
     }
 
     for (const idx of completedSet) {
@@ -425,11 +592,13 @@ function buildInitialSession(exercise: DictationExerciseDetail): SessionSnapshot
           attempts: 1,
           hintsUsed: 0,
           completed: true,
+          incomplete: false,
         };
       } else if (!existingStat.completed) {
         statsByIndex[idx] = {
           ...existingStat,
           completed: true,
+          incomplete: false,
           attempts: Math.max(1, existingStat.attempts),
         };
       }
@@ -437,48 +606,111 @@ function buildInitialSession(exercise: DictationExerciseDetail): SessionSnapshot
   }
 
   const completedIndices = Array.from(completedSet).sort((a, b) => a - b);
-  const isFinished = totalSentences > 0 && completedIndices.length >= totalSentences;
+  const candidateIdx =
+    (localMatchesSession ? local?.currentIndex : undefined) ??
+    exercise.progress?.currentSentenceIndex ??
+    0;
+  const localDismissedIncomplete =
+    localMatchesSession && Array.isArray(local?.incompleteIndices)
+      ? local.incompleteIndices.includes(candidateIdx)
+      : false;
+  for (const st of Object.values(statsByIndex)) {
+    if (
+      st?.incomplete &&
+      !completedSet.has(st.sentenceIndex) &&
+      (st.sentenceIndex !== candidateIdx || localDismissedIncomplete)
+    ) {
+      incompleteSet.add(st.sentenceIndex);
+    }
+  }
+  const incompleteIndices = Array.from(incompleteSet)
+    .filter(
+      (idx) =>
+        !completedSet.has(idx) && (idx !== candidateIdx || localDismissedIncomplete),
+    )
+    .sort((a, b) => a - b);
+  const resolvedSet = new Set<number>([...completedIndices, ...incompleteIndices]);
+  const isFinished = totalSentences > 0 && resolvedSet.size >= totalSentences;
 
   let currentIndex = 0;
   if (isFinished) {
     currentIndex = Math.max(0, totalSentences - 1);
+  } else if (
+    candidateIdx >= 0 &&
+    candidateIdx < totalSentences &&
+    !resolvedSet.has(candidateIdx)
+  ) {
+    currentIndex = candidateIdx;
   } else {
-    const candidateIdx =
-      (localMatchesSession ? local?.currentIndex : undefined) ??
-      exercise.progress?.currentSentenceIndex ??
-      0;
-    if (
-      candidateIdx >= 0 &&
-      candidateIdx < totalSentences &&
-      !completedSet.has(candidateIdx)
-    ) {
-      currentIndex = candidateIdx;
-    } else {
-      const firstIncomplete = sentences.findIndex((_s, idx) => !completedSet.has(idx));
-      currentIndex = firstIncomplete >= 0 ? firstIncomplete : 0;
-    }
+    const firstUnresolved = sentences.findIndex((_s, idx) => !resolvedSet.has(idx));
+    currentIndex = firstUnresolved >= 0 ? firstUnresolved : 0;
   }
 
   return {
     currentIndex,
     completedIndices,
+    incompleteIndices,
     statsByIndex,
     resetCount,
   };
+}
+
+function extractInitialPendingCheckpoints(
+  exercise: DictationExerciseDetail,
+): Record<string, PendingCompletionCheckpoint> {
+  const resetCount = Math.max(0, exercise.progress?.resetCount ?? 0);
+  const contentVersion = exercise.contentVersion ?? 1;
+  const local = readLocalDraft(buildLocalDraftKey(exercise.id, contentVersion, resetCount));
+  if (
+    !local ||
+    (local.resetCount ?? resetCount) !== resetCount ||
+    (local.contentVersion ?? contentVersion) !== contentVersion ||
+    !local.pendingCompletionCheckpoints
+  ) {
+    return {};
+  }
+  const serverSession = buildServerOnlySession(exercise);
+  const validSentenceIds = new Set(exercise.sentences.map((s) => s.id));
+  const serverCompletedIds = new Set(
+    serverSession.completedIndices
+      .map((idx) => exercise.sentences[idx]?.id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const serverIncompleteIds = new Set(
+    serverSession.incompleteIndices
+      .map((idx) => exercise.sentences[idx]?.id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const restored: Record<string, PendingCompletionCheckpoint> = {};
+  for (const [sid, cp] of Object.entries(local.pendingCompletionCheckpoints)) {
+    if (
+      validSentenceIds.has(sid) &&
+      !serverCompletedIds.has(sid) &&
+      !serverIncompleteIds.has(sid) &&
+      isValidPre50Checkpoint(cp)
+    ) {
+      restored[sid] = cp;
+    }
+  }
+  return restored;
 }
 
 function remapLocalSnapshotAcrossContentVersion(
   prevSnap: SessionSnapshot,
   prevSentences: DictationSentence[],
   freshExercise: DictationExerciseDetail,
+  pendingCheckpoints?: Record<string, PendingCompletionCheckpoint>,
 ): SessionSnapshot {
   const serverBase = buildServerOnlySession(freshExercise);
+  const serverCompletedSet = new Set<number>(serverBase.completedIndices);
+  const serverIncompleteSet = new Set<number>(serverBase.incompleteIndices);
   const nextSentences = freshExercise.sentences;
   const totalSentences = nextSentences.length;
   const idToNewIndex = new Map<string, number>();
   nextSentences.forEach((s, idx) => idToNewIndex.set(s.id, idx));
 
   const completedSet = new Set<number>(serverBase.completedIndices);
+  const incompleteSet = new Set<number>(serverBase.incompleteIndices);
   const statsByIndex: Record<number, DictationSentenceStat> = {
     ...serverBase.statsByIndex,
   };
@@ -487,8 +719,17 @@ function remapLocalSnapshotAcrossContentVersion(
     const oldSentenceId = prevSentences[oldIdx]?.id;
     if (!oldSentenceId) continue;
     const newIdx = idToNewIndex.get(oldSentenceId);
-    if (newIdx !== undefined) {
+    if (newIdx !== undefined && !serverIncompleteSet.has(newIdx)) {
       completedSet.add(newIdx);
+    }
+  }
+
+  for (const oldIdx of prevSnap.incompleteIndices ?? []) {
+    const oldSentenceId = prevSentences[oldIdx]?.id;
+    if (!oldSentenceId) continue;
+    const newIdx = idToNewIndex.get(oldSentenceId);
+    if (newIdx !== undefined && !completedSet.has(newIdx)) {
+      incompleteSet.add(newIdx);
     }
   }
 
@@ -500,18 +741,46 @@ function remapLocalSnapshotAcrossContentVersion(
     if (newIdx === undefined) continue;
 
     const prev = statsByIndex[newIdx];
-    const completed = Boolean(st.completed || prev?.completed || completedSet.has(newIdx));
-    if (completed) completedSet.add(newIdx);
+    const listenCount = Math.min(
+      MAX_DICTATION_LISTENS,
+      Math.max(prev?.listenCount ?? 0, st.listenCount ?? 0),
+    );
+    const hasValidPre50Checkpoint =
+      !serverIncompleteSet.has(newIdx) &&
+      isValidPre50Checkpoint(pendingCheckpoints?.[oldSentenceId]);
+    const wasCompleted =
+      serverCompletedSet.has(newIdx) ||
+      Boolean(prev?.completed) ||
+      hasValidPre50Checkpoint ||
+      (!serverIncompleteSet.has(newIdx) &&
+        Boolean(st.completed) &&
+        !st.incomplete &&
+        listenCount < MAX_DICTATION_LISTENS);
+    const forcedIncomplete =
+      !wasCompleted &&
+      (Boolean(prev?.incomplete) ||
+        Boolean(st.incomplete) ||
+        incompleteSet.has(newIdx) ||
+        listenCount >= MAX_DICTATION_LISTENS);
+    const completed = forcedIncomplete
+      ? false
+      : Boolean(st.completed || prev?.completed || completedSet.has(newIdx));
+    const incomplete = completed ? false : forcedIncomplete;
+    if (completed) {
+      completedSet.add(newIdx);
+      incompleteSet.delete(newIdx);
+    } else if (incomplete) {
+      completedSet.delete(newIdx);
+      incompleteSet.add(newIdx);
+    }
     statsByIndex[newIdx] = {
       sentenceId: nextSentences[newIdx]!.id,
       sentenceIndex: newIdx,
-      listenCount: Math.min(
-        MAX_DICTATION_LISTENS,
-        Math.max(prev?.listenCount ?? 0, st.listenCount ?? 0),
-      ),
+      listenCount,
       attempts: Math.max(completed ? 1 : 0, prev?.attempts ?? 0, st.attempts ?? 0),
       hintsUsed: Math.min(5, Math.max(prev?.hintsUsed ?? 0, st.hintsUsed ?? 0)),
       completed,
+      incomplete,
       userText:
         prev?.completed && !st.completed
           ? prev.userText || st.userText
@@ -519,18 +788,27 @@ function remapLocalSnapshotAcrossContentVersion(
     };
   }
 
+  for (const idx of incompleteSet) {
+    completedSet.delete(idx);
+  }
+
   const completedIndices = Array.from(completedSet).sort((a, b) => a - b);
-  const isFinished = totalSentences > 0 && completedIndices.length >= totalSentences;
-  const firstIncomplete = nextSentences.findIndex((_s, idx) => !completedSet.has(idx));
+  const incompleteIndices = Array.from(incompleteSet)
+    .filter((idx) => !completedSet.has(idx))
+    .sort((a, b) => a - b);
+  const resolvedSet = new Set<number>([...completedIndices, ...incompleteIndices]);
+  const isFinished = totalSentences > 0 && resolvedSet.size >= totalSentences;
+  const firstUnresolved = nextSentences.findIndex((_s, idx) => !resolvedSet.has(idx));
   const currentIndex = isFinished
     ? Math.max(0, totalSentences - 1)
-    : firstIncomplete >= 0
-      ? firstIncomplete
+    : firstUnresolved >= 0
+      ? firstUnresolved
       : 0;
 
   return {
     currentIndex,
     completedIndices,
+    incompleteIndices,
     statsByIndex,
     resetCount: Math.max(0, freshExercise.progress?.resetCount ?? prevSnap.resetCount),
   };
@@ -579,7 +857,14 @@ export function DictationWorkspace({
     [exerciseProp.contentVersion, exerciseProp.sentences, initialSession],
   );
 
+  const initialPendingCheckpoints = useMemo(
+    () => extractInitialPendingCheckpoints(exerciseProp),
+    [exerciseProp],
+  );
   const sessionRef = useRef<SessionSnapshot>(initialSession);
+  const pendingCheckpointsRef = useRef<Record<string, PendingCompletionCheckpoint>>(
+    initialPendingCheckpoints,
+  );
   const ackedSignatureRef = useRef<string>(initialServerSignature);
   const serverRevisionRef = useRef<number>(exerciseProp.progress?.revision ?? 0);
   const localMutationSeqRef = useRef<number>(0);
@@ -590,16 +875,16 @@ export function DictationWorkspace({
   const [completedIndices, setCompletedIndices] = useState<number[]>(
     initialSession.completedIndices,
   );
+  const [incompleteIndices, setIncompleteIndices] = useState<number[]>(
+    initialSession.incompleteIndices,
+  );
   const [statsByIndex, setStatsByIndex] = useState<
     Record<number, DictationSentenceStat>
   >(initialSession.statsByIndex);
 
-  const initialIsFinished =
-    totalSentences > 0 && initialSession.completedIndices.length >= totalSentences;
-
   const [inputValue, setInputValue] = useState("");
-  const [phase, setPhase] = useState<DictationPhase>(
-    initialIsFinished ? "finished" : "typing",
+  const [phase, setPhase] = useState<DictationPhase>(() =>
+    resolveInitialPhase(initialSession, totalSentences),
   );
   const [comparison, setComparison] = useState<DictationComparisonResult | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -652,25 +937,38 @@ export function DictationWorkspace({
     [currentSentence?.text, currentStat.listenCount],
   );
 
-  const completedSentences = useMemo(
-    () =>
-      completedIndices
-        .slice()
-        .sort((a, b) => a - b)
-        .map((idx) => ({
-          index: idx,
-          sentence: exercise.sentences[idx],
-        }))
-        .filter(
-          (
-            entry,
-          ): entry is {
-            index: number;
-            sentence: DictationSentence;
-          } => Boolean(entry.sentence),
-        ),
-    [completedIndices, exercise.sentences],
-  );
+  const completedSentences = useMemo(() => {
+    const completedSet = new Set(completedIndices);
+    const incompleteSet = new Set(incompleteIndices);
+    const processed = Array.from(new Set([...completedIndices, ...incompleteIndices])).sort(
+      (a, b) => a - b,
+    );
+    return processed
+      .map((idx) => ({
+        index: idx,
+        sentence: exercise.sentences[idx],
+        isIncomplete: !completedSet.has(idx) && incompleteSet.has(idx),
+      }))
+      .filter(
+        (
+          entry,
+        ): entry is {
+          index: number;
+          sentence: DictationSentence;
+          isIncomplete: boolean;
+        } => Boolean(entry.sentence),
+      );
+  }, [completedIndices, incompleteIndices, exercise.sentences]);
+
+  const totalIncompleteCount = useMemo(() => {
+    const set = new Set<number>(incompleteIndices);
+    for (const st of Object.values(statsByIndex)) {
+      if (st && !st.completed && (st.incomplete || st.listenCount >= MAX_DICTATION_LISTENS)) {
+        set.add(st.sentenceIndex);
+      }
+    }
+    return set.size;
+  }, [incompleteIndices, statsByIndex]);
 
   const progressPercent =
     totalSentences > 0
@@ -740,24 +1038,51 @@ export function DictationWorkspace({
       let needsFollowUpSync = false;
 
       if (freshResetCount !== prevSnap.resetCount) {
-        // R2 & R5: Server Reset occurred -> discard stale session completely, never revive old progress
+        // R2 & R5: Server Reset occurred -> discard stale session & checkpoints completely, never revive old progress
+        pendingCheckpointsRef.current = {};
         removeLocalDraft(
           buildLocalDraftKey(freshExercise.id, freshVersion, freshResetCount),
         );
         nextSnap = freshServerSnap;
       } else {
-        // R1: Content version changed or revision conflict -> remap strictly by valid sentenceId only
+        // R1 & H-03: Content version changed or revision conflict -> prune checkpoints & remap strictly by valid sentenceId only
+        const freshValidIds = new Set(freshExercise.sentences.map((s) => s.id));
+        const freshServerCompletedIds = new Set(
+          freshServerSnap.completedIndices
+            .map((idx) => freshExercise.sentences[idx]?.id)
+            .filter((id): id is string => Boolean(id)),
+        );
+        const freshServerIncompleteIds = new Set(
+          freshServerSnap.incompleteIndices
+            .map((idx) => freshExercise.sentences[idx]?.id)
+            .filter((id): id is string => Boolean(id)),
+        );
+        const prunedCheckpoints: Record<string, PendingCompletionCheckpoint> = {};
+        for (const [sid, cp] of Object.entries(pendingCheckpointsRef.current)) {
+          if (
+            freshValidIds.has(sid) &&
+            !freshServerCompletedIds.has(sid) &&
+            !freshServerIncompleteIds.has(sid) &&
+            isValidPre50Checkpoint(cp)
+          ) {
+            prunedCheckpoints[sid] = cp;
+          }
+        }
+        pendingCheckpointsRef.current = prunedCheckpoints;
         nextSnap = remapLocalSnapshotAcrossContentVersion(
           prevSnap,
           prevExercise.sentences,
           freshExercise,
+          pendingCheckpointsRef.current,
         );
         const remappedSig = computeCanonicalSessionSignature(
           freshExercise.sentences,
           nextSnap,
           freshVersion,
         );
-        needsFollowUpSync = remappedSig !== freshServerSig;
+        needsFollowUpSync =
+          remappedSig !== freshServerSig ||
+          Object.keys(pendingCheckpointsRef.current).length > 0;
       }
 
       liveExerciseRef.current = freshExercise;
@@ -771,19 +1096,18 @@ export function DictationWorkspace({
         freshExercise.sentences,
         freshVersion,
         freshServerSig,
+        pendingCheckpointsRef.current,
       );
 
       if (isMountedRef.current) {
         setExercise(freshExercise);
         setCurrentIndex(nextSnap.currentIndex);
         setCompletedIndices(nextSnap.completedIndices);
+        setIncompleteIndices(nextSnap.incompleteIndices);
         setStatsByIndex(nextSnap.statsByIndex);
         setInputValue("");
         setComparison(null);
-        const nextFinished =
-          freshExercise.sentences.length > 0 &&
-          nextSnap.completedIndices.length >= freshExercise.sentences.length;
-        setPhase(nextFinished ? "finished" : "typing");
+        setPhase(resolveInitialPhase(nextSnap, freshExercise.sentences.length));
         setSaveError(null);
       }
 
@@ -821,19 +1145,79 @@ export function DictationWorkspace({
         activeVersion,
       );
 
-      if (sentSignature === ackedSignatureRef.current) {
+      const hasPendingCheckpoints =
+        Object.keys(pendingCheckpointsRef.current).length > 0;
+      if (sentSignature === ackedSignatureRef.current && !hasPendingCheckpoints) {
         continue;
       }
 
+      let isCheckpointBarrierFlush = false;
       const statsList = Object.values(snap.statsByIndex)
         .filter((st) => st.sentenceIndex >= 0 && st.sentenceIndex < activeTotalSentences)
-        .map((st) => ({
-          ...st,
-          sentenceId: activeSentences[st.sentenceIndex]?.id ?? st.sentenceId,
-          ...(st.userText ? { userText: st.userText.slice(0, 1200) } : {}),
-        }));
+        .map((st) => {
+          const sid = activeSentences[st.sentenceIndex]?.id ?? st.sentenceId;
+          const cp = sid ? pendingCheckpointsRef.current[sid] : undefined;
+          if (
+            st.completed &&
+            !st.incomplete &&
+            st.listenCount >= MAX_DICTATION_LISTENS &&
+            isValidPre50Checkpoint(cp)
+          ) {
+            // H-03: Flush the pre-50 exact-match completion checkpoint BEFORE sending the 50-listen replay count
+            // so the server records legitimate pre-50 completion without trusting arbitrary client flags!
+            isCheckpointBarrierFlush = true;
+            return {
+              ...st,
+              sentenceId: sid,
+              listenCount: cp.listenCount,
+              attempts: Math.max(1, cp.attempts, st.attempts),
+              hintsUsed: Math.min(5, Math.max(0, cp.hintsUsed)),
+              completed: true,
+              incomplete: false,
+              ...(cp.userText || st.userText
+                ? { userText: (cp.userText || st.userText || "").slice(0, 1200) }
+                : {}),
+            };
+          }
+          return {
+            ...st,
+            sentenceId: sid,
+            ...(st.userText ? { userText: st.userText.slice(0, 1200) } : {}),
+          };
+        });
       const totalListens = statsList.reduce((acc, s) => acc + s.listenCount, 0);
-      const completedSentenceIds = snap.completedIndices
+      const completedSet = new Set<number>(
+        snap.completedIndices.filter((idx) => idx >= 0 && idx < activeTotalSentences),
+      );
+      const incompleteSet = new Set<number>(
+        (snap.incompleteIndices ?? []).filter(
+          (idx) => idx >= 0 && idx < activeTotalSentences,
+        ),
+      );
+      for (const st of statsList) {
+        if (st.completed && !st.incomplete) {
+          completedSet.add(st.sentenceIndex);
+          incompleteSet.delete(st.sentenceIndex);
+        } else if (
+          st.incomplete ||
+          (!st.completed && st.listenCount >= MAX_DICTATION_LISTENS)
+        ) {
+          completedSet.delete(st.sentenceIndex);
+        }
+      }
+      for (const idx of incompleteSet) {
+        completedSet.delete(idx);
+      }
+      const effectiveCompletedIndices = Array.from(completedSet).sort(
+        (a, b) => a - b,
+      );
+      const effectiveIncompleteIndices = Array.from(incompleteSet)
+        .filter((idx) => !completedSet.has(idx))
+        .sort((a, b) => a - b);
+      const completedSentenceIds = effectiveCompletedIndices
+        .map((idx) => activeSentences[idx]?.id)
+        .filter((id): id is string => Boolean(id));
+      const incompleteSentenceIds = effectiveIncompleteIndices
         .map((idx) => activeSentences[idx]?.id)
         .filter((id): id is string => Boolean(id));
       const isFinished =
@@ -842,8 +1226,10 @@ export function DictationWorkspace({
       try {
         const savedProgress = await dictationApi.saveProgress(activeEx.id, {
           currentSentenceIndex: snap.currentIndex,
-          completedSentenceIndices: snap.completedIndices,
+          completedSentenceIndices: effectiveCompletedIndices,
           completedSentenceIds,
+          incompleteSentenceIndices: effectiveIncompleteIndices,
+          incompleteSentenceIds,
           sentenceStats: statsList,
           totalListens,
           completed: isFinished,
@@ -857,7 +1243,24 @@ export function DictationWorkspace({
           continue;
         }
 
-        ackedSignatureRef.current = sentSignature;
+        // H-03: Clear any pre-50 completion checkpoints now confirmed by the server
+        if (Object.keys(pendingCheckpointsRef.current).length > 0) {
+          const confirmedIds = new Set<string>([
+            ...(savedProgress.completedSentenceIds ?? []),
+            ...(savedProgress.incompleteSentenceIds ?? []),
+          ]);
+          if (confirmedIds.size > 0) {
+            const nextCheckpoints = { ...pendingCheckpointsRef.current };
+            for (const sid of confirmedIds) {
+              delete nextCheckpoints[sid];
+            }
+            pendingCheckpointsRef.current = nextCheckpoints;
+          }
+        }
+
+        if (!isCheckpointBarrierFlush) {
+          ackedSignatureRef.current = sentSignature;
+        }
         serverRevisionRef.current = Math.max(
           serverRevisionRef.current,
           savedProgress.revision ?? 0,
@@ -871,7 +1274,8 @@ export function DictationWorkspace({
           sessionRef.current,
           liveExerciseRef.current.sentences,
           liveExerciseRef.current.contentVersion ?? 1,
-          sentSignature,
+          ackedSignatureRef.current,
+          pendingCheckpointsRef.current,
         );
 
         // FR-H4: Always update studentDetail cache AND invalidate studentList EVEN IF user just navigated away!
@@ -882,6 +1286,12 @@ export function DictationWorkspace({
         void queryClient.invalidateQueries({
           queryKey: [...dictationKeys.root, "student", "list"],
         });
+
+        if (isCheckpointBarrierFlush) {
+          // Always follow up immediately with the post-checkpoint (e.g. 50-listen replay) snapshot!
+          saveDirtyRef.current = true;
+          continue;
+        }
 
         if (!isMountedRef.current) {
           break;
@@ -987,6 +1397,7 @@ export function DictationWorkspace({
       localMutationSeqRef.current += 1;
       setCurrentIndex(next.currentIndex);
       setCompletedIndices(next.completedIndices);
+      setIncompleteIndices(next.incompleteIndices);
       setStatsByIndex(next.statsByIndex);
       writeLocalDraft(
         buildLocalDraftKey(activeEx.id, activeVersion, next.resetCount),
@@ -994,6 +1405,7 @@ export function DictationWorkspace({
         activeEx.sentences,
         activeVersion,
         ackedSignatureRef.current,
+        pendingCheckpointsRef.current,
       );
 
       if (options.persistServer !== false) {
@@ -1005,10 +1417,14 @@ export function DictationWorkspace({
     [flushSaveQueue],
   );
 
-  // R5: Sync local draft on mount whenever ANY persisted field differs from server-acknowledged state
-  // (completedSentenceIds, completed, attempts, hintsUsed, listenCount, userText, currentSentenceIndex)
+  // R5 & H-03: Sync local draft on mount whenever ANY persisted field or pre-50 checkpoint differs from server-acknowledged state
   useEffect(() => {
-    if (initialHydratedSignature === initialServerSignature) return;
+    if (
+      initialHydratedSignature === initialServerSignature &&
+      Object.keys(pendingCheckpointsRef.current).length === 0
+    ) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       if (!isMountedRef.current) return;
       const curSig = computeCanonicalSessionSignature(
@@ -1016,7 +1432,10 @@ export function DictationWorkspace({
         sessionRef.current,
         liveExerciseRef.current.contentVersion ?? 1,
       );
-      if (curSig !== ackedSignatureRef.current) {
+      if (
+        curSig !== ackedSignatureRef.current ||
+        Object.keys(pendingCheckpointsRef.current).length > 0
+      ) {
         saveDirtyRef.current = true;
         void flushSaveQueue();
       }
@@ -1056,12 +1475,21 @@ export function DictationWorkspace({
       const sentence = exercise.sentences[targetIndex];
       if (!sentence) return;
 
+      let reachedIncompleteAt50 = false;
       commitSessionUpdate(
         (prev) => {
           const prevStat = prev.statsByIndex[targetIndex];
           const existingCount = prevStat?.listenCount ?? 0;
           const nextCount = Math.min(MAX_DICTATION_LISTENS, existingCount + 1);
           const nextHintLevel = Math.min(5, Math.floor(nextCount / DICTATION_HINT_STEP));
+          const wasCompleted =
+            Boolean(prevStat?.completed) || prev.completedIndices.includes(targetIndex);
+          const isNowIncomplete =
+            !wasCompleted &&
+            (Boolean(prevStat?.incomplete) || nextCount >= MAX_DICTATION_LISTENS);
+          if (isNowIncomplete && targetIndex === prev.currentIndex) {
+            reachedIncompleteAt50 = true;
+          }
           return {
             ...prev,
             statsByIndex: {
@@ -1072,7 +1500,8 @@ export function DictationWorkspace({
                 listenCount: nextCount,
                 attempts: prevStat?.attempts ?? 0,
                 hintsUsed: Math.max(prevStat?.hintsUsed ?? 0, nextHintLevel),
-                completed: prevStat?.completed ?? prev.completedIndices.includes(targetIndex),
+                completed: wasCompleted,
+                incomplete: isNowIncomplete,
                 userText: prevStat?.userText,
               },
             },
@@ -1080,6 +1509,11 @@ export function DictationWorkspace({
         },
         { persistServer: true },
       );
+
+      if (reachedIncompleteAt50) {
+        setComparison(null);
+        setPhase("checked_incomplete");
+      }
 
       onAudioPlay?.(targetIndex, activeRate);
     },
@@ -1308,6 +1742,7 @@ export function DictationWorkspace({
     if (isResetting) return;
     setIsResetting(true);
     resetEpochRef.current += 1;
+    pendingCheckpointsRef.current = {};
     saveDirtyRef.current = false;
     stopAudio();
 
@@ -1327,6 +1762,7 @@ export function DictationWorkspace({
       const freshSnap: SessionSnapshot = {
         currentIndex: 0,
         completedIndices: [],
+        incompleteIndices: [],
         statsByIndex: {},
         resetCount: nextResetCount,
       };
@@ -1341,6 +1777,7 @@ export function DictationWorkspace({
       sessionRef.current = freshSnap;
       setCurrentIndex(0);
       setCompletedIndices([]);
+      setIncompleteIndices([]);
       setStatsByIndex({});
       setInputValue("");
       setComparison(null);
@@ -1371,43 +1808,82 @@ export function DictationWorkspace({
 
     let nextIdxForPlay: number | null = null;
     let finishedNow = false;
+    let nextSentenceLockedIncomplete = false;
 
     commitSessionUpdate(
       (prev) => {
-        const nextCompleted = prev.completedIndices.includes(activeIdx)
-          ? prev.completedIndices
-          : [...prev.completedIndices, activeIdx].sort((a, b) => a - b);
-
         const prevStat = prev.statsByIndex[activeIdx];
-        const updatedCurrentStat: DictationSentenceStat = {
-          sentenceId: sentence.id,
-          sentenceIndex: activeIdx,
-          listenCount: prevStat?.listenCount ?? 0,
-          attempts: Math.max(1, prevStat?.attempts ?? 1),
-          hintsUsed: prevStat?.hintsUsed ?? 0,
-          completed: true,
-          userText: typedAnswer,
-        };
+        const wasAlreadyCompleted =
+          Boolean(prevStat?.completed) || prev.completedIndices.includes(activeIdx);
+        const isLockedIncomplete =
+          !wasAlreadyCompleted &&
+          (phase === "checked_incomplete" ||
+            Boolean(prevStat?.incomplete) ||
+            (prevStat?.listenCount ?? 0) >= MAX_DICTATION_LISTENS);
 
-        const nextIncompleteAfter = exercise.sentences.findIndex(
-          (_s, idx) => idx > activeIdx && !nextCompleted.includes(idx),
+        const nextCompleted = isLockedIncomplete
+          ? prev.completedIndices.filter((idx) => idx !== activeIdx)
+          : prev.completedIndices.includes(activeIdx)
+            ? prev.completedIndices
+            : [...prev.completedIndices, activeIdx].sort((a, b) => a - b);
+
+        const nextIncomplete = isLockedIncomplete
+          ? prev.incompleteIndices.includes(activeIdx)
+            ? prev.incompleteIndices
+            : [...prev.incompleteIndices, activeIdx].sort((a, b) => a - b)
+          : prev.incompleteIndices.filter((idx) => idx !== activeIdx);
+
+        const updatedCurrentStat: DictationSentenceStat = isLockedIncomplete
+          ? {
+              sentenceId: sentence.id,
+              sentenceIndex: activeIdx,
+              listenCount: prevStat?.listenCount ?? MAX_DICTATION_LISTENS,
+              attempts: prevStat?.attempts ?? 0,
+              hintsUsed: Math.max(5, prevStat?.hintsUsed ?? 5),
+              completed: false,
+              incomplete: true,
+              userText: prevStat?.userText,
+            }
+          : {
+              sentenceId: sentence.id,
+              sentenceIndex: activeIdx,
+              listenCount: prevStat?.listenCount ?? 0,
+              attempts: Math.max(1, prevStat?.attempts ?? 1),
+              hintsUsed: prevStat?.hintsUsed ?? 0,
+              completed: true,
+              incomplete: false,
+              userText: typedAnswer,
+            };
+
+        const resolvedSet = new Set<number>([...nextCompleted, ...nextIncomplete]);
+        const nextUnresolvedAfter = exercise.sentences.findIndex(
+          (_s, idx) => idx > activeIdx && !resolvedSet.has(idx),
         );
-        const fallbackIncomplete =
-          nextIncompleteAfter >= 0
-            ? nextIncompleteAfter
-            : exercise.sentences.findIndex((_s, idx) => !nextCompleted.includes(idx));
+        const fallbackUnresolved =
+          nextUnresolvedAfter >= 0
+            ? nextUnresolvedAfter
+            : exercise.sentences.findIndex((_s, idx) => !resolvedSet.has(idx));
 
         const isFinished =
-          nextCompleted.length >= totalSentences || fallbackIncomplete === -1;
-        const resolvedNextIndex = isFinished ? activeIdx : fallbackIncomplete;
+          resolvedSet.size >= totalSentences || fallbackUnresolved === -1;
+        const resolvedNextIndex = isFinished ? activeIdx : fallbackUnresolved;
 
         finishedNow = isFinished;
         nextIdxForPlay = isFinished ? null : resolvedNextIndex;
+        if (!isFinished) {
+          const nextSt = prev.statsByIndex[resolvedNextIndex];
+          nextSentenceLockedIncomplete = Boolean(
+            nextSt &&
+              !nextSt.completed &&
+              (nextSt.incomplete || nextSt.listenCount >= MAX_DICTATION_LISTENS),
+          );
+        }
 
         return {
           ...prev,
           currentIndex: resolvedNextIndex,
           completedIndices: nextCompleted,
+          incompleteIndices: nextIncomplete,
           statsByIndex: {
             ...prev.statsByIndex,
             [activeIdx]: updatedCurrentStat,
@@ -1427,9 +1903,9 @@ export function DictationWorkspace({
       return;
     }
 
-    setPhase("typing");
-    if (nextIdxForPlay !== null) {
-      // Uses sessionRef.current which ALREADY holds sentence 1's completed=true (fixes H4!)
+    setPhase(nextSentenceLockedIncomplete ? "checked_incomplete" : "typing");
+    if (nextIdxForPlay !== null && !nextSentenceLockedIncomplete) {
+      // Uses sessionRef.current which ALREADY holds sentence 1's state (fixes H4!)
       playSentenceAudio(nextIdxForPlay);
     }
     focusInput();
@@ -1438,6 +1914,7 @@ export function DictationWorkspace({
     exercise.sentences,
     focusInput,
     inputValue,
+    phase,
     playSentenceAudio,
     stopAudio,
     totalSentences,
@@ -1448,6 +1925,18 @@ export function DictationWorkspace({
     const sentence = exercise.sentences[activeIdx];
     if (!sentence) return;
 
+    const existingStat = sessionRef.current.statsByIndex[activeIdx];
+    if (
+      existingStat &&
+      !existingStat.completed &&
+      (existingStat.incomplete || existingStat.listenCount >= MAX_DICTATION_LISTENS)
+    ) {
+      setComparison(null);
+      setPhase("checked_incomplete");
+      focusInput();
+      return;
+    }
+
     if (!inputValue.trim()) {
       playSentenceAudio(activeIdx);
       return;
@@ -1456,9 +1945,35 @@ export function DictationWorkspace({
     const result = compareDictationInput(inputValue, sentence.text);
     setComparison(result);
 
+    if (result.isExactMatch) {
+      const preCheckStat = sessionRef.current.statsByIndex[activeIdx];
+      const preCheckListens = preCheckStat?.listenCount ?? 0;
+      const serverAlreadyCompleted = (
+        liveExerciseRef.current.progress?.completedSentenceIds ?? []
+      ).includes(sentence.id);
+      if (
+        !serverAlreadyCompleted &&
+        !preCheckStat?.incomplete &&
+        preCheckListens < MAX_DICTATION_LISTENS &&
+        !pendingCheckpointsRef.current[sentence.id]
+      ) {
+        pendingCheckpointsRef.current = {
+          ...pendingCheckpointsRef.current,
+          [sentence.id]: {
+            sentenceId: sentence.id,
+            listenCount: preCheckListens,
+            attempts: (preCheckStat?.attempts ?? 0) + 1,
+            hintsUsed: preCheckStat?.hintsUsed ?? 0,
+            userText: inputValue.trim().slice(0, 1200),
+          },
+        };
+      }
+    }
+
     commitSessionUpdate(
       (prev) => {
         const prevStat = prev.statsByIndex[activeIdx];
+        const nextCompleted = Boolean(prevStat?.completed || result.isExactMatch);
         return {
           ...prev,
           statsByIndex: {
@@ -1469,7 +1984,8 @@ export function DictationWorkspace({
               listenCount: prevStat?.listenCount ?? 0,
               attempts: (prevStat?.attempts ?? 0) + 1,
               hintsUsed: prevStat?.hintsUsed ?? 0,
-              completed: prevStat?.completed ?? false,
+              completed: nextCompleted,
+              incomplete: nextCompleted ? false : (prevStat?.incomplete ?? false),
               userText: inputValue.trim().slice(0, 1200),
             },
           },
@@ -1551,12 +2067,16 @@ export function DictationWorkspace({
         return;
       }
 
-      // Escape => Stop audio in checked_correct; clear input in typing/wrong; blur when empty to allow Tab navigation (M1, L3)
+      // Escape => Stop audio in checked_correct/checked_incomplete; clear input in typing/wrong; blur when empty to allow Tab navigation (M1, L3)
       if (e.key === "Escape") {
         e.preventDefault();
-        if (phase === "checked_correct") {
+        if (phase === "checked_correct" || phase === "checked_incomplete") {
           stopAudio();
-          focusInput();
+          if (!inputValue) {
+            inputRef.current?.blur();
+          } else {
+            focusInput();
+          }
           return;
         }
         if (inputValue) {
@@ -1571,10 +2091,10 @@ export function DictationWorkspace({
         return;
       }
 
-      // Enter => 1st Enter checks, 2nd Enter advances to next sentence & auto-plays audio
+      // Enter => 1st Enter checks, 2nd Enter (or Enter when locked incomplete at 50 listens) advances to next sentence & auto-plays audio
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        if (phase === "checked_correct") {
+        if (phase === "checked_correct" || phase === "checked_incomplete") {
           advanceToNextSentence();
         } else {
           handleCheckCurrentInput();
@@ -1689,6 +2209,11 @@ export function DictationWorkspace({
                 {completedIndices.length}/{totalSentences}
               </strong>{" "}
               câu ({progressPercent}%)
+              {totalIncompleteCount > 0 ? (
+                <span className="ml-2 font-semibold text-rose-700 dark:text-rose-400">
+                  · Chưa hoàn thành {totalIncompleteCount} câu
+                </span>
+              ) : null}
             </p>
           </div>
         </div>
@@ -1780,7 +2305,11 @@ export function DictationWorkspace({
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
               <h2 className="text-xs font-bold tracking-wider text-slate-700 uppercase dark:text-slate-200">
-                Đoạn đã chép ({completedSentences.length}/{totalSentences} câu)
+                Đoạn đã chép ({completedIndices.length}/{totalSentences} câu hoàn thành
+                {incompleteIndices.length > 0
+                  ? ` · ${incompleteIndices.length} câu chưa hoàn thành`
+                  : ""}
+                )
               </h2>
             </div>
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -1820,18 +2349,25 @@ export function DictationWorkspace({
                   data-testid="dictation-completed-paragraph"
                   className="font-reading text-[16px] leading-relaxed text-slate-900 dark:text-slate-100"
                 >
-                  {completedSentences.map(({ index, sentence }, idx) => (
+                  {completedSentences.map(({ index, sentence, isIncomplete }, idx) => (
                     <span
                       key={sentence.id}
                       className={cn(
-                        idx === completedSentences.length - 1
-                          ? "rounded-xs bg-emerald-50 px-1 py-0.5 text-emerald-950 dark:bg-emerald-900/30 dark:text-emerald-100"
-                          : "",
+                        isIncomplete
+                          ? "rounded-xs bg-rose-50 px-1 py-0.5 text-rose-950 dark:bg-rose-950/40 dark:text-rose-200"
+                          : idx === completedSentences.length - 1
+                            ? "rounded-xs bg-emerald-50 px-1 py-0.5 text-emerald-950 dark:bg-emerald-900/30 dark:text-emerald-100"
+                            : "",
                       )}
                     >
                       <span className="mr-1 font-mono text-[11px] font-bold text-slate-400">
                         [{index + 1}]
                       </span>
+                      {isIncomplete ? (
+                        <span className="mr-1 inline-flex items-center rounded bg-rose-200/80 px-1.5 py-0.5 text-[10px] font-bold text-rose-900 dark:bg-rose-900/70 dark:text-rose-100">
+                          Chưa hoàn thành
+                        </span>
+                      ) : null}
                       {sentence.text}{" "}
                     </span>
                   ))}
@@ -1871,35 +2407,71 @@ export function DictationWorkspace({
           className="flex shrink-0 flex-col gap-3 rounded-xl border-2 border-[#5538EE]/25 bg-white p-4 shadow-sm dark:border-[#5538EE]/40 dark:bg-[#17161C] sm:p-5"
         >
           {phase === "finished" ? (
-            <Card className="border-emerald-200 bg-emerald-50/70 text-center dark:border-emerald-800 dark:bg-emerald-950/30">
-              <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-2">
-                <Sparkles className="h-8 w-8 text-emerald-600" aria-hidden="true" />
-                <h2 className="text-lg font-bold text-emerald-950 dark:text-emerald-100">
-                  Chúc mừng! Bạn đã hoàn thành toàn bộ {totalSentences} câu!
-                </h2>
-                <p className="text-xs text-emerald-800 dark:text-emerald-200">
-                  Toàn bộ đoạn văn đã được ghép hoàn chỉnh ở khung trên. Bạn có thể đọc lại hoặc làm lại bài để tăng tốc độ phản xạ.
-                </p>
-                <div className="mt-2 flex flex-wrap justify-center gap-2">
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    loading={isResetting}
-                    onClick={() => void handleResetProgress()}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Chép lại từ đầu
-                  </Button>
-                  <Link
-                    href="/student/dictation"
-                    className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                  >
-                    Chọn bài khác
-                  </Link>
+            totalIncompleteCount > 0 || completedIndices.length < totalSentences ? (
+              <Card className="border-amber-300 bg-amber-50/80 text-center dark:border-amber-800 dark:bg-amber-950/30">
+                <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-2">
+                  <AlertCircle className="h-8 w-8 text-rose-600" aria-hidden="true" />
+                  <h2 className="text-lg font-bold text-amber-950 dark:text-amber-100">
+                    Chưa hoàn thành toàn bộ bài nghe chép
+                  </h2>
+                  <p className="text-xs text-amber-900 dark:text-amber-200">
+                    Hoàn thành <strong>{completedIndices.length}/{totalSentences}</strong> câu ·{" "}
+                    <strong className="text-rose-700 dark:text-rose-300">
+                      Chưa hoàn thành {totalIncompleteCount} câu
+                    </strong>{" "}
+                    do chạm mốc tối đa 50 lần nghe. Hãy luyện nghe và chép lại để hoàn thành trọn vẹn bài!
+                  </p>
+                  <div className="mt-2 flex flex-wrap justify-center gap-2">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      loading={isResetting}
+                      onClick={() => void handleResetProgress()}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      Chép lại từ đầu
+                    </Button>
+                    <Link
+                      href="/student/dictation"
+                      className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                      Chọn bài khác
+                    </Link>
+                  </div>
                 </div>
-              </div>
-            </Card>
+              </Card>
+            ) : (
+              <Card className="border-emerald-200 bg-emerald-50/70 text-center dark:border-emerald-800 dark:bg-emerald-950/30">
+                <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-2">
+                  <Sparkles className="h-8 w-8 text-emerald-600" aria-hidden="true" />
+                  <h2 className="text-lg font-bold text-emerald-950 dark:text-emerald-100">
+                    Chúc mừng! Bạn đã hoàn thành toàn bộ {totalSentences} câu!
+                  </h2>
+                  <p className="text-xs text-emerald-800 dark:text-emerald-200">
+                    Toàn bộ đoạn văn đã được ghép hoàn chỉnh ở khung trên. Bạn có thể đọc lại hoặc làm lại bài để tăng tốc độ phản xạ.
+                  </p>
+                  <div className="mt-2 flex flex-wrap justify-center gap-2">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      loading={isResetting}
+                      onClick={() => void handleResetProgress()}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      Chép lại từ đầu
+                    </Button>
+                    <Link
+                      href="/student/dictation"
+                      className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                      Chọn bài khác
+                    </Link>
+                  </div>
+                </div>
+              </Card>
+            )
           ) : currentSentence ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2008,8 +2580,8 @@ export function DictationWorkspace({
                         {hint.nextMilestone}
                       </span>
                     ) : (
-                      <span className="text-[11px] font-semibold text-amber-900">
-                        Đã đạt giới hạn 50 lần nghe — Hãy chép lại đáp án chuẩn
+                      <span className="text-[11px] font-semibold text-rose-800">
+                        Chạm mốc 50 lần nghe — Câu này được đánh dấu Chưa hoàn thành
                       </span>
                     )}
                   </div>
@@ -2036,6 +2608,33 @@ export function DictationWorkspace({
                 <p role="status" className="text-xs font-medium text-amber-800">
                   {audioNotice}
                 </p>
+              )}
+
+              {phase === "checked_incomplete" && (
+                <div
+                  role="status"
+                  data-testid="dictation-incomplete-banner"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-rose-950"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-rose-800">
+                      <XCircle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+                      Chưa hoàn thành câu này (đã chạm mốc 50/50 lần nghe)
+                    </div>
+                    <p className="text-sm font-semibold text-rose-950">
+                      {currentSentence.text}
+                    </p>
+                    {showTranslations && currentSentence.translationVi && (
+                      <p className="text-xs italic text-rose-800">
+                        {currentSentence.translationVi}
+                      </p>
+                    )}
+                  </div>
+                  <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs">
+                    <CornerDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    Nhấn Enter để qua câu mới &amp; tự phát audio
+                  </div>
+                </div>
               )}
 
               {phase === "checked_correct" && (
@@ -2119,9 +2718,10 @@ export function DictationWorkspace({
                   autoCorrect="off"
                   autoCapitalize="off"
                   spellCheck={false}
-                  readOnly={phase === "checked_correct"}
+                  readOnly={phase === "checked_correct" || phase === "checked_incomplete"}
                   value={inputValue}
                   onChange={(e) => {
+                    if (phase === "checked_correct" || phase === "checked_incomplete") return;
                     setInputValue(e.target.value);
                     if (phase === "checked_wrong") {
                       setPhase("typing");
@@ -2129,7 +2729,7 @@ export function DictationWorkspace({
                   }}
                   onKeyDown={handleKeyAction}
                   placeholder={
-                    phase === "checked_correct"
+                    phase === "checked_correct" || phase === "checked_incomplete"
                       ? "Nhấn Enter để chuyển câu tiếp theo và tự phát audio..."
                       : "Gõ chính xác câu bạn nghe được rồi nhấn Enter để kiểm tra..."
                   }
@@ -2137,17 +2737,23 @@ export function DictationWorkspace({
                     "h-12 w-full flex-1 rounded-xl border-2 px-4 text-base font-medium transition-colors focus:outline-hidden",
                     phase === "checked_correct"
                       ? "border-emerald-500 bg-emerald-50/50 text-emerald-950"
-                      : phase === "checked_wrong"
-                        ? "border-rose-400 bg-white text-slate-900 focus:border-rose-500"
-                        : "border-slate-300 bg-white text-slate-900 focus:border-[#5538EE] dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-white",
+                      : phase === "checked_incomplete"
+                        ? "border-rose-400 bg-rose-50/60 text-rose-950"
+                        : phase === "checked_wrong"
+                          ? "border-rose-400 bg-white text-slate-900 focus:border-rose-500"
+                          : "border-slate-300 bg-white text-slate-900 focus:border-[#5538EE] dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-white",
                   )}
                 />
                 <Button
                   type="button"
-                  variant={phase === "checked_correct" ? "primary" : "secondary"}
+                  variant={
+                    phase === "checked_correct" || phase === "checked_incomplete"
+                      ? "primary"
+                      : "secondary"
+                  }
                   size="md"
                   onClick={() => {
-                    if (phase === "checked_correct") {
+                    if (phase === "checked_correct" || phase === "checked_incomplete") {
                       advanceToNextSentence();
                     } else {
                       handleCheckCurrentInput();
@@ -2155,7 +2761,9 @@ export function DictationWorkspace({
                   }}
                 >
                   <CornerDownLeft className="h-4 w-4" aria-hidden="true" />
-                  {phase === "checked_correct" ? "Câu tiếp (Enter)" : "Kiểm tra (Enter)"}
+                  {phase === "checked_correct" || phase === "checked_incomplete"
+                    ? "Câu tiếp (Enter)"
+                    : "Kiểm tra (Enter)"}
                 </Button>
               </div>
 

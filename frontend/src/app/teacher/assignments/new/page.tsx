@@ -18,6 +18,7 @@ import { examKeys, systemKeys, teacherKeys } from "@/lib/api/query-keys";
 import { CreateAssignmentFormSchema } from "@/lib/api/schemas";
 import {
   PASS_SCORE_THRESHOLD,
+  type Course,
   type ExamMode,
   type ExamPartAuthoring,
   type ExamPartSummary,
@@ -36,11 +37,52 @@ type V2PartItem = (ExamPartSummary | ExamPartAuthoring) & {
   ordinal?: number;
 };
 
+const ASSIGNABLE_PAGE_LIMIT = 100;
+const MAX_ASSIGNABLE_PAGES = 50;
+
+async function fetchCoursesBySingleStatus(status: "active" | "upcoming"): Promise<Course[]> {
+  const first = await coursesApi.list({ status, page: 1, limit: ASSIGNABLE_PAGE_LIMIT });
+  const collected: Course[] = [...(first.items ?? [])];
+  const rawPages = Number.isFinite(first.totalPages)
+    ? first.totalPages
+    : Math.ceil((first.total ?? collected.length) / ASSIGNABLE_PAGE_LIMIT);
+  const totalPages = Math.min(MAX_ASSIGNABLE_PAGES, Math.max(1, rawPages || 1));
+
+  for (let page = 2; page <= totalPages; page += 1) {
+    const next = await coursesApi.list({ status, page, limit: ASSIGNABLE_PAGE_LIMIT });
+    if (!next.items || next.items.length === 0) break;
+    collected.push(...next.items);
+  }
+  return collected;
+}
+
+async function fetchAllAssignableCourses(): Promise<{ items: Course[] }> {
+  const [activeItems, upcomingItems] = await Promise.all([
+    fetchCoursesBySingleStatus("active"),
+    fetchCoursesBySingleStatus("upcoming"),
+  ]);
+  const seen = new Set<string>();
+  const items: Course[] = [];
+  for (const c of [...activeItems, ...upcomingItems]) {
+    if (!c?.id || seen.has(c.id)) continue;
+    if (c.status !== "active" && c.status !== "upcoming") continue;
+    seen.add(c.id);
+    items.push(c);
+  }
+  return { items };
+}
+
 export default function TeacherNewAssignmentPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
+  const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    const preselected = new URLSearchParams(window.location.search)
+      .get("courseId")
+      ?.trim();
+    return preselected ? [preselected] : [];
+  });
   const [bulkReport, setBulkReport] = useState<{
     succeededCount: number;
     failedItems: Array<{ courseLabel: string; errorMessage: string }>;
@@ -59,8 +101,8 @@ export default function TeacherNewAssignmentPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const coursesQuery = useQuery({
-    queryKey: teacherKeys.courses("active", "", 1),
-    queryFn: () => coursesApi.list({ status: "active", limit: 100 }),
+    queryKey: teacherKeys.courses("assignable", "", 1),
+    queryFn: fetchAllAssignableCourses,
   });
 
   const exercisesQuery = useQuery({
@@ -151,7 +193,23 @@ export default function TeacherNewAssignmentPage() {
     },
   });
 
-  const courses = coursesQuery.data?.items ?? [];
+  const courses = useMemo(() => {
+    const raw = coursesQuery.data?.items ?? [];
+    const seen = new Set<string>();
+    return raw.filter((c) => {
+      if (!c?.id || seen.has(c.id)) return false;
+      if (c.status !== "active" && c.status !== "upcoming") return false;
+      seen.add(c.id);
+      return true;
+    });
+  }, [coursesQuery.data?.items]);
+  const effectiveSelectedCourseIds = useMemo(
+    () =>
+      coursesQuery.isSuccess
+        ? selectedCourseIds.filter((cid) => courses.some((c) => c.id === cid))
+        : [],
+    [courses, coursesQuery.isSuccess, selectedCourseIds],
+  );
   const publishedExercises = exercisesQuery.data?.items ?? [];
   const publishedExamTests = useMemo(
     () => examTestsQuery.data?.items ?? [],
@@ -205,12 +263,16 @@ export default function TeacherNewAssignmentPage() {
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!coursesQuery.isSuccess) {
+      setFieldErrors({ courseId: "Đang xác minh danh sách khóa học hợp lệ. Vui lòng thử lại." });
+      return;
+    }
     const durationSecs = durationMinutesOverride.trim()
       ? Number(durationMinutesOverride) * 60
       : undefined;
     const maxAttemptsNum = maxAttempts.trim() ? Number(maxAttempts) : undefined;
 
-    if (selectedCourseIds.length === 0) {
+    if (effectiveSelectedCourseIds.length === 0) {
       setFieldErrors({ courseId: "Vui lòng chọn ít nhất 1 khóa học." });
       return;
     }
@@ -221,7 +283,7 @@ export default function TeacherNewAssignmentPage() {
     }
 
     const parsed = CreateAssignmentFormSchema.safeParse({
-      courseId: selectedCourseIds[0],
+      courseId: effectiveSelectedCourseIds[0],
       exerciseId,
       title,
       assignedDate,
@@ -253,7 +315,7 @@ export default function TeacherNewAssignmentPage() {
       windowHours,
     });
     createMutation.mutate({
-      courseIds: selectedCourseIds,
+      courseIds: effectiveSelectedCourseIds,
       payload: {
         exerciseId: parsed.data.exerciseId,
         title: parsed.data.title,
@@ -351,7 +413,7 @@ export default function TeacherNewAssignmentPage() {
                   <span className="text-xs font-normal text-slate-500">
                     (có thể chọn nhiều lớp cùng lúc — đã chọn{" "}
                     <strong className="text-blue-700 tabular-nums">
-                      {selectedCourseIds.length}
+                      {effectiveSelectedCourseIds.length}
                     </strong>
                     /{courses.length})
                   </span>
@@ -360,7 +422,7 @@ export default function TeacherNewAssignmentPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (selectedCourseIds.length === courses.length) {
+                      if (effectiveSelectedCourseIds.length === courses.length) {
                         setSelectedCourseIds([]);
                       } else {
                         setSelectedCourseIds(courses.map((c) => c.id));
@@ -368,7 +430,7 @@ export default function TeacherNewAssignmentPage() {
                     }}
                     className="text-xs font-semibold text-blue-700 hover:underline"
                   >
-                    {selectedCourseIds.length === courses.length
+                    {effectiveSelectedCourseIds.length === courses.length
                       ? "Bỏ chọn tất cả"
                       : "Chọn tất cả"}
                   </button>
@@ -377,7 +439,7 @@ export default function TeacherNewAssignmentPage() {
 
               {courses.length === 0 ? (
                 <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-                  Chưa có khóa học nào đang hoạt động.
+                  Chưa có khóa học nào đang mở hoặc sắp khai giảng.
                 </p>
               ) : (
                 <div
@@ -387,7 +449,7 @@ export default function TeacherNewAssignmentPage() {
                   className="grid max-h-48 gap-2 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/60 p-2.5 sm:grid-cols-2"
                 >
                   {courses.map((course) => {
-                    const checked = selectedCourseIds.includes(course.id);
+                    const checked = effectiveSelectedCourseIds.includes(course.id);
                     return (
                       <label
                         key={course.id}
@@ -410,12 +472,22 @@ export default function TeacherNewAssignmentPage() {
                           className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-blue-700"
                         />
                         <span className="min-w-0 leading-snug">
-                          <span className="block truncate font-semibold text-slate-950 dark:text-slate-100">
-                            {course.code} — {course.title}
+                          <span className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-950 dark:text-slate-100">
+                            <span className="truncate">
+                              {course.code} — {course.title}
+                            </span>
+                            {course.status === "upcoming" ? (
+                              <span className="inline-flex shrink-0 items-center rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+                                Sắp mở
+                              </span>
+                            ) : null}
                           </span>
-                          <span className="text-xs text-slate-600 dark:text-slate-400">
+                          <span className="block text-xs text-slate-600 dark:text-slate-400">
                             {course.courseType === "1:1" ? "Lớp 1:1" : "Lớp nhóm"} ·{" "}
                             {course.studentCount ?? 0} học viên
+                            {course.status === "upcoming" && course.startDate
+                              ? ` · Khai giảng ${formatDateKeyVi(course.startDate)}`
+                              : ""}
                           </span>
                         </span>
                       </label>

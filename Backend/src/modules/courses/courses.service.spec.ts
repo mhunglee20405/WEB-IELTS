@@ -967,6 +967,293 @@ describe('CoursesService', () => {
         ),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it('defaults endAt to startAt + 12 weeks (84 days) when endDate is blank on create or cleared on update while startAt exists', async () => {
+      // 1. Create with startDate = 2026-11-01 and no endDate -> endAt = 2027-01-24 (84 days)
+      const createdCourse = await service.create(
+        {
+          code: 'IELTS-12W',
+          title: '12-Week Default Duration Course',
+          startDate: '2026-11-01',
+          teacherId: teacherAId.toHexString(),
+        } as any,
+        adminActor,
+      );
+      expect(createdCourse.endAt).toEqual(new Date('2027-01-24T00:00:00.000Z'));
+
+      // 2. Update clearing ONLY endDate: null while course.startAt = 2026-11-01 -> sets endAt to 2027-01-24 (NOT $unset)
+      courseModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleCourse,
+          startAt: new Date('2026-11-01T00:00:00.000Z'),
+          endAt: new Date('2026-12-31T00:00:00.000Z'),
+          weeklySchedule: [],
+        }),
+      });
+      courseModel.findByIdAndUpdate.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            ...sampleCourse,
+            startAt: new Date('2026-11-01T00:00:00.000Z'),
+            endAt: new Date('2027-01-24T00:00:00.000Z'),
+            weeklySchedule: [],
+          }),
+        }),
+      });
+
+      await service.update(courseId.toHexString(), { endDate: null } as any, adminActor);
+
+      const updateCallArg =
+        courseModel.findByIdAndUpdate.mock.calls[
+          courseModel.findByIdAndUpdate.mock.calls.length - 1
+        ][1];
+      expect(updateCallArg.$set.endAt).toEqual(new Date('2027-01-24T00:00:00.000Z'));
+      expect(updateCallArg.$unset?.endAt).toBeUndefined();
+
+      // 3. Partial update adding startDate to an undated course without endDate -> defaults endAt to 12 weeks
+      courseModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleCourse,
+          startAt: undefined,
+          endAt: undefined,
+          weeklySchedule: [],
+        }),
+      });
+      courseModel.findByIdAndUpdate.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            ...sampleCourse,
+            startAt: new Date('2026-11-01T00:00:00.000Z'),
+            endAt: new Date('2027-01-24T00:00:00.000Z'),
+            weeklySchedule: [],
+          }),
+        }),
+      });
+
+      await service.update(
+        courseId.toHexString(),
+        { startDate: '2026-11-01' } as any,
+        adminActor,
+      );
+      const partialUpdateArg =
+        courseModel.findByIdAndUpdate.mock.calls[
+          courseModel.findByIdAndUpdate.mock.calls.length - 1
+        ][1];
+      expect(partialUpdateArg.$set.endAt).toEqual(new Date('2027-01-24T00:00:00.000Z'));
+
+      // 4. Unrelated partial update (e.g. defaultMeetUrl / title) on an existing open-ended rolling course MUST NOT backfill a past endAt!
+      courseModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleCourse,
+          startAt: new Date('2026-01-01T00:00:00.000Z'),
+          endAt: undefined,
+          weeklySchedule: [],
+        }),
+      });
+      courseModel.findByIdAndUpdate.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            ...sampleCourse,
+            title: 'Rolling Course Updated',
+            startAt: new Date('2026-01-01T00:00:00.000Z'),
+            endAt: undefined,
+            weeklySchedule: [],
+          }),
+        }),
+      });
+
+      await service.update(
+        courseId.toHexString(),
+        { title: 'Rolling Course Updated' } as any,
+        adminActor,
+      );
+      const unrelatedUpdateArg =
+        courseModel.findByIdAndUpdate.mock.calls[
+          courseModel.findByIdAndUpdate.mock.calls.length - 1
+        ][1];
+      expect(unrelatedUpdateArg.$set.endAt).toBeUndefined();
+    });
+
+    it('C-01 & M-03: handles ValidationPipe date transforms (null, "", whitespace, invalid 400), preserves rolling course future lessons on defaultMeetUrl/weeklySchedule/unchanged-startDate/1:1 PATCH, and restores lessons if sync fails mid-flight', async () => {
+      const { ValidationPipe } = await import('@nestjs/common');
+      const { UpdateCourseDto } = await import('./dto/update-course.dto');
+      const { CreateCourseDto } = await import('./dto/create-course.dto');
+
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+
+      // 1. M-03 ValidationPipe: "", whitespace -> null; omitted -> undefined; invalid -> 400
+      const transformedEmpty = await pipe.transform(
+        { endDate: '', startAt: '   ' },
+        { type: 'body', metatype: UpdateCourseDto },
+      );
+      expect(transformedEmpty.endDate).toBeNull();
+      expect(transformedEmpty.startAt).toBeNull();
+      expect(transformedEmpty.startDate).toBeUndefined();
+
+      const transformedOmitted = await pipe.transform(
+        { title: 'Only Title Changed' },
+        { type: 'body', metatype: UpdateCourseDto },
+      );
+      expect(transformedOmitted.startDate).toBeUndefined();
+      expect(transformedOmitted.endDate).toBeUndefined();
+
+      await expect(
+        pipe.transform(
+          { endDate: 'not-a-valid-date' },
+          { type: 'body', metatype: UpdateCourseDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          {
+            code: 'BAD-DATE-1',
+            title: 'Invalid Date Create',
+            startBand: 5,
+            targetBand: 6.5,
+            startDate: '2026-99-99',
+          },
+          { type: 'body', metatype: CreateCourseDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // 2. M-03: PATCH { endDate: "" } transformed through ValidationPipe resets endAt to startAt + 84 days (including leap year 2028-02-29 + 84d = 2028-05-23 & UTC midnight shift)
+      const leapStart = new Date('2028-02-28T18:00:00.000Z'); // 2028-02-29 01:00 GMT+7
+      courseModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleCourse,
+          startAt: leapStart,
+          endAt: new Date('2028-08-01T00:00:00.000Z'),
+          weeklySchedule: [],
+        }),
+      });
+      courseModel.findByIdAndUpdate.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            ...sampleCourse,
+            startAt: leapStart,
+            endAt: new Date(leapStart.getTime() + 84 * 86_400_000),
+            weeklySchedule: [],
+          }),
+        }),
+      });
+      const dtoClearEmpty = await pipe.transform(
+        { endDate: '' },
+        { type: 'body', metatype: UpdateCourseDto },
+      );
+      await service.update(courseId.toHexString(), dtoClearEmpty, adminActor);
+      const clearEmptyArg =
+        courseModel.findByIdAndUpdate.mock.calls[
+          courseModel.findByIdAndUpdate.mock.calls.length - 1
+        ][1];
+      expect(clearEmptyArg.$set.endAt).toEqual(new Date('2028-05-22T18:00:00.000Z')); // 2028-05-23 01:00 GMT+7
+
+      // 3. C-01: Rolling course (startAt = 2026-01-01, endAt = undefined) PATCH defaultMeetUrl + unchanged startDate keeps endAt=undefined and generates future lessons!
+      const rollingStart = new Date('2026-01-01T00:00:00.000Z');
+      courseModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleCourse,
+          startAt: rollingStart,
+          endAt: undefined,
+          defaultMeetUrl: 'https://meet.google.com/old-room',
+          weeklySchedule: [{ dayOfWeek: 1, startTimeHm: '19:30', endTimeHm: '21:00' }],
+        }),
+      });
+      courseModel.findByIdAndUpdate.mockImplementationOnce((_id: string, upd: any) => ({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            ...sampleCourse,
+            startAt: rollingStart,
+            endAt: upd.$set?.endAt, // will be undefined if not backfilled!
+            defaultMeetUrl: upd.$set?.defaultMeetUrl,
+            weeklySchedule: [{ dayOfWeek: 1, startTimeHm: '19:30', endTimeHm: '21:00' }],
+          }),
+        }),
+      }));
+      const futureGenerated: any[] = [];
+      lessonModel.deleteMany = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ deletedCount: 1 }),
+      });
+      lessonModel.find = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([]),
+          }),
+        }),
+      });
+      lessonModel.insertMany = jest.fn().mockImplementation(async (docs: any[]) => {
+        futureGenerated.push(...docs);
+        return docs;
+      });
+
+      await service.update(
+        courseId.toHexString(),
+        {
+          startDate: '2026-01-01', // re-sent unchanged from form
+          defaultMeetUrl: 'https://meet.google.com/new-rolling-room',
+        } as any,
+        adminActor,
+      );
+      const rollingMeetArg =
+        courseModel.findByIdAndUpdate.mock.calls[
+          courseModel.findByIdAndUpdate.mock.calls.length - 1
+        ][1];
+      expect(rollingMeetArg.$set.endAt).toBeUndefined();
+      expect(futureGenerated.length).toBeGreaterThan(0);
+      expect(futureGenerated[0].meetUrl).toBe('https://meet.google.com/new-rolling-room');
+
+      // 4. C-01: Mid-sync insertMany failure restores backed-up untouched future auto-generated lessons
+      const futureBackupDoc = {
+        _id: new Types.ObjectId(),
+        courseId,
+        title: 'Future Auto Lesson',
+        scheduleSlotKey: '2099-01-05|1|19:30',
+        isAutoGenerated: true,
+        isManuallyEdited: false,
+        startAt: new Date('2099-01-05T12:30:00.000Z'),
+        endAt: new Date('2099-01-05T14:00:00.000Z'),
+      };
+      const restoredDocs: any[] = [];
+      lessonModel.find = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([futureBackupDoc]),
+          }),
+        }),
+      });
+      lessonModel.insertMany = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('Simulated transient DB write error'))
+        .mockImplementationOnce(async (docs: any[]) => {
+          restoredDocs.push(...docs);
+          return docs;
+        });
+
+      await expect(
+        (service as any).syncCourseWeeklyLessons(
+          {
+            _id: courseId,
+            code: 'IELTS-ROLL',
+            title: 'Rolling',
+            status: CourseStatus.ACTIVE,
+            startAt: rollingStart,
+            endAt: undefined,
+            weeklySchedule: [{ dayOfWeek: 1, startTimeHm: '19:30', endTimeHm: '21:00' }],
+          },
+          {
+            replaceUntouchedFuture: true,
+            referenceNow: new Date('2026-12-16T00:00:00.000Z'),
+          },
+        ),
+      ).rejects.toThrow('Simulated transient DB write error');
+      expect(restoredDocs).toHaveLength(1);
+      expect(restoredDocs[0].scheduleSlotKey).toBe('2099-01-05|1|19:30');
+    });
   });
 });
 

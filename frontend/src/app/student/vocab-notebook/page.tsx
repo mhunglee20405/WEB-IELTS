@@ -197,7 +197,7 @@ export default function StudentVocabNotebookPage() {
       <PageHeader
         lead="Sổ từ vựng"
         title="của tôi"
-        subtitle="Từ vựng được đánh dấu trực tiếp từ các bài đọc IELTS Reading bằng menu bôi đen (Highlight → Note → Đánh dấu từ)."
+        subtitle='Từ vựng được thêm tự động khi bạn bôi đen từ chưa biết trên bài đọc IELTS Reading và chọn "Đánh dấu từ" trong menu bôi đen (Highlight → Note → Đánh dấu từ).'
       />
 
       {/* Balanced 3-Column Brand 2.0 KPI Strip */}
@@ -339,7 +339,7 @@ export default function StudentVocabNotebookPage() {
         error={notebookQuery.error}
         isEmpty={!isAdjustingOutOfBoundsPage && items.length === 0}
         emptyTitle="Chưa có từ vựng nào phù hợp"
-        emptyDescription={'Hãy mở một bài đọc IELTS Reading, bôi đen từ vựng cần học rồi chọn "Đánh dấu từ" để tự động lưu vào sổ tay nhé!'}
+        emptyDescription={'Hãy mở một bài đọc IELTS Reading, bôi đen từ chưa biết rồi chọn "Đánh dấu từ" để tự động thêm vào Sổ từ vựng nhé!'}
         onRetry={() => void notebookQuery.refetch()}
       >
         <Card className="overflow-hidden p-0">
@@ -449,7 +449,9 @@ export default function StudentVocabNotebookPage() {
                             {entry.sourcePassageTitle}
                           </span>
                         ) : (
-                          <span className="text-[#66636F] dark:text-[#A5A2B2]">Tự thêm</span>
+                          <span className="text-[#66636F] dark:text-[#A5A2B2]">
+                            Đánh dấu từ bài đọc
+                          </span>
                         )}
                       </td>
 

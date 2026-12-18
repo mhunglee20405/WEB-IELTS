@@ -1446,6 +1446,48 @@ describe('AssignmentsService', () => {
       );
       expect(adminProgress.items).toHaveLength(2);
     });
+
+    it('allows assigning and pre-scheduling homework to an UPCOMING course before its startAt opening date', async () => {
+      const courseStartAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+      const preOpeningDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+      const preOpeningAssignedDate = formatVnDateTime(preOpeningDate).slice(0, 10);
+
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleCourse,
+          status: CourseStatus.UPCOMING,
+          startAt: courseStartAt,
+        }),
+      });
+      exerciseModel.findById.mockReturnValue({
+        select: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue(sampleExercise),
+      });
+      enrollmentModel.find.mockReturnValue({
+        select: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue([
+          { studentId: student1Id, status: EnrollmentStatus.ACTIVE },
+        ]),
+      });
+
+      const res = await service.create(
+        {
+          courseId: courseId.toHexString(),
+          exerciseId: exerciseId.toHexString(),
+          assignedDate: preOpeningAssignedDate,
+          title: 'Bài tập chuẩn bị trước ngày khai giảng',
+        },
+        teacherAActor,
+      );
+
+      expect(res).toBeDefined();
+      expect(res.status).toBe(AssignmentStatus.SCHEDULED);
+      expect(new Date(res.openAt).getTime()).toBeLessThan(courseStartAt.getTime());
+      expect(studentAssignmentModel.insertMany).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ studentId: student1Id })]),
+        { ordered: false },
+      );
+    });
   });
 });
 

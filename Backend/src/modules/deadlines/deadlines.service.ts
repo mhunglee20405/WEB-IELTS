@@ -93,7 +93,10 @@ export class DeadlinesService {
 
   private async execOptional<T>(query: any): Promise<T | undefined> {
     if (!query) return undefined;
-    const selected = typeof query.select === 'function' ? query.select('_id status startAt') : query;
+    const selected =
+      typeof query.select === 'function'
+        ? query.select('_id status startAt courseId')
+        : query;
     return typeof selected?.exec === 'function' ? await selected.exec() : await selected;
   }
 
@@ -127,12 +130,28 @@ export class DeadlinesService {
       openAt: { $lte: referenceDate },
     };
 
+    const openingStartByCourseId = new Map<string, Date>();
+    const registerCourseOpeningStarts = (courses?: any[]) => {
+      for (const c of courses || []) {
+        if (!c?._id || c.startAt == null) continue;
+        const parsed = new Date(c.startAt);
+        if (!Number.isNaN(parsed.getTime())) {
+          openingStartByCourseId.set(
+            extractObjectId(c._id),
+            createVnDailyBounds(parsed).openAt,
+          );
+        }
+      }
+    };
+    let scopedAssignments: any[] | undefined;
+
     if (actor && !isAdminActor(actor)) {
       if (!hasRole(actor, UserRole.TEACHER)) {
         throw new ForbiddenException('Students cannot manage overdue assignments');
       }
       const teacherCourses =
         (await this.execOptional<any[]>(this.courseModel.find({ teacherId: actor._id }))) || [];
+      registerCourseOpeningStarts(teacherCourses);
       const allTeacherCourseIds = teacherCourses.map((c) => c._id);
 
       const endOfToday = createVnDailyBounds(referenceDate).deadlineAt;
@@ -156,6 +175,7 @@ export class DeadlinesService {
             }),
           )) || []
           : [];
+      scopedAssignments = assignments;
       filter.assignmentId = { $in: assignments.map((a) => a._id) };
     } else if (dto.courseId) {
       if (!Types.ObjectId.isValid(dto.courseId)) {
@@ -165,6 +185,7 @@ export class DeadlinesService {
       const activeCourses = await this.execOptional<any[]>(
         this.courseModel.find({ _id: targetCourseOid, ...courseStatusFilter(CourseStatus.ACTIVE, referenceDate) }),
       );
+      registerCourseOpeningStarts(activeCourses);
       const effectiveCourseIds =
         activeCourses !== undefined ? activeCourses.map((c) => c._id) : [targetCourseOid];
 
@@ -180,11 +201,13 @@ export class DeadlinesService {
             }),
           )) || []
           : [];
+      scopedAssignments = assignments;
       filter.assignmentId = { $in: assignments.map((a) => a._id) };
     } else {
       const activeCourses = await this.execOptional<any[]>(
         this.courseModel?.find?.(courseStatusFilter(CourseStatus.ACTIVE, referenceDate)),
       );
+      registerCourseOpeningStarts(activeCourses);
       const activeCourseIds = activeCourses !== undefined ? activeCourses.map((c) => c._id) : null;
       if (activeCourseIds !== null && activeCourseIds.length === 0) {
         return {
@@ -211,7 +234,94 @@ export class DeadlinesService {
             referenceDateVn: formatVnDateTime(referenceDate),
           };
         }
+        scopedAssignments = publishedAssignments;
         filter.assignmentId = { $in: publishedAssignments.map((a) => a._id) };
+      }
+    }
+
+    // H-01: Map each assignment to its parent course's opening business day start (00:00:00.000+07:00).
+    // Pre-opening deadlines (effectiveDeadlineAt < openingStart) are NEVER retroactively penalized,
+    // and pushing $gte: openingStart into the DB query prevents exempt rows from starving .limit(limit).
+    const openingStartByAssignmentId = new Map<string, Date>();
+    const preOpeningFinalizeClauses: Array<Record<string, any>> = [];
+    if (scopedAssignments && scopedAssignments.length > 0 && openingStartByCourseId.size > 0) {
+      const undatedAssignmentIds: any[] = [];
+      const datedBuckets = new Map<number, { openingStart: Date; assignmentIds: any[] }>();
+
+      for (const asg of scopedAssignments) {
+        if (!asg?._id) continue;
+        const cKey = asg.courseId != null ? extractObjectId(asg.courseId) : '';
+        const openingStart = cKey ? openingStartByCourseId.get(cKey) : undefined;
+        if (!openingStart) {
+          undatedAssignmentIds.push(asg._id);
+          continue;
+        }
+        openingStartByAssignmentId.set(extractObjectId(asg._id), openingStart);
+        const ms = openingStart.getTime();
+        const existingBucket = datedBuckets.get(ms);
+        if (existingBucket) {
+          existingBucket.assignmentIds.push(asg._id);
+        } else {
+          datedBuckets.set(ms, { openingStart, assignmentIds: [asg._id] });
+        }
+      }
+
+      if (datedBuckets.size > 0) {
+        const chargeableClauses: Array<Record<string, any>> = [];
+        if (undatedAssignmentIds.length > 0) {
+          chargeableClauses.push({
+            assignmentId: { $in: undatedAssignmentIds },
+            effectiveDeadlineAt: { $lt: referenceDate },
+          });
+        }
+        for (const { openingStart, assignmentIds } of datedBuckets.values()) {
+          if (openingStart.getTime() < referenceDate.getTime()) {
+            chargeableClauses.push({
+              assignmentId: { $in: assignmentIds },
+              effectiveDeadlineAt: { $gte: openingStart, $lt: referenceDate },
+            });
+          }
+          const preOpenCutoff =
+            referenceDate.getTime() < openingStart.getTime() ? referenceDate : openingStart;
+          preOpeningFinalizeClauses.push({
+            assignmentId: { $in: assignmentIds },
+            effectiveDeadlineAt: { $lt: preOpenCutoff },
+          });
+        }
+
+        if (chargeableClauses.length === 0) {
+          filter.assignmentId = { $in: [] };
+        } else if (chargeableClauses.length === 1) {
+          filter.assignmentId = chargeableClauses[0].assignmentId;
+          filter.effectiveDeadlineAt = chargeableClauses[0].effectiveDeadlineAt;
+        } else {
+          delete filter.assignmentId;
+          delete filter.effectiveDeadlineAt;
+          filter.$or = chargeableClauses;
+        }
+      }
+    }
+
+    // Finalize saved IN_PROGRESS CBT attempts for due pre-opening assignments without marking OVERDUE or charging penalties.
+    if (this.attempts && preOpeningFinalizeClauses.length > 0) {
+      const preOpenFilter: Record<string, any> = {
+        status: StudentAssignmentStatus.IN_PROGRESS,
+        isTargetAchieved: { $ne: true },
+        ...(preOpeningFinalizeClauses.length === 1
+          ? preOpeningFinalizeClauses[0]
+          : { $or: preOpeningFinalizeClauses }),
+      };
+      const duePreOpenInProgress = await this.studentAssignmentModel
+        .find(preOpenFilter)
+        .sort({ effectiveDeadlineAt: 1 })
+        .limit(limit)
+        .exec();
+      for (const preSa of duePreOpenInProgress) {
+        try {
+          await this.attempts.finalizeDueAttempts(preSa._id as Types.ObjectId);
+        } catch (error) {
+          this.logger.error('Could not finalize pre-opening CBT attempt for ' + preSa._id, error);
+        }
       }
     }
 
@@ -257,6 +367,17 @@ export class DeadlinesService {
         this.logger.error('Could not grade overdue CBT for ' + sa._id, error);
         continue;
       }
+      const asgOpeningStart =
+        sa.assignmentId != null
+          ? openingStartByAssignmentId.get(extractObjectId(sa.assignmentId))
+          : undefined;
+      if (
+        asgOpeningStart &&
+        new Date(sa.effectiveDeadlineAt).getTime() < asgOpeningStart.getTime()
+      ) {
+        continue;
+      }
+
       const idempotencyKey = `penalty:overdue:${sa._id}`;
       let wasProcessed = false;
       let penaltyKey: string | undefined;
@@ -271,7 +392,9 @@ export class DeadlinesService {
               _id: sa._id,
               status: filter.status,
               isTargetAchieved: { $ne: true },
-              effectiveDeadlineAt: { $lt: referenceDate },
+              effectiveDeadlineAt: asgOpeningStart
+                ? { $gte: asgOpeningStart, $lt: referenceDate }
+                : { $lt: referenceDate },
             },
             {
               $set: {

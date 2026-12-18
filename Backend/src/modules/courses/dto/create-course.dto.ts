@@ -112,7 +112,7 @@ export class CreateCourseDto {
   @ApiPropertyOptional({ example: '2026-01-15' })
   @Transform(emptyToUndefined)
   @IsOptional()
-  @IsString()
+  @IsDateString()
   startDate?: string;
 
   @ApiPropertyOptional({ example: '2026-06-30T00:00:00.000Z' })
@@ -124,7 +124,7 @@ export class CreateCourseDto {
   @ApiPropertyOptional({ example: '2026-06-30' })
   @Transform(emptyToUndefined)
   @IsOptional()
-  @IsString()
+  @IsDateString()
   endDate?: string;
 
   @ApiPropertyOptional({ example: 'Asia/Ho_Chi_Minh' })

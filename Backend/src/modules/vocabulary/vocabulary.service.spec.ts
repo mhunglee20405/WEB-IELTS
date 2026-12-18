@@ -931,5 +931,174 @@ describe('VocabularyService', () => {
       });
       expect(cafeEntry.word).toBe('café');
     });
+
+    it('M-04: rejects words absent from visible passage HTML even when present in teacher PassageVocab (both single mark-word and bulk save), plus Listening parts and unopened assignments', async () => {
+      const testId = new Types.ObjectId();
+      const passageId = new Types.ObjectId().toHexString();
+      const listeningPartId = new Types.ObjectId().toHexString();
+      const ghostTeacherVocabId = new Types.ObjectId();
+      const validTeacherVocabId = new Types.ObjectId();
+
+      examTestModel.findOne.mockImplementation((filter?: any) => {
+        const requestedId = String(filter?.['parts._id'] ?? '');
+        if (requestedId === listeningPartId) {
+          return mockExecQuery({
+            _id: new Types.ObjectId(),
+            title: 'Listening Test',
+            skill: 'LISTENING',
+            status: ExamTestStatus.PUBLISHED,
+            createdBy: teacher._id,
+            parts: [
+              {
+                _id: new Types.ObjectId(listeningPartId),
+                type: 'SECTION',
+                title: 'Section 1',
+                ordinal: 1,
+                contentHtml: '<p>Audio transcript microscope</p>',
+              },
+            ],
+          });
+        }
+        return mockExecQuery({
+          _id: testId,
+          title: 'Optics Reading Test',
+          skill: 'READING',
+          status: ExamTestStatus.PUBLISHED,
+          createdBy: teacher._id,
+          parts: [
+            {
+              _id: new Types.ObjectId(passageId),
+              type: 'PASSAGE',
+              title: 'Passage 1: Optical Instruments',
+              ordinal: 1,
+              contentHtml:
+                '<p>Researchers calibrated a high-resolution micro<em>scope</em> inside the cleanroom.</p>',
+            },
+          ],
+        });
+      });
+      notebookModel.findOne.mockReturnValue(mockExecQuery(null));
+      notebookModel.create.mockImplementation(async (doc: any) => ({
+        _id: new Types.ObjectId(),
+        ...doc,
+      }));
+
+      // 1. Inline micro<em>scope</em> succeeds
+      passageVocabModel.findOne.mockReturnValueOnce(mockExecQuery(null));
+      const okMicroscope = await service.createStudentNotebookEntry(student, {
+        passageId,
+        word: 'microscope',
+      });
+      expect(okMicroscope.word).toBe('microscope');
+
+      // 2. "telescope" exists in teacher PassageVocab, but does NOT appear in visible passage HTML -> MUST reject!
+      passageVocabModel.findOne.mockReturnValueOnce(
+        mockExecQuery({
+          _id: ghostTeacherVocabId,
+          passageId,
+          word: 'telescope',
+          normalizedWord: 'telescope',
+          partOfSpeech: VocabPartOfSpeech.NOUN,
+          meaningVi: 'kính thiên văn',
+        }),
+      );
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId,
+          word: 'telescope',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Even if client explicitly passes sourcePassageVocabId of that ghost PassageVocab, it MUST STILL reject!
+      passageVocabModel.findOne.mockReturnValueOnce(
+        mockExecQuery({
+          _id: ghostTeacherVocabId,
+          passageId,
+          word: 'telescope',
+          normalizedWord: 'telescope',
+          partOfSpeech: VocabPartOfSpeech.NOUN,
+          meaningVi: 'kính thiên văn',
+        }),
+      );
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId,
+          sourcePassageVocabId: ghostTeacherVocabId.toHexString(),
+          word: 'telescope',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 3. Bulk save skips ghost teacher PassageVocab ("telescope") while saving valid in-passage word ("microscope")
+      passageVocabModel.find.mockReturnValueOnce(
+        mockExecQuery([
+          {
+            _id: validTeacherVocabId,
+            passageId,
+            word: 'microscope',
+            normalizedWord: 'microscope',
+            partOfSpeech: VocabPartOfSpeech.NOUN,
+            meaningVi: 'kính hiển vi',
+          },
+          {
+            _id: ghostTeacherVocabId,
+            passageId,
+            word: 'telescope',
+            normalizedWord: 'telescope',
+            partOfSpeech: VocabPartOfSpeech.NOUN,
+            meaningVi: 'kính thiên văn',
+          },
+        ]),
+      );
+      notebookModel.find.mockReturnValueOnce(mockExecQuery([]));
+      notebookModel.insertMany.mockImplementationOnce(async (docs: any[]) =>
+        docs.map((d) => ({ _id: new Types.ObjectId(), ...d })),
+      );
+      const bulkRes = await service.bulkSaveFromPassage(student, { passageId });
+      expect(bulkRes.savedCount).toBe(1);
+      expect(bulkRes.skippedCount).toBe(1);
+      expect(bulkRes.items.map((i) => i.word)).toEqual(['microscope']);
+
+      // 4. Listening part is rejected with BadRequestException
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId: listeningPartId,
+          word: 'microscope',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 5. Unopened assignment locks passage vocabulary with ForbiddenException
+      const unopenedAsgId = new Types.ObjectId();
+      (service as any).assignmentModel = {
+        find: jest.fn().mockReturnValue(
+          mockExecQuery([
+            {
+              _id: unopenedAsgId,
+              examTestId: testId,
+              status: 'scheduled',
+              strictExamMode: false,
+              openAt: new Date(Date.now() + 3600_000),
+            },
+          ]),
+        ),
+      };
+      (service as any).studentAssignmentModel = {
+        find: jest.fn().mockReturnValue(
+          mockExecQuery([
+            {
+              _id: new Types.ObjectId(),
+              studentId: student._id,
+              assignmentId: unopenedAsgId,
+              status: 'not_started',
+            },
+          ]),
+        ),
+      };
+      await expect(
+        service.createStudentNotebookEntry(student, {
+          passageId,
+          word: 'microscope',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
   });
 });

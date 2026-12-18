@@ -22,6 +22,9 @@ import { WeeklyScheduleSlotDto } from './create-course.dto';
 const emptyToUndefined = ({ value }: { value: unknown }) =>
   typeof value === 'string' && value.trim() === '' ? undefined : value;
 
+const emptyDateToNull = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? (value.trim() === '' ? null : value.trim()) : value;
+
 export class UpdateCourseDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -67,27 +70,27 @@ export class UpdateCourseDto {
   teacherId?: string;
 
   @ApiPropertyOptional({ nullable: true })
-  @Transform(emptyToUndefined)
+  @Transform(emptyDateToNull)
   @IsOptional()
   @IsDateString()
   startAt?: string | null;
 
   @ApiPropertyOptional({ nullable: true })
-  @Transform(emptyToUndefined)
+  @Transform(emptyDateToNull)
   @IsOptional()
-  @IsString()
+  @IsDateString()
   startDate?: string | null;
 
   @ApiPropertyOptional({ nullable: true })
-  @Transform(emptyToUndefined)
+  @Transform(emptyDateToNull)
   @IsOptional()
   @IsDateString()
   endAt?: string | null;
 
   @ApiPropertyOptional({ nullable: true })
-  @Transform(emptyToUndefined)
+  @Transform(emptyDateToNull)
   @IsOptional()
-  @IsString()
+  @IsDateString()
   endDate?: string | null;
 
   @ApiPropertyOptional({ example: 'Asia/Ho_Chi_Minh' })

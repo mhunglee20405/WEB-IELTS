@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, Clock, Users } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Clock, Send, Users } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { CourseForm } from "@/components/teacher/course-form";
 import { CourseStudentsPanel } from "@/components/teacher/course-students-panel";
@@ -54,6 +54,16 @@ export default function TeacherEditCoursePage() {
               <ArrowLeft className="h-4 w-4" aria-hidden={true} />
               Quay lại
             </Link>
+            {courseQuery.data?.status === "active" ||
+            courseQuery.data?.status === "upcoming" ? (
+              <Link
+                href={`/teacher/assignments/new?courseId=${encodeURIComponent(courseId)}`}
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
+              >
+                <Send className="h-4 w-4" aria-hidden={true} />
+                Giao bài tập
+              </Link>
+            ) : null}
             <Link
               href={`/teacher/courses/${encodeURIComponent(courseId)}/students`}
               className={buttonVariants({ variant: "primary", size: "sm" })}

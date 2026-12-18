@@ -1014,20 +1014,18 @@ export class VocabularyService {
       );
     }
 
-    // R3 & R12: Strictly verify the word/phrase exists in visible passage text or verified PassageVocab.
-    // Never skip validation when contentHtml is empty, undefined, or whitespace-only HTML!
-    if (!matchedTeacherVocab) {
-      const plainPassage = extractVisiblePassageText(meta.passageContentHtml ?? '');
-      if (!plainPassage) {
-        throw new BadRequestException(
-          'Bài đọc không có nội dung văn bản hợp lệ để đối chiếu từ vựng.',
-        );
-      }
-      if (!passageContainsWholeWordOrPhrase(plainPassage, normalizedWord)) {
-        throw new BadRequestException(
-          'Từ hoặc cụm từ được chọn không nằm trong nội dung bài đọc này.',
-        );
-      }
+    // R3, R12 & M-04: ALWAYS verify the word/phrase actually appears in visible passage text,
+    // EVEN WHEN matchedTeacherVocab exists in PassageVocab! Never skip validation when contentHtml is empty.
+    const plainPassage = extractVisiblePassageText(meta.passageContentHtml ?? '');
+    if (!plainPassage) {
+      throw new BadRequestException(
+        'Bài đọc không có nội dung văn bản hợp lệ để đối chiếu từ vựng.',
+      );
+    }
+    if (!passageContainsWholeWordOrPhrase(plainPassage, normalizedWord)) {
+      throw new BadRequestException(
+        'Từ hoặc cụm từ được chọn không nằm trong nội dung bài đọc này.',
+      );
     }
 
     const dupFilter: Record<string, any> = {
@@ -1122,6 +1120,14 @@ export class VocabularyService {
 
     await this.assertStudentPassageVocabAccessible(meta, teacherVocabs, actor);
 
+    // M-04: Bulk save must also require non-empty visible passage text and only accept words appearing in the passage!
+    const plainPassage = extractVisiblePassageText(meta.passageContentHtml ?? '');
+    if (!plainPassage) {
+      throw new BadRequestException(
+        'Bài đọc không có nội dung văn bản hợp lệ để đối chiếu từ vựng.',
+      );
+    }
+
     // Strictly save only from server-authored PassageVocab list (H7 & R3)
     const sourceList: Array<{
       id?: Types.ObjectId;
@@ -1155,6 +1161,11 @@ export class VocabularyService {
       const normalizedWord = normalizeWordValue(cleanWord);
       const cleanMeaning = item.meaningVi.trim();
       if (!cleanWord || !cleanMeaning) continue;
+
+      if (!passageContainsWholeWordOrPhrase(plainPassage, normalizedWord)) {
+        skippedCount++;
+        continue;
+      }
 
       if (existingWords.has(normalizedWord)) {
         skippedCount++;

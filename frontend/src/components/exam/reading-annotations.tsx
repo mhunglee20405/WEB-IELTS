@@ -56,10 +56,14 @@ export interface ActiveMarkPopoverState {
   mode: "actions" | "note-editor";
   /** True when Note editor was just opened from selection/highlight and not yet saved (M8 & R10) */
   isDraftNew?: boolean;
-  /** Previous kind if upgraded from an existing highlight so Cancel can restore it cleanly */
+  /** Previous kind if opened from an existing highlight/marked span so Cancel restores cleanly */
   previousKind?: ReadingAnnotationKind;
   startOffset?: number;
   endOffset?: number;
+  /** Independent overlapping layer IDs at the clicked DOM <mark> */
+  overlappingHighlightIds?: string[];
+  overlappingNoteId?: string;
+  overlappingMarkedId?: string;
 }
 
 interface DraftNoteOverlay {
@@ -69,45 +73,98 @@ interface DraftNoteOverlay {
   note: string;
   startOffset: number;
   endOffset: number;
-  upgradedHighlightId?: string;
 }
 
-function getMarkClassName(kind: ReadingAnnotationKind): string {
-  if (kind === "note") {
-    return "cursor-pointer rounded-xs bg-amber-200/90 px-0.5 text-slate-950 border-b-2 border-amber-600 hover:bg-amber-300/90 transition-colors";
+function getCompositeMarkClassName(
+  hasHighlight: boolean,
+  hasNote: boolean,
+  hasMarked: boolean,
+): string {
+  if (hasHighlight && hasNote && hasMarked) {
+    return "cursor-pointer rounded-xs bg-amber-200/95 px-0.5 font-medium text-indigo-950 border-b-2 border-indigo-600 underline decoration-amber-700 decoration-dashed decoration-2 underline-offset-4 ring-1 ring-inset ring-indigo-500/40 hover:bg-amber-300/95 transition-colors";
   }
-  if (kind === "marked") {
+  if (hasHighlight && hasNote) {
+    return "cursor-pointer rounded-xs bg-amber-200/95 px-0.5 text-slate-950 border-b-2 border-dashed border-amber-700 hover:bg-amber-300/95 transition-colors";
+  }
+  if (hasHighlight && hasMarked) {
+    return "cursor-pointer rounded-xs bg-amber-200/90 px-0.5 font-medium text-indigo-950 border-b-2 border-indigo-600 ring-1 ring-inset ring-indigo-500/35 hover:bg-amber-300/95 transition-colors";
+  }
+  if (hasNote && hasMarked) {
+    return "cursor-pointer rounded-xs bg-indigo-100/95 px-0.5 text-indigo-950 border-b-2 border-indigo-600 underline decoration-amber-600 decoration-dashed decoration-2 underline-offset-4 hover:bg-indigo-200/85 transition-colors";
+  }
+  if (hasNote) {
+    return "cursor-pointer rounded-xs bg-amber-100/85 px-0.5 text-slate-950 border-b-2 border-dashed border-amber-600 hover:bg-amber-200/85 transition-colors";
+  }
+  if (hasMarked) {
     return "cursor-pointer rounded-xs bg-indigo-100 px-0.5 text-indigo-950 border-b-2 border-indigo-500 hover:bg-indigo-200/80 transition-colors";
   }
   return "cursor-pointer rounded-xs bg-amber-200/85 px-0.5 text-slate-950 hover:bg-amber-300/90 transition-colors";
 }
 
+interface ResolvedInterval {
+  start: number;
+  end: number;
+  id: string;
+  kind: ReadingAnnotationKind;
+  note?: string;
+  highlightIds: string[];
+  noteId?: string;
+  markedId?: string;
+  layers: ReadingAnnotationKind[];
+  layerSignature: string;
+}
+
 function applyMarkAttributes(
   mark: HTMLElement,
-  id: string,
   passageId: string,
-  kind: ReadingAnnotationKind,
-  note?: string,
-  alsoMarked = false,
+  interval: ResolvedInterval,
 ): void {
-  mark.setAttribute("data-ielts-hl", "true");
-  mark.setAttribute("data-ielts-ann-id", id);
+  const hasHighlight = interval.highlightIds.length > 0;
+  const hasNote = Boolean(interval.noteId);
+  const hasMarked = Boolean(interval.markedId);
+
+  mark.setAttribute("data-ielts-ann-id", interval.id);
   mark.setAttribute("data-ielts-ann-passage", passageId);
-  mark.setAttribute("data-ielts-ann-kind", kind);
-  if (kind === "marked" || alsoMarked) {
+  mark.setAttribute("data-ielts-ann-kind", interval.kind);
+  mark.setAttribute("data-ielts-layers", interval.layers.join(","));
+
+  if (hasHighlight) {
+    mark.setAttribute("data-ielts-hl", "true");
+    mark.setAttribute("data-ielts-hl-ids", interval.highlightIds.join(","));
+  } else {
+    mark.removeAttribute("data-ielts-hl");
+    mark.removeAttribute("data-ielts-hl-ids");
+  }
+
+  if (interval.noteId) {
+    mark.setAttribute("data-ielts-note-id", interval.noteId);
+  } else {
+    mark.removeAttribute("data-ielts-note-id");
+  }
+
+  if (interval.markedId) {
     mark.setAttribute("data-ielts-marked", "true");
+    mark.setAttribute("data-ielts-marked-id", interval.markedId);
   } else {
     mark.removeAttribute("data-ielts-marked");
+    mark.removeAttribute("data-ielts-marked-id");
   }
-  mark.className = getMarkClassName(kind);
-  mark.title =
-    kind === "note" && note
-      ? `Ghi chú: ${note}`
-      : kind === "note"
-        ? "Bấm để xem hoặc sửa ghi chú"
-        : kind === "marked"
-          ? "Từ đã đánh dấu vào Sổ từ vựng"
-          : "Bấm để thêm ghi chú hoặc xóa highlight";
+
+  mark.className = getCompositeMarkClassName(hasHighlight, hasNote, hasMarked);
+
+  const tooltipParts: string[] = [];
+  if (hasNote) {
+    tooltipParts.push(
+      interval.note ? `Ghi chú: ${interval.note}` : "Bấm để xem hoặc sửa ghi chú",
+    );
+  }
+  if (hasMarked) {
+    tooltipParts.push("Từ chưa biết đã đánh dấu vào Sổ từ vựng");
+  }
+  if (hasHighlight && !hasNote && !hasMarked) {
+    tooltipParts.push("Bấm để thêm ghi chú hoặc xóa highlight");
+  }
+  mark.title = tooltipParts.join(" · ");
 }
 
 /**
@@ -117,7 +174,13 @@ function findMarksById(container: HTMLElement | null, id: string): HTMLElement[]
   if (!container) return [];
   return Array.from(
     container.querySelectorAll<HTMLElement>("mark[data-ielts-ann-id]"),
-  ).filter((el) => el.getAttribute("data-ielts-ann-id") === id);
+  ).filter(
+    (el) =>
+      el.getAttribute("data-ielts-ann-id") === id ||
+      el.getAttribute("data-ielts-note-id") === id ||
+      el.getAttribute("data-ielts-marked-id") === id ||
+      (el.getAttribute("data-ielts-hl-ids") ?? "").split(",").includes(id),
+  );
 }
 
 function resolvePassageScopeElement(
@@ -405,15 +468,6 @@ function syncPassageDomMarks(
   }
   const boundaries = Array.from(boundarySet).sort((a, b) => a - b);
 
-  interface ResolvedInterval {
-    start: number;
-    end: number;
-    id: string;
-    kind: ReadingAnnotationKind;
-    note?: string;
-    alsoMarked: boolean;
-  }
-
   const intervals: ResolvedInterval[] = [];
   for (let i = 0; i < boundaries.length - 1; i++) {
     const segStart = boundaries[i]!;
@@ -429,17 +483,23 @@ function syncPassageDomMarks(
       b.priority !== a.priority ? b.priority - a.priority : b.order - a.order,
     );
     const winner = covering[0]!;
-    const alsoMarked = covering.some((l) => l.kind === "marked");
+    const highlightIds = covering
+      .filter((l) => l.kind === "highlight")
+      .map((l) => l.id);
+    const topNote = covering.find((l) => l.kind === "note");
+    const topMarked = covering.find((l) => l.kind === "marked");
+
+    const activeLayers: ReadingAnnotationKind[] = [];
+    if (highlightIds.length > 0) activeLayers.push("highlight");
+    if (topNote) activeLayers.push("note");
+    if (topMarked) activeLayers.push("marked");
+
+    const layerSignature = covering
+      .map((l) => `${l.kind}:${l.id}:${l.note ?? ""}`)
+      .join("|");
 
     const prev = intervals[intervals.length - 1];
-    if (
-      prev &&
-      prev.end === segStart &&
-      prev.id === winner.id &&
-      prev.kind === winner.kind &&
-      prev.note === winner.note &&
-      prev.alsoMarked === alsoMarked
-    ) {
+    if (prev && prev.end === segStart && prev.layerSignature === layerSignature) {
       prev.end = segEnd;
     } else {
       intervals.push({
@@ -447,8 +507,12 @@ function syncPassageDomMarks(
         end: segEnd,
         id: winner.id,
         kind: winner.kind,
-        note: winner.note,
-        alsoMarked,
+        note: topNote?.note ?? winner.note,
+        highlightIds,
+        noteId: topNote?.id,
+        markedId: topMarked?.id,
+        layers: activeLayers,
+        layerSignature,
       });
     }
   }
@@ -490,82 +554,11 @@ function syncPassageDomMarks(
       if (!parent) continue;
 
       const mark = document.createElement("mark");
-      applyMarkAttributes(
-        mark,
-        slice.interval.id,
-        targetPassageId,
-        slice.interval.kind,
-        slice.interval.note,
-        slice.interval.alsoMarked,
-      );
+      applyMarkAttributes(mark, targetPassageId, slice.interval);
       parent.insertBefore(mark, targetNode);
       mark.appendChild(targetNode);
     }
   }
-}
-
-/**
- * Trims or splits pure `"highlight"` annotations when a confirmed `"note"` or `"marked"`
- * annotation permanently supersedes part or all of their range, while NEVER touching saved Notes!
- */
-function absorbCoveredHighlights(
-  items: ReadingAnnotationItem[],
-  coverStart: number,
-  coverEnd: number,
-  fullScopeText: string,
-  excludeId?: string,
-): ReadingAnnotationItem[] {
-  const next: ReadingAnnotationItem[] = [];
-  for (const item of items) {
-    if (
-      item.id === excludeId ||
-      item.kind !== "highlight" ||
-      item.endOffset <= coverStart ||
-      item.startOffset >= coverEnd
-    ) {
-      next.push(item);
-      continue;
-    }
-
-    // Completely covered highlight -> absorbed cleanly
-    if (item.startOffset >= coverStart && item.endOffset <= coverEnd) {
-      continue;
-    }
-
-    // Left remainder
-    if (item.startOffset < coverStart) {
-      let lEnd = coverStart;
-      while (lEnd > item.startOffset && /\s/.test(fullScopeText[lEnd - 1] ?? "")) {
-        lEnd--;
-      }
-      if (lEnd > item.startOffset) {
-        next.push({
-          ...item,
-          endOffset: lEnd,
-          text: fullScopeText.slice(item.startOffset, lEnd).replace(/\s+/g, " ").trim(),
-        });
-      }
-    }
-
-    // Right remainder
-    if (item.endOffset > coverEnd) {
-      let rStart = coverEnd;
-      while (rStart < item.endOffset && /\s/.test(fullScopeText[rStart] ?? "")) {
-        rStart++;
-      }
-      if (rStart < item.endOffset) {
-        const suffixId =
-          item.startOffset < coverStart ? `${item.id}-tail` : item.id;
-        next.push({
-          ...item,
-          id: suffixId,
-          startOffset: rStart,
-          text: fullScopeText.slice(rStart, item.endOffset).replace(/\s+/g, " ").trim(),
-        });
-      }
-    }
-  }
-  return next;
 }
 
 function clampPopoverPosition(rect: DOMRect): { top: number; left: number } {
@@ -621,18 +614,10 @@ export function useReadingPassageAnnotations(
     () => annotations.filter((item) => item.kind === "note"),
     [annotations],
   );
-  const highlightCount = useMemo(() => {
-    const higherLayers = annotations.filter(
-      (item) => item.kind === "note" || (item.kind === "marked" && !item.isPending),
-    );
-    return annotations.filter((item) => {
-      if (item.kind !== "highlight") return false;
-      const shadowed = higherLayers.some(
-        (h) => h.startOffset <= item.startOffset && h.endOffset >= item.endOffset,
-      );
-      return !shadowed;
-    }).length;
-  }, [annotations]);
+  const highlightCount = useMemo(
+    () => annotations.filter((item) => item.kind === "highlight").length,
+    [annotations],
+  );
 
   const syncPassage = useCallback(
     (targetPassageId: string) => {
@@ -765,41 +750,53 @@ export function useReadingPassageAnnotations(
     window.getSelection()?.removeAllRanges();
     clearSelectionMenu();
 
+    // Multi-layer support: coalesce overlapping `"highlight"` items ONLY while leaving
+    // all `"note"` and `"marked"` annotations completely untouched!
     const currentList = annotationsRef.current[passageId] ?? [];
-    // R11: Never overwrite or delete an existing saved Note! If the entire selection is already inside a Note, keep the Note untouched.
-    const fullyInsideNote = currentList.some(
-      (item) =>
-        item.kind === "note" &&
-        item.startOffset <= currentSel.startOffset &&
-        item.endOffset >= currentSel.endOffset,
-    );
-    if (fullyInsideNote) {
-      syncPassage(passageId);
-      return;
+    const { fullText: fullScopeText } = collectScopeTextEntries(scopeEl);
+    let mergedStart = currentSel.startOffset;
+    let mergedEnd = currentSel.endOffset;
+    let reusedId: string | null = null;
+    let reusedCreatedAt: string | null = null;
+    const remaining: ReadingAnnotationItem[] = [];
+
+    for (const item of currentList) {
+      if (
+        item.kind === "highlight" &&
+        item.startOffset <= mergedEnd &&
+        item.endOffset >= mergedStart
+      ) {
+        if (reusedId === null) {
+          reusedId = item.id;
+          reusedCreatedAt = item.createdAt;
+        }
+        mergedStart = Math.min(mergedStart, item.startOffset);
+        mergedEnd = Math.max(mergedEnd, item.endOffset);
+      } else {
+        remaining.push(item);
+      }
     }
 
-    const { fullText: fullScopeText } = collectScopeTextEntries(scopeEl);
-    const id = `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const trimmedExisting = absorbCoveredHighlights(
-      currentList,
-      currentSel.startOffset,
-      currentSel.endOffset,
-      fullScopeText,
-    );
+    const id =
+      reusedId ?? `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const mergedText =
+      fullScopeText.slice(mergedStart, mergedEnd).replace(/\s+/g, " ").trim() ||
+      currentSel.text;
+
     const nextList: ReadingAnnotationItem[] = [
-      ...trimmedExisting,
+      ...remaining,
       {
         id,
         passageId,
         kind: "highlight",
-        text: currentSel.text,
-        createdAt: new Date().toISOString(),
-        startOffset: currentSel.startOffset,
-        endOffset: currentSel.endOffset,
+        text: mergedText,
+        createdAt: reusedCreatedAt ?? new Date().toISOString(),
+        startOffset: mergedStart,
+        endOffset: mergedEnd,
       },
     ];
     commitAnnotationsForPassage(passageId, nextList);
-  }, [clearSelectionMenu, commitAnnotationsForPassage, containerRef, passageId, selectionMenu, syncPassage]);
+  }, [clearSelectionMenu, commitAnnotationsForPassage, containerRef, passageId, selectionMenu]);
 
   const startNoteFromSelection = useCallback(() => {
     const scopeEl = resolvePassageScopeElement(containerRef.current, passageId);
@@ -820,6 +817,21 @@ export function useReadingPassageAnnotations(
     );
     if (exactExistingNote) {
       draftNoteRef.current = null;
+      const overlappingHighlightIds = currentList
+        .filter(
+          (a) =>
+            a.kind === "highlight" &&
+            a.startOffset < exactExistingNote.endOffset &&
+            a.endOffset > exactExistingNote.startOffset,
+        )
+        .map((a) => a.id);
+      const overlappingMarked = currentList.find(
+        (a) =>
+          a.kind === "marked" &&
+          !a.isPending &&
+          a.startOffset < exactExistingNote.endOffset &&
+          a.endOffset > exactExistingNote.startOffset,
+      );
       setActivePopover({
         id: exactExistingNote.id,
         passageId,
@@ -831,6 +843,9 @@ export function useReadingPassageAnnotations(
         isDraftNew: false,
         startOffset: exactExistingNote.startOffset,
         endOffset: exactExistingNote.endOffset,
+        overlappingHighlightIds,
+        overlappingNoteId: exactExistingNote.id,
+        overlappingMarkedId: overlappingMarked?.id,
       });
       return;
     }
@@ -900,8 +915,8 @@ export function useReadingPassageAnnotations(
   }, [clearSelectionMenu, commitAnnotationsForPassage, containerRef, onMarkWord, passageId, selectionMenu]);
 
   /**
-   * R11: Confirm an optimistic "marked" word once server returns 2xx or 409 Conflict.
-   * Absorbs only completely-covered pure Highlights while preserving all saved Notes!
+   * R11 & Multi-layer: Confirm an optimistic "marked" word once server returns 2xx or 409 Conflict
+   * WITHOUT deleting or splitting any underlying Highlight or Note layers!
    */
   const confirmMarkedAnnotation = useCallback(
     (annotationId: string, targetPassageId: string) => {
@@ -909,24 +924,23 @@ export function useReadingPassageAnnotations(
       const target = currentList.find((item) => item.id === annotationId);
       if (!target) return;
 
-      const scopeEl = resolvePassageScopeElement(
-        containerRef.current,
-        targetPassageId,
-      );
-      const { fullText: fullScopeText } = collectScopeTextEntries(scopeEl);
-      const confirmedList = currentList.map((item) =>
-        item.id === annotationId ? { ...item, isPending: false } : item,
-      );
-      const cleaned = absorbCoveredHighlights(
-        confirmedList,
-        target.startOffset,
-        target.endOffset,
-        fullScopeText,
-        annotationId,
-      );
-      commitAnnotationsForPassage(targetPassageId, cleaned);
+      const confirmedList = currentList
+        .filter(
+          (item) =>
+            item.id === annotationId ||
+            !(
+              item.kind === "marked" &&
+              !item.isPending &&
+              item.startOffset === target.startOffset &&
+              item.endOffset === target.endOffset
+            ),
+        )
+        .map((item) =>
+          item.id === annotationId ? { ...item, isPending: false } : item,
+        );
+      commitAnnotationsForPassage(targetPassageId, confirmedList);
     },
-    [commitAnnotationsForPassage, containerRef],
+    [commitAnnotationsForPassage],
   );
 
   /**
@@ -942,7 +956,14 @@ export function useReadingPassageAnnotations(
       }
       const nextList = currentList.filter((item) => item.id !== annotationId);
       commitAnnotationsForPassage(targetPassageId, nextList);
-      setActivePopover((cur) => (cur?.id === annotationId ? null : cur));
+      setActivePopover((cur) => {
+        if (!cur) return null;
+        if (cur.id === annotationId) return null;
+        if (cur.overlappingMarkedId === annotationId) {
+          return { ...cur, overlappingMarkedId: undefined };
+        }
+        return cur;
+      });
     },
     [commitAnnotationsForPassage],
   );
@@ -960,43 +981,25 @@ export function useReadingPassageAnnotations(
         return;
       }
 
-      const scopeEl = resolvePassageScopeElement(
-        containerRef.current,
-        targetPassage,
-      );
-      const { fullText: fullScopeText } = collectScopeTextEntries(scopeEl);
       const currentList = annotationsRef.current[targetPassage] ?? [];
 
       let nextList: ReadingAnnotationItem[];
       if (draft && draft.id === id) {
         draftNoteRef.current = null;
-        if (draft.upgradedHighlightId) {
-          nextList = currentList.map((item) =>
-            item.id === draft.upgradedHighlightId
-              ? { ...item, kind: "note" as const, note: cleanNote }
-              : item,
-          );
-        } else {
-          const withoutCoveredHighlights = absorbCoveredHighlights(
-            currentList,
-            draft.startOffset,
-            draft.endOffset,
-            fullScopeText,
-          );
-          nextList = [
-            ...withoutCoveredHighlights,
-            {
-              id,
-              passageId: targetPassage,
-              kind: "note",
-              text: draft.text,
-              note: cleanNote,
-              createdAt: new Date().toISOString(),
-              startOffset: draft.startOffset,
-              endOffset: draft.endOffset,
-            },
-          ];
-        }
+        // Multi-layer: add Note as an independent layer without splitting/deleting Highlights or Marked words!
+        nextList = [
+          ...currentList,
+          {
+            id,
+            passageId: targetPassage,
+            kind: "note",
+            text: draft.text,
+            note: cleanNote,
+            createdAt: new Date().toISOString(),
+            startOffset: draft.startOffset,
+            endOffset: draft.endOffset,
+          },
+        ];
       } else {
         const exists = currentList.some((item) => item.id === id);
         nextList = exists
@@ -1016,7 +1019,6 @@ export function useReadingPassageAnnotations(
       activePopover?.passageId,
       clearDraftOverlayAndRestoreDom,
       commitAnnotationsForPassage,
-      containerRef,
       passageId,
     ],
   );
@@ -1036,7 +1038,25 @@ export function useReadingPassageAnnotations(
         (item) => item.id !== id,
       );
       commitAnnotationsForPassage(targetPassage, nextList);
-      setActivePopover((cur) => (cur?.id === id ? null : cur));
+      setActivePopover((cur) => {
+        if (!cur) return null;
+        if (cur.id === id) return null;
+        const nextHlIds = (cur.overlappingHighlightIds ?? []).filter(
+          (hid) => hid !== id,
+        );
+        const nextNoteId = cur.overlappingNoteId === id ? undefined : cur.overlappingNoteId;
+        const nextMarkedId =
+          cur.overlappingMarkedId === id ? undefined : cur.overlappingMarkedId;
+        if (!nextNoteId && !nextMarkedId && nextHlIds.length === 0) {
+          return null;
+        }
+        return {
+          ...cur,
+          overlappingHighlightIds: nextHlIds,
+          overlappingNoteId: nextNoteId,
+          overlappingMarkedId: nextMarkedId,
+        };
+      });
     },
     [clearDraftOverlayAndRestoreDom, commitAnnotationsForPassage, passageId],
   );
@@ -1050,7 +1070,11 @@ export function useReadingPassageAnnotations(
       (item) => item.kind !== "highlight",
     );
     commitAnnotationsForPassage(passageId, nextList);
-    setActivePopover((cur) => (cur?.kind === "highlight" ? null : cur));
+    setActivePopover((cur) => {
+      if (!cur) return null;
+      if (cur.kind === "highlight") return null;
+      return { ...cur, overlappingHighlightIds: [] };
+    });
     clearSelectionMenu();
   }, [clearSelectionMenu, commitAnnotationsForPassage, passageId]);
 
@@ -1069,9 +1093,13 @@ export function useReadingPassageAnnotations(
       if (!id) return;
 
       const markPassageId = mark.getAttribute("data-ielts-ann-passage") || passageId;
-      const existing = (annotationsRef.current[markPassageId] ?? []).find(
-        (a) => a.id === id,
-      );
+      const passageItems = annotationsRef.current[markPassageId] ?? [];
+      const existing = passageItems.find((a) => a.id === id);
+      const overlappingHighlightIds = (mark.getAttribute("data-ielts-hl-ids") ?? "")
+        .split(",")
+        .filter(Boolean);
+      const overlappingNoteId = mark.getAttribute("data-ielts-note-id") || undefined;
+      const overlappingMarkedId = mark.getAttribute("data-ielts-marked-id") || undefined;
       const kind =
         (existing?.kind ??
           (mark.getAttribute("data-ielts-ann-kind") as ReadingAnnotationKind | null)) ||
@@ -1096,6 +1124,9 @@ export function useReadingPassageAnnotations(
         isDraftNew: false,
         startOffset: existing?.startOffset,
         endOffset: existing?.endOffset,
+        overlappingHighlightIds,
+        overlappingNoteId,
+        overlappingMarkedId,
       });
     },
     [clearDraftOverlayAndRestoreDom, passageId],
@@ -1103,9 +1134,8 @@ export function useReadingPassageAnnotations(
 
   const openNoteEditorById = useCallback(
     (id: string) => {
-      const existing = (annotationsRef.current[passageId] ?? []).find(
-        (a) => a.id === id,
-      );
+      const allItems = annotationsRef.current[passageId] ?? [];
+      const existing = allItems.find((a) => a.id === id);
       if (!existing) return;
       const scopeEl = resolvePassageScopeElement(containerRef.current, passageId);
       const marks = findMarksById(scopeEl, id);
@@ -1119,6 +1149,21 @@ export function useReadingPassageAnnotations(
       if (draftNoteRef.current && draftNoteRef.current.id !== id) {
         clearDraftOverlayAndRestoreDom();
       }
+      const overlappingHighlightIds = allItems
+        .filter(
+          (a) =>
+            a.kind === "highlight" &&
+            a.startOffset < existing.endOffset &&
+            a.endOffset > existing.startOffset,
+        )
+        .map((a) => a.id);
+      const overlappingMarked = allItems.find(
+        (a) =>
+          a.kind === "marked" &&
+          !a.isPending &&
+          a.startOffset < existing.endOffset &&
+          a.endOffset > existing.startOffset,
+      );
       setActivePopover({
         id: existing.id,
         passageId,
@@ -1130,6 +1175,9 @@ export function useReadingPassageAnnotations(
         isDraftNew: false,
         startOffset: existing.startOffset,
         endOffset: existing.endOffset,
+        overlappingHighlightIds,
+        overlappingNoteId: existing.id,
+        overlappingMarkedId: overlappingMarked?.id,
       });
     },
     [clearDraftOverlayAndRestoreDom, containerRef, passageId],
@@ -1191,33 +1239,38 @@ export function useReadingPassageAnnotations(
         dismissPopover();
         return;
       }
-      // Converting an existing highlight to a draft note from "Thêm Note"
-      if (
-        activePopover?.mode === "actions" &&
-        activePopover.kind === "highlight" &&
-        next.mode === "note-editor"
-      ) {
-        const existingHl = (annotationsRef.current[next.passageId] ?? []).find(
-          (item) => item.id === next.id,
+      // Adding a new independent draft Note layer from "Thêm Note" on a Highlight/Marked span
+      if (activePopover?.mode === "actions" && next.mode === "note-editor") {
+        const existingItem = (annotationsRef.current[next.passageId] ?? []).find(
+          (item) => item.id === activePopover.id,
         );
-        if (existingHl) {
+        const startOffset = activePopover.startOffset ?? existingItem?.startOffset;
+        const endOffset = activePopover.endOffset ?? existingItem?.endOffset;
+        const draftId = `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        if (
+          typeof startOffset === "number" &&
+          typeof endOffset === "number" &&
+          endOffset > startOffset
+        ) {
           draftNoteRef.current = {
-            id: existingHl.id,
+            id: draftId,
             passageId: next.passageId,
-            text: existingHl.text,
+            text: existingItem?.text ?? activePopover.text,
             note: next.note ?? "",
-            startOffset: existingHl.startOffset,
-            endOffset: existingHl.endOffset,
-            upgradedHighlightId: existingHl.id,
+            startOffset,
+            endOffset,
           };
           syncPassage(next.passageId);
         }
         setActivePopover({
           ...next,
+          id: draftId,
+          kind: "note",
+          text: existingItem?.text ?? activePopover.text,
           isDraftNew: true,
-          previousKind: "highlight",
-          startOffset: existingHl?.startOffset,
-          endOffset: existingHl?.endOffset,
+          previousKind: activePopover.kind,
+          startOffset,
+          endOffset,
         });
         return;
       }
@@ -1321,7 +1374,7 @@ export function ReadingSelectionMenu({
             title={
               isTooLongToMark
                 ? `Chỉ đánh dấu tối đa ${MAX_MARK_WORD_LENGTH} ký tự cho một mục từ vựng`
-                : undefined
+                : "Đánh dấu từ chưa biết vào Sổ từ vựng"
             }
             onMouseDown={(e) => e.preventDefault()}
             onClick={onMarkWord}
@@ -1355,6 +1408,16 @@ export function ReadingAnnotationPopover({
   }
 
   if (popover.mode === "actions") {
+    const highlightIds =
+      popover.overlappingHighlightIds && popover.overlappingHighlightIds.length > 0
+        ? popover.overlappingHighlightIds
+        : popover.kind === "highlight"
+          ? [popover.id]
+          : [];
+    const markedId =
+      popover.overlappingMarkedId ??
+      (popover.kind === "marked" ? popover.id : undefined);
+
     return createPortal(
       <div
         data-testid="reading-highlight-actions"
@@ -1363,13 +1426,18 @@ export function ReadingAnnotationPopover({
           left: `${popover.rect.left}px`,
           transform: "translateX(-50%)",
         }}
-        className="fixed z-[95] flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 p-1 text-white shadow-xl"
+        className="fixed z-[95] flex flex-wrap items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 p-1 text-white shadow-xl"
       >
-        {popover.kind === "marked" ? (
-          <span className="px-2 py-1 text-[11px] font-medium text-indigo-200">
-            Đã lưu vào Sổ từ
-          </span>
-        ) : (
+        {markedId ? (
+          <>
+            <span className="px-2 py-1 text-[11px] font-medium text-indigo-200">
+              Đã lưu vào Sổ từ
+            </span>
+            <span className="h-4 w-px bg-slate-700" aria-hidden="true" />
+          </>
+        ) : null}
+
+        {!popover.overlappingNoteId ? (
           <button
             type="button"
             onClick={() =>
@@ -1380,16 +1448,41 @@ export function ReadingAnnotationPopover({
             <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
             Thêm Note
           </button>
-        )}
-        <span className="h-4 w-px bg-slate-700" aria-hidden="true" />
-        <button
-          type="button"
-          onClick={() => onRemove(popover.id)}
-          className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold text-rose-300 hover:bg-slate-800"
-        >
-          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          {popover.kind === "marked" ? "Bỏ đánh dấu trên bài" : "Xóa highlight"}
-        </button>
+        ) : null}
+
+        {highlightIds.length > 0 ? (
+          <>
+            <span className="h-4 w-px bg-slate-700" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => {
+                highlightIds.forEach((hid) => onRemove(hid));
+                onChangePopover(null);
+              }}
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold text-amber-200 hover:bg-slate-800"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Xóa highlight
+            </button>
+          </>
+        ) : null}
+
+        {markedId ? (
+          <>
+            <span className="h-4 w-px bg-slate-700" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => {
+                onRemove(markedId);
+                onChangePopover(null);
+              }}
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold text-rose-300 hover:bg-slate-800"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Bỏ đánh dấu trên bài
+            </button>
+          </>
+        ) : null}
       </div>,
       document.body,
     );
@@ -1450,6 +1543,43 @@ export function ReadingAnnotationPopover({
         placeholder="Nhập ghi chú nhanh cho đoạn văn bản này..."
         className="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-xs leading-relaxed text-slate-900 focus:border-amber-500 focus:outline-hidden"
       />
+
+      {!popover.isDraftNew &&
+      ((popover.overlappingHighlightIds?.length ?? 0) > 0 ||
+        Boolean(popover.overlappingMarkedId)) ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-amber-200/80 pt-2">
+          {(popover.overlappingHighlightIds?.length ?? 0) > 0 ? (
+            <button
+              type="button"
+              data-testid="popover-remove-highlight-layer"
+              onClick={() => {
+                (popover.overlappingHighlightIds ?? []).forEach((hid) =>
+                  onRemove(hid),
+                );
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
+            >
+              <Highlighter className="h-3 w-3" aria-hidden="true" />
+              Bỏ lớp Highlight
+            </button>
+          ) : null}
+          {popover.overlappingMarkedId ? (
+            <button
+              type="button"
+              data-testid="popover-remove-marked-layer"
+              onClick={() => {
+                if (popover.overlappingMarkedId) {
+                  onRemove(popover.overlappingMarkedId);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800 hover:bg-indigo-100"
+            >
+              <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
+              Bỏ đánh dấu trên bài
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="mt-2 flex items-center justify-between gap-2">
         <button

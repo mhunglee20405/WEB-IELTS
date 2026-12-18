@@ -257,6 +257,12 @@ export class DictationSentenceStatInputDto {
   completed: boolean;
 
   @ApiPropertyOptional()
+  @ValidateIf((_o, v) => v !== undefined)
+  @Transform(preserveStrictBoolean)
+  @IsBoolean()
+  incomplete?: boolean;
+
+  @ApiPropertyOptional()
   @ValidateIf((_o, v) => v !== undefined && v !== null)
   @IsString()
   @MaxLength(1200)
@@ -281,6 +287,19 @@ export class SaveDictationProgressDto {
   @IsArray()
   @IsString({ each: true })
   completedSentenceIds?: string[];
+
+  @ApiPropertyOptional({ type: [String] })
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsArray()
+  @IsString({ each: true })
+  incompleteSentenceIds?: string[];
+
+  @ApiPropertyOptional({ type: [Number] })
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsArray()
+  @Type(() => Number)
+  @IsInt({ each: true })
+  incompleteSentenceIndices?: number[];
 
   @ApiPropertyOptional({ type: [DictationSentenceStatInputDto] })
   @ValidateIf((_o, v) => v !== undefined)

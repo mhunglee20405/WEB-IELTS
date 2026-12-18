@@ -94,7 +94,7 @@ export default function StudentDictationLibraryPage() {
           <strong>Tab / F2:</strong> Nghe lại
         </span>
         <span>
-          <strong>Mỗi 10 lần nghe:</strong> Mở thêm gợi ý (tối đa 50 lần)
+          <strong>Mỗi 10 lần nghe:</strong> Mở thêm gợi ý (lần 50 đánh dấu chưa hoàn thành)
         </span>
       </div>
 
@@ -138,9 +138,11 @@ export default function StudentDictationLibraryPage() {
           {items.map((item) => {
             const prog = item.progress;
             const completedCount = prog?.completedCount ?? 0;
+            const incompleteCount = prog?.incompleteCount ?? 0;
             const total = item.sentenceCount;
             const pct = total > 0 ? Math.round((completedCount / total) * 100) : 0;
             const isCompleted = Boolean(prog?.isCompleted);
+            const hasIncomplete = !isCompleted && incompleteCount > 0;
             const href = `/student/dictation/${encodeURIComponent(item.id)}`;
 
             return (
@@ -161,6 +163,10 @@ export default function StudentDictationLibraryPage() {
                       <Badge variant="success">
                         <CheckCircle2 className="mr-1 inline h-3 w-3" aria-hidden="true" />
                         Đã hoàn thành
+                      </Badge>
+                    ) : hasIncomplete ? (
+                      <Badge variant="danger">
+                        Chưa hoàn thành ({incompleteCount} câu chạm 50 lần nghe)
                       </Badge>
                     ) : completedCount > 0 ? (
                       <Badge variant="warning">Đang chép ({pct}%)</Badge>
@@ -210,14 +216,17 @@ export default function StudentDictationLibraryPage() {
                   <Link
                     href={href}
                     className={buttonVariants({
-                      variant: completedCount > 0 && !isCompleted ? "primary" : "soft",
+                      variant:
+                        (completedCount > 0 || incompleteCount > 0) && !isCompleted
+                          ? "primary"
+                          : "soft",
                       size: "sm",
                     })}
                   >
                     <PlayCircle className="h-3.5 w-3.5" aria-hidden="true" />
                     {isCompleted
                       ? "Xem & Luyện lại"
-                      : completedCount > 0
+                      : completedCount > 0 || incompleteCount > 0
                         ? "Tiếp tục chép"
                         : "Bắt đầu chép"}
                   </Link>

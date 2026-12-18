@@ -1519,6 +1519,7 @@ export interface DictationSentenceStat {
   attempts: number;
   hintsUsed: number;
   completed: boolean;
+  incomplete?: boolean;
   userText?: string;
 }
 
@@ -1526,7 +1527,10 @@ export interface DictationProgress {
   currentSentenceIndex: number;
   completedSentenceIds?: string[];
   completedSentenceIndices: number[];
+  incompleteSentenceIds?: string[];
+  incompleteSentenceIndices?: number[];
   completedCount: number;
+  incompleteCount?: number;
   totalSentences: number;
   sentenceStats: DictationSentenceStat[];
   totalListens: number;
@@ -1592,6 +1596,8 @@ export interface SaveDictationProgressRequest {
   currentSentenceIndex: number;
   completedSentenceIndices: number[];
   completedSentenceIds?: string[];
+  incompleteSentenceIndices?: number[];
+  incompleteSentenceIds?: string[];
   sentenceStats?: DictationSentenceStat[];
   totalListens?: number;
   completed?: boolean;

@@ -677,5 +677,66 @@ describe('DashboardService & DashboardController', () => {
         { actorId: teacherId },
       ]);
     });
+
+    it('includes recentAssignments and upcomingLessons from UPCOMING courses on getTeacherDashboard while counting only ACTIVE courses in activeCoursesCount', async () => {
+      const upcomingCourseId = new Types.ObjectId();
+      const upcomingAsgId = new Types.ObjectId();
+      const futureStart = new Date(Date.now() + 14 * 86_400_000);
+
+      courseModel.find.mockImplementation((filter: any) => {
+        // Real MongoDB filter check: if filter restricts startAt <= endOfToday (courseStatusFilter(ACTIVE)), UPCOMING course is dropped!
+        const filterJson = JSON.stringify(filter ?? {});
+        const dropsUpcoming = filterJson.includes('"$lte"');
+        const docs = dropsUpcoming
+          ? [{ _id: courseId, title: 'Active Class', status: 'active' }]
+          : [
+              { _id: courseId, title: 'Active Class', status: 'active' },
+              {
+                _id: upcomingCourseId,
+                title: 'Upcoming Class',
+                status: 'upcoming',
+                startAt: futureStart,
+              },
+            ];
+        return chain(docs);
+      });
+
+      assignmentModel.find.mockImplementation((filter: any) => {
+        const ids: string[] = (filter?.courseId?.$in ?? []).map((x: any) => String(x));
+        const docs = ids.includes(upcomingCourseId.toHexString())
+          ? [
+              {
+                _id: upcomingAsgId,
+                courseId: upcomingCourseId,
+                exerciseId: new Types.ObjectId(),
+                title: 'Pre-Opening Orientation Homework',
+                openAt: new Date(Date.now() + 3 * 86_400_000),
+                deadlineAt: new Date(Date.now() + 5 * 86_400_000),
+                status: 'scheduled',
+                createdAt: new Date(),
+              },
+            ]
+          : [];
+        return chain(docs);
+      });
+
+      const dash = await service.getTeacherDashboard(teacherActor);
+      expect(dash.activeCoursesCount).toBe(1);
+      expect(dash.recentAssignments).toHaveLength(1);
+      expect(dash.recentAssignments[0].title).toBe('Pre-Opening Orientation Homework');
+      expect((dash.recentAssignments[0] as any).courseTitle).toBe('Upcoming Class');
+
+      extensionModel.countDocuments.mockImplementation(async (filter: any) => {
+        const courseIds: string[] = (filter?.courseId?.$in ?? []).map((x: any) => String(x));
+        const asgIds: string[] = (filter?.assignmentId?.$in ?? []).map((x: any) => String(x));
+        return courseIds.includes(upcomingCourseId.toHexString()) ||
+          asgIds.includes(upcomingAsgId.toHexString())
+          ? 2
+          : 0;
+      });
+      const prof = await service.getTeacherProfile(teacherActor);
+      expect(prof.activeCoursesCount).toBe(1);
+      expect(prof.pendingExtensionsCount).toBe(2);
+    });
   });
 });

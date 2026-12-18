@@ -1091,5 +1091,375 @@ describe('DictationService', () => {
       expect(progressModel.findOneAndUpdate).toHaveBeenCalledTimes(2);
       expect(resetRes.resetCount).toBe(1);
     });
+
+    it('marks sentence incomplete (completed=false, incomplete=true) on 50th listen, blocks client completed=true spoofing at 50 listens, and preserves sentences completed below 50 listens', async () => {
+      const exId = new Types.ObjectId();
+      const s1Id = new Types.ObjectId();
+      const s2Id = new Types.ObjectId();
+      const publishedDoc: any = {
+        _id: exId,
+        title: '50-Listen Incomplete Rule Exercise',
+        difficulty: ExamDifficulty.INTERMEDIATE,
+        tags: [],
+        status: ExamTestStatus.PUBLISHED,
+        contentVersion: 1,
+        createdBy: teacher._id,
+        sentences: [
+          { _id: s1Id, order: 1, text: 'First target sentence.' },
+          { _id: s2Id, order: 2, text: 'Second target sentence.' },
+        ],
+      };
+
+      let persistedDoc: any = null;
+      exerciseModel.findOne.mockReturnValue(mockExecQuery(publishedDoc));
+      progressModel.findOne.mockImplementation(() => mockExecQuery(persistedDoc));
+      progressModel.findOneAndUpdate.mockImplementation((_filter: any, update: any) => {
+        persistedDoc = {
+          ...(persistedDoc ?? update.$setOnInsert ?? {}),
+          ...(update.$set ?? {}),
+          revision:
+            (persistedDoc?.revision ?? update.$setOnInsert?.revision ?? 0) +
+            (update.$inc?.revision ?? 0),
+        };
+        if (update.$unset?.completedAt) {
+          delete persistedDoc.completedAt;
+        }
+        return mockExecQuery(persistedDoc);
+      });
+
+      // 1. Sentence 1 hits 50 listens — even if client spoofs completed=true & completedSentenceIds=[s1] AND omits incompleteSentenceIds, server forces completed=false, incomplete=true & populates incompleteSentenceIds!
+      const afterS1Fifty = await service.saveProgress(
+        exId.toHexString(),
+        {
+          currentSentenceIndex: 1,
+          completedSentenceIndices: [0],
+          completedSentenceIds: [s1Id.toHexString()],
+          sentenceStats: [
+            {
+              sentenceId: s1Id.toHexString(),
+              sentenceIndex: 0,
+              listenCount: 50,
+              attempts: 4,
+              hintsUsed: 5,
+              completed: true,
+              userText: 'First target sentence.',
+            },
+          ],
+          contentVersion: 1,
+        } as any,
+        student,
+      );
+
+      expect(afterS1Fifty.completedCount).toBe(0);
+      expect(afterS1Fifty.completedSentenceIds).toEqual([]);
+      expect((afterS1Fifty as any).incompleteCount).toBe(1);
+      expect((afterS1Fifty as any).incompleteSentenceIds).toEqual([s1Id.toHexString()]);
+      expect((afterS1Fifty as any).incompleteSentenceIndices).toEqual([0]);
+      expect(afterS1Fifty.sentenceStats[0]?.completed).toBe(false);
+      expect((afterS1Fifty.sentenceStats[0] as any)?.incomplete).toBe(true);
+      expect(afterS1Fifty.isCompleted).toBe(false);
+
+      // 1b. Two-step spoofing attack: follow-up save sends completedSentenceIds=[s1] with empty sentenceStats=[]!
+      const afterTwoStepSpoof = await service.saveProgress(
+        exId.toHexString(),
+        {
+          currentSentenceIndex: 1,
+          completedSentenceIndices: [0],
+          completedSentenceIds: [s1Id.toHexString()],
+          sentenceStats: [],
+          contentVersion: 1,
+        } as any,
+        student,
+      );
+      expect(afterTwoStepSpoof.completedCount).toBe(0);
+      expect(afterTwoStepSpoof.completedSentenceIds).toEqual([]);
+      expect((afterTwoStepSpoof as any).incompleteSentenceIds).toEqual([s1Id.toHexString()]);
+      expect(afterTwoStepSpoof.sentenceStats[0]?.completed).toBe(false);
+      expect((afterTwoStepSpoof.sentenceStats[0] as any)?.incomplete).toBe(true);
+      expect(afterTwoStepSpoof.isCompleted).toBe(false);
+
+      // 2. Sentence 2 completed cleanly in 6 listens -> exercise has completedCount=1, incompleteCount=1, isCompleted=false
+      const afterS2Done = await service.saveProgress(
+        exId.toHexString(),
+        {
+          currentSentenceIndex: 1,
+          completedSentenceIndices: [1],
+          completedSentenceIds: [s2Id.toHexString()],
+          incompleteSentenceIds: [s1Id.toHexString()],
+          sentenceStats: [
+            {
+              sentenceId: s1Id.toHexString(),
+              sentenceIndex: 0,
+              listenCount: 50,
+              attempts: 4,
+              hintsUsed: 5,
+              completed: false,
+              incomplete: true,
+            },
+            {
+              sentenceId: s2Id.toHexString(),
+              sentenceIndex: 1,
+              listenCount: 6,
+              attempts: 1,
+              hintsUsed: 0,
+              completed: true,
+              userText: 'Second target sentence.',
+            },
+          ],
+          contentVersion: 1,
+        } as any,
+        student,
+      );
+
+      expect(afterS2Done.completedCount).toBe(1);
+      expect((afterS2Done as any).incompleteCount).toBe(1);
+      expect(afterS2Done.isCompleted).toBe(false);
+
+      // 3. Sentence 2 (already completed at 6 listens) replayed up to 50 listens later MUST stay completed=true, incomplete=false
+      const afterS2Replay50 = await service.saveProgress(
+        exId.toHexString(),
+        {
+          currentSentenceIndex: 1,
+          completedSentenceIndices: [1],
+          completedSentenceIds: [s2Id.toHexString()],
+          incompleteSentenceIds: [s1Id.toHexString()],
+          sentenceStats: [
+            {
+              sentenceId: s2Id.toHexString(),
+              sentenceIndex: 1,
+              listenCount: 50,
+              attempts: 1,
+              hintsUsed: 5,
+              completed: true,
+              userText: 'Second target sentence.',
+            },
+          ],
+          contentVersion: 1,
+        } as any,
+        student,
+      );
+      const s2Stat = afterS2Replay50.sentenceStats.find(
+        (s: any) => s.sentenceId === s2Id.toHexString(),
+      );
+      expect(s2Stat?.completed).toBe(true);
+      expect((s2Stat as any)?.incomplete).toBe(false);
+    });
+
+    it('H-02: validates via real ValidationPipe and rejects duplicate or colliding sentenceStats (by sentenceId and legacy sentenceIndex in any order) without letting intra-request stats forge prior completion at 50 listens', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+      const exId = new Types.ObjectId();
+      const s1Id = new Types.ObjectId();
+      const s2Id = new Types.ObjectId();
+      const publishedDoc: any = {
+        _id: exId,
+        title: 'H-02 Duplicate Stats Guard',
+        difficulty: ExamDifficulty.INTERMEDIATE,
+        tags: [],
+        status: ExamTestStatus.PUBLISHED,
+        contentVersion: 1,
+        createdBy: teacher._id,
+        sentences: [
+          { _id: s1Id, order: 1, text: 'Alpha sentence.' },
+          { _id: s2Id, order: 2, text: 'Beta sentence.' },
+        ],
+      };
+
+      let persistedDoc: any = null;
+      exerciseModel.findOne.mockReturnValue(mockExecQuery(publishedDoc));
+      progressModel.findOne.mockImplementation(() => mockExecQuery(persistedDoc));
+      progressModel.findOneAndUpdate.mockImplementation((_filter: any, update: any) => {
+        persistedDoc = {
+          ...(persistedDoc ?? update.$setOnInsert ?? {}),
+          ...(update.$set ?? {}),
+          revision:
+            (persistedDoc?.revision ?? update.$setOnInsert?.revision ?? 0) +
+            (update.$inc?.revision ?? 0),
+        };
+        if (update.$unset?.completedAt) {
+          delete persistedDoc.completedAt;
+        }
+        return mockExecQuery(persistedDoc);
+      });
+
+      // 1. Duplicate sentenceId: [listenCount=1 completed=true, listenCount=50 completed=false] -> 400 BadRequestException
+      const dupPayloadOrderA = await pipe.transform(
+        {
+          currentSentenceIndex: 0,
+          completedSentenceIndices: [0],
+          completedSentenceIds: [s1Id.toHexString()],
+          sentenceStats: [
+            {
+              sentenceId: s1Id.toHexString(),
+              sentenceIndex: 0,
+              listenCount: 1,
+              attempts: 1,
+              hintsUsed: 0,
+              completed: true,
+              userText: 'Alpha sentence.',
+            },
+            {
+              sentenceId: s1Id.toHexString(),
+              sentenceIndex: 0,
+              listenCount: 50,
+              attempts: 1,
+              hintsUsed: 5,
+              completed: false,
+            },
+          ],
+          contentVersion: 1,
+        },
+        { type: 'body', metatype: SaveDictationProgressDto },
+      );
+      await expect(
+        service.saveProgress(exId.toHexString(), dupPayloadOrderA, student),
+      ).rejects.toThrow(BadRequestException);
+      expect(persistedDoc).toBeNull();
+
+      // 2. Duplicate sentenceId in reverse order: [listenCount=50 completed=false, listenCount=1 completed=true] -> 400 BadRequestException
+      const dupPayloadOrderB = await pipe.transform(
+        {
+          currentSentenceIndex: 0,
+          completedSentenceIndices: [0],
+          completedSentenceIds: [s1Id.toHexString()],
+          sentenceStats: [
+            {
+              sentenceId: s1Id.toHexString(),
+              sentenceIndex: 0,
+              listenCount: 50,
+              attempts: 1,
+              hintsUsed: 5,
+              completed: false,
+            },
+            {
+              sentenceId: s1Id.toHexString(),
+              sentenceIndex: 0,
+              listenCount: 1,
+              attempts: 1,
+              hintsUsed: 0,
+              completed: true,
+              userText: 'Alpha sentence.',
+            },
+          ],
+          contentVersion: 1,
+        },
+        { type: 'body', metatype: SaveDictationProgressDto },
+      );
+      await expect(
+        service.saveProgress(exId.toHexString(), dupPayloadOrderB, student),
+      ).rejects.toThrow(BadRequestException);
+
+      // 3. Mixed collision between sentenceId (s1 -> index 0) and legacy sentenceIndex (0 without sentenceId) -> 400 BadRequestException
+      const mixedCollisionPayload = await pipe.transform(
+        {
+          currentSentenceIndex: 0,
+          completedSentenceIndices: [0],
+          sentenceStats: [
+            {
+              sentenceIndex: 0,
+              listenCount: 1,
+              attempts: 1,
+              hintsUsed: 0,
+              completed: true,
+            },
+            {
+              sentenceId: s1Id.toHexString(),
+              sentenceIndex: 0,
+              listenCount: 50,
+              attempts: 2,
+              hintsUsed: 5,
+              completed: false,
+            },
+          ],
+          contentVersion: 1,
+        },
+        { type: 'body', metatype: SaveDictationProgressDto },
+      );
+      await expect(
+        service.saveProgress(exId.toHexString(), mixedCollisionPayload, student),
+      ).rejects.toThrow(BadRequestException);
+
+      // 4. Deleted/unknown sentenceId with sentenceIndex=0 MUST NOT fall back to index 0
+      const deletedIdPayload = await pipe.transform(
+        {
+          currentSentenceIndex: 0,
+          completedSentenceIndices: [],
+          completedSentenceIds: [],
+          sentenceStats: [
+            {
+              sentenceId: new Types.ObjectId().toHexString(),
+              sentenceIndex: 0,
+              listenCount: 50,
+              attempts: 3,
+              hintsUsed: 5,
+              completed: false,
+              incomplete: true,
+            },
+          ],
+          contentVersion: 1,
+        },
+        { type: 'body', metatype: SaveDictationProgressDto },
+      );
+      const afterUnknownId = await service.saveProgress(
+        exId.toHexString(),
+        deletedIdPayload,
+        student,
+      );
+      expect(afterUnknownId.incompleteCount).toBe(0);
+      expect(afterUnknownId.totalListens).toBe(0);
+
+      // 5. GET after PUT returns identical completed/incomplete state
+      const validPre50 = await pipe.transform(
+        {
+          currentSentenceIndex: 1,
+          completedSentenceIndices: [0],
+          completedSentenceIds: [s1Id.toHexString()],
+          sentenceStats: [
+            {
+              sentenceId: s1Id.toHexString(),
+              sentenceIndex: 0,
+              listenCount: 49,
+              attempts: 1,
+              hintsUsed: 4,
+              completed: true,
+              userText: 'Alpha sentence.',
+            },
+          ],
+          contentVersion: 1,
+        },
+        { type: 'body', metatype: SaveDictationProgressDto },
+      );
+      await service.saveProgress(exId.toHexString(), validPre50, student);
+      const replayTo50 = await pipe.transform(
+        {
+          currentSentenceIndex: 1,
+          completedSentenceIndices: [0],
+          completedSentenceIds: [s1Id.toHexString()],
+          sentenceStats: [
+            {
+              sentenceId: s1Id.toHexString(),
+              sentenceIndex: 0,
+              listenCount: 50,
+              attempts: 1,
+              hintsUsed: 4,
+              completed: true,
+              userText: 'Alpha sentence.',
+            },
+          ],
+          contentVersion: 1,
+        },
+        { type: 'body', metatype: SaveDictationProgressDto },
+      );
+      const putRes = await service.saveProgress(exId.toHexString(), replayTo50, student);
+      const getRes = await service.getForStudent(exId.toHexString(), student);
+      expect(putRes.completedSentenceIds).toEqual([s1Id.toHexString()]);
+      expect(getRes.progress?.completedSentenceIds).toEqual([s1Id.toHexString()]);
+      expect(getRes.progress?.sentenceStats[0]?.listenCount).toBe(50);
+      expect(getRes.progress?.sentenceStats[0]?.completed).toBe(true);
+      expect((getRes.progress?.sentenceStats[0] as any)?.incomplete).toBe(false);
+    });
   });
 });

@@ -8,8 +8,8 @@ import StudentAssignmentReviewPage from "@/app/student/assignments/[studentAssig
 import StudentAssignmentTranslationPage from "@/app/student/assignments/[studentAssignmentId]/translation/page";
 import StudentExamAttemptPage from "@/app/student/exam/[attemptId]/page";
 import StudentVocabNotebookPage from "@/app/student/vocab-notebook/page";
-import { assignmentsApi, examAttemptsApi } from "@/lib/api/endpoints";
-import { resetMockStore } from "@/lib/api/mocks/router";
+import { assignmentsApi, examAttemptsApi, teacherExamTestsApi, vocabularyApi } from "@/lib/api/endpoints";
+import { dispatchMockRequest, resetMockStore } from "@/lib/api/mocks/router";
 import { ReadingExamView } from "./reading-exam-view";
 import type { ExamAnswerValue, ExamPartPublic } from "@/lib/api/types";
 import { extractContextSentence, splitSentenceByWord } from "@/lib/exam/vocab-context";
@@ -271,5 +271,190 @@ describe("Contextual Vocabulary Notebook — Context Extraction, Reading Modes &
     const { unmount: unmountTrans } = renderWithQuery(<StudentAssignmentTranslationPage />);
     expect(await screen.findByTestId("reading-vocab-drawer-btn")).toBeInTheDocument();
     unmountTrans();
+  });
+
+  it("M-05: Mock Vocabulary enforces passage existence, Reading skill, published status, unopened/strictExamMode locks, inline HTML visible-word matching, duplicate 409, immutable word, and PATCH field whitelisting", async () => {
+    // 1. Non-existent passageId -> 404
+    await expect(
+      vocabularyApi.createNotebookEntry({
+        passageId: "non-existent-passage-999",
+        word: "solar",
+      }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+
+    await expect(
+      vocabularyApi.bulkSaveFromPassage({ passageId: "non-existent-passage-999" }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+
+    // 2. Listening section or Vocab quiz part -> 400
+    await expect(
+      vocabularyApi.createNotebookEntry({
+        passageId: "part-l1-s1",
+        word: "library",
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    // 3. Author a Reading test with inline HTML `micro<em>scope</em>` + ghost PassageVocab `telescope`
+    const createdDraft = await teacherExamTestsApi.create({
+      title: "Optics Inline Mock Reading",
+      skill: "READING",
+      allowedModes: ["PART"],
+    });
+    const addedPart = await dispatchMockRequest<{ id: string }>({
+      method: "POST",
+      path: `/teacher/exam-tests/${createdDraft.id}/parts`,
+      body: {
+        id: "part-optics-01",
+        partNumber: 1,
+        partType: "PASSAGE",
+        title: "Passage 1: Cleanroom Optics",
+        passageTitle: "Cleanroom Microscopy",
+        durationSeconds: 1200,
+        passageHtml:
+          "<p>Engineers calibrated a micro<em>scope</em> and analyzed John&rsquo;s R&amp;D&#160;samples.</p>",
+        questionGroups: [
+          {
+            id: "grp-opt-1",
+            groupNumber: 1,
+            title: "Question 1",
+            instructionHtml: "<p>Choose TRUE or FALSE.</p>",
+            questionType: "TRUE_FALSE_NOT_GIVEN",
+            questions: [
+              {
+                id: "q-opt-1",
+                questionNumber: 1,
+                prompt: "Engineers calibrated an optical device.",
+                questionType: "TRUE_FALSE_NOT_GIVEN",
+                correctAnswer: "TRUE",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const opticsPartId = addedPart.id;
+
+    // Add both valid "microscope" and ghost "telescope" to teacher passageVocabs
+    await vocabularyApi.syncTeacherPassageVocabs(opticsPartId, {
+      testId: createdDraft.id,
+      items: [
+        { word: "microscope", partOfSpeech: "n", meaningVi: "kính hiển vi" },
+        { word: "telescope", partOfSpeech: "n", meaningVi: "kính thiên văn" },
+      ],
+    });
+
+    // 4. DRAFT test -> 403 Forbidden for student vocabulary marking & bulk save
+    await expect(
+      vocabularyApi.createNotebookEntry({
+        passageId: opticsPartId,
+        word: "microscope",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+
+    // Publish the test
+    await teacherExamTestsApi.publish(createdDraft.id);
+
+    // 5. Inline `micro<em>scope</em>` succeeds, derives verified server metadata, and duplicate returns 409
+    const savedMicroscope = await vocabularyApi.createNotebookEntry({
+      passageId: opticsPartId,
+      sourcePassageTitle: "SPOOFED TITLE",
+      sourceTestTitle: "SPOOFED TEST",
+      word: "microscope",
+    });
+    expect(savedMicroscope.word).toBe("microscope");
+    expect(savedMicroscope.meaningVi).toBe("kính hiển vi");
+    expect(savedMicroscope.testId).toBe(createdDraft.id);
+    expect(savedMicroscope.sourceTestTitle).toBe("Optics Inline Mock Reading");
+
+    await expect(
+      vocabularyApi.createNotebookEntry({
+        passageId: opticsPartId,
+        word: "microscope",
+      }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    // 6. Word outside visible passage ("telescope") MUST fail with 400 even though it exists in teacher passageVocabs!
+    await expect(
+      vocabularyApi.createNotebookEntry({
+        passageId: opticsPartId,
+        word: "telescope",
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    // Bulk save skips "microscope" (already saved) AND skips ghost "telescope" (not in visible passage)!
+    const bulkOptics = await vocabularyApi.bulkSaveFromPassage({
+      passageId: opticsPartId,
+    });
+    expect(bulkOptics.savedCount).toBe(0);
+    expect(bulkOptics.skippedCount).toBe(2);
+
+    // 7. PATCH rejects mutating `word` AND rejects non-whitelisted fields (`userId`, `passageId`, `testId`)
+    await expect(
+      dispatchMockRequest({
+        method: "PATCH",
+        path: `/vocabulary/notebook/${savedMicroscope.id}`,
+        body: { word: "hacked" },
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    for (const forbiddenField of [
+      { userId: "stu-other" },
+      { passageId: "part-r1-p1" },
+      { testId: "exam-read-full-01" },
+      { unknownField: "x" },
+    ]) {
+      await expect(
+        dispatchMockRequest({
+          method: "PATCH",
+          path: `/vocabulary/notebook/${savedMicroscope.id}`,
+          body: forbiddenField,
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    }
+
+    // 8a. Active unpassed strictExamMode assignment locks vocabulary marking with 403
+    await assignmentsApi.create({
+      courseId: "crs-02",
+      exerciseId: createdDraft.id,
+      examTestId: createdDraft.id,
+      title: "Active Strict Optics Exam",
+      assignedDate: new Date().toISOString().slice(0, 10),
+      openAt: new Date(Date.now() - 60_000).toISOString(),
+      dueAt: new Date(Date.now() + 86_400_000).toISOString(),
+      requiredScope: "PART",
+      requiredPartId: opticsPartId,
+      allowRetake: false,
+      strictExamMode: true,
+    });
+    await expect(
+      vocabularyApi.createNotebookEntry({
+        passageId: opticsPartId,
+        word: "R&D samples",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+
+    // 8b. Unopened scheduled assignment ALSO locks vocabulary marking with 403
+    const tomorrowIso = new Date(Date.now() + 86_400_000).toISOString();
+    const afterTomorrowIso = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    await assignmentsApi.create({
+      courseId: "crs-01",
+      exerciseId: createdDraft.id,
+      examTestId: createdDraft.id,
+      title: "Future Scheduled Optics Homework",
+      assignedDate: tomorrowIso.slice(0, 10),
+      openAt: tomorrowIso,
+      dueAt: afterTomorrowIso,
+      requiredScope: "PART",
+      requiredPartId: opticsPartId,
+      allowRetake: true,
+      strictExamMode: false,
+    });
+
+    await expect(
+      vocabularyApi.createNotebookEntry({
+        passageId: opticsPartId,
+        word: "John's",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
   });
 });

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import StudentVocabNotebookPage from "@/app/student/vocab-notebook/page";
 import { ReadingExamView } from "./reading-exam-view";
 import { ContextualPassageReader } from "./reading-vocab-workspace";
+import { VocabQuickSaveModal, type VocabQuickSaveFormState } from "./vocab/vocab-quick-save-modal";
 import { vocabularyApi } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/error";
 import { resetMockStore } from "@/lib/api/mocks/router";
@@ -723,5 +724,215 @@ describe("Reading Real-Exam Selection Menu (Highlight -> Note -> Đánh dấu t�
       expect(screen.queryByText(/Sổ từ vựng đang trống/i)).not.toBeInTheDocument();
     });
     nbView.unmount();
+  });
+
+  it("supports true overlapping layers (Highlight + Note + Đánh dấu từ) without cutting holes on removal and enforces mark-only vocabulary notebook inputs", async () => {
+    const nowIso = new Date().toISOString();
+    vi.spyOn(vocabularyApi, "createNotebookEntry").mockImplementation(async (payload) => ({
+      id: `nb-${payload.word}`,
+      userId: "student-1",
+      word: payload.word,
+      partOfSpeech: payload.partOfSpeech ?? "n",
+      meaningVi: payload.meaningVi ?? "",
+      status: "learning",
+      passageId: payload.passageId,
+      testId: payload.testId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    }));
+
+    const { container, unmount } = renderWithQuery(<ReadingHarness enableVocab={true} />);
+    const p1 = container.querySelector('[data-reading-passage-id="part-r1-p1"]') as HTMLElement;
+    await within(p1).findByText(/absorb solar radiation intensely/i);
+
+    // 1. Highlight full phrase "absorb solar radiation intensely"
+    fireEvent.mouseUp(selectSubstringInElement(p1, "absorb solar radiation intensely"));
+    fireEvent.click(
+      within(await screen.findByTestId("reading-selection-menu")).getByRole("button", {
+        name: /^Highlight$/i,
+      }),
+    );
+
+    // 2. Add Note on overlapping sub-phrase "solar radiation"
+    fireEvent.mouseUp(selectSubstringInElement(p1, "solar radiation"));
+    fireEvent.click(
+      within(await screen.findByTestId("reading-selection-menu")).getByRole("button", {
+        name: /^Note$/i,
+      }),
+    );
+    const notePop1 = await screen.findByTestId("reading-note-popover");
+    fireEvent.change(within(notePop1).getByPlaceholderText(/Nhập ghi chú nhanh/i), {
+      target: { value: "Solar heat note" },
+    });
+    fireEvent.click(within(notePop1).getByRole("button", { name: /Lưu ghi chú/i }));
+
+    // 3. Mark unknown word "solar" inside "solar radiation"
+    fireEvent.mouseUp(selectSubstringInElement(p1, "solar"));
+    fireEvent.click(
+      within(await screen.findByTestId("reading-selection-menu")).getByRole("button", {
+        name: /Đánh dấu từ/i,
+      }),
+    );
+
+    await waitFor(() => {
+      const solarMark = Array.from(p1.querySelectorAll<HTMLElement>("mark")).find(
+        (m) => m.textContent?.trim() === "solar",
+      );
+      expect(solarMark).toBeDefined();
+      expect(solarMark?.getAttribute("data-ielts-marked")).toBe("true");
+    });
+
+    // 4. Also create Note on "urban planning" FIRST, then Highlight "urban" INSIDE that existing Note!
+    fireEvent.mouseUp(selectSubstringInElement(p1, "urban planning"));
+    fireEvent.click(
+      within(await screen.findByTestId("reading-selection-menu")).getByRole("button", {
+        name: /^Note$/i,
+      }),
+    );
+    const notePop2 = await screen.findByTestId("reading-note-popover");
+    fireEvent.change(within(notePop2).getByPlaceholderText(/Nhập ghi chú nhanh/i), {
+      target: { value: "Planning note" },
+    });
+    fireEvent.click(within(notePop2).getByRole("button", { name: /Lưu ghi chú/i }));
+
+    fireEvent.mouseUp(selectSubstringInElement(p1, "urban"));
+    fireEvent.click(
+      within(await screen.findByTestId("reading-selection-menu")).getByRole("button", {
+        name: /^Highlight$/i,
+      }),
+    );
+
+    const findMarkByExactText = (txt: string) =>
+      Array.from(p1.querySelectorAll<HTMLElement>("mark")).find(
+        (m) => m.textContent?.trim() === txt,
+      );
+
+    const solarTripleMark = findMarkByExactText("solar")!;
+    expect(solarTripleMark.getAttribute("data-ielts-layers")).toBe("highlight,note,marked");
+    expect(solarTripleMark.getAttribute("data-ielts-hl")).toBe("true");
+    expect(solarTripleMark.getAttribute("data-ielts-note-id")).toBeTruthy();
+    expect(solarTripleMark.getAttribute("data-ielts-marked")).toBe("true");
+
+    const radiationDualMark = findMarkByExactText("radiation")!;
+    expect(radiationDualMark.getAttribute("data-ielts-layers")).toBe("highlight,note");
+    expect(radiationDualMark.getAttribute("data-ielts-hl")).toBe("true");
+
+    const urbanDualMark = findMarkByExactText("urban")!;
+    expect(urbanDualMark.getAttribute("data-ielts-layers")).toBe("highlight,note");
+    expect(urbanDualMark.getAttribute("data-ielts-hl")).toBe("true");
+    expect(urbanDualMark.getAttribute("data-ielts-note-id")).toBeTruthy();
+
+    // 5. Delete the Note on "solar radiation" -> both Highlight ("absorb solar radiation intensely") and Marked ("solar") remain intact!
+    fireEvent.click(solarTripleMark);
+    const editNotePop = await screen.findByTestId("reading-note-popover");
+    const deleteNoteBtn = within(editNotePop)
+      .getAllByRole("button")
+      .find((b) => /^Xóa(\s+Note)?$/i.test(b.textContent?.trim() ?? ""))!;
+    fireEvent.click(deleteNoteBtn);
+
+    const solarAfterNoteDelete = findMarkByExactText("solar")!;
+    expect(solarAfterNoteDelete.getAttribute("data-ielts-layers")).toBe("highlight,marked");
+    expect(solarAfterNoteDelete.getAttribute("data-ielts-hl")).toBe("true");
+    expect(solarAfterNoteDelete.getAttribute("data-ielts-marked")).toBe("true");
+
+    // 6. Unmark "solar" -> continuous Highlight "absorb solar radiation intensely" has ZERO unhighlighted hole!
+    fireEvent.click(solarAfterNoteDelete);
+    const actionsPop = await screen.findByTestId("reading-highlight-actions");
+    fireEvent.click(within(actionsPop).getByRole("button", { name: /Bỏ đánh dấu trên bài/i }));
+
+    const mergedFullHighlight = findMarkByExactText("absorb solar radiation intensely");
+    expect(mergedFullHighlight).toBeDefined();
+    expect(mergedFullHighlight?.getAttribute("data-ielts-hl")).toBe("true");
+    expect(mergedFullHighlight?.getAttribute("data-ielts-layers")).toBe("highlight");
+
+    // 7. Re-add Note on "solar radiation" and re-mark "solar", then click toolbar "Xóa highlight" -> removes ALL highlights while keeping Notes & Marked word!
+    fireEvent.mouseUp(selectSubstringInElement(p1, "solar radiation"));
+    fireEvent.click(
+      within(await screen.findByTestId("reading-selection-menu")).getByRole("button", {
+        name: /^Note$/i,
+      }),
+    );
+    const notePop3 = await screen.findByTestId("reading-note-popover");
+    fireEvent.change(within(notePop3).getByPlaceholderText(/Nhập ghi chú nhanh/i), {
+      target: { value: "Solar heat note again" },
+    });
+    fireEvent.click(within(notePop3).getByRole("button", { name: /Lưu ghi chú/i }));
+
+    fireEvent.mouseUp(selectSubstringInElement(p1, "solar"));
+    fireEvent.click(
+      within(await screen.findByTestId("reading-selection-menu")).getByRole("button", {
+        name: /Đánh dấu từ/i,
+      }),
+    );
+    await waitFor(() => {
+      expect(findMarkByExactText("solar")?.getAttribute("data-ielts-marked")).toBe("true");
+    });
+
+    // Open Note popover on 3-layer mark BEFORE clicking toolbar "Xóa highlight" to verify popover highlight chip clears immediately (M-1)
+    fireEvent.click(findMarkByExactText("solar")!);
+    const openNoteBeforeClear = await screen.findByTestId("reading-note-popover");
+    expect(
+      within(openNoteBeforeClear).getByTestId("popover-remove-highlight-layer"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Xóa highlight$/i }));
+    expect(p1.querySelector('mark[data-ielts-hl="true"]')).toBeNull();
+    expect(findMarkByExactText("solar")?.getAttribute("data-ielts-layers")).toBe("note,marked");
+    expect(findMarkByExactText("urban planning")?.getAttribute("data-ielts-layers")).toBe("note");
+    expect(
+      within(openNoteBeforeClear).queryByTestId("popover-remove-highlight-layer"),
+    ).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    unmount();
+
+    // 8. VocabQuickSaveModal word input is strictly readOnly and StudentVocabNotebookPage never displays "Tự thêm"
+    const quickForm: VocabQuickSaveFormState = {
+      word: "resilience",
+      partOfSpeech: "n",
+      meaningVi: "khả năng phục hồi",
+      contextSentence: "Modern cities foster resilience.",
+      personalNote: "",
+    };
+    const quickRender = render(
+      <VocabQuickSaveModal
+        open={true}
+        passageTitle="Passage 1"
+        form={quickForm}
+        setForm={() => undefined}
+        isSaving={false}
+        onClose={() => undefined}
+        onSubmit={() => undefined}
+      />,
+    );
+    const quickWordInput = screen.getByDisplayValue("resilience") as HTMLInputElement;
+    expect(quickWordInput.readOnly).toBe(true);
+    quickRender.unmount();
+
+    vi.spyOn(vocabularyApi, "listNotebook").mockResolvedValueOnce({
+      items: [
+        {
+          id: "nb-no-title",
+          userId: "student-1",
+          word: "resilience",
+          partOfSpeech: "n",
+          meaningVi: "khả năng phục hồi",
+          status: "learning",
+          passageId: "part-r1-p1",
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ],
+      total: 1,
+      page: 1,
+      limit: 15,
+      totalPages: 1,
+      stats: { total: 1, learningCount: 1, masteredCount: 0 },
+      sources: [],
+    });
+
+    renderWithQuery(<StudentVocabNotebookPage />);
+    expect(await screen.findByText("Đánh dấu từ bài đọc")).toBeInTheDocument();
+    expect(screen.queryByText("Tự thêm")).not.toBeInTheDocument();
   });
 });

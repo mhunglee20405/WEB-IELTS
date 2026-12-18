@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DictationWorkspace, resolveSentenceAudioSource } from "./dictation-workspace";
@@ -764,5 +764,470 @@ describe("Dictation Engine & Keyboard-First 2-Pane Workspace", () => {
     });
     expect(createSpy).toHaveBeenCalledTimes(1);
     createEditor.unmount();
+  });
+
+  it("marks sentence as Chưa hoàn thành immediately on the 50th listen, advances + auto-plays next sentence on Enter, and finishes exercise as incomplete", async () => {
+    const onAudioPlay = vi.fn();
+    renderWithQuery(
+      <DictationWorkspace exercise={SAMPLE_EXERCISE} onAudioPlay={onAudioPlay} />,
+    );
+
+    const input = screen.getByTestId("dictation-input") as HTMLInputElement;
+
+    // Listen 50 times to Sentence 1 without completing it
+    for (let i = 0; i < MAX_DICTATION_LISTENS; i++) {
+      fireEvent.keyDown(input, { key: "Tab" });
+    }
+
+    expect(screen.getByTestId("dictation-listen-count")).toHaveTextContent("50 / 50");
+    // Immediately shows Chưa hoàn thành banner at 50th listen & locks input as readOnly
+    const incompleteBanner = await screen.findByTestId("dictation-incomplete-banner");
+    expect(incompleteBanner).toHaveTextContent(/Chưa hoàn thành/i);
+    expect(input.readOnly).toBe(true);
+
+    // Pressing Enter advances to Sentence 2, auto-plays Sentence 2 audio, and displays Sentence 1 as Chưa hoàn thành in top pane
+    onAudioPlay.mockClear();
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(await screen.findByText("Câu 2 / 2")).toBeInTheDocument();
+    expect(onAudioPlay).toHaveBeenCalledWith(1, 1);
+    expect(screen.getByTestId("dictation-completed-paragraph")).toHaveTextContent(
+      /Chưa hoàn thành/i,
+    );
+
+    // Complete Sentence 2 normally (Enter x2) -> Summary shows 1/2 completed & 1 incomplete (NOT 100% completed!)
+    const s2Input = screen.getByTestId("dictation-input");
+    fireEvent.change(s2Input, {
+      target: { value: "Please activate your library card today" },
+    });
+    fireEvent.keyDown(s2Input, { key: "Enter" });
+    fireEvent.keyDown(s2Input, { key: "Enter" });
+
+    expect(
+      await screen.findByText(/Chưa hoàn thành toàn bộ bài nghe chép/i),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Chưa hoàn thành 1 câu/i).length).toBeGreaterThanOrEqual(1);
+
+    // Pre-50 completed Sentence 2 replayed up to 50 listens later via Mock API MUST stay completed=true, incomplete=false on GET!
+    await dictationApi.saveProgress("dict-01", {
+      currentSentenceIndex: 1,
+      completedSentenceIndices: [1],
+      completedSentenceIds: ["dict-01-s2"],
+      incompleteSentenceIds: ["dict-01-s1"],
+      sentenceStats: [
+        {
+          sentenceId: "dict-01-s2",
+          sentenceIndex: 1,
+          listenCount: 50,
+          attempts: 1,
+          hintsUsed: 0,
+          completed: true,
+          incomplete: false,
+          userText: "Please activate your library card today",
+        },
+      ],
+      totalListens: 100,
+      completed: false,
+      contentVersion: 1,
+    });
+    const detailAfterReplay = await dictationApi.getById("dict-01");
+    const s2AfterReplay = detailAfterReplay.progress?.sentenceStats.find(
+      (s) => s.sentenceId === "dict-01-s2",
+    );
+    expect(s2AfterReplay?.completed).toBe(true);
+    expect(s2AfterReplay?.incomplete).toBe(false);
+    expect(detailAfterReplay.progress?.completedCount).toBe(1);
+    expect(detailAfterReplay.progress?.incompleteCount).toBe(1);
+  });
+
+  it("preserves solved sentence on listen #49->#50 replay before 2nd Enter (I-2) and renders Tiếp tục chép when incompleteCount > 0 (M-3)", async () => {
+    const view49 = renderWithQuery(
+      <DictationWorkspace exercise={SAMPLE_EXERCISE} onAudioPlay={vi.fn()} />,
+    );
+    const input = screen.getByTestId("dictation-input") as HTMLInputElement;
+    for (let i = 0; i < 49; i++) {
+      fireEvent.keyDown(input, { key: "Tab" });
+    }
+    expect(screen.getByTestId("dictation-listen-count")).toHaveTextContent("49 / 50");
+
+    fireEvent.change(input, {
+      target: { value: "Welcome to the university library desk" },
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByText(/Chính xác 100%!/i)).toBeInTheDocument();
+
+    // Replay audio for listen #50 BEFORE pressing 2nd Enter -> MUST stay checked_correct!
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(screen.getByTestId("dictation-listen-count")).toHaveTextContent("50 / 50");
+    expect(screen.queryByTestId("dictation-incomplete-banner")).not.toBeInTheDocument();
+    expect(screen.getByText(/Chính xác 100%!/i)).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("Câu 2 / 2")).toBeInTheDocument();
+    expect(screen.getByTestId("dictation-completed-paragraph")).not.toHaveTextContent(
+      /Chưa hoàn thành/i,
+    );
+    view49.unmount();
+
+    // M-3: When 0 completed and 1 incomplete, StudentDictationListPage CTA says "Tiếp tục chép"
+    resetMockStore();
+    const ex2 = await dictationApi.getById("dict-02");
+    const ex2S1 = ex2.sentences[0]!.id;
+    await dictationApi.saveProgress("dict-02", {
+      currentSentenceIndex: 1,
+      completedSentenceIndices: [0],
+      completedSentenceIds: [ex2S1],
+      sentenceStats: [
+        {
+          sentenceId: ex2S1,
+          sentenceIndex: 0,
+          listenCount: 50,
+          attempts: 3,
+          hintsUsed: 5,
+          completed: true,
+        },
+      ],
+      totalListens: 50,
+      completed: false,
+      contentVersion: ex2.contentVersion ?? 1,
+    });
+    const spoof2 = await dictationApi.saveProgress("dict-02", {
+      currentSentenceIndex: 1,
+      completedSentenceIndices: [0],
+      completedSentenceIds: [ex2S1],
+      sentenceStats: [],
+      totalListens: 50,
+      completed: false,
+      contentVersion: ex2.contentVersion ?? 1,
+    });
+    expect(spoof2.completedCount).toBe(0);
+    expect(spoof2.incompleteSentenceIds).toEqual([ex2S1]);
+
+    const StudentDictationListPage = (await import("@/app/student/dictation/page")).default;
+    const listView = renderWithQuery(<StudentDictationListPage />);
+    const titleEl = await screen.findByText(ex2.title);
+    const card = titleEl.closest("article")!;
+    expect(within(card).getByRole("link", { name: /Tiếp tục chép/i })).toBeInTheDocument();
+    listView.unmount();
+  });
+
+  it("H-02 & H-03: rejects duplicate sentenceStats in Mock API and preserves solved sentence across 49 -> Enter -> Tab(50) -> Enter/F5 with deferred pending/failed saves, Reset races, and 409 contentVersion remap (Scenarios A–H)", async () => {
+    resetMockStore();
+    window.localStorage.clear();
+
+    // H-02 Mock API parity: duplicate sentenceId or mixed sentenceId + legacy index in one request -> 400
+    await expect(
+      dictationApi.saveProgress("dict-01", {
+        currentSentenceIndex: 0,
+        completedSentenceIndices: [0],
+        completedSentenceIds: ["dict-01-s1"],
+        sentenceStats: [
+          {
+            sentenceId: "dict-01-s1",
+            sentenceIndex: 0,
+            listenCount: 1,
+            attempts: 1,
+            hintsUsed: 0,
+            completed: true,
+          },
+          {
+            sentenceId: "dict-01-s1",
+            sentenceIndex: 0,
+            listenCount: 50,
+            attempts: 1,
+            hintsUsed: 5,
+            completed: false,
+          },
+        ],
+        totalListens: 50,
+        completed: false,
+        contentVersion: 1,
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    await expect(
+      dictationApi.saveProgress("dict-01", {
+        currentSentenceIndex: 0,
+        completedSentenceIndices: [0],
+        sentenceStats: [
+          {
+            sentenceIndex: 0,
+            listenCount: 1,
+            attempts: 1,
+            hintsUsed: 0,
+            completed: true,
+          },
+          {
+            sentenceId: "dict-01-s1",
+            sentenceIndex: 0,
+            listenCount: 50,
+            attempts: 1,
+            hintsUsed: 5,
+            completed: false,
+          },
+        ],
+        totalListens: 50,
+        completed: false,
+        contentVersion: 1,
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    // Scenario A: 49 listens -> 1st Enter (100% match) -> Tab (#50) -> 2nd Enter (advance) -> F5 while saveProgress is pending!
+    resetMockStore();
+    window.localStorage.clear();
+    const realSave = dictationApi.saveProgress.bind(dictationApi);
+    let holdSaves = true;
+    const heldResolvers: Array<() => void> = [];
+    const saveSpy = vi
+      .spyOn(dictationApi, "saveProgress")
+      .mockImplementation(async (id, payload) => {
+        if (holdSaves) {
+          await new Promise<void>((resolve) => {
+            heldResolvers.push(resolve);
+          });
+        }
+        return realSave(id, payload);
+      });
+
+    const initialExA = await dictationApi.getById("dict-01");
+    const s1Text = initialExA.sentences[0]!.text;
+    const viewA1 = renderWithQuery(<DictationWorkspace exercise={initialExA} />);
+    const inputA1 = screen.getByTestId("dictation-input") as HTMLInputElement;
+    for (let i = 0; i < 49; i++) {
+      fireEvent.keyDown(inputA1, { key: "Tab" });
+    }
+    expect(screen.getByTestId("dictation-listen-count")).toHaveTextContent("49 / 50");
+
+    fireEvent.change(inputA1, {
+      target: { value: s1Text },
+    });
+    fireEvent.keyDown(inputA1, { key: "Enter" }); // 1st Enter: solved at 49!
+    expect(screen.getByText(/Chính xác 100%!/i)).toBeInTheDocument();
+
+    fireEvent.keyDown(inputA1, { key: "Tab" }); // Replay #50
+    expect(screen.getByTestId("dictation-listen-count")).toHaveTextContent("50 / 50");
+    fireEvent.keyDown(inputA1, { key: "Enter" }); // 2nd Enter: advance to Sentence 2 while Save is STILL pending!
+    expect(await screen.findByText("Câu 2 / 4")).toBeInTheDocument();
+
+    // Simulate F5 BEFORE server confirms save!
+    viewA1.unmount();
+    holdSaves = false;
+    // Server still has 0 completed sentences right at F5 moment:
+    const serverAtF5A = await dictationApi.getById("dict-01");
+    expect(serverAtF5A.progress?.completedSentenceIds ?? []).toEqual([]);
+
+    const viewA2 = renderWithQuery(<DictationWorkspace exercise={serverAtF5A} />);
+    // Sentence 1 MUST remain completed (NOT "Chưa hoàn thành"!) in top pane AND sync cleanly to Mock Router!
+    expect(screen.getByTestId("dictation-completed-paragraph")).toHaveTextContent(s1Text);
+    expect(screen.getByTestId("dictation-completed-paragraph")).not.toHaveTextContent(
+      /Chưa hoàn thành/i,
+    );
+    await waitFor(async () => {
+      const syncedA = await dictationApi.getById("dict-01");
+      const st1 = syncedA.progress?.sentenceStats.find((s) => s.sentenceId === "dict-01-s1");
+      expect(syncedA.progress?.completedSentenceIds).toContain("dict-01-s1");
+      expect(st1?.completed).toBe(true);
+      expect(st1?.incomplete).toBe(false);
+      expect(st1?.listenCount).toBe(50);
+    });
+    viewA2.unmount();
+    heldResolvers.splice(0).forEach((r) => r());
+
+    // Scenario B: 49 -> 1st Enter (correct) -> Tab (#50) -> F5 BEFORE 2nd Enter!
+    resetMockStore();
+    window.localStorage.clear();
+    holdSaves = true;
+    const initialExB = await dictationApi.getById("dict-01");
+    const viewB1 = renderWithQuery(<DictationWorkspace exercise={initialExB} />);
+    const inputB1 = screen.getByTestId("dictation-input") as HTMLInputElement;
+    for (let i = 0; i < 49; i++) {
+      fireEvent.keyDown(inputB1, { key: "Tab" });
+    }
+    fireEvent.change(inputB1, {
+      target: { value: s1Text },
+    });
+    fireEvent.keyDown(inputB1, { key: "Enter" }); // 1st Enter at 49
+    fireEvent.keyDown(inputB1, { key: "Tab" }); // Replay #50
+    // F5 immediately BEFORE 2nd Enter!
+    viewB1.unmount();
+    holdSaves = false;
+    const serverAtF5B = await dictationApi.getById("dict-01");
+    const viewB2 = renderWithQuery(<DictationWorkspace exercise={serverAtF5B} />);
+    expect(screen.getByTestId("dictation-completed-paragraph")).not.toHaveTextContent(
+      /Chưa hoàn thành/i,
+    );
+    await waitFor(async () => {
+      const syncedB = await dictationApi.getById("dict-01");
+      expect(syncedB.progress?.completedSentenceIds).toContain("dict-01-s1");
+      expect(syncedB.progress?.sentenceStats[0]?.listenCount).toBe(50);
+      expect(syncedB.progress?.sentenceStats[0]?.completed).toBe(true);
+    });
+    viewB2.unmount();
+    heldResolvers.splice(0).forEach((r) => r());
+
+    // Scenario C: 49 -> 1st Enter (correct) -> Save fails (500) -> Tab (#50) -> F5 -> retry succeeds!
+    resetMockStore();
+    window.localStorage.clear();
+    let failSaves = true;
+    saveSpy.mockImplementation(async (id, payload) => {
+      if (failSaves) {
+        throw new Error("Simulated 500 Network Error");
+      }
+      return realSave(id, payload);
+    });
+    const initialExC = await dictationApi.getById("dict-01");
+    const viewC1 = renderWithQuery(<DictationWorkspace exercise={initialExC} />);
+    const inputC1 = screen.getByTestId("dictation-input") as HTMLInputElement;
+    for (let i = 0; i < 49; i++) {
+      fireEvent.keyDown(inputC1, { key: "Tab" });
+    }
+    fireEvent.change(inputC1, {
+      target: { value: s1Text },
+    });
+    fireEvent.keyDown(inputC1, { key: "Enter" });
+    fireEvent.keyDown(inputC1, { key: "Tab" }); // Replay #50 while save failed!
+    viewC1.unmount();
+
+    failSaves = false;
+    const serverAtF5C = await dictationApi.getById("dict-01");
+    expect(serverAtF5C.progress?.completedCount ?? 0).toBe(0);
+    const viewC2 = renderWithQuery(<DictationWorkspace exercise={serverAtF5C} />);
+    await waitFor(async () => {
+      const syncedC = await dictationApi.getById("dict-01");
+      expect(syncedC.progress?.completedSentenceIds).toContain("dict-01-s1");
+      expect(syncedC.progress?.sentenceStats[0]?.completed).toBe(true);
+      expect(syncedC.progress?.sentenceStats[0]?.listenCount).toBe(50);
+    });
+    viewC2.unmount();
+
+    // Scenario D: Unsolved sentence -> listen 50 -> F5 while Save pending -> stays incomplete, readOnly, full answer revealed!
+    resetMockStore();
+    window.localStorage.clear();
+    holdSaves = true;
+    saveSpy.mockImplementation(async (id, payload) => {
+      if (holdSaves) {
+        await new Promise<void>((resolve) => {
+          heldResolvers.push(resolve);
+        });
+      }
+      return realSave(id, payload);
+    });
+    const initialExD = await dictationApi.getById("dict-01");
+    const viewD1 = renderWithQuery(<DictationWorkspace exercise={initialExD} />);
+    const inputD1 = screen.getByTestId("dictation-input") as HTMLInputElement;
+    for (let i = 0; i < 50; i++) {
+      fireEvent.keyDown(inputD1, { key: "Tab" });
+    }
+    expect(await screen.findByTestId("dictation-incomplete-banner")).toBeInTheDocument();
+    viewD1.unmount();
+    holdSaves = false;
+    const serverAtF5D = await dictationApi.getById("dict-01");
+    const viewD2 = renderWithQuery(<DictationWorkspace exercise={serverAtF5D} />);
+    expect(await screen.findByTestId("dictation-incomplete-banner")).toHaveTextContent(s1Text);
+    expect((screen.getByTestId("dictation-input") as HTMLInputElement).readOnly).toBe(true);
+    await waitFor(async () => {
+      const syncedD = await dictationApi.getById("dict-01");
+      expect(syncedD.progress?.incompleteSentenceIds).toContain("dict-01-s1");
+      expect(syncedD.progress?.completedSentenceIds).not.toContain("dict-01-s1");
+    });
+    viewD2.unmount();
+    heldResolvers.splice(0).forEach((r) => r());
+
+    // Scenarios E & F: Save pending -> Reset -> new work in new session -> old Save resolves (never revives old progress; saves new session!)
+    resetMockStore();
+    window.localStorage.clear();
+    let releaseStaleSave!: () => void;
+    let interceptFirst = true;
+    saveSpy.mockImplementation(async (id, payload) => {
+      if (interceptFirst) {
+        interceptFirst = false;
+        await new Promise<void>((resolve) => {
+          releaseStaleSave = resolve;
+        });
+      }
+      return realSave(id, payload);
+    });
+    const initialExEF = await dictationApi.getById("dict-01");
+    const viewEF = renderWithQuery(<DictationWorkspace exercise={initialExEF} />);
+    const inputEF = screen.getByTestId("dictation-input") as HTMLInputElement;
+    fireEvent.change(inputEF, {
+      target: { value: s1Text },
+    });
+    fireEvent.keyDown(inputEF, { key: "Enter" });
+    fireEvent.keyDown(inputEF, { key: "Enter" }); // Sentence 1 completed in epoch 0, Save #1 is now suspended in flight!
+    expect(await screen.findByText("Câu 2 / 4")).toBeInTheDocument();
+
+    // Trigger Reset while Save #1 is still in flight
+    fireEvent.click(screen.getByRole("button", { name: /^Làm lại$/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Câu 1 / 4")).toBeInTheDocument();
+    });
+
+    // Scenario E check before new work: release stale Save #1 -> old progress does NOT revive!
+    // First do Scenario F simultaneously: listen once (Tab) on Sentence 1 in the new resetCount=1 session while Save #1 is STILL blocked, THEN release Save #1!
+    const freshInputEF = screen.getByTestId("dictation-input") as HTMLInputElement;
+    fireEvent.keyDown(freshInputEF, { key: "Tab" }); // listenCount=1 in resetCount=1 session
+    releaseStaleSave();
+
+    await waitFor(async () => {
+      const afterResetSync = await dictationApi.getById("dict-01");
+      expect(afterResetSync.progress?.resetCount).toBe(1);
+      expect(afterResetSync.progress?.completedSentenceIds).toEqual([]);
+      expect(afterResetSync.progress?.totalListens).toBe(1);
+    });
+    viewEF.unmount();
+
+    // Scenario G: Teacher inserts a new first sentence & publishes (contentVersion 1 -> 2) while student solved s1 at 49 & replayed #50!
+    resetMockStore();
+    window.localStorage.clear();
+    holdSaves = true;
+    saveSpy.mockImplementation(async (id, payload) => {
+      if (holdSaves) {
+        await new Promise<void>((resolve) => {
+          heldResolvers.push(resolve);
+        });
+      }
+      return realSave(id, payload);
+    });
+    const initialExG = await dictationApi.getById("dict-01");
+    const viewG = renderWithQuery(<DictationWorkspace exercise={initialExG} />);
+    const inputG = screen.getByTestId("dictation-input") as HTMLInputElement;
+    for (let i = 0; i < 49; i++) {
+      fireEvent.keyDown(inputG, { key: "Tab" });
+    }
+    fireEvent.change(inputG, {
+      target: { value: s1Text },
+    });
+    fireEvent.keyDown(inputG, { key: "Enter" });
+    fireEvent.keyDown(inputG, { key: "Tab" }); // Replay #50
+    fireEvent.keyDown(inputG, { key: "Enter" }); // Advance
+
+    // Teacher prepends a new sentence and drops s2..s4, bumping contentVersion 1 -> 2
+    await dictationApi.teacherUpdate("dict-01", {
+      sentences: [
+        { text: "Brand new intro sentence.", startTime: 0, endTime: 4 },
+        { id: "dict-01-s1", text: s1Text, startTime: 4, endTime: 9 },
+      ],
+    });
+    await dictationApi.teacherPublish("dict-01");
+
+    // Release pending save -> hits 409 DICTATION_CONTENT_VERSION_MISMATCH -> remaps dict-01-s1 to index 1 and flushes checkpoint + 50 listens!
+    holdSaves = false;
+    heldResolvers.splice(0).forEach((r) => r());
+
+    await waitFor(async () => {
+      const syncedG = await dictationApi.getById("dict-01");
+      expect(syncedG.contentVersion).toBe(2);
+      expect(syncedG.progress?.completedSentenceIds).toEqual(["dict-01-s1"]);
+      expect(syncedG.progress?.completedSentenceIndices).toEqual([1]);
+      const remappedS1 = syncedG.progress?.sentenceStats.find(
+        (s) => s.sentenceId === "dict-01-s1",
+      );
+      expect(remappedS1?.completed).toBe(true);
+      expect(remappedS1?.incomplete).toBe(false);
+      expect(remappedS1?.listenCount).toBe(50);
+    });
+    viewG.unmount();
+    saveSpy.mockRestore();
   });
 });

@@ -452,7 +452,10 @@ export class DictationService {
         currentSentenceIndex: 0,
         completedSentenceIds: [] as string[],
         completedSentenceIndices: [] as number[],
+        incompleteSentenceIds: [] as string[],
+        incompleteSentenceIndices: [] as number[],
         completedCount: 0,
+        incompleteCount: 0,
         totalSentences: sentenceCount,
         sentenceStats: [] as any[],
         totalListens: 0,
@@ -473,26 +476,41 @@ export class DictationService {
     const rawCompletedIds: string[] = Array.isArray(progress.completedSentenceIds)
       ? progress.completedSentenceIds.filter((v: any) => typeof v === 'string' && v.length > 0)
       : [];
+    const rawIncompleteIds: string[] = Array.isArray(progress.incompleteSentenceIds)
+      ? progress.incompleteSentenceIds.filter((v: any) => typeof v === 'string' && v.length > 0)
+      : [];
     const rawStats: any[] = Array.isArray(progress.sentenceStats) ? progress.sentenceStats : [];
     const storedVersion =
       progress.contentVersion !== undefined ? Number(progress.contentVersion) : 1;
     const canFallbackToLegacyIndex = storedVersion === liveContentVersion;
     const hasIdTracking =
       rawCompletedIds.length > 0 ||
+      rawIncompleteIds.length > 0 ||
       rawStats.some((st) => Boolean(st?.sentenceId)) ||
       progress.contentVersion !== undefined;
 
     const completedIndexSet = new Set<number>();
+    const incompleteIndexSet = new Set<number>();
     if (hasIdTracking) {
       for (const sid of rawCompletedIds) {
         const idx = idToIndex.get(sid);
         if (idx !== undefined) completedIndexSet.add(idx);
+      }
+      for (const sid of rawIncompleteIds) {
+        const idx = idToIndex.get(sid);
+        if (idx !== undefined) incompleteIndexSet.add(idx);
       }
     } else if (canFallbackToLegacyIndex) {
       for (const rawIdx of progress.completedSentenceIndices || []) {
         const n = Number(rawIdx);
         if (Number.isInteger(n) && n >= 0 && n < sentenceCount) {
           completedIndexSet.add(n);
+        }
+      }
+      for (const rawIdx of progress.incompleteSentenceIndices || []) {
+        const n = Number(rawIdx);
+        if (Number.isInteger(n) && n >= 0 && n < sentenceCount) {
+          incompleteIndexSet.add(n);
         }
       }
     }
@@ -514,15 +532,30 @@ export class DictationService {
       }
       if (idx === undefined) continue;
 
-      const listenCount = Math.min(50, Math.max(0, Number(st.listenCount) || 0));
-      const attempts = Math.max(0, Number(st.attempts) || 0);
-      const hintsUsed = Math.min(5, Math.max(0, Number(st.hintsUsed) || 0));
-      const completed = Boolean(st.completed) || completedIndexSet.has(idx);
+      const prev = mappedStatsByIndex.get(idx);
+      const listenCount = Math.min(50, Math.max(prev?.listenCount ?? 0, Number(st.listenCount) || 0));
+      const attempts = Math.max(prev?.attempts ?? 0, Number(st.attempts) || 0);
+      const hintsUsed = Math.min(5, Math.max(prev?.hintsUsed ?? 0, Number(st.hintsUsed) || 0));
+
+      const forcedIncomplete =
+        !prev?.completed &&
+        (Boolean(st.incomplete) ||
+          incompleteIndexSet.has(idx) ||
+          (!st.completed && listenCount >= 50));
+
+      const completed = forcedIncomplete
+        ? false
+        : Boolean(prev?.completed || st.completed || completedIndexSet.has(idx));
+      const incomplete = completed ? false : Boolean(prev?.incomplete || forcedIncomplete);
+
       if (completed) {
         completedIndexSet.add(idx);
+        incompleteIndexSet.delete(idx);
+      } else if (incomplete) {
+        completedIndexSet.delete(idx);
+        incompleteIndexSet.add(idx);
       }
 
-      const prev = mappedStatsByIndex.get(idx);
       const resolvedUserText =
         prev?.completed && !st.completed
           ? prev.userText || st.userText || undefined
@@ -530,19 +563,34 @@ export class DictationService {
       mappedStatsByIndex.set(idx, {
         sentenceId: sentenceIds[idx],
         sentenceIndex: idx,
-        listenCount: prev ? Math.max(prev.listenCount, listenCount) : listenCount,
-        attempts: prev ? Math.max(prev.attempts, attempts) : attempts,
-        hintsUsed: prev ? Math.max(prev.hintsUsed, hintsUsed) : hintsUsed,
-        completed: prev ? Boolean(prev.completed || completed) : completed,
+        listenCount,
+        attempts,
+        hintsUsed,
+        completed,
+        incomplete,
         userText: resolvedUserText,
       });
     }
 
+    for (const idx of incompleteIndexSet) {
+      completedIndexSet.delete(idx);
+    }
+
     const completedIndices = Array.from(completedIndexSet).sort((a, b) => a - b);
     const completedIds = completedIndices.map((idx) => sentenceIds[idx]!);
+    const incompleteIndices = Array.from(incompleteIndexSet)
+      .filter((idx) => !completedIndexSet.has(idx))
+      .sort((a, b) => a - b);
+    const incompleteIds = incompleteIndices.map((idx) => sentenceIds[idx]!);
     const mappedStats = Array.from(mappedStatsByIndex.values()).sort(
       (a, b) => a.sentenceIndex - b.sentenceIndex,
     );
+    const allIncompleteSet = new Set<number>(incompleteIndices);
+    for (const st of mappedStats) {
+      if (st.incomplete && !completedIndexSet.has(st.sentenceIndex)) {
+        allIncompleteSet.add(st.sentenceIndex);
+      }
+    }
     const totalListens = mappedStats.reduce((sum, st) => sum + st.listenCount, 0);
 
     // Strictly derive completion from current valid sentences (fixes M4 & H6)
@@ -552,10 +600,11 @@ export class DictationService {
       Math.max(0, Number(progress.currentSentenceIndex) || 0),
       Math.max(0, sentenceCount - 1),
     );
+    const resolvedSet = new Set<number>([...completedIndexSet, ...incompleteIndexSet]);
     if (!isCompleted && completedIndexSet.has(resolvedCurrentIndex)) {
-      const firstIncomplete = sentenceIds.findIndex((_sid, idx) => !completedIndexSet.has(idx));
-      if (firstIncomplete >= 0) {
-        resolvedCurrentIndex = firstIncomplete;
+      const firstUnresolved = sentenceIds.findIndex((_sid, idx) => !resolvedSet.has(idx));
+      if (firstUnresolved >= 0) {
+        resolvedCurrentIndex = firstUnresolved;
       }
     }
 
@@ -563,7 +612,10 @@ export class DictationService {
       currentSentenceIndex: resolvedCurrentIndex,
       completedSentenceIds: completedIds,
       completedSentenceIndices: completedIndices,
+      incompleteSentenceIds: incompleteIds,
+      incompleteSentenceIndices: incompleteIndices,
       completedCount: completedIndices.length,
+      incompleteCount: allIncompleteSet.size,
       totalSentences: sentenceCount,
       sentenceStats: mappedStats,
       totalListens,
@@ -1255,6 +1307,47 @@ export class DictationService {
     );
     const payloadUsesIdTracking = payloadHasCompletedIdsField || payloadHasAnyStatId;
 
+    // H-02: Canonicalize and reject duplicate or colliding sentenceStats entries (whether by sentenceId, legacy sentenceIndex, or mixed)
+    const seenRawStatIds = new Set<string>();
+    const seenLegacyStatIndices = new Set<number>();
+    const seenResolvedStatIndices = new Set<number>();
+    for (const st of dto.sentenceStats || []) {
+      const cleanStatId =
+        typeof st?.sentenceId === 'string' ? st.sentenceId.trim() : '';
+      if (cleanStatId) {
+        if (seenRawStatIds.has(cleanStatId)) {
+          throw new BadRequestException(
+            'Duplicate sentenceId in sentenceStats payload.',
+          );
+        }
+        seenRawStatIds.add(cleanStatId);
+        const resolvedIdx = idToIndex.get(cleanStatId);
+        if (resolvedIdx !== undefined) {
+          if (seenResolvedStatIndices.has(resolvedIdx)) {
+            throw new BadRequestException(
+              'Conflicting sentenceStats entries resolve to the same sentence.',
+            );
+          }
+          seenResolvedStatIndices.add(resolvedIdx);
+        }
+      } else if (Number.isInteger(st?.sentenceIndex)) {
+        if (seenLegacyStatIndices.has(st.sentenceIndex)) {
+          throw new BadRequestException(
+            'Duplicate sentenceIndex in sentenceStats payload.',
+          );
+        }
+        seenLegacyStatIndices.add(st.sentenceIndex);
+        if (st.sentenceIndex >= 0 && st.sentenceIndex < sentenceCount) {
+          if (seenResolvedStatIndices.has(st.sentenceIndex)) {
+            throw new BadRequestException(
+              'Conflicting sentenceStats entries resolve to the same sentence.',
+            );
+          }
+          seenResolvedStatIndices.add(st.sentenceIndex);
+        }
+      }
+    }
+
     const MAX_CAS_ATTEMPTS = 5;
     let lockedResetCount: number | undefined;
 
@@ -1311,18 +1404,41 @@ export class DictationService {
           attempts: number;
           hintsUsed: number;
           completed: boolean;
+          incomplete: boolean;
           userText?: string;
         }
       >();
       const completedIndexSet = new Set<number>();
+      const incompleteIndexSet = new Set<number>();
+      const previouslyCompletedSet = new Set<number>();
+      const previouslyLockedIncompleteSet = new Set<number>();
 
       if (existing) {
         const mappedExisting = this.mapProgress(existing, sentences, liveContentVersion);
         for (const idx of mappedExisting.completedSentenceIndices) {
           completedIndexSet.add(idx);
+          previouslyCompletedSet.add(idx);
+        }
+        for (const idx of mappedExisting.incompleteSentenceIndices ?? []) {
+          if (!previouslyCompletedSet.has(idx)) {
+            incompleteIndexSet.add(idx);
+            previouslyLockedIncompleteSet.add(idx);
+          }
         }
         for (const st of mappedExisting.sentenceStats) {
-          mergedStatsByIndex.set(st.sentenceIndex, { ...st });
+          if (st.completed) {
+            previouslyCompletedSet.add(st.sentenceIndex);
+          } else if (
+            (st.incomplete || st.listenCount >= 50) &&
+            !previouslyCompletedSet.has(st.sentenceIndex)
+          ) {
+            incompleteIndexSet.add(st.sentenceIndex);
+            previouslyLockedIncompleteSet.add(st.sentenceIndex);
+          }
+          mergedStatsByIndex.set(st.sentenceIndex, {
+            ...st,
+            incomplete: Boolean((st.incomplete || st.listenCount >= 50) && !st.completed),
+          });
         }
       }
 
@@ -1332,17 +1448,46 @@ export class DictationService {
           ? dto.contentVersion === liveContentVersion
           : liveContentVersion === (existing?.contentVersion ?? 1));
 
-      // R1: When completedSentenceIds is present (even empty []), NEVER union completedSentenceIndices!
+      // R1 & H-02: When completedSentenceIds is present (even empty []), NEVER union completedSentenceIndices,
+      // and NEVER allow completedSentenceIds/Indices to overwrite a sentence already locked incomplete!
       if (payloadHasCompletedIdsField) {
         for (const sid of dto.completedSentenceIds!) {
           if (typeof sid !== 'string' || !sid.trim()) continue;
           const idx = idToIndex.get(sid.trim());
-          if (idx !== undefined) completedIndexSet.add(idx);
+          if (idx !== undefined && !previouslyLockedIncompleteSet.has(idx)) {
+            completedIndexSet.add(idx);
+          }
         }
       } else if (canUseLegacyIndices) {
         for (const rawIdx of dto.completedSentenceIndices || []) {
-          if (Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < sentenceCount) {
+          if (
+            Number.isInteger(rawIdx) &&
+            rawIdx >= 0 &&
+            rawIdx < sentenceCount &&
+            !previouslyLockedIncompleteSet.has(rawIdx)
+          ) {
             completedIndexSet.add(rawIdx);
+          }
+        }
+      }
+
+      if (Array.isArray(dto.incompleteSentenceIds)) {
+        for (const sid of dto.incompleteSentenceIds) {
+          if (typeof sid !== 'string' || !sid.trim()) continue;
+          const idx = idToIndex.get(sid.trim());
+          if (idx !== undefined && !previouslyCompletedSet.has(idx)) {
+            incompleteIndexSet.add(idx);
+          }
+        }
+      } else if (canUseLegacyIndices && Array.isArray(dto.incompleteSentenceIndices)) {
+        for (const rawIdx of dto.incompleteSentenceIndices) {
+          if (
+            Number.isInteger(rawIdx) &&
+            rawIdx >= 0 &&
+            rawIdx < sentenceCount &&
+            !previouslyCompletedSet.has(rawIdx)
+          ) {
+            incompleteIndexSet.add(rawIdx);
           }
         }
       }
@@ -1364,16 +1509,43 @@ export class DictationService {
         }
         if (idx === undefined) continue;
 
-        const listenCount = Math.min(50, Math.max(0, Number(st.listenCount) || 0));
-        const attempts = Math.max(0, Number(st.attempts) || 0);
-        const hintsUsed = Math.min(5, Math.max(0, Number(st.hintsUsed) || 0));
+        const prev = mergedStatsByIndex.get(idx);
+        // H-02: Prior completion MUST derive strictly from server-persisted state before this request!
+        const wasPreviouslyCompleted = previouslyCompletedSet.has(idx);
+        const listenCount = Math.min(
+          50,
+          Math.max(prev?.listenCount ?? 0, Math.max(0, Number(st.listenCount) || 0)),
+        );
+        const attempts = Math.max(prev?.attempts ?? 0, Math.max(0, Number(st.attempts) || 0));
+        const hintsUsed = Math.min(
+          5,
+          Math.max(prev?.hintsUsed ?? 0, Math.max(0, Number(st.hintsUsed) || 0)),
+        );
         const incomingCompleted = Boolean(st.completed);
-        const completed = incomingCompleted || completedIndexSet.has(idx);
-        if (completed) {
+
+        // 50th-listen rule: if sentence was NOT already completed prior to reaching 50 listens,
+        // reaching 50 listens (or incomplete=true) locks it as Chưa hoàn thành (completed=false, incomplete=true)!
+        const lockedIncompleteAt50 =
+          !wasPreviouslyCompleted &&
+          (previouslyLockedIncompleteSet.has(idx) ||
+            Boolean(prev?.incomplete) ||
+            Boolean(st.incomplete) ||
+            incompleteIndexSet.has(idx) ||
+            listenCount >= 50);
+
+        const finalCompleted = lockedIncompleteAt50
+          ? false
+          : Boolean(wasPreviouslyCompleted || incomingCompleted || completedIndexSet.has(idx));
+        const finalIncomplete = finalCompleted ? false : lockedIncompleteAt50;
+
+        if (finalCompleted) {
           completedIndexSet.add(idx);
+          incompleteIndexSet.delete(idx);
+        } else if (finalIncomplete) {
+          completedIndexSet.delete(idx);
+          incompleteIndexSet.add(idx);
         }
 
-        const prev = mergedStatsByIndex.get(idx);
         const incomingUserText =
           typeof st.userText === 'string' && st.userText.trim()
             ? st.userText.trim()
@@ -1394,12 +1566,19 @@ export class DictationService {
         mergedStatsByIndex.set(idx, {
           sentenceId: sentenceIds[idx]!,
           sentenceIndex: idx,
-          listenCount: prev ? Math.max(prev.listenCount, listenCount) : listenCount,
-          attempts: prev ? Math.max(prev.attempts, attempts) : attempts,
-          hintsUsed: prev ? Math.max(prev.hintsUsed, hintsUsed) : hintsUsed,
-          completed: prev ? Boolean(prev.completed || completed) : completed,
+          listenCount,
+          attempts,
+          hintsUsed,
+          completed: finalCompleted,
+          incomplete: finalIncomplete,
           ...(resolvedUserText ? { userText: resolvedUserText } : {}),
         });
+      }
+
+      for (const idx of incompleteIndexSet) {
+        if (!previouslyCompletedSet.has(idx)) {
+          completedIndexSet.delete(idx);
+        }
       }
 
       // Ensure every completed sentence also has completed=true in sentenceStats
@@ -1407,6 +1586,7 @@ export class DictationService {
         const prev = mergedStatsByIndex.get(idx);
         if (prev) {
           prev.completed = true;
+          prev.incomplete = false;
         } else {
           mergedStatsByIndex.set(idx, {
             sentenceId: sentenceIds[idx]!,
@@ -1415,12 +1595,17 @@ export class DictationService {
             attempts: 1,
             hintsUsed: 0,
             completed: true,
+            incomplete: false,
           });
         }
       }
 
       const safeCompletedIndices = Array.from(completedIndexSet).sort((a, b) => a - b);
       const safeCompletedIds = safeCompletedIndices.map((idx) => sentenceIds[idx]!);
+      const safeIncompleteIndices = Array.from(incompleteIndexSet)
+        .filter((idx) => !completedIndexSet.has(idx))
+        .sort((a, b) => a - b);
+      const safeIncompleteIds = safeIncompleteIndices.map((idx) => sentenceIds[idx]!);
       const safeStats = Array.from(mergedStatsByIndex.values()).sort(
         (a, b) => a.sentenceIndex - b.sentenceIndex,
       );
@@ -1438,6 +1623,8 @@ export class DictationService {
         ),
         completedSentenceIds: safeCompletedIds,
         completedSentenceIndices: safeCompletedIndices,
+        incompleteSentenceIds: safeIncompleteIds,
+        incompleteSentenceIndices: safeIncompleteIndices,
         sentenceStats: safeStats,
         totalListens,
         contentVersion: liveContentVersion,
@@ -1535,6 +1722,8 @@ export class DictationService {
                 currentSentenceIndex: 0,
                 completedSentenceIds: [],
                 completedSentenceIndices: [],
+                incompleteSentenceIds: [],
+                incompleteSentenceIndices: [],
                 sentenceStats: [],
                 totalListens: 0,
                 contentVersion: liveContentVersion,

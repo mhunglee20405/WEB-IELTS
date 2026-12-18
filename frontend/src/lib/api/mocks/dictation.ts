@@ -160,7 +160,10 @@ function emptyProgress(totalSentences: number, resetCount = 0, revision = 0): Di
     currentSentenceIndex: 0,
     completedSentenceIds: [],
     completedSentenceIndices: [],
+    incompleteSentenceIds: [],
+    incompleteSentenceIndices: [],
     completedCount: 0,
+    incompleteCount: 0,
     totalSentences,
     sentenceStats: [],
     totalListens: 0,
@@ -182,17 +185,26 @@ function reconcileProgress(
 
   const hasIdTracking =
     (raw.completedSentenceIds?.length ?? 0) > 0 ||
+    (raw.incompleteSentenceIds?.length ?? 0) > 0 ||
     raw.sentenceStats.some((s) => Boolean(s.sentenceId));
 
   const completedSet = new Set<number>();
+  const incompleteSet = new Set<number>();
   if (hasIdTracking) {
     for (const sid of raw.completedSentenceIds ?? []) {
       const idx = idToIndex.get(sid);
       if (idx !== undefined) completedSet.add(idx);
     }
+    for (const sid of raw.incompleteSentenceIds ?? []) {
+      const idx = idToIndex.get(sid);
+      if (idx !== undefined) incompleteSet.add(idx);
+    }
   } else {
     for (const idx of raw.completedSentenceIndices ?? []) {
       if (idx >= 0 && idx < totalSentences) completedSet.add(idx);
+    }
+    for (const idx of raw.incompleteSentenceIndices ?? []) {
+      if (idx >= 0 && idx < totalSentences) incompleteSet.add(idx);
     }
   }
 
@@ -205,9 +217,28 @@ function reconcileProgress(
       idx = st.sentenceIndex;
     }
     if (idx === undefined) continue;
-    const completed = Boolean(st.completed) || completedSet.has(idx);
-    if (completed) completedSet.add(idx);
     const prev = statsMap.get(idx);
+    const listenCount = Math.min(50, Math.max(prev?.listenCount ?? 0, st.listenCount ?? 0));
+    const forcedIncomplete =
+      !prev?.completed &&
+      (Boolean(prev?.incomplete) ||
+        Boolean(st.incomplete) ||
+        incompleteSet.has(idx) ||
+        (!st.completed && listenCount >= 50));
+
+    const completed = forcedIncomplete
+      ? false
+      : Boolean(prev?.completed || st.completed || completedSet.has(idx));
+    const incomplete = completed ? false : forcedIncomplete;
+
+    if (completed) {
+      completedSet.add(idx);
+      incompleteSet.delete(idx);
+    } else if (incomplete) {
+      completedSet.delete(idx);
+      incompleteSet.add(idx);
+    }
+
     const resolvedUserText =
       prev?.completed && !st.completed
         ? prev.userText || st.userText
@@ -215,19 +246,34 @@ function reconcileProgress(
     statsMap.set(idx, {
       sentenceId: sentences[idx]!.id,
       sentenceIndex: idx,
-      listenCount: Math.min(50, Math.max(prev?.listenCount ?? 0, st.listenCount ?? 0)),
+      listenCount,
       attempts: Math.max(prev?.attempts ?? 0, st.attempts ?? 0),
       hintsUsed: Math.min(5, Math.max(prev?.hintsUsed ?? 0, st.hintsUsed ?? 0)),
-      completed: Boolean(prev?.completed || completed),
+      completed,
+      incomplete,
       userText: resolvedUserText,
     });
   }
 
+  for (const idx of incompleteSet) {
+    completedSet.delete(idx);
+  }
+
   const completedIndices = Array.from(completedSet).sort((a, b) => a - b);
   const completedIds = completedIndices.map((idx) => sentences[idx]!.id);
+  const incompleteIndices = Array.from(incompleteSet)
+    .filter((idx) => !completedSet.has(idx))
+    .sort((a, b) => a - b);
+  const incompleteIds = incompleteIndices.map((idx) => sentences[idx]!.id);
   const sentenceStats = Array.from(statsMap.values()).sort(
     (a, b) => a.sentenceIndex - b.sentenceIndex,
   );
+  const allIncompleteSet = new Set<number>(incompleteIndices);
+  for (const st of sentenceStats) {
+    if (st.incomplete && !completedSet.has(st.sentenceIndex)) {
+      allIncompleteSet.add(st.sentenceIndex);
+    }
+  }
   const totalListens = sentenceStats.reduce((sum, s) => sum + s.listenCount, 0);
   const isCompleted = totalSentences > 0 && completedIndices.length >= totalSentences;
 
@@ -238,7 +284,10 @@ function reconcileProgress(
     ),
     completedSentenceIds: completedIds,
     completedSentenceIndices: completedIndices,
+    incompleteSentenceIds: incompleteIds,
+    incompleteSentenceIndices: incompleteIndices,
     completedCount: completedIndices.length,
+    incompleteCount: allIncompleteSet.size,
     totalSentences,
     sentenceStats,
     totalListens,
@@ -392,41 +441,268 @@ export function dispatchDictationMockRequest<T>({
       });
     }
 
-    const combinedStats: DictationSentenceStat[] = [
-      ...(existing?.sentenceStats ?? []),
-      ...(payload.sentenceStats ?? []),
-    ];
-    const payloadHasCompletedIds = Array.isArray(payload.completedSentenceIds);
-    const completedIds = Array.from(
-      new Set([
-        ...(existing?.completedSentenceIds ?? []),
-        ...(payloadHasCompletedIds
-          ? payload.completedSentenceIds!
-          : (payload.completedSentenceIndices ?? [])
-              .map((idx) => ex.sentences[idx]?.id)
-              .filter((sid): sid is string => Boolean(sid))),
-      ]),
-    );
+    const sentenceCount = ex.sentences.length;
+    const idToIndex = new Map<string, number>();
+    ex.sentences.forEach((s, idx) => idToIndex.set(s.id, idx));
 
-    const reconciled = reconcileProgress(
-      {
-        currentSentenceIndex: payload.currentSentenceIndex ?? 0,
-        completedSentenceIds: completedIds,
-        completedSentenceIndices: payloadHasCompletedIds
-          ? []
-          : (payload.completedSentenceIndices ?? []),
-        completedCount: completedIds.length,
-        totalSentences: ex.sentences.length,
-        sentenceStats: combinedStats,
-        totalListens: 0,
-        revision: (existing?.revision ?? 0) + 1,
-        resetCount: currentResetCount,
-        contentVersion: liveVersion,
-        isCompleted: false,
-        completedAt: existing?.completedAt,
-      },
-      ex.sentences,
+    const payloadHasCompletedIds = Array.isArray(payload.completedSentenceIds);
+    const payloadHasIncompleteIds = Array.isArray(payload.incompleteSentenceIds);
+    const payloadHasAnyStatId = (payload.sentenceStats ?? []).some(
+      (st) => typeof st?.sentenceId === "string" && st.sentenceId.trim().length > 0,
     );
+    const payloadUsesIdTracking =
+      payloadHasCompletedIds || payloadHasIncompleteIds || payloadHasAnyStatId;
+
+    // H-02: Canonicalize and reject duplicate or colliding sentenceStats entries (same rule as Backend DictationService)
+    const seenRawStatIds = new Set<string>();
+    const seenLegacyStatIndices = new Set<number>();
+    const seenResolvedStatIndices = new Set<number>();
+    for (const st of payload.sentenceStats ?? []) {
+      const cleanStatId =
+        typeof st?.sentenceId === "string" ? st.sentenceId.trim() : "";
+      if (cleanStatId) {
+        if (seenRawStatIds.has(cleanStatId)) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "BAD_REQUEST",
+            message: "Duplicate sentenceId in sentenceStats payload.",
+          });
+        }
+        seenRawStatIds.add(cleanStatId);
+        const resolvedIdx = idToIndex.get(cleanStatId);
+        if (resolvedIdx !== undefined) {
+          if (seenResolvedStatIndices.has(resolvedIdx)) {
+            throw new ApiError({
+              statusCode: 400,
+              code: "BAD_REQUEST",
+              message: "Conflicting sentenceStats entries resolve to the same sentence.",
+            });
+          }
+          seenResolvedStatIndices.add(resolvedIdx);
+        }
+      } else if (Number.isInteger(st?.sentenceIndex)) {
+        if (seenLegacyStatIndices.has(st.sentenceIndex)) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "BAD_REQUEST",
+            message: "Duplicate sentenceIndex in sentenceStats payload.",
+          });
+        }
+        seenLegacyStatIndices.add(st.sentenceIndex);
+        if (st.sentenceIndex >= 0 && st.sentenceIndex < sentenceCount) {
+          if (seenResolvedStatIndices.has(st.sentenceIndex)) {
+            throw new ApiError({
+              statusCode: 400,
+              code: "BAD_REQUEST",
+              message: "Conflicting sentenceStats entries resolve to the same sentence.",
+            });
+          }
+          seenResolvedStatIndices.add(st.sentenceIndex);
+        }
+      }
+    }
+
+    const reconciledExisting = reconcileProgress(existing, ex.sentences);
+    const previouslyCompletedSet = new Set<number>(
+      reconciledExisting.completedSentenceIndices ?? [],
+    );
+    const previouslyLockedIncompleteSet = new Set<number>();
+    for (const idx of reconciledExisting.incompleteSentenceIndices ?? []) {
+      if (!previouslyCompletedSet.has(idx)) {
+        previouslyLockedIncompleteSet.add(idx);
+      }
+    }
+    const mergedStatsByIndex = new Map<number, DictationSentenceStat>();
+    for (const st of reconciledExisting.sentenceStats) {
+      if (st.completed) {
+        previouslyCompletedSet.add(st.sentenceIndex);
+      } else if (
+        (st.incomplete || st.listenCount >= 50) &&
+        !previouslyCompletedSet.has(st.sentenceIndex)
+      ) {
+        previouslyLockedIncompleteSet.add(st.sentenceIndex);
+      }
+      mergedStatsByIndex.set(st.sentenceIndex, {
+        ...st,
+        incomplete: Boolean((st.incomplete || st.listenCount >= 50) && !st.completed),
+      });
+    }
+
+    const completedIndexSet = new Set<number>(previouslyCompletedSet);
+    const incompleteIndexSet = new Set<number>(previouslyLockedIncompleteSet);
+    const canUseLegacyIndices = !payloadUsesIdTracking;
+
+    if (payloadHasCompletedIds) {
+      for (const sid of payload.completedSentenceIds!) {
+        if (typeof sid !== "string" || !sid.trim()) continue;
+        const idx = idToIndex.get(sid.trim());
+        if (idx !== undefined && !previouslyLockedIncompleteSet.has(idx)) {
+          completedIndexSet.add(idx);
+        }
+      }
+    } else if (canUseLegacyIndices) {
+      for (const rawIdx of payload.completedSentenceIndices ?? []) {
+        if (
+          Number.isInteger(rawIdx) &&
+          rawIdx >= 0 &&
+          rawIdx < sentenceCount &&
+          !previouslyLockedIncompleteSet.has(rawIdx)
+        ) {
+          completedIndexSet.add(rawIdx);
+        }
+      }
+    }
+
+    if (payloadHasIncompleteIds) {
+      for (const sid of payload.incompleteSentenceIds!) {
+        if (typeof sid !== "string" || !sid.trim()) continue;
+        const idx = idToIndex.get(sid.trim());
+        if (idx !== undefined && !previouslyCompletedSet.has(idx)) {
+          incompleteIndexSet.add(idx);
+        }
+      }
+    } else if (canUseLegacyIndices) {
+      for (const rawIdx of payload.incompleteSentenceIndices ?? []) {
+        if (
+          Number.isInteger(rawIdx) &&
+          rawIdx >= 0 &&
+          rawIdx < sentenceCount &&
+          !previouslyCompletedSet.has(rawIdx)
+        ) {
+          incompleteIndexSet.add(rawIdx);
+        }
+      }
+    }
+
+    for (const st of payload.sentenceStats ?? []) {
+      let idx: number | undefined;
+      const cleanStatId =
+        typeof st?.sentenceId === "string" ? st.sentenceId.trim() : "";
+      if (cleanStatId) {
+        // Never fall back to sentenceIndex when sentenceId is unknown/deleted
+        idx = idToIndex.get(cleanStatId);
+      } else if (
+        canUseLegacyIndices &&
+        Number.isInteger(st?.sentenceIndex) &&
+        st.sentenceIndex >= 0 &&
+        st.sentenceIndex < sentenceCount
+      ) {
+        idx = st.sentenceIndex;
+      }
+      if (idx === undefined) continue;
+
+      const prev = mergedStatsByIndex.get(idx);
+      const wasPreviouslyCompleted = previouslyCompletedSet.has(idx);
+      const listenCount = Math.min(
+        50,
+        Math.max(prev?.listenCount ?? 0, Math.max(0, Number(st.listenCount) || 0)),
+      );
+      const attempts = Math.max(prev?.attempts ?? 0, Math.max(0, Number(st.attempts) || 0));
+      const hintsUsed = Math.min(
+        5,
+        Math.max(prev?.hintsUsed ?? 0, Math.max(0, Number(st.hintsUsed) || 0)),
+      );
+      const incomingCompleted = Boolean(st.completed);
+
+      const lockedIncompleteAt50 =
+        !wasPreviouslyCompleted &&
+        (previouslyLockedIncompleteSet.has(idx) ||
+          Boolean(prev?.incomplete) ||
+          Boolean(st.incomplete) ||
+          incompleteIndexSet.has(idx) ||
+          listenCount >= 50);
+
+      const finalCompleted = lockedIncompleteAt50
+        ? false
+        : Boolean(wasPreviouslyCompleted || incomingCompleted || completedIndexSet.has(idx));
+      const finalIncomplete = finalCompleted ? false : lockedIncompleteAt50;
+
+      if (finalCompleted) {
+        completedIndexSet.add(idx);
+        incompleteIndexSet.delete(idx);
+      } else if (finalIncomplete) {
+        completedIndexSet.delete(idx);
+        incompleteIndexSet.add(idx);
+      }
+
+      const incomingUserText =
+        typeof st.userText === "string" && st.userText.trim()
+          ? st.userText.trim()
+          : undefined;
+      const resolvedUserText =
+        prev?.completed && !incomingCompleted
+          ? prev.userText ?? incomingUserText
+          : incomingUserText ?? prev?.userText;
+
+      mergedStatsByIndex.set(idx, {
+        sentenceId: ex.sentences[idx]!.id,
+        sentenceIndex: idx,
+        listenCount,
+        attempts,
+        hintsUsed,
+        completed: finalCompleted,
+        incomplete: finalIncomplete,
+        ...(resolvedUserText ? { userText: resolvedUserText } : {}),
+      });
+    }
+
+    for (const idx of incompleteIndexSet) {
+      if (!previouslyCompletedSet.has(idx)) {
+        completedIndexSet.delete(idx);
+      }
+    }
+    for (const idx of completedIndexSet) {
+      const prev = mergedStatsByIndex.get(idx);
+      if (prev) {
+        prev.completed = true;
+        prev.incomplete = false;
+      } else {
+        mergedStatsByIndex.set(idx, {
+          sentenceId: ex.sentences[idx]!.id,
+          sentenceIndex: idx,
+          listenCount: 0,
+          attempts: 1,
+          hintsUsed: 0,
+          completed: true,
+          incomplete: false,
+        });
+      }
+    }
+
+    const safeCompletedIndices = Array.from(completedIndexSet).sort((a, b) => a - b);
+    const safeCompletedIds = safeCompletedIndices.map((idx) => ex.sentences[idx]!.id);
+    const safeIncompleteIndices = Array.from(incompleteIndexSet)
+      .filter((idx) => !completedIndexSet.has(idx))
+      .sort((a, b) => a - b);
+    const safeIncompleteIds = safeIncompleteIndices.map((idx) => ex.sentences[idx]!.id);
+    const safeStats = Array.from(mergedStatsByIndex.values()).sort(
+      (a, b) => a.sentenceIndex - b.sentenceIndex,
+    );
+    const totalListens = safeStats.reduce((sum, s) => sum + s.listenCount, 0);
+    const isCompleted = sentenceCount > 0 && safeCompletedIndices.length >= sentenceCount;
+
+    const reconciled: DictationProgress = {
+      currentSentenceIndex: Math.min(
+        Math.max(0, payload.currentSentenceIndex ?? 0),
+        Math.max(0, sentenceCount - 1),
+      ),
+      completedSentenceIds: safeCompletedIds,
+      completedSentenceIndices: safeCompletedIndices,
+      incompleteSentenceIds: safeIncompleteIds,
+      incompleteSentenceIndices: safeIncompleteIndices,
+      completedCount: safeCompletedIndices.length,
+      incompleteCount: safeIncompleteIndices.length,
+      totalSentences: sentenceCount,
+      sentenceStats: safeStats,
+      totalListens,
+      revision: (existing?.revision ?? 0) + 1,
+      resetCount: currentResetCount,
+      contentVersion: liveVersion,
+      isCompleted,
+      completedAt: isCompleted
+        ? (existing?.completedAt ?? new Date().toISOString())
+        : undefined,
+    };
 
     mockDictationState.progressByKey[key] = reconciled;
     return { handled: true, data: reconciled as T };

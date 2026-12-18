@@ -304,7 +304,7 @@ export function createInitialExamV2MockState(): ExamV2MockState {
         paragraphs: [
           {
             label: "A",
-            text: "Modern cities absorb solar radiation far more intensely than surrounding rural landscapes, generating urban heat islands that drive up summer cooling demand. Architects and agronomists increasingly view controlled-environment vertical farms not merely as food factories, but as climate-buffering skins wrapped around high-density buildings.",
+            text: "Modern cities absorb solar radiation far more intensely than surrounding rural landscapes, generating urban heat islands that drive up summer cooling demand. Architects and agronomists increasingly view controlled-environment vertical farms not merely as food factories, but as climate-buffering skins wrapped around high-density buildings. Each urban heat island also alters the surrounding microclimate.",
           },
           {
             label: "B",
@@ -316,7 +316,7 @@ export function createInitialExamV2MockState(): ExamV2MockState {
           },
         ],
         passageHtml:
-          "<p><strong>Paragraph A.</strong> Modern cities absorb solar radiation far more intensely than surrounding rural landscapes, generating <strong>urban heat islands</strong> that drive up summer cooling demand. Architects and agronomists increasingly view controlled-environment vertical farms not merely as food factories, but as climate-buffering skins wrapped around high-density buildings.</p><p><strong>Paragraph B.</strong> Unlike conventional open-field agriculture, closed-loop aeroponic towers mist plant roots with nutrient droplets in recycled air. Field trials in Singapore and Rotterdam recorded water savings exceeding <strong>92 percent</strong> compared with lettuce grown on irrigated farmland, though LED lighting arrays still demand stable low-carbon electricity.</p><p><strong>Paragraph C.</strong> Municipal planners emphasize that crop selection remains constrained by calorie economics: leafy greens, culinary herbs, and fruiting strawberries thrive economically indoors, whereas staple cereal grains such as wheat and rice remain impractical in stacked trays.</p>",
+          "<p><strong>Paragraph A.</strong> Modern cities absorb solar radiation far more intensely than surrounding rural landscapes, generating <strong>urban heat islands</strong> that drive up summer cooling demand. Architects and agronomists increasingly view controlled-environment vertical farms not merely as food factories, but as climate-buffering skins wrapped around high-density buildings. Each urban heat island also alters the surrounding microclimate.</p><p><strong>Paragraph B.</strong> Unlike conventional open-field agriculture, closed-loop aeroponic towers mist plant roots with nutrient droplets in recycled air. Field trials in Singapore and Rotterdam recorded water savings exceeding <strong>92 percent</strong> compared with lettuce grown on irrigated farmland, though LED lighting arrays still demand stable low-carbon electricity.</p><p><strong>Paragraph C.</strong> Municipal planners emphasize that crop selection remains constrained by calorie economics: leafy greens, culinary herbs, and fruiting strawberries thrive economically indoors, whereas staple cereal grains such as wheat and rice remain impractical in stacked trays.</p>",
         questionGroups: [
           {
             id: "grp-r1-p1-1",
@@ -1732,6 +1732,304 @@ export interface ExamV2DispatchContext {
   headers?: Record<string, string>;
   currentUser: { id: string; fullName: string; email: string };
   strictExamModeByStudentAssignmentId?: Record<string, boolean>;
+  legacyExercises?: Array<{
+    id: string;
+    title: string;
+    type: string;
+    status?: string;
+    passageHtml?: string;
+  }>;
+  assignments?: Array<{
+    id: string;
+    exerciseId: string;
+    examTestId?: string;
+    status: string;
+    openAt: string;
+    strictExamMode?: boolean;
+    passThreshold?: number;
+  }>;
+  studentAssignments?: Array<{
+    studentAssignmentId: string;
+    assignmentId: string;
+    studentId: string;
+    status: string;
+    passed?: boolean;
+    bestScore?: number | null;
+    strictExamMode?: boolean;
+  }>;
+}
+
+const MOCK_NAMED_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  lsquo: "'",
+  rsquo: "'",
+  sbquo: "'",
+  ldquo: '"',
+  rdquo: '"',
+  bdquo: '"',
+  ndash: "-",
+  mdash: "-",
+  minus: "-",
+  hellip: "...",
+  shy: "",
+  eacute: "é",
+  egrave: "è",
+  ecirc: "ê",
+  euml: "ë",
+  aacute: "á",
+  agrave: "à",
+  acirc: "â",
+  auml: "ä",
+  iacute: "í",
+  icirc: "î",
+  iuml: "ï",
+  oacute: "ó",
+  ocirc: "ô",
+  ouml: "ö",
+  uacute: "ú",
+  ucirc: "û",
+  uuml: "ü",
+  ccedil: "ç",
+  ntilde: "ñ",
+  pound: "£",
+  euro: "€",
+  yen: "¥",
+  cent: "¢",
+  copy: "©",
+  reg: "®",
+  deg: "°",
+  times: "×",
+  divide: "÷",
+};
+
+const MOCK_BLOCK_TAG_REGEX =
+  /<\/?(?:address|article|aside|blockquote|br|caption|dd|div|dl|dt|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|table|tbody|td|tfoot|th|thead|tr|ul)\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi;
+
+function decodeMockHtmlEntities(raw: string): string {
+  return raw.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (full, entity: string) => {
+    if (entity.startsWith("#x") || entity.startsWith("#X")) {
+      const code = Number.parseInt(entity.slice(2), 16);
+      if (Number.isInteger(code) && code > 0 && code <= 0x10ffff) {
+        try {
+          return String.fromCodePoint(code);
+        } catch {
+          return full;
+        }
+      }
+      return full;
+    }
+    if (entity.startsWith("#")) {
+      const code = Number.parseInt(entity.slice(1), 10);
+      if (Number.isInteger(code) && code > 0 && code <= 0x10ffff) {
+        try {
+          return String.fromCodePoint(code);
+        } catch {
+          return full;
+        }
+      }
+      return full;
+    }
+    const mapped = MOCK_NAMED_ENTITIES[entity.toLowerCase()];
+    return mapped !== undefined ? mapped : full;
+  });
+}
+
+function normalizeMockVocabTypography(raw: string): string {
+  return raw
+    .normalize("NFC")
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, "")
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ")
+    .replace(/[’‘`ʼʹ]/g, "'")
+    .replace(/[“”„«»]/g, '"')
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function extractMockVisiblePassageText(html: string): string {
+  if (!html || typeof html !== "string") return "";
+  const withoutHidden = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, " ");
+  const withBlockSpaces = withoutHidden.replace(MOCK_BLOCK_TAG_REGEX, " ");
+  const withoutInlineTags = withBlockSpaces.replace(
+    /<\/?[a-zA-Z](?:"[^"]*"|'[^']*'|[^'">])*>/g,
+    "",
+  );
+  return normalizeMockVocabTypography(decodeMockHtmlEntities(withoutInlineTags));
+}
+
+function mockPassageContainsWholeWordOrPhrase(
+  normalizedPassage: string,
+  normalizedTarget: string,
+): boolean {
+  if (!normalizedPassage || !normalizedTarget) return false;
+  const escaped = normalizedTarget.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const boundaryPattern = new RegExp(
+    `(^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`,
+    "u",
+  );
+  return boundaryPattern.test(normalizedPassage);
+}
+
+const WHITELISTED_NOTEBOOK_PATCH_KEYS = new Set([
+  "partOfSpeech",
+  "ipa",
+  "meaningVi",
+  "contextSentence",
+  "personalNote",
+  "paraphraseNote",
+  "status",
+]);
+
+function resolveAndValidateMockStudentPassageSource(
+  state: ExamV2MockState,
+  ctx: ExamV2DispatchContext,
+  cleanPassageId: string,
+  providedTestId?: string,
+): {
+  testId: string;
+  testTitle: string;
+  passageTitle: string;
+  plainPassage: string;
+} {
+  let resolvedTestId: string | undefined;
+  let resolvedTestTitle = "";
+  let resolvedPassageTitle = "";
+  let resolvedSkill = "";
+  let resolvedPartType = "PASSAGE";
+  let resolvedStatus = "";
+  let rawContentHtml = "";
+  let found = false;
+
+  for (const t of state.tests) {
+    const p = t.parts.find((pt) => pt.id === cleanPassageId);
+    if (p) {
+      found = true;
+      resolvedTestId = t.id;
+      resolvedTestTitle = t.title;
+      resolvedPassageTitle = p.passageTitle ?? p.title;
+      resolvedSkill = t.skill;
+      resolvedPartType = p.partType ?? "PASSAGE";
+      resolvedStatus = t.status;
+      rawContentHtml =
+        p.passageHtml ||
+        (p.paragraphs ? p.paragraphs.map((pr) => `<p>${pr.text}</p>`).join("") : "");
+      break;
+    }
+  }
+
+  if (!found && ctx.legacyExercises) {
+    const legacy = ctx.legacyExercises.find((ex) => ex.id === cleanPassageId);
+    if (legacy) {
+      found = true;
+      resolvedTestId = legacy.id;
+      resolvedTestTitle = legacy.title;
+      resolvedPassageTitle = legacy.title;
+      resolvedSkill = legacy.type.toUpperCase();
+      resolvedPartType = legacy.type === "reading" ? "PASSAGE" : "SECTION";
+      resolvedStatus = (legacy.status || "published").toUpperCase();
+      rawContentHtml = legacy.passageHtml ?? "";
+    }
+  }
+
+  if (!found || !resolvedTestId) {
+    mockNotFound("Không tìm thấy bài đọc nguồn (passageId không tồn tại).");
+  }
+
+  if (resolvedSkill !== "READING" || resolvedPartType !== "PASSAGE") {
+    throw new ApiError({
+      statusCode: 400,
+      code: "INVALID_READING_SOURCE",
+      message: "Nguồn từ vựng không phải bài đọc Reading hợp lệ.",
+    });
+  }
+
+  if (
+    providedTestId !== undefined &&
+    providedTestId !== null &&
+    String(providedTestId).trim() !== "" &&
+    String(providedTestId).trim() !== resolvedTestId
+  ) {
+    throw new ApiError({
+      statusCode: 400,
+      code: "INVALID_TEST_ID",
+      message: "testId không thuộc bài đọc Reading đã chọn.",
+    });
+  }
+
+  if (resolvedStatus !== "PUBLISHED") {
+    throw new ApiError({
+      statusCode: 403,
+      code: "TEST_NOT_PUBLISHED",
+      message: "Bài đọc chưa được xuất bản.",
+    });
+  }
+
+  if (ctx.assignments && ctx.studentAssignments) {
+    const nowMs = Date.now();
+    const matchingAssignments = ctx.assignments.filter(
+      (a) =>
+        (a.examTestId === resolvedTestId || a.exerciseId === resolvedTestId) &&
+        String(a.status || "").toLowerCase() !== "draft",
+    );
+    if (matchingAssignments.length > 0) {
+      const asgMap = new Map(matchingAssignments.map((a) => [a.id, a]));
+      const studentRows = ctx.studentAssignments.filter(
+        (sa) =>
+          sa.studentId === ctx.currentUser.id &&
+          sa.status !== "excused" &&
+          asgMap.has(sa.assignmentId),
+      );
+      for (const sa of studentRows) {
+        const a = asgMap.get(sa.assignmentId);
+        if (!a) continue;
+        if (a.openAt && Date.parse(a.openAt) > nowMs) {
+          throw new ApiError({
+            statusCode: 403,
+            code: "EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT",
+            message: "Từ vựng bài đọc bị khóa cho đến khi bài tập mở.",
+          });
+        }
+        const isStrict = Boolean(a.strictExamMode ?? sa.strictExamMode);
+        const threshold = a.passThreshold ?? 70;
+        const passed = Boolean(
+          sa.passed ||
+            sa.status === "passed" ||
+            (typeof sa.bestScore === "number" && sa.bestScore >= threshold),
+        );
+        if (isStrict && !passed) {
+          throw new ApiError({
+            statusCode: 403,
+            code: "EXAM_LOCKED_BY_ACTIVE_ASSIGNMENT",
+            message: "Từ vựng bài đọc bị khóa trong chế độ thi nghiêm ngặt cho đến khi đạt yêu cầu.",
+          });
+        }
+      }
+    }
+  }
+
+  const plainPassage = extractMockVisiblePassageText(rawContentHtml);
+  if (!plainPassage) {
+    throw new ApiError({
+      statusCode: 400,
+      code: "EMPTY_PASSAGE_CONTENT",
+      message: "Bài đọc không có nội dung văn bản hợp lệ để đối chiếu từ vựng.",
+    });
+  }
+
+  return {
+    testId: resolvedTestId,
+    testTitle: resolvedTestTitle,
+    passageTitle: resolvedPassageTitle,
+    plainPassage,
+  };
 }
 
 export function dispatchExamV2MockRequest<T>(
@@ -2987,7 +3285,7 @@ export function dispatchExamV2MockRequest<T>(
 
   if (pathname === "/vocabulary/notebook" && method === "POST") {
     const req = (body ?? {}) as Partial<CreateUserVocabRequest>;
-    const cleanPassageId = req.passageId?.trim();
+    const cleanPassageId = typeof req.passageId === "string" ? req.passageId.trim() : "";
     if (!cleanPassageId) {
       throw new ApiError({
         statusCode: 400,
@@ -2995,33 +3293,82 @@ export function dispatchExamV2MockRequest<T>(
         message: "Chỉ được đánh dấu từ vựng trực tiếp từ bài đọc Reading.",
       });
     }
-    const normalized = String(req.word || "").trim().replace(/\s+/g, " ").toLowerCase();
+    const cleanWord = typeof req.word === "string" ? req.word.trim().replace(/\s+/g, " ") : "";
+    const normalized = normalizeMockVocabTypography(cleanWord);
+    if (!cleanWord || !normalized || !/[\p{L}\p{N}]/u.test(normalized)) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "INVALID_WORD",
+        message: "Từ vựng được đánh dấu không hợp lệ.",
+      });
+    }
+
+    const sourceMeta = resolveAndValidateMockStudentPassageSource(
+      state,
+      ctx,
+      cleanPassageId,
+      req.testId,
+    );
+
+    let matchedTeacher: PassageVocabItem | undefined;
+    if (
+      req.sourcePassageVocabId !== undefined &&
+      req.sourcePassageVocabId !== null &&
+      String(req.sourcePassageVocabId).trim() !== ""
+    ) {
+      const providedVocabId = String(req.sourcePassageVocabId).trim();
+      const byId = (state.passageVocabs[cleanPassageId] ?? []).find(
+        (v) => v.id === providedVocabId,
+      );
+      if (!byId || normalizeMockVocabTypography(byId.word) !== normalized) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "INVALID_SOURCE_VOCAB",
+          message: "sourcePassageVocabId không thuộc bài đọc hoặc từ vựng đã chọn.",
+        });
+      }
+      matchedTeacher = byId;
+    }
+
+    if (!matchedTeacher) {
+      matchedTeacher = (state.passageVocabs[cleanPassageId] ?? []).find(
+        (v) => normalizeMockVocabTypography(v.word) === normalized,
+      );
+    }
+
+    // M-04 & M-05: ALWAYS validate visible passage text, even when matchedTeacher exists!
+    if (!mockPassageContainsWholeWordOrPhrase(sourceMeta.plainPassage, normalized)) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "WORD_NOT_IN_PASSAGE",
+        message: "Từ hoặc cụm từ được chọn không nằm trong nội dung bài đọc này.",
+      });
+    }
+
     const dup = state.userVocabNotebooks.find(
       (n) =>
         n.userId === currentUser.id &&
-        n.word.trim().toLowerCase() === normalized &&
+        normalizeMockVocabTypography(n.word) === normalized &&
         (n.passageId ?? undefined) === cleanPassageId,
     );
     if (dup) {
       throw new ApiError({
         statusCode: 409,
         code: "DUPLICATE_VOCAB",
-        message: `Từ "${req.word}" đã được lưu trong bài đọc này.`,
+        message: `Từ "${cleanWord}" đã được lưu trong bài đọc này.`,
       });
     }
-    const matchedTeacher = (state.passageVocabs[cleanPassageId] ?? []).find(
-      (v) => v.word.trim().toLowerCase() === normalized,
-    );
+
     const nowIso = new Date().toISOString();
     const created: UserVocabNotebookEntry = {
       id: `uvoc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       userId: currentUser.id,
       passageId: cleanPassageId,
-      testId: req.testId ?? matchedTeacher?.testId,
-      sourcePassageTitle: req.sourcePassageTitle,
-      sourceTestTitle: req.sourceTestTitle,
-      sourcePassageVocabId: req.sourcePassageVocabId ?? matchedTeacher?.id,
-      word: matchedTeacher?.word ?? String(req.word || "").trim(),
+      testId: sourceMeta.testId,
+      sourcePassageTitle: sourceMeta.passageTitle || undefined,
+      sourceTestTitle: sourceMeta.testTitle || undefined,
+      sourcePassageVocabId: matchedTeacher?.id,
+      word: matchedTeacher?.word ?? cleanWord,
       partOfSpeech:
         req.partOfSpeech ??
         matchedTeacher?.partOfSpeech ??
@@ -3048,19 +3395,43 @@ export function dispatchExamV2MockRequest<T>(
       sourcePassageTitle?: string;
       sourceTestTitle?: string;
     };
-    const passageId = String(req.passageId || "").trim();
+    const passageId = typeof req.passageId === "string" ? req.passageId.trim() : "";
+    if (!passageId) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "PASSAGE_REQUIRED",
+        message: "Thiếu mã bài đọc (passageId).",
+      });
+    }
+
+    const sourceMeta = resolveAndValidateMockStudentPassageSource(
+      state,
+      ctx,
+      passageId,
+      req.testId,
+    );
+
     const sourceItems: Array<UpsertPassageVocabInput & { id?: string }> =
       state.passageVocabs[passageId] ?? [];
     const existingSet = new Set(
       state.userVocabNotebooks
         .filter((n) => n.userId === currentUser.id && n.passageId === passageId)
-        .map((n) => n.word.trim().toLowerCase()),
+        .map((n) => normalizeMockVocabTypography(n.word)),
     );
     const saved: UserVocabNotebookEntry[] = [];
     let skippedCount = 0;
     const nowIso = new Date().toISOString();
     for (const item of sourceItems) {
-      const norm = item.word.trim().toLowerCase();
+      const cleanWord = item.word.trim().replace(/\s+/g, " ");
+      const norm = normalizeMockVocabTypography(cleanWord);
+      const cleanMeaning = item.meaningVi.trim();
+      if (!cleanWord || !cleanMeaning) continue;
+
+      if (!mockPassageContainsWholeWordOrPhrase(sourceMeta.plainPassage, norm)) {
+        skippedCount++;
+        continue;
+      }
+
       if (existingSet.has(norm)) {
         skippedCount++;
         continue;
@@ -3070,16 +3441,16 @@ export function dispatchExamV2MockRequest<T>(
         id: `uvoc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         userId: currentUser.id,
         passageId,
-        testId: req.testId ?? item.testId,
-        sourcePassageTitle: req.sourcePassageTitle,
-        sourceTestTitle: req.sourceTestTitle,
+        testId: sourceMeta.testId,
+        sourcePassageTitle: sourceMeta.passageTitle || undefined,
+        sourceTestTitle: sourceMeta.testTitle || undefined,
         sourcePassageVocabId: item.id,
-        word: item.word,
+        word: cleanWord,
         partOfSpeech: item.partOfSpeech ?? "n",
-        ipa: item.ipa,
-        meaningVi: item.meaningVi,
-        paraphraseNote: item.paraphraseNote,
-        contextSentence: item.contextSentence,
+        ipa: item.ipa?.trim() || undefined,
+        meaningVi: cleanMeaning,
+        paraphraseNote: item.paraphraseNote?.trim() || undefined,
+        contextSentence: item.contextSentence?.trim() || undefined,
         status: "learning",
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -3118,9 +3489,39 @@ export function dispatchExamV2MockRequest<T>(
           message: "Không thể thay đổi từ gốc đã đánh dấu từ bài đọc.",
         });
       }
+      for (const [k, v] of Object.entries(rawPatch)) {
+        if (!WHITELISTED_NOTEBOOK_PATCH_KEYS.has(k)) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "FORBIDDEN_PATCH_FIELD",
+            message: `Trường "${k}" không được phép cập nhật trực tiếp.`,
+          });
+        }
+        if (v === null) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "INVALID_NULL_FIELD",
+            message: `Trường "${k}" không được nhận giá trị null.`,
+          });
+        }
+      }
+      const cur = state.userVocabNotebooks[idx]!;
+      const typed = rawPatch as UpdateUserVocabRequest;
       state.userVocabNotebooks[idx] = {
-        ...state.userVocabNotebooks[idx]!,
-        ...(rawPatch as UpdateUserVocabRequest),
+        ...cur,
+        ...(typed.partOfSpeech !== undefined ? { partOfSpeech: typed.partOfSpeech } : {}),
+        ...(typed.ipa !== undefined ? { ipa: typed.ipa.trim() || undefined } : {}),
+        ...(typed.meaningVi !== undefined ? { meaningVi: typed.meaningVi.trim() } : {}),
+        ...(typed.contextSentence !== undefined
+          ? { contextSentence: typed.contextSentence.trim() || undefined }
+          : {}),
+        ...(typed.personalNote !== undefined
+          ? { personalNote: typed.personalNote.trim() || undefined }
+          : {}),
+        ...(typed.paraphraseNote !== undefined
+          ? { paraphraseNote: typed.paraphraseNote.trim() || undefined }
+          : {}),
+        ...(typed.status !== undefined ? { status: typed.status } : {}),
         updatedAt: new Date().toISOString(),
       };
       return { handled: true, data: state.userVocabNotebooks[idx] as T };
