@@ -142,12 +142,44 @@ export const vocabKeys = {
 
 export const dictationKeys = {
   root: ["dictation"] as const,
-  studentList: (difficulty?: string, search?: string, page = 1) =>
-    ["dictation", "student", "list", difficulty ?? "ALL", search ?? "", page] as const,
+  studentList: (
+    difficulty?: string,
+    search?: string,
+    page = 1,
+    kind?: string,
+    fromCompletedTests?: boolean,
+    sourceExamTestId?: string,
+  ) =>
+    [
+      "dictation",
+      "student",
+      "list",
+      difficulty ?? "ALL",
+      search ?? "",
+      page,
+      kind ?? "ALL",
+      Boolean(fromCompletedTests),
+      sourceExamTestId ?? "",
+    ] as const,
   studentDetail: (id: string) => ["dictation", "student", "detail", id] as const,
   teacherRoot: ["dictation", "teacher"] as const,
-  teacherList: (status?: string, difficulty?: string, search?: string, page = 1) =>
-    ["dictation", "teacher", "list", status ?? "ALL", difficulty ?? "ALL", search ?? "", page] as const,
+  teacherList: (
+    status?: string,
+    difficulty?: string,
+    search?: string,
+    page = 1,
+    kind?: string,
+  ) =>
+    [
+      "dictation",
+      "teacher",
+      "list",
+      status ?? "ALL",
+      difficulty ?? "ALL",
+      search ?? "",
+      page,
+      kind ?? "ALL",
+    ] as const,
   teacherDetail: (id: string) => ["dictation", "teacher", "detail", id] as const,
 };
 

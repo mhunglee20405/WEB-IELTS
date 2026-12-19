@@ -21,6 +21,7 @@ import { DictationService } from './dictation.service';
 import {
   CreateDictationExerciseDto,
   DictationQueryDto,
+  ImportDictationFromListeningDto,
   SaveDictationProgressDto,
   UpdateDictationExerciseDto,
 } from './dto/dictation.dto';
@@ -33,10 +34,31 @@ import {
 export class DictationController {
   constructor(private readonly dictationService: DictationService) {}
 
+  @Post('from-listening')
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Import a Listening ExamTest transcript into a DRAFT dictation exercise' })
+  importFromListening(
+    @Body() dto: ImportDictationFromListeningDto,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.dictationService.importFromListeningTest(dto, actor);
+  }
+
   @Get()
   @ApiOperation({ summary: 'List published dictation exercises with student progress' })
   list(@CurrentUser() actor: UserDocument, @Query() query: DictationQueryDto) {
     return this.dictationService.listForStudent(actor, query);
+  }
+
+  @Post(':id/sentences/:sentenceId/split')
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Split a long dictation sentence into two sentences with fresh IDs' })
+  splitSentence(
+    @Param('id') id: string,
+    @Param('sentenceId') sentenceId: string,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.dictationService.splitSentence(id, sentenceId, actor);
   }
 
   @Get(':id')

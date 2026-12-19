@@ -1,11 +1,19 @@
 import { ApiError } from "../error";
+import {
+  countDictationWords,
+  DICTATION_LONG_SENTENCE_WORD_LIMIT,
+  DICTATION_PASS_RATIO,
+  splitLongDictationSentence,
+} from "@/lib/dictation/dictation-engine";
 import type {
   CreateDictationExerciseRequest,
   DictationExerciseDetail,
   DictationExerciseSummary,
+  DictationKind,
   DictationProgress,
   DictationSentence,
   DictationSentenceStat,
+  ImportDictationFromListeningRequest,
   PaginatedResponse,
   SaveDictationProgressRequest,
   UpdateDictationExerciseRequest,
@@ -71,12 +79,14 @@ export function createInitialMockDictationState(): MockDictationState {
         title: "IELTS Listening Part 1 — Campus Library Orientation",
         subtitle: "Luyện nghe chép thông tin đăng ký thẻ thư viện và giờ mở cửa",
         description: "Đoạn hướng dẫn ngắn cho sinh viên mới tại thư viện đại học.",
+        kind: "LISTENING_SECTION",
         difficulty: "FOUNDATION",
         tags: ["Listening Part 1", "Campus", "Library"],
         status: "PUBLISHED",
         contentVersion: 1,
         hasAudio: false,
         sentenceCount: 4,
+        longSentenceCount: 0,
         createdAt: now,
         updatedAt: now,
         publishedAt: now,
@@ -86,24 +96,32 @@ export function createInitialMockDictationState(): MockDictationState {
             order: 1,
             text: "Welcome to the university library orientation desk.",
             translationVi: "Chào mừng bạn đến quầy hướng dẫn thư viện đại học.",
+            sectionOrdinal: 1,
+            sectionTitle: "Section 1",
           },
           {
             id: "dict-01-s2",
             order: 2,
             text: "All new students need to activate their library cards before borrowing books.",
             translationVi: "Tất cả sinh viên mới cần kích hoạt thẻ thư viện trước khi mượn sách.",
+            sectionOrdinal: 1,
+            sectionTitle: "Section 1",
           },
           {
             id: "dict-01-s3",
             order: 3,
             text: "The main reading room stays open until ten o'clock every evening.",
             translationVi: "Phòng đọc chính mở cửa đến mười giờ mỗi tối.",
+            sectionOrdinal: 1,
+            sectionTitle: "Section 1",
           },
           {
             id: "dict-01-s4",
             order: 4,
             text: "You can reserve a quiet study booth online up to three days in advance.",
             translationVi: "Bạn có thể đặt phòng học yên tĩnh trực tuyến trước tối đa ba ngày.",
+            sectionOrdinal: 1,
+            sectionTitle: "Section 1",
           },
         ],
       },
@@ -112,12 +130,14 @@ export function createInitialMockDictationState(): MockDictationState {
         title: "IELTS Listening Part 4 — Urban Microclimates & Green Roofs",
         subtitle: "Nghe chép học thuật chủ đề kiến trúc xanh và biến đổi khí hậu đô thị",
         description: "Bài giảng học thuật chuẩn IELTS Part 4.",
+        kind: "LISTENING_SECTION",
         difficulty: "TARGET_65",
         tags: ["Listening Part 4", "Environment", "Academic"],
         status: "PUBLISHED",
         contentVersion: 1,
         hasAudio: false,
         sentenceCount: 3,
+        longSentenceCount: 0,
         createdAt: now,
         updatedAt: now,
         publishedAt: now,
@@ -162,8 +182,11 @@ function emptyProgress(totalSentences: number, resetCount = 0, revision = 0): Di
     completedSentenceIndices: [],
     incompleteSentenceIds: [],
     incompleteSentenceIndices: [],
+    skippedSentenceIds: [],
     completedCount: 0,
     incompleteCount: 0,
+    skippedCount: 0,
+    passThresholdCount: Math.ceil(totalSentences * DICTATION_PASS_RATIO),
     totalSentences,
     sentenceStats: [],
     totalListens: 0,
@@ -178,6 +201,7 @@ function reconcileProgress(
   sentences: DictationSentence[],
 ): DictationProgress {
   const totalSentences = sentences.length;
+  const passThresholdCount = Math.ceil(totalSentences * DICTATION_PASS_RATIO);
   if (!raw) return emptyProgress(totalSentences);
 
   const idToIndex = new Map<string, number>();
@@ -186,10 +210,12 @@ function reconcileProgress(
   const hasIdTracking =
     (raw.completedSentenceIds?.length ?? 0) > 0 ||
     (raw.incompleteSentenceIds?.length ?? 0) > 0 ||
+    (raw.skippedSentenceIds?.length ?? 0) > 0 ||
     raw.sentenceStats.some((s) => Boolean(s.sentenceId));
 
   const completedSet = new Set<number>();
   const incompleteSet = new Set<number>();
+  const skippedSet = new Set<number>();
   if (hasIdTracking) {
     for (const sid of raw.completedSentenceIds ?? []) {
       const idx = idToIndex.get(sid);
@@ -198,6 +224,13 @@ function reconcileProgress(
     for (const sid of raw.incompleteSentenceIds ?? []) {
       const idx = idToIndex.get(sid);
       if (idx !== undefined) incompleteSet.add(idx);
+    }
+    for (const sid of raw.skippedSentenceIds ?? []) {
+      const idx = idToIndex.get(sid);
+      if (idx !== undefined && !completedSet.has(idx)) {
+        skippedSet.add(idx);
+        incompleteSet.add(idx);
+      }
     }
   } else {
     for (const idx of raw.completedSentenceIndices ?? []) {
@@ -223,26 +256,36 @@ function reconcileProgress(
       !prev?.completed &&
       (Boolean(prev?.incomplete) ||
         Boolean(st.incomplete) ||
+        Boolean(st.skipped) ||
         incompleteSet.has(idx) ||
+        skippedSet.has(idx) ||
         (!st.completed && listenCount >= 50));
 
     const completed = forcedIncomplete
       ? false
       : Boolean(prev?.completed || st.completed || completedSet.has(idx));
     const incomplete = completed ? false : forcedIncomplete;
+    const skipped = completed
+      ? false
+      : Boolean(prev?.skipped || st.skipped || skippedSet.has(idx));
 
     if (completed) {
       completedSet.add(idx);
       incompleteSet.delete(idx);
+      skippedSet.delete(idx);
     } else if (incomplete) {
       completedSet.delete(idx);
       incompleteSet.add(idx);
+      if (skipped) skippedSet.add(idx);
     }
 
     const resolvedUserText =
       prev?.completed && !st.completed
         ? prev.userText || st.userText
         : st.userText || prev?.userText;
+    const completedAt = completed
+      ? (prev?.completedAt ?? st.completedAt)
+      : undefined;
     statsMap.set(idx, {
       sentenceId: sentences[idx]!.id,
       sentenceIndex: idx,
@@ -251,7 +294,9 @@ function reconcileProgress(
       hintsUsed: Math.min(5, Math.max(prev?.hintsUsed ?? 0, st.hintsUsed ?? 0)),
       completed,
       incomplete,
+      ...(skipped ? { skipped: true } : {}),
       userText: resolvedUserText,
+      ...(completedAt ? { completedAt } : {}),
     });
   }
 
@@ -265,17 +310,25 @@ function reconcileProgress(
     .filter((idx) => !completedSet.has(idx))
     .sort((a, b) => a - b);
   const incompleteIds = incompleteIndices.map((idx) => sentences[idx]!.id);
+  const skippedIndices = Array.from(skippedSet)
+    .filter((idx) => !completedSet.has(idx))
+    .sort((a, b) => a - b);
+  const skippedIds = skippedIndices.map((idx) => sentences[idx]!.id);
   const sentenceStats = Array.from(statsMap.values()).sort(
     (a, b) => a.sentenceIndex - b.sentenceIndex,
   );
   const allIncompleteSet = new Set<number>(incompleteIndices);
   for (const st of sentenceStats) {
-    if (st.incomplete && !completedSet.has(st.sentenceIndex)) {
+    if ((st.incomplete || st.skipped) && !completedSet.has(st.sentenceIndex)) {
       allIncompleteSet.add(st.sentenceIndex);
     }
   }
   const totalListens = sentenceStats.reduce((sum, s) => sum + s.listenCount, 0);
-  const isCompleted = totalSentences > 0 && completedIndices.length >= totalSentences;
+  const resolvedCount = new Set<number>([...completedSet, ...allIncompleteSet]).size;
+  const isCompleted =
+    totalSentences > 0 &&
+    resolvedCount >= totalSentences &&
+    completedIndices.length >= passThresholdCount;
 
   return {
     currentSentenceIndex: Math.min(
@@ -286,8 +339,11 @@ function reconcileProgress(
     completedSentenceIndices: completedIndices,
     incompleteSentenceIds: incompleteIds,
     incompleteSentenceIndices: incompleteIndices,
+    skippedSentenceIds: skippedIds,
     completedCount: completedIndices.length,
     incompleteCount: allIncompleteSet.size,
+    skippedCount: skippedIds.length,
+    passThresholdCount,
     totalSentences,
     sentenceStats,
     totalListens,
@@ -304,11 +360,22 @@ function toSummary(
   useDraft = false,
 ): DictationExerciseSummary {
   const src = useDraft && ex.draft ? ex.draft : ex;
+  const longSentenceCount = src.sentences.filter(
+    (s) => countDictationWords(s.text) > DICTATION_LONG_SENTENCE_WORD_LIMIT,
+  ).length;
+  const distinctSections = new Set(
+    src.sentences
+      .map((s) => s.sectionOrdinal)
+      .filter((n): n is number => typeof n === "number" && n >= 1),
+  );
   return {
     id: ex.id,
     title: src.title,
     subtitle: src.subtitle,
     description: src.description,
+    kind: src.kind ?? ex.kind ?? "LISTENING_SECTION",
+    sourceExamTestId: src.sourceExamTestId ?? ex.sourceExamTestId,
+    sourcePartId: src.sourcePartId ?? ex.sourcePartId,
     difficulty: src.difficulty,
     tags: src.tags,
     status: ex.status,
@@ -317,6 +384,8 @@ function toSummary(
     hasUnpublishedDraft: Boolean(ex.draft),
     hasAudio: src.hasAudio,
     sentenceCount: src.sentences.length,
+    longSentenceCount,
+    ...(distinctSections.size > 0 ? { sectionCount: distinctSections.size } : {}),
     createdAt: ex.createdAt,
     updatedAt: src.updatedAt ?? ex.updatedAt,
     publishedAt: ex.publishedAt,
@@ -364,12 +433,156 @@ export function dispatchDictationMockRequest<T>({
   body?: unknown;
   userId: string;
 }): { handled: true; data: T } | { handled: false } {
+  if (pathname === "/dictation/from-listening" && method === "POST") {
+    const req = (body ?? {}) as ImportDictationFromListeningRequest;
+    const now = new Date().toISOString();
+    mockDictationIdSeq += 1;
+    const id = `dict-import-${Date.now()}-${mockDictationIdSeq}`;
+    const kind: DictationKind = req.partId ? "LISTENING_SECTION" : "FULL_TEST";
+    const sentences: DictationSentence[] = [
+      {
+        id: `${id}-s1`,
+        order: 1,
+        text: "Good morning, welcome to the Harbour Hotel reservation desk.",
+        startTime: 0,
+        endTime: 6,
+        sectionOrdinal: 1,
+        sectionTitle: "Section 1",
+      },
+      {
+        id: `${id}-s2`,
+        order: 2,
+        text: "Although many regional commuters rely on the central railway station during busy mornings, the municipal bus network still serves most suburban students throughout the week.",
+        startTime: 6,
+        endTime: 18,
+        sectionOrdinal: 1,
+        sectionTitle: "Section 1",
+      },
+    ];
+    const created: StoredMockExercise = {
+      id,
+      title: `Listening Import (${req.examTestId})`,
+      subtitle: req.partId
+        ? `Nhập tự động từ section ${req.partId}`
+        : "Nhập tự động toàn bộ đề Listening",
+      kind,
+      sourceExamTestId: req.examTestId,
+      sourcePartId: req.partId,
+      difficulty: "TARGET_65",
+      tags: ["Listening", kind === "FULL_TEST" ? "Full Test" : "Section 1"],
+      status: "DRAFT",
+      contentVersion: 1,
+      editRevision: 1,
+      hasAudio: false,
+      sentenceCount: sentences.length,
+      longSentenceCount: sentences.filter(
+        (s) => countDictationWords(s.text) > DICTATION_LONG_SENTENCE_WORD_LIMIT,
+      ).length,
+      sentences,
+      createdAt: now,
+      updatedAt: now,
+    };
+    mockDictationState.exercises.unshift(created);
+    return { handled: true, data: toDetail(created) as T };
+  }
+
+  const splitSentenceMatch = /^\/dictation\/([^/]+)\/sentences\/([^/]+)\/split$/.exec(
+    pathname,
+  );
+  if (splitSentenceMatch && method === "POST") {
+    const id = decodeURIComponent(splitSentenceMatch[1]!);
+    const sentenceId = decodeURIComponent(splitSentenceMatch[2]!);
+    const exIdx = mockDictationState.exercises.findIndex((e) => e.id === id);
+    if (exIdx === -1) {
+      throw new ApiError({
+        statusCode: 404,
+        code: "NOT_FOUND",
+        message: "Không tìm thấy bài nghe chép chính tả.",
+      });
+    }
+    const cur = mockDictationState.exercises[exIdx]!;
+    const isolateInDraft = cur.status === "PUBLISHED" || Boolean(cur.draft);
+    const base = isolateInDraft && cur.draft ? cur.draft : cur;
+    const sIdx = base.sentences.findIndex((s) => s.id === sentenceId);
+    if (sIdx === -1) {
+      throw new ApiError({
+        statusCode: 404,
+        code: "NOT_FOUND",
+        message: "Không tìm thấy câu cần tách.",
+      });
+    }
+    const target = base.sentences[sIdx]!;
+    const [p1, p2] = splitLongDictationSentence(target);
+    mockDictationIdSeq += 1;
+    const seq = `${Date.now()}-${mockDictationIdSeq}`;
+    const shared = {
+      audioAssetId: target.audioAssetId,
+      audioPlaybackUrl: target.audioAssetId ? undefined : target.audioPlaybackUrl,
+      sectionOrdinal: target.sectionOrdinal,
+      sectionTitle: target.sectionTitle,
+    };
+    const nextSentences: DictationSentence[] = [
+      ...base.sentences.slice(0, sIdx),
+      {
+        id: `${id}-split-${seq}-a`,
+        order: sIdx + 1,
+        text: p1.text,
+        startTime: p1.startTime,
+        endTime: p1.endTime,
+        translationVi: target.translationVi,
+        ...shared,
+      },
+      {
+        id: `${id}-split-${seq}-b`,
+        order: sIdx + 2,
+        text: p2.text,
+        startTime: p2.startTime,
+        endTime: p2.endTime,
+        ...shared,
+      },
+      ...base.sentences.slice(sIdx + 1),
+    ].map((s, i) => ({ ...s, order: i + 1 }));
+
+    const nextSnapshot = {
+      ...base,
+      sentences: nextSentences,
+      sentenceCount: nextSentences.length,
+      longSentenceCount: nextSentences.filter(
+        (s) => countDictationWords(s.text) > DICTATION_LONG_SENTENCE_WORD_LIMIT,
+      ).length,
+      updatedAt: new Date().toISOString(),
+    };
+    if (isolateInDraft) {
+      mockDictationState.exercises[exIdx] = {
+        ...cur,
+        editRevision: (cur.editRevision ?? 1) + 1,
+        draft: nextSnapshot,
+      };
+    } else {
+      mockDictationState.exercises[exIdx] = {
+        ...cur,
+        ...nextSnapshot,
+        editRevision: (cur.editRevision ?? 1) + 1,
+      };
+    }
+    return {
+      handled: true,
+      data: toDetail(mockDictationState.exercises[exIdx]!, undefined, true) as T,
+    };
+  }
+
   if (pathname === "/dictation" && method === "GET") {
     const difficulty = searchParams.get("difficulty");
+    const kind = searchParams.get("kind");
+    const sourceExamTestId = searchParams.get("sourceExamTestId");
+    const fromCompletedTests = searchParams.get("fromCompletedTests") === "true";
     const search = (searchParams.get("search") ?? "").trim().toLowerCase();
     const list = mockDictationState.exercises
       .filter((ex) => ex.status === "PUBLISHED")
       .filter((ex) => !difficulty || ex.difficulty === difficulty)
+      .filter((ex) => !kind || (ex.kind ?? "LISTENING_SECTION") === kind)
+      .filter((ex) => !sourceExamTestId || ex.sourceExamTestId === sourceExamTestId)
+      .filter((ex) => !fromCompletedTests || Boolean(ex.sourceExamTestId))
       .filter(
         (ex) =>
           !search ||
@@ -530,6 +743,13 @@ export function dispatchDictationMockRequest<T>({
 
     const completedIndexSet = new Set<number>(previouslyCompletedSet);
     const incompleteIndexSet = new Set<number>(previouslyLockedIncompleteSet);
+    const skippedIndexSet = new Set<number>();
+    for (const sid of reconciledExisting.skippedSentenceIds ?? []) {
+      const idx = idToIndex.get(sid);
+      if (idx !== undefined && !previouslyCompletedSet.has(idx)) {
+        skippedIndexSet.add(idx);
+      }
+    }
     const canUseLegacyIndices = !payloadUsesIdTracking;
 
     if (payloadHasCompletedIds) {
@@ -604,11 +824,16 @@ export function dispatchDictationMockRequest<T>({
       );
       const incomingCompleted = Boolean(st.completed);
 
+      const incomingSkipped = Boolean(st.skipped);
+      const finalSkipped =
+        !wasPreviouslyCompleted &&
+        (skippedIndexSet.has(idx) || Boolean(prev?.skipped) || incomingSkipped);
       const lockedIncompleteAt50 =
         !wasPreviouslyCompleted &&
         (previouslyLockedIncompleteSet.has(idx) ||
           Boolean(prev?.incomplete) ||
           Boolean(st.incomplete) ||
+          finalSkipped ||
           incompleteIndexSet.has(idx) ||
           listenCount >= 50);
 
@@ -620,9 +845,11 @@ export function dispatchDictationMockRequest<T>({
       if (finalCompleted) {
         completedIndexSet.add(idx);
         incompleteIndexSet.delete(idx);
+        skippedIndexSet.delete(idx);
       } else if (finalIncomplete) {
         completedIndexSet.delete(idx);
         incompleteIndexSet.add(idx);
+        if (finalSkipped) skippedIndexSet.add(idx);
       }
 
       const incomingUserText =
@@ -633,6 +860,9 @@ export function dispatchDictationMockRequest<T>({
         prev?.completed && !incomingCompleted
           ? prev.userText ?? incomingUserText
           : incomingUserText ?? prev?.userText;
+      const completedAt = finalCompleted
+        ? (prev?.completedAt ?? new Date().toISOString())
+        : undefined;
 
       mergedStatsByIndex.set(idx, {
         sentenceId: ex.sentences[idx]!.id,
@@ -642,7 +872,9 @@ export function dispatchDictationMockRequest<T>({
         hintsUsed,
         completed: finalCompleted,
         incomplete: finalIncomplete,
+        ...(finalSkipped && !finalCompleted ? { skipped: true } : {}),
         ...(resolvedUserText ? { userText: resolvedUserText } : {}),
+        ...(completedAt ? { completedAt } : {}),
       });
     }
 
@@ -675,11 +907,20 @@ export function dispatchDictationMockRequest<T>({
       .filter((idx) => !completedIndexSet.has(idx))
       .sort((a, b) => a - b);
     const safeIncompleteIds = safeIncompleteIndices.map((idx) => ex.sentences[idx]!.id);
+    const safeSkippedIds = Array.from(skippedIndexSet)
+      .filter((idx) => !completedIndexSet.has(idx))
+      .sort((a, b) => a - b)
+      .map((idx) => ex.sentences[idx]!.id);
     const safeStats = Array.from(mergedStatsByIndex.values()).sort(
       (a, b) => a.sentenceIndex - b.sentenceIndex,
     );
     const totalListens = safeStats.reduce((sum, s) => sum + s.listenCount, 0);
-    const isCompleted = sentenceCount > 0 && safeCompletedIndices.length >= sentenceCount;
+    const passThresholdCount = Math.ceil(sentenceCount * DICTATION_PASS_RATIO);
+    const resolvedCount = new Set<number>([...safeCompletedIndices, ...safeIncompleteIndices]).size;
+    const isCompleted =
+      sentenceCount > 0 &&
+      resolvedCount >= sentenceCount &&
+      safeCompletedIndices.length >= passThresholdCount;
 
     const reconciled: DictationProgress = {
       currentSentenceIndex: Math.min(
@@ -690,8 +931,11 @@ export function dispatchDictationMockRequest<T>({
       completedSentenceIndices: safeCompletedIndices,
       incompleteSentenceIds: safeIncompleteIds,
       incompleteSentenceIndices: safeIncompleteIndices,
+      skippedSentenceIds: safeSkippedIds,
       completedCount: safeCompletedIndices.length,
       incompleteCount: safeIncompleteIndices.length,
+      skippedCount: safeSkippedIds.length,
+      passThresholdCount,
       totalSentences: sentenceCount,
       sentenceStats: safeStats,
       totalListens,
@@ -734,10 +978,12 @@ export function dispatchDictationMockRequest<T>({
 
   if (pathname === "/teacher/dictation" && method === "GET") {
     const status = searchParams.get("status");
+    const kind = searchParams.get("kind");
     const difficulty = searchParams.get("difficulty");
     const search = (searchParams.get("search") ?? "").trim().toLowerCase();
     const list = mockDictationState.exercises
       .filter((ex) => !status || ex.status === status)
+      .filter((ex) => !kind || ((ex.draft?.kind ?? ex.kind ?? "LISTENING_SECTION") === kind))
       .filter((ex) => !difficulty || ex.difficulty === difficulty)
       .filter(
         (ex) =>
@@ -763,6 +1009,8 @@ export function dispatchDictationMockRequest<T>({
       audioAssetId: s.audioAssetId || undefined,
       audioPlaybackUrl: s.audioAssetId ? undefined : (s.audioPlaybackUrl || undefined),
       translationVi: s.translationVi?.trim() || undefined,
+      sectionOrdinal: s.sectionOrdinal ?? undefined,
+      sectionTitle: s.sectionTitle?.trim() || undefined,
     }));
     const hasSharedAudio = Boolean(req.audioAssetId || req.audioPlaybackUrl);
     validateMockSharedAudioTimings(sentences, hasSharedAudio);
@@ -771,6 +1019,9 @@ export function dispatchDictationMockRequest<T>({
       title: req.title.trim(),
       subtitle: req.subtitle?.trim() || undefined,
       description: req.description?.trim() || undefined,
+      kind: req.kind ?? "LISTENING_SECTION",
+      sourceExamTestId: req.sourceExamTestId || undefined,
+      sourcePartId: req.sourcePartId || undefined,
       difficulty: req.difficulty ?? "INTERMEDIATE",
       tags: req.tags ?? [],
       status: "DRAFT",
@@ -784,6 +1035,9 @@ export function dispatchDictationMockRequest<T>({
           sentences.some((s) => s.audioAssetId || s.audioPlaybackUrl),
       ),
       sentenceCount: sentences.length,
+      longSentenceCount: sentences.filter(
+        (s) => countDictationWords(s.text) > DICTATION_LONG_SENTENCE_WORD_LIMIT,
+      ).length,
       sentences,
       createdAt: now,
       updatedAt: now,
@@ -832,6 +1086,8 @@ export function dispatchDictationMockRequest<T>({
             audioAssetId: s.audioAssetId || undefined,
             audioPlaybackUrl: s.audioAssetId ? undefined : (s.audioPlaybackUrl || undefined),
             translationVi: s.translationVi?.trim() || undefined,
+            sectionOrdinal: s.sectionOrdinal ?? undefined,
+            sectionTitle: s.sectionTitle?.trim() || undefined,
           }))
         : base.sentences;
 
@@ -860,6 +1116,15 @@ export function dispatchDictationMockRequest<T>({
           req.description !== undefined
             ? req.description?.trim() || undefined
             : base.description,
+        kind: req.kind ?? base.kind ?? cur.kind ?? "LISTENING_SECTION",
+        sourceExamTestId:
+          req.sourceExamTestId !== undefined
+            ? req.sourceExamTestId || undefined
+            : (base.sourceExamTestId ?? cur.sourceExamTestId),
+        sourcePartId:
+          req.sourcePartId !== undefined
+            ? req.sourcePartId || undefined
+            : (base.sourcePartId ?? cur.sourcePartId),
         difficulty: req.difficulty ?? base.difficulty,
         tags: req.tags ?? base.tags,
         audioAssetId: nextAudioAssetId,

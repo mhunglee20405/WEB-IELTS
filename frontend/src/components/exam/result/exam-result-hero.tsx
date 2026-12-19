@@ -23,6 +23,7 @@ export interface ExamResultHeroProps {
   studentName?: string | null;
   primaryTranslateHref?: string | null;
   eligiblePassages?: EligibleTranslatePassageLink[];
+  listeningDictationHref?: string | null;
   retakeHref: string;
   backHref: string;
   assignmentHref?: string | null;
@@ -79,6 +80,7 @@ export function ExamResultHero({
   studentName,
   primaryTranslateHref,
   eligiblePassages = [],
+  listeningDictationHref,
   retakeHref,
   backHref,
   assignmentHref,
@@ -514,6 +516,18 @@ export function ExamResultHero({
                   className="text-[#3A22C4] hover:underline dark:text-[#A998FF]"
                 >
                   Xin gia hạn
+                </Link>
+              )}
+              {result.passed && result.skill === "LISTENING" && listeningDictationHref && (
+                <Link
+                  href={listeningDictationHref}
+                  data-testid="result-listening-dictation-cta"
+                  className={cn(
+                    "inline-flex min-h-9 items-center border border-[#5538EE] bg-[#ECE9FD] px-3 py-1.5 text-xs font-semibold text-[#3A22C4] transition-colors hover:bg-[#DFD9FC] dark:border-[#A998FF] dark:bg-[#5538EE]/20 dark:text-[#A998FF]",
+                    CHAMFER_6,
+                  )}
+                >
+                  Nghe chép chính tả bài này
                 </Link>
               )}
               {result.passed && result.answerReviewAvailable && hasTranslateCta && (

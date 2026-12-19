@@ -16,8 +16,10 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  SkipForward,
   Sparkles,
   Square,
+  Target,
   Volume2,
   XCircle,
 } from "lucide-react";
@@ -28,6 +30,7 @@ import { getFriendlyErrorMessage, normalizeApiError } from "@/lib/api/error";
 import { dictationKeys } from "@/lib/api/query-keys";
 import { tokenStore } from "@/lib/api/token-store";
 import type {
+  DailyGoalStudentTodayItem,
   DictationExerciseDetail,
   DictationSentence,
   DictationSentenceStat,
@@ -36,6 +39,7 @@ import {
   compareDictationInput,
   computeDictationHint,
   DICTATION_HINT_STEP,
+  DICTATION_PASS_RATIO,
   MAX_DICTATION_LISTENS,
   type DictationComparisonResult,
 } from "@/lib/dictation/dictation-engine";
@@ -50,6 +54,12 @@ type DictationPhase =
   | "finished";
 
 const SPEED_OPTIONS = [0.75, 1, 1.25] as const;
+const AUTOPLAY_OPTIONS = [
+  { value: 0, label: "Tắt" },
+  { value: 1, label: "1 lần" },
+  { value: 2, label: "2 lần" },
+  { value: 3, label: "3 lần" },
+] as const;
 const HINT_MILESTONES = [10, 20, 30, 40, 50] as const;
 const LOCAL_DRAFT_PREFIX = "ielts-dictation-progress-v2";
 
@@ -302,16 +312,21 @@ function computeCanonicalSessionSignature(
         hintsUsed: Math.min(5, Math.max(0, st.hintsUsed || 0)),
         completed: isDone,
         incomplete: isIncomplete,
+        skipped: !isDone && Boolean(st.skipped),
         userText: (st.userText ?? "").trim(),
       };
     })
     .sort((a, b) => a.sentenceIndex - b.sentenceIndex);
 
+  const resolvedCount = new Set<number>([...sortedCompletedIndices, ...sortedIncompleteIndices]).size;
   return JSON.stringify({
     contentVersion,
     resetCount: snap.resetCount,
     currentSentenceIndex: snap.currentIndex,
-    completed: totalSentences > 0 && completedSentenceIds.length >= totalSentences,
+    completed:
+      totalSentences > 0 &&
+      resolvedCount >= totalSentences &&
+      completedSentenceIds.length >= Math.ceil(totalSentences * DICTATION_PASS_RATIO),
     completedSentenceIds,
     incompleteSentenceIds,
     sentenceStats: normalizedStats,
@@ -395,6 +410,7 @@ function buildServerOnlySession(exercise: DictationExerciseDetail): SessionSnaps
         !st.completed && (Boolean(st.incomplete) || incompleteSet.has(idx) || listenCount >= MAX_DICTATION_LISTENS);
       const completed = forcedIncomplete ? false : Boolean(st.completed) || completedSet.has(idx);
       const incomplete = completed ? false : forcedIncomplete;
+      const skipped = completed ? false : Boolean(st.skipped);
       if (completed) {
         completedSet.add(idx);
         incompleteSet.delete(idx);
@@ -409,6 +425,7 @@ function buildServerOnlySession(exercise: DictationExerciseDetail): SessionSnaps
         hintsUsed: Math.min(5, Math.max(0, st.hintsUsed)),
         completed,
         incomplete,
+        ...(skipped ? { skipped: true } : {}),
         userText: st.userText,
       };
     }
@@ -816,12 +833,15 @@ function remapLocalSnapshotAcrossContentVersion(
 
 export interface DictationWorkspaceProps {
   exercise: DictationExerciseDetail;
+  /** Optional active DICTATION daily goal for progress strip */
+  dailyGoal?: DailyGoalStudentTodayItem | null;
   /** Optional test hook called whenever audio playback starts for a sentence */
   onAudioPlay?: (sentenceIndex: number, playbackRate: number) => void;
 }
 
 export function DictationWorkspace({
   exercise: exerciseProp,
+  dailyGoal,
   onAudioPlay,
 }: DictationWorkspaceProps) {
   const queryClient = useQueryClient();
@@ -888,6 +908,7 @@ export function DictationWorkspace({
   );
   const [comparison, setComparison] = useState<DictationComparisonResult | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [autoplayCount, setAutoplayCount] = useState<0 | 1 | 2 | 3>(1);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [showTranslations, setShowTranslations] = useState(true);
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
@@ -901,6 +922,13 @@ export function DictationWorkspace({
   const playRequestIdRef = useRef<number>(0);
   const countedPlayRequestIdRef = useRef<number>(0);
   const activeAudioMetaRef = useRef<ActiveAudioMeta | null>(null);
+  const autoplayRemainingRef = useRef<number>(0);
+  const autoplayTargetIndexRef = useRef<number | null>(null);
+  const autoplayTimerRef = useRef<number | null>(null);
+  const autoplayCountRef = useRef<0 | 1 | 2 | 3>(1);
+  useEffect(() => {
+    autoplayCountRef.current = autoplayCount;
+  }, [autoplayCount]);
 
   // Serialized save queue refs (prevents M3 & R2 concurrent save races)
   const resetEpochRef = useRef<number>(0);
@@ -963,12 +991,41 @@ export function DictationWorkspace({
   const totalIncompleteCount = useMemo(() => {
     const set = new Set<number>(incompleteIndices);
     for (const st of Object.values(statsByIndex)) {
-      if (st && !st.completed && (st.incomplete || st.listenCount >= MAX_DICTATION_LISTENS)) {
+      if (st && !st.completed && (st.incomplete || st.skipped || st.listenCount >= MAX_DICTATION_LISTENS)) {
         set.add(st.sentenceIndex);
       }
     }
     return set.size;
   }, [incompleteIndices, statsByIndex]);
+
+  const sections = useMemo(() => {
+    const map = new Map<
+      number,
+      { ordinal: number; title: string; indices: number[]; completedCount: number }
+    >();
+    const completedSet = new Set(completedIndices);
+    exercise.sentences.forEach((s, idx) => {
+      if (!s.sectionOrdinal) return;
+      const existing = map.get(s.sectionOrdinal);
+      if (existing) {
+        existing.indices.push(idx);
+        if (completedSet.has(idx)) existing.completedCount += 1;
+      } else {
+        map.set(s.sectionOrdinal, {
+          ordinal: s.sectionOrdinal,
+          title: s.sectionTitle || `Section ${s.sectionOrdinal}`,
+          indices: [idx],
+          completedCount: completedSet.has(idx) ? 1 : 0,
+        });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.ordinal - b.ordinal);
+  }, [completedIndices, exercise.sentences]);
+
+  const passThresholdCount = Math.ceil(totalSentences * DICTATION_PASS_RATIO);
+  const isExercisePassed =
+    totalSentences > 0 && completedIndices.length >= passThresholdCount;
+  const isShortDrill = exercise.kind === "SHORT_DRILL";
 
   const progressPercent =
     totalSentences > 0
@@ -995,24 +1052,39 @@ export function DictationWorkspace({
     }
   }, [completedSentences.length]);
 
-  const stopAudio = useCallback(() => {
-    playRequestIdRef.current += 1;
-    activeAudioMetaRef.current = null;
-    pendingSeekRef.current = null;
-    segmentEndRef.current = null;
-
-    if (audioRef.current && audioRef.current.src && !audioRef.current.paused) {
-      audioRef.current.pause();
+  const cancelAutoplayQueue = useCallback(() => {
+    autoplayRemainingRef.current = 0;
+    autoplayTargetIndexRef.current = null;
+    if (autoplayTimerRef.current !== null) {
+      window.clearTimeout(autoplayTimerRef.current);
+      autoplayTimerRef.current = null;
     }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore
-      }
-    }
-    setIsPlayingAudio(false);
   }, []);
+
+  const stopAudio = useCallback(
+    (preserveAutoplayQueue = false) => {
+      if (!preserveAutoplayQueue) {
+        cancelAutoplayQueue();
+      }
+      playRequestIdRef.current += 1;
+      activeAudioMetaRef.current = null;
+      pendingSeekRef.current = null;
+      segmentEndRef.current = null;
+
+      if (audioRef.current && audioRef.current.src && !audioRef.current.paused) {
+        audioRef.current.pause();
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore
+        }
+      }
+      setIsPlayingAudio(false);
+    },
+    [cancelAutoplayQueue],
+  );
 
   const applyFreshServerExercise = useCallback(
     (freshExercise: DictationExerciseDetail): boolean => {
@@ -1220,8 +1292,14 @@ export function DictationWorkspace({
       const incompleteSentenceIds = effectiveIncompleteIndices
         .map((idx) => activeSentences[idx]?.id)
         .filter((id): id is string => Boolean(id));
+      const resolvedCount = new Set<number>([
+        ...effectiveCompletedIndices,
+        ...effectiveIncompleteIndices,
+      ]).size;
       const isFinished =
-        activeTotalSentences > 0 && completedSentenceIds.length >= activeTotalSentences;
+        activeTotalSentences > 0 &&
+        resolvedCount >= activeTotalSentences &&
+        completedSentenceIds.length >= Math.ceil(activeTotalSentences * DICTATION_PASS_RATIO);
 
       try {
         const savedProgress = await dictationApi.saveProgress(activeEx.id, {
@@ -1285,6 +1363,9 @@ export function DictationWorkspace({
         });
         void queryClient.invalidateQueries({
           queryKey: [...dictationKeys.root, "student", "list"],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["student", "daily-goals", "today"],
         });
 
         if (isCheckpointBarrierFlush) {
@@ -1640,22 +1721,90 @@ export function DictationWorkspace({
     setAudioNotice("Đường dẫn âm thanh đã hết hạn. Vui lòng bấm Nghe lại.");
   }, [attemptHtmlPlayback]);
 
+  const scheduleNextAutoplayRepeat = useCallback(
+    (
+      finishedRequestId: number,
+      targetIndex: number,
+      activeRate: number,
+      triggerPlay: (
+        idx: number,
+        rate?: number,
+        opts?: { isAutoplayContinuation?: boolean },
+      ) => void,
+    ) => {
+      if (playRequestIdRef.current !== finishedRequestId) return;
+      if (
+        autoplayRemainingRef.current <= 0 ||
+        autoplayTargetIndexRef.current !== targetIndex ||
+        !isMountedRef.current ||
+        sessionRef.current.currentIndex !== targetIndex
+      ) {
+        return;
+      }
+      autoplayRemainingRef.current -= 1;
+      if (autoplayTimerRef.current !== null) {
+        window.clearTimeout(autoplayTimerRef.current);
+      }
+      autoplayTimerRef.current = window.setTimeout(() => {
+        autoplayTimerRef.current = null;
+        if (
+          !isMountedRef.current ||
+          sessionRef.current.currentIndex !== targetIndex ||
+          autoplayTargetIndexRef.current !== targetIndex
+        ) {
+          return;
+        }
+        triggerPlay(targetIndex, activeRate, { isAutoplayContinuation: true });
+      }, 80);
+    },
+    [],
+  );
+
+  const playSentenceAudioRef = useRef<
+    (
+      targetIndex: number,
+      rateOverride?: number,
+      options?: { isAutoplaySequenceStart?: boolean; autoplayRepeats?: number; isAutoplayContinuation?: boolean },
+    ) => void
+  >(() => {});
+
   const playSentenceAudio = useCallback(
-    (targetIndex: number, rateOverride?: number) => {
+    (
+      targetIndex: number,
+      rateOverride?: number,
+      options?: {
+        isAutoplaySequenceStart?: boolean;
+        autoplayRepeats?: number;
+        isAutoplayContinuation?: boolean;
+      },
+    ) => {
       const activeEx = liveExerciseRef.current;
       const sentence = activeEx.sentences[targetIndex];
       if (!sentence) return;
 
+      if (options?.isAutoplaySequenceStart) {
+        const repeats = Math.max(0, options.autoplayRepeats ?? autoplayCountRef.current);
+        if (repeats <= 0) {
+          cancelAutoplayQueue();
+          return;
+        }
+        autoplayTargetIndexRef.current = targetIndex;
+        autoplayRemainingRef.current = repeats - 1;
+      } else if (!options?.isAutoplayContinuation) {
+        cancelAutoplayQueue();
+      }
+
       const existingCount =
         sessionRef.current.statsByIndex[targetIndex]?.listenCount ?? 0;
       if (existingCount >= MAX_DICTATION_LISTENS) {
+        cancelAutoplayQueue();
         setAudioNotice(
           `Đã đạt tối đa ${MAX_DICTATION_LISTENS} lần nghe cho câu này — đáp án đầy đủ đã được mở ở khung gợi ý.`,
         );
         return;
       }
 
-      stopAudio();
+      stopAudio(Boolean(options?.isAutoplaySequenceStart || options?.isAutoplayContinuation));
       const requestId = playRequestIdRef.current + 1;
       playRequestIdRef.current = requestId;
       setAudioNotice(null);
@@ -1704,11 +1853,18 @@ export function DictationWorkspace({
           utter.onend = () => {
             if (isMountedRef.current && playRequestIdRef.current === requestId) {
               setIsPlayingAudio(false);
+              scheduleNextAutoplayRepeat(
+                requestId,
+                targetIndex,
+                activeRate,
+                (idx, rate, opts) => playSentenceAudioRef.current(idx, rate, opts),
+              );
             }
           };
           utter.onerror = () => {
             if (isMountedRef.current && playRequestIdRef.current === requestId) {
               setIsPlayingAudio(false);
+              cancelAutoplayQueue();
               setAudioNotice("Không thể phát giọng đọc tự động. Vui lòng thử lại.");
             }
           };
@@ -1716,6 +1872,7 @@ export function DictationWorkspace({
           return;
         } catch {
           setIsPlayingAudio(false);
+          cancelAutoplayQueue();
           setAudioNotice("Không thể phát giọng đọc tự động trên trình duyệt này.");
           return;
         }
@@ -1724,19 +1881,32 @@ export function DictationWorkspace({
       // Headless / unit-test environment fallback when mock mode or test callback is active
       if (onAudioPlay || isMockApiMode()) {
         recordSuccessfulListen(requestId, targetIndex, activeRate);
+        scheduleNextAutoplayRepeat(
+          requestId,
+          targetIndex,
+          activeRate,
+          (idx, rate, opts) => playSentenceAudioRef.current(idx, rate, opts),
+        );
         return;
       }
 
+      cancelAutoplayQueue();
       setAudioNotice("Trình duyệt này không hỗ trợ phát giọng đọc tự động (TTS).");
     },
     [
       attemptHtmlPlayback,
+      cancelAutoplayQueue,
       onAudioPlay,
       playbackRate,
       recordSuccessfulListen,
+      scheduleNextAutoplayRepeat,
       stopAudio,
     ],
   );
+
+  useEffect(() => {
+    playSentenceAudioRef.current = playSentenceAudio;
+  }, [playSentenceAudio]);
 
   const handleResetProgress = useCallback(async () => {
     if (isResetting) return;
@@ -1904,9 +2074,12 @@ export function DictationWorkspace({
     }
 
     setPhase(nextSentenceLockedIncomplete ? "checked_incomplete" : "typing");
-    if (nextIdxForPlay !== null && !nextSentenceLockedIncomplete) {
+    if (nextIdxForPlay !== null && !nextSentenceLockedIncomplete && autoplayCountRef.current > 0) {
       // Uses sessionRef.current which ALREADY holds sentence 1's state (fixes H4!)
-      playSentenceAudio(nextIdxForPlay);
+      playSentenceAudio(nextIdxForPlay, undefined, {
+        isAutoplaySequenceStart: true,
+        autoplayRepeats: autoplayCountRef.current,
+      });
     }
     focusInput();
   }, [
@@ -1919,6 +2092,146 @@ export function DictationWorkspace({
     stopAudio,
     totalSentences,
   ]);
+
+  const skipCurrentSentence = useCallback(() => {
+    const activeIdx = sessionRef.current.currentIndex;
+    const sentence = exercise.sentences[activeIdx];
+    if (!sentence) return;
+
+    cancelAutoplayQueue();
+    let nextIdxForPlay: number | null = null;
+    let finishedNow = false;
+    let nextSentenceLockedIncomplete = false;
+
+    commitSessionUpdate(
+      (prev) => {
+        const prevStat = prev.statsByIndex[activeIdx];
+        const wasAlreadyCompleted =
+          Boolean(prevStat?.completed) || prev.completedIndices.includes(activeIdx);
+
+        const nextCompleted = wasAlreadyCompleted
+          ? prev.completedIndices
+          : prev.completedIndices.filter((idx) => idx !== activeIdx);
+        const nextIncomplete = wasAlreadyCompleted
+          ? prev.incompleteIndices
+          : prev.incompleteIndices.includes(activeIdx)
+            ? prev.incompleteIndices
+            : [...prev.incompleteIndices, activeIdx].sort((a, b) => a - b);
+
+        const updatedCurrentStat: DictationSentenceStat = wasAlreadyCompleted
+          ? {
+              sentenceId: sentence.id,
+              sentenceIndex: activeIdx,
+              listenCount: prevStat?.listenCount ?? 0,
+              attempts: Math.max(1, prevStat?.attempts ?? 1),
+              hintsUsed: prevStat?.hintsUsed ?? 0,
+              completed: true,
+              incomplete: false,
+              userText: prevStat?.userText,
+            }
+          : {
+              sentenceId: sentence.id,
+              sentenceIndex: activeIdx,
+              listenCount: prevStat?.listenCount ?? 0,
+              attempts: prevStat?.attempts ?? 0,
+              hintsUsed: prevStat?.hintsUsed ?? 0,
+              completed: false,
+              incomplete: true,
+              skipped: true,
+              userText: prevStat?.userText,
+            };
+
+        const resolvedSet = new Set<number>([...nextCompleted, ...nextIncomplete]);
+        const nextUnresolvedAfter = exercise.sentences.findIndex(
+          (_s, idx) => idx > activeIdx && !resolvedSet.has(idx),
+        );
+        const fallbackUnresolved =
+          nextUnresolvedAfter >= 0
+            ? nextUnresolvedAfter
+            : exercise.sentences.findIndex((_s, idx) => !resolvedSet.has(idx));
+
+        const isFinished =
+          resolvedSet.size >= totalSentences || fallbackUnresolved === -1;
+        const resolvedNextIndex = isFinished ? activeIdx : fallbackUnresolved;
+
+        finishedNow = isFinished;
+        nextIdxForPlay = isFinished ? null : resolvedNextIndex;
+        if (!isFinished) {
+          const nextSt = prev.statsByIndex[resolvedNextIndex];
+          nextSentenceLockedIncomplete = Boolean(
+            nextSt &&
+              !nextSt.completed &&
+              (nextSt.incomplete || nextSt.listenCount >= MAX_DICTATION_LISTENS),
+          );
+        }
+
+        return {
+          ...prev,
+          currentIndex: resolvedNextIndex,
+          completedIndices: nextCompleted,
+          incompleteIndices: nextIncomplete,
+          statsByIndex: {
+            ...prev.statsByIndex,
+            [activeIdx]: updatedCurrentStat,
+          },
+        };
+      },
+      { persistServer: true },
+    );
+
+    setInputValue("");
+    setComparison(null);
+    setAudioNotice(null);
+
+    if (finishedNow) {
+      stopAudio();
+      setPhase("finished");
+      return;
+    }
+
+    setPhase(nextSentenceLockedIncomplete ? "checked_incomplete" : "typing");
+    if (nextIdxForPlay !== null && !nextSentenceLockedIncomplete && autoplayCountRef.current > 0) {
+      playSentenceAudio(nextIdxForPlay, undefined, {
+        isAutoplaySequenceStart: true,
+        autoplayRepeats: autoplayCountRef.current,
+      });
+    }
+    focusInput();
+  }, [
+    cancelAutoplayQueue,
+    commitSessionUpdate,
+    exercise.sentences,
+    focusInput,
+    playSentenceAudio,
+    stopAudio,
+    totalSentences,
+  ]);
+
+  const jumpToSection = useCallback(
+    (sectionIndices: number[]) => {
+      if (sectionIndices.length === 0) return;
+      stopAudio();
+      const resolvedSet = new Set<number>([...completedIndices, ...incompleteIndices]);
+      const targetIdx =
+        sectionIndices.find((idx) => !resolvedSet.has(idx)) ?? sectionIndices[0]!;
+      const st = sessionRef.current.statsByIndex[targetIdx];
+      sessionRef.current = {
+        ...sessionRef.current,
+        currentIndex: targetIdx,
+      };
+      setCurrentIndex(targetIdx);
+      setInputValue("");
+      setComparison(null);
+      setAudioNotice(null);
+      setPhase(
+        st && !st.completed && (st.incomplete || st.listenCount >= MAX_DICTATION_LISTENS)
+          ? "checked_incomplete"
+          : "typing",
+      );
+      focusInput();
+    },
+    [completedIndices, focusInput, incompleteIndices, stopAudio],
+  );
 
   const handleCheckCurrentInput = useCallback(() => {
     const activeIdx = sessionRef.current.currentIndex;
@@ -2034,6 +2347,17 @@ export function DictationWorkspace({
         ("keyCode" in e && e.keyCode === 229);
       if (isComposing) return;
 
+      // Alt+Shift => Skip current sentence as skipped/incomplete and advance
+      if (e.altKey && e.shiftKey && (e.key === "Shift" || e.key === "Alt")) {
+        if (e.repeat) {
+          e.preventDefault();
+          return;
+        }
+        e.preventDefault();
+        skipCurrentSentence();
+        return;
+      }
+
       const isActionShortcut =
         e.key === "Enter" ||
         e.key === "Tab" ||
@@ -2109,6 +2433,7 @@ export function DictationWorkspace({
       inputValue,
       phase,
       playSentenceAudio,
+      skipCurrentSentence,
       stopAudio,
     ],
   );
@@ -2142,7 +2467,7 @@ export function DictationWorkspace({
   return (
     <div
       data-testid="dictation-workspace"
-      className="flex h-screen h-dvh max-h-dvh w-full flex-col overflow-hidden bg-[#F7F6FA] text-slate-900 dark:bg-[#0E0D12] dark:text-white"
+      className="flex h-screen h-dvh max-h-dvh w-full flex-col overflow-hidden bg-[var(--surface-page)] text-[var(--text-primary)]"
     >
       <audio
         ref={audioRef}
@@ -2174,22 +2499,42 @@ export function DictationWorkspace({
             segmentEndRef.current !== null &&
             e.currentTarget.currentTime >= segmentEndRef.current
           ) {
+            const activeMeta = activeAudioMetaRef.current;
             e.currentTarget.pause();
             segmentEndRef.current = null;
             setIsPlayingAudio(false);
+            if (activeMeta) {
+              scheduleNextAutoplayRepeat(
+                activeMeta.requestId,
+                activeMeta.sentenceIndex,
+                activeMeta.rate,
+                (idx, rate, opts) => playSentenceAudioRef.current(idx, rate, opts),
+              );
+            }
           }
         }}
-        onEnded={() => setIsPlayingAudio(false)}
+        onEnded={() => {
+          const activeMeta = activeAudioMetaRef.current;
+          setIsPlayingAudio(false);
+          if (activeMeta) {
+            scheduleNextAutoplayRepeat(
+              activeMeta.requestId,
+              activeMeta.sentenceIndex,
+              activeMeta.rate,
+              (idx, rate, opts) => playSentenceAudioRef.current(idx, rate, opts),
+            );
+          }
+        }}
         onPause={() => setIsPlayingAudio(false)}
         onError={handleAudioElementError}
       />
 
       {/* Compact Top Header Bar */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5 dark:border-[#2B2936] dark:bg-[#17161C] sm:px-6">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-2.5 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <Link
             href="/student/dictation"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-slate-200"
+            className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-default)] bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Danh sách bài
@@ -2202,16 +2547,17 @@ export function DictationWorkspace({
               <Badge variant="info">
                 {DIFFICULTY_LABELS[exercise.difficulty] ?? exercise.difficulty}
               </Badge>
+              {isShortDrill && <Badge variant="neutral">Câu ngắn</Badge>}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-[var(--text-secondary)]">
               Hoàn thành{" "}
-              <strong className="font-semibold text-slate-900 tabular-nums dark:text-white">
+              <strong className="font-semibold text-[var(--text-primary)] tabular-nums">
                 {completedIndices.length}/{totalSentences}
               </strong>{" "}
-              câu ({progressPercent}%)
+              câu ({progressPercent}% · đạt từ {passThresholdCount} câu / 80%)
               {totalIncompleteCount > 0 ? (
-                <span className="ml-2 font-semibold text-rose-700 dark:text-rose-400">
-                  · Chưa hoàn thành {totalIncompleteCount} câu
+                <span className="ml-2 font-semibold text-[var(--semantic-error)]">
+                  · Bỏ qua / chưa đạt {totalIncompleteCount} câu
                 </span>
               ) : null}
             </p>
@@ -2226,10 +2572,10 @@ export function DictationWorkspace({
               focusInput();
             }}
             className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors",
+              "inline-flex h-9 items-center gap-1.5 rounded-none border px-2.5 text-xs font-semibold transition-colors",
               showTranslations
-                ? "border-[#5538EE]/30 bg-[#ECE9FD] text-[#3A22C4] dark:bg-[#5538EE]/20 dark:text-[#A998FF]"
-                : "border-slate-200 bg-white text-slate-600 dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-slate-300",
+                ? "border-[var(--brand-iris)] bg-[var(--brand-iris-soft)] text-[var(--brand-iris-deep)]"
+                : "border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-secondary)]",
             )}
           >
             <Languages className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2243,7 +2589,7 @@ export function DictationWorkspace({
               focusInput();
             }}
             title="Đổi tốc độ phát (Shift+Tab)"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-slate-200"
+            className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-default)] bg-[var(--surface-card)] px-2.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]"
           >
             <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="tabular-nums">{playbackRate}x</span>
@@ -2263,12 +2609,61 @@ export function DictationWorkspace({
       </header>
 
       {/* Thin Progress Bar */}
-      <div className="h-1 w-full shrink-0 bg-slate-200 dark:bg-[#2B2936]">
+      <div className="h-1 w-full shrink-0 bg-[var(--border-default)]">
         <div
-          className="h-full bg-[#5538EE] transition-all duration-300"
+          className="h-full bg-[var(--brand-iris)] transition-all duration-300"
           style={{ width: `${progressPercent}%` }}
         />
       </div>
+
+      {/* Daily Goal Progress Strip */}
+      {dailyGoal && (
+        <div
+          data-testid="dictation-daily-goal-strip"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--brand-iris-soft)] px-4 py-2 text-xs text-[var(--brand-iris-deep)] sm:px-6"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <Target className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Mục tiêu hôm nay: {dailyGoal.title}
+          </span>
+          <span className="font-mono font-bold tabular-nums">
+            {dailyGoal.progressValue ?? 0}/{dailyGoal.targetValue ?? dailyGoal.dailyTargetCount ?? 0} câu đúng hôm nay
+          </span>
+        </div>
+      )}
+
+      {/* Section Selector Tabs for FULL_TEST multi-section imports */}
+      {sections.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="Chọn Section nghe chép"
+          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-2 sm:px-6"
+        >
+          {sections.map((sec) => {
+            const isActive = sec.indices.includes(currentIndex);
+            return (
+              <button
+                key={sec.ordinal}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => jumpToSection(sec.indices)}
+                className={cn(
+                  "rounded-none border px-3 py-1.5 text-xs font-semibold transition-colors",
+                  isActive
+                    ? "border-[var(--brand-iris)] bg-[var(--brand-iris)] text-white"
+                    : "border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]",
+                )}
+              >
+                Section {sec.ordinal}{" "}
+                <span className="ml-1 font-mono tabular-nums opacity-85">
+                  ({sec.completedCount}/{sec.indices.length})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {saveError && (
         <div
@@ -2293,13 +2688,19 @@ export function DictationWorkspace({
         </div>
       )}
 
-      {/* TWO-FRAME VERTICAL LAYOUT: Top = Đoạn đã chép | Bottom = Câu đang gõ */}
-      <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-3 overflow-hidden p-4 sm:p-5">
-        {/* TOP PANE: Đoạn đã chép */}
+      {/* TWO-FRAME VERTICAL LAYOUT (or single centered drill pane for SHORT_DRILL) */}
+      <div
+        className={cn(
+          "mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-3 overflow-hidden p-4 sm:p-5",
+          isShortDrill && "justify-center",
+        )}
+      >
+        {/* TOP PANE: Đoạn đã chép (hidden on SHORT_DRILL) */}
+        {!isShortDrill && (
         <section
           aria-label="Đoạn đã chép"
           data-testid="dictation-transcript-pane"
-          className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs dark:border-[#2B2936] dark:bg-[#17161C]"
+          className="rise-chamfer-16 flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border border-[var(--border-default)] bg-[var(--surface-card)]"
         >
           <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 dark:border-[#2B2936] dark:bg-[#1E1C26]">
             <div className="flex items-center gap-2">
@@ -2399,27 +2800,28 @@ export function DictationWorkspace({
             )}
           </div>
         </section>
+        )}
 
         {/* BOTTOM PANE: Câu đang gõ */}
         <section
           aria-label="Câu đang gõ"
           data-testid="dictation-typing-pane"
-          className="flex shrink-0 flex-col gap-3 rounded-xl border-2 border-[#5538EE]/25 bg-white p-4 shadow-sm dark:border-[#5538EE]/40 dark:bg-[#17161C] sm:p-5"
+          className="rise-chamfer-16 flex shrink-0 flex-col gap-3 rounded-none border-2 border-[var(--brand-iris)]/35 bg-[var(--surface-card)] p-4 sm:p-5"
         >
           {phase === "finished" ? (
-            totalIncompleteCount > 0 || completedIndices.length < totalSentences ? (
-              <Card className="border-amber-300 bg-amber-50/80 text-center dark:border-amber-800 dark:bg-amber-950/30">
+            !isExercisePassed ? (
+              <Card className="rounded-none border-[var(--semantic-warning)] bg-[var(--semantic-warning-bg)] text-center">
                 <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-2">
-                  <AlertCircle className="h-8 w-8 text-rose-600" aria-hidden="true" />
-                  <h2 className="text-lg font-bold text-amber-950 dark:text-amber-100">
+                  <AlertCircle className="h-8 w-8 text-[var(--semantic-error)]" aria-hidden="true" />
+                  <h2 className="text-lg font-bold text-[var(--text-primary)]">
                     Chưa hoàn thành toàn bộ bài nghe chép
                   </h2>
-                  <p className="text-xs text-amber-900 dark:text-amber-200">
-                    Hoàn thành <strong>{completedIndices.length}/{totalSentences}</strong> câu ·{" "}
-                    <strong className="text-rose-700 dark:text-rose-300">
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Đúng <strong>{completedIndices.length}/{totalSentences}</strong> câu ({progressPercent}%) ·{" "}
+                    <strong className="text-[var(--semantic-error)]">
                       Chưa hoàn thành {totalIncompleteCount} câu
                     </strong>{" "}
-                    do chạm mốc tối đa 50 lần nghe. Hãy luyện nghe và chép lại để hoàn thành trọn vẹn bài!
+                    — cần ít nhất <strong>{passThresholdCount} câu (80%)</strong> để hoàn thành bài.
                   </p>
                   <div className="mt-2 flex flex-wrap justify-center gap-2">
                     <Button
@@ -2434,7 +2836,7 @@ export function DictationWorkspace({
                     </Button>
                     <Link
                       href="/student/dictation"
-                      className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                      className="inline-flex h-9 items-center rounded-none border border-[var(--border-default)] bg-[var(--surface-card)] px-3.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]"
                     >
                       Chọn bài khác
                     </Link>
@@ -2442,14 +2844,18 @@ export function DictationWorkspace({
                 </div>
               </Card>
             ) : (
-              <Card className="border-emerald-200 bg-emerald-50/70 text-center dark:border-emerald-800 dark:bg-emerald-950/30">
+              <Card className="rounded-none border-[var(--semantic-success)] bg-[var(--semantic-success-bg)] text-center">
                 <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-2">
-                  <Sparkles className="h-8 w-8 text-emerald-600" aria-hidden="true" />
-                  <h2 className="text-lg font-bold text-emerald-950 dark:text-emerald-100">
-                    Chúc mừng! Bạn đã hoàn thành toàn bộ {totalSentences} câu!
+                  <Sparkles className="h-8 w-8 text-[var(--semantic-success)]" aria-hidden="true" />
+                  <h2 className="text-lg font-bold text-[var(--text-primary)]">
+                    {totalIncompleteCount === 0
+                      ? `Chúc mừng! Bạn đã hoàn thành toàn bộ ${totalSentences} câu!`
+                      : `Hoàn thành bài! Đúng ${completedIndices.length}/${totalSentences} câu (${progressPercent}%)`}
                   </h2>
-                  <p className="text-xs text-emerald-800 dark:text-emerald-200">
-                    Toàn bộ đoạn văn đã được ghép hoàn chỉnh ở khung trên. Bạn có thể đọc lại hoặc làm lại bài để tăng tốc độ phản xạ.
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    {totalIncompleteCount > 0
+                      ? `Bạn đã đạt yêu cầu ≥ 80% (${totalIncompleteCount} câu bỏ qua / chưa hoàn thành).`
+                      : "Toàn bộ đoạn văn đã được ghép hoàn chỉnh. Bạn có thể đọc lại hoặc làm lại bài để tăng tốc độ phản xạ."}
                   </p>
                   <div className="mt-2 flex flex-wrap justify-center gap-2">
                     <Button
@@ -2464,7 +2870,7 @@ export function DictationWorkspace({
                     </Button>
                     <Link
                       href="/student/dictation"
-                      className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                      className="inline-flex h-9 items-center rounded-none border border-[var(--border-default)] bg-[var(--surface-card)] px-3.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]"
                     >
                       Chọn bài khác
                     </Link>
@@ -2518,6 +2924,38 @@ export function DictationWorkspace({
                       Giọng đọc chuẩn (TTS)
                     </span>
                   )}
+                  <div
+                    role="group"
+                    aria-label="Tự phát khi sang câu"
+                    className="flex flex-wrap items-center gap-1"
+                  >
+                    <span className="mr-1 text-[11px] font-semibold text-[var(--text-secondary)]">
+                      Tự phát khi sang câu:
+                    </span>
+                    {AUTOPLAY_OPTIONS.map((opt) => {
+                      const active = autoplayCount === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setAutoplayCount(opt.value);
+                            if (opt.value === 0) cancelAutoplayQueue();
+                            focusInput();
+                          }}
+                          className={cn(
+                            "h-7 rounded-none border px-2 text-[11px] font-semibold transition-colors",
+                            active
+                              ? "border-[var(--brand-iris)] bg-[var(--brand-iris)] text-white"
+                              : "border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:bg-[var(--surface-sunken)]",
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -2722,6 +3160,7 @@ export function DictationWorkspace({
                   value={inputValue}
                   onChange={(e) => {
                     if (phase === "checked_correct" || phase === "checked_incomplete") return;
+                    cancelAutoplayQueue();
                     setInputValue(e.target.value);
                     if (phase === "checked_wrong") {
                       setPhase("typing");
@@ -2765,44 +3204,52 @@ export function DictationWorkspace({
                     ? "Câu tiếp (Enter)"
                     : "Kiểm tra (Enter)"}
                 </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  onClick={skipCurrentSentence}
+                  data-testid="dictation-skip-btn"
+                >
+                  <SkipForward className="h-4 w-4" aria-hidden="true" />
+                  Bỏ qua câu này Alt + Shift
+                </Button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-                <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[var(--text-secondary)]">
+                <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
                   <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
                   Phím tắt:
                 </span>
                 <span>
-                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
+                  <kbd className="rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
                     Enter
                   </kbd>{" "}
-                  Kiểm tra → Enter lần 2 qua câu mới &amp; tự phát
+                  Kiểm tra
                 </span>
                 <span>
-                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
+                  <kbd className="rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
+                    Enter
+                  </kbd>{" "}
+                  lần 2 · Sang câu mới, tự phát audio
+                </span>
+                <span>
+                  <kbd className="rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
                     Tab
-                  </kbd>{" "}
-                  /{" "}
-                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
-                    F2
-                  </kbd>{" "}
-                  /{" "}
-                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
-                    Ctrl+Space
                   </kbd>{" "}
                   Nghe lại
                 </span>
                 <span>
-                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
+                  <kbd className="rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
+                    Alt + Shift
+                  </kbd>{" "}
+                  Bỏ qua câu
+                </span>
+                <span>
+                  <kbd className="rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
                     Shift+Tab
                   </kbd>{" "}
                   Đổi tốc độ
-                </span>
-                <span>
-                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
-                    Esc
-                  </kbd>{" "}
-                  Xóa dòng (nhấn lần 2 khi trống để chuyển focus thanh công cụ)
                 </span>
               </div>
             </>

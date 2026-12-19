@@ -20,9 +20,13 @@ import { ExamListeningReviewSplit } from "@/components/exam/result/exam-listenin
 import { ExamResultBreakdowns } from "@/components/exam/result/exam-result-breakdowns";
 import { ExamResultHero } from "@/components/exam/result/exam-result-hero";
 import { QueryState, SafeHtml } from "@/components/ui";
-import { examAttemptsApi, readingTranslationsApi } from "@/lib/api/endpoints";
+import {
+  dictationApi,
+  examAttemptsApi,
+  readingTranslationsApi,
+} from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
-import { examKeys } from "@/lib/api/query-keys";
+import { dictationKeys, examKeys } from "@/lib/api/query-keys";
 import type { ExamQuestionReviewItem } from "@/lib/api/types";
 import {
   COMPLETION_QUESTION_TYPES,
@@ -156,6 +160,31 @@ export default function StudentExamResultPage() {
       ),
     enabled: Boolean(result && result.skill === "READING"),
   });
+
+  const listeningDictationQuery = useQuery({
+    queryKey: dictationKeys.studentList(
+      undefined,
+      undefined,
+      1,
+      undefined,
+      false,
+      result?.testId ?? "",
+    ),
+    queryFn: () =>
+      dictationApi.list({
+        sourceExamTestId: result!.testId,
+        limit: 1,
+      }),
+    enabled: Boolean(result && result.skill === "LISTENING" && result.passed),
+  });
+
+  const linkedListeningDictation = listeningDictationQuery.data?.items?.[0] ?? null;
+  const listeningDictationHref =
+    result && result.skill === "LISTENING" && result.passed
+      ? linkedListeningDictation
+        ? `/student/dictation/${encodeURIComponent(linkedListeningDictation.id)}`
+        : `/student/dictation?sourceTestId=${encodeURIComponent(result.testId)}`
+      : null;
 
   const reviewItems = useMemo(
     () => reviewQuery.data?.items ?? [],
@@ -308,6 +337,7 @@ export default function StudentExamResultPage() {
               result={result}
               primaryTranslateHref={primaryTranslateHref}
               eligiblePassages={eligiblePassages}
+              listeningDictationHref={listeningDictationHref}
               retakeHref={retakeHref}
               backHref={practiceDetailHref}
               assignmentHref={assignmentHref}

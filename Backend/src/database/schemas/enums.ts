@@ -243,3 +243,11 @@ export enum MockExamPhase {
   SUBMITTED = 'SUBMITTED',
 }
 
+// ─── Dictation 2.0 ────────────────────────────────────────────────────────────
+
+export enum DictationKind {
+  LISTENING_SECTION = 'LISTENING_SECTION',
+  FULL_TEST = 'FULL_TEST',
+  SHORT_DRILL = 'SHORT_DRILL',
+}
+

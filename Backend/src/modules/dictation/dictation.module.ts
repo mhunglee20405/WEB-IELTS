@@ -9,6 +9,8 @@ import {
   DictationProgress,
   DictationProgressSchema,
 } from 'src/database/schemas/dictation-progress.schema';
+import { ExamAttempt, ExamAttemptSchema } from 'src/database/schemas/exam-attempt.schema';
+import { ExamTest, ExamTestSchema } from 'src/database/schemas/exam-test.schema';
 import {
   DictationController,
   TeacherDictationController,
@@ -21,6 +23,8 @@ import { DictationService } from './dictation.service';
       { name: DictationExercise.name, schema: DictationExerciseSchema },
       { name: DictationProgress.name, schema: DictationProgressSchema },
       { name: AudioAsset.name, schema: AudioAssetSchema },
+      { name: ExamTest.name, schema: ExamTestSchema },
+      { name: ExamAttempt.name, schema: ExamAttemptSchema },
     ]),
   ],
   controllers: [DictationController, TeacherDictationController],

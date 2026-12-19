@@ -1462,4 +1462,301 @@ describe('DictationService', () => {
       expect((getRes.progress?.sentenceStats[0] as any)?.incomplete).toBe(false);
     });
   });
+
+  describe('Dictation 2.0 — Listening transcript import, >25-word splitter, skip & 80% pass rule', () => {
+    it('importFromListeningTest strips speaker labels & [Q1]...[/Q1] tags, extracts [mm:ss] or word-weighted timings across AudioAsset.durationSeconds (R9), and flags >25-word sentences', async () => {
+      const testId = new Types.ObjectId();
+      const part1Id = new Types.ObjectId();
+      const part2Id = new Types.ObjectId();
+      const asset1Id = new Types.ObjectId();
+      const asset2Id = new Types.ObjectId();
+      const longSentence =
+        'While many municipal councils encourage residents to rely on regional commuter trains during busy weekday mornings, the aging bus network still handles most cross-town journeys across suburban neighborhoods.';
+
+      const examTestDoc = {
+        _id: testId,
+        title: 'Cambridge 19 Test 1 Listening',
+        difficulty: ExamDifficulty.TARGET_65,
+        skill: 'LISTENING',
+        createdBy: teacher._id,
+        parts: [
+          {
+            _id: part1Id,
+            ordinal: 1,
+            title: 'Section 1 — Hotel Booking',
+            audioAssetId: asset1Id,
+            transcript: [
+              '[00:05] Receptionist: [Q1]Good morning, welcome to the Harbour Hotel.[/Q1]',
+              '[00:12] Sara: I would like to book a double room for three nights starting Friday.',
+              `[00:20] Receptionist: [Q2]${longSentence}[/Q2]`,
+            ].join('\n'),
+          },
+          {
+            _id: part2Id,
+            ordinal: 2,
+            title: 'Section 2 — Museum Tour',
+            audioAssetId: asset2Id,
+            transcript: [
+              'Tour guide: The gallery opens at nine every morning.',
+              'Tour guide: Photography is allowed without a flash in all rooms.',
+            ].join('\n'),
+          },
+        ],
+      };
+
+      audioAssetModel.find.mockReturnValue(
+        mockExecQuery([
+          {
+            _id: asset1Id,
+            status: AudioAssetStatus.READY,
+            uploadedBy: teacher._id,
+            durationSeconds: 60,
+          },
+          {
+            _id: asset2Id,
+            status: AudioAssetStatus.READY,
+            uploadedBy: teacher._id,
+            durationSeconds: 40,
+          },
+        ]),
+      );
+      exerciseModel.create.mockImplementation(async (payload: any) => ({
+        _id: new Types.ObjectId(),
+        ...payload,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+
+      (service as any).examTestModel = {
+        findById: jest.fn().mockReturnValue(mockExecQuery(examTestDoc)),
+      };
+
+      // Single-part LISTENING_SECTION import with [mm:ss] timestamps
+      const sectionImport = await (service as any).importFromListeningTest(
+        { examTestId: testId.toHexString(), partId: part1Id.toHexString() },
+        teacher,
+      );
+      expect(sectionImport.kind).toBe('LISTENING_SECTION');
+      expect(sectionImport.sourceExamTestId).toBe(testId.toHexString());
+      expect(sectionImport.status).toBe(ExamTestStatus.DRAFT);
+      expect(sectionImport.audioAssetId).toBe(asset1Id.toHexString());
+      expect(sectionImport.sentences).toHaveLength(3);
+      expect(sectionImport.sentences[0].text).toBe(
+        'Good morning, welcome to the Harbour Hotel.',
+      );
+      expect(sectionImport.sentences[0].startTime).toBe(5);
+      expect(sectionImport.sentences[0].endTime).toBe(12);
+      expect(sectionImport.sentences[1].text).toBe(
+        'I would like to book a double room for three nights starting Friday.',
+      );
+      expect(sectionImport.sentences[1].startTime).toBe(12);
+      expect(sectionImport.sentences[1].endTime).toBe(20);
+      expect(sectionImport.sentences[2].text).not.toMatch(/Receptionist:|\[Q2\]|\[\/Q2\]/);
+      expect(sectionImport.sentences[2].startTime).toBe(20);
+      expect(sectionImport.sentences[2].endTime).toBeLessThanOrEqual(60);
+      expect(sectionImport.longSentenceCount).toBe(1);
+
+      // Single-part without [mm:ss] uses word-weighted proportional timings within AudioAsset.durationSeconds (40s)
+      const untimedImport = await (service as any).importFromListeningTest(
+        { examTestId: testId.toHexString(), partId: part2Id.toHexString() },
+        teacher,
+      );
+      expect(untimedImport.sentences).toHaveLength(2);
+      expect(untimedImport.sentences[0].text).toBe(
+        'The gallery opens at nine every morning.',
+      );
+      expect(untimedImport.sentences[0].startTime).toBe(0);
+      expect(untimedImport.sentences[0].endTime).toBeGreaterThan(0);
+      expect(untimedImport.sentences[1].startTime).toBe(
+        untimedImport.sentences[0].endTime,
+      );
+      expect(untimedImport.sentences[1].endTime).toBe(40);
+      expect(untimedImport.longSentenceCount).toBe(0);
+
+      // Multi-part FULL_TEST import retains section boundaries and per-section audio
+      const fullImport = await (service as any).importFromListeningTest(
+        { examTestId: testId.toHexString() },
+        teacher,
+      );
+      expect(fullImport.kind).toBe('FULL_TEST');
+      expect(fullImport.sentences).toHaveLength(5);
+      expect(fullImport.sentences[0].sectionOrdinal).toBe(1);
+      expect(fullImport.sentences[0].audioAssetId).toBe(asset1Id.toHexString());
+      expect(fullImport.sentences[3].sectionOrdinal).toBe(2);
+      expect(fullImport.sentences[3].audioAssetId).toBe(asset2Id.toHexString());
+      expect(fullImport.longSentenceCount).toBe(1);
+    });
+
+    it('splitSentence splits a 30-word sentence at its clause comma into two <=20-word sentences with fresh unique _ids and proportional timings', async () => {
+      const exId = new Types.ObjectId();
+      const longId = new Types.ObjectId();
+      const thirtyWordSentence =
+        'Although the municipal council expanded three regional commuter railway lines last autumn to ease morning traffic, thousands of local students still prefer cycling across the river park toward university buildings.';
+      expect(thirtyWordSentence.split(/\s+/).length).toBeGreaterThanOrEqual(29);
+
+      const doc: any = {
+        _id: exId,
+        title: 'Long Sentence Exercise',
+        difficulty: ExamDifficulty.INTERMEDIATE,
+        tags: [],
+        status: ExamTestStatus.PUBLISHED,
+        kind: 'LISTENING_SECTION',
+        contentVersion: 1,
+        editRevision: 1,
+        createdBy: teacher._id,
+        sentences: [
+          {
+            _id: longId,
+            order: 1,
+            text: thirtyWordSentence,
+            startTime: 10,
+            endTime: 40,
+          },
+        ],
+        save: jest.fn().mockImplementation(async function (this: any) {
+          return this;
+        }),
+      };
+      exerciseModel.findById.mockReturnValue(mockExecQuery(doc));
+
+      const updated = await (service as any).splitSentence(
+        exId.toHexString(),
+        longId.toHexString(),
+        teacher,
+      );
+
+      // Live published sentence stays isolated until publish()
+      expect(doc.sentences).toHaveLength(1);
+      expect(updated.hasUnpublishedDraft).toBe(true);
+      expect(updated.sentences).toHaveLength(2);
+      const [first, second] = updated.sentences;
+      expect(first.id).not.toBe(longId.toHexString());
+      expect(second.id).not.toBe(longId.toHexString());
+      expect(first.id).not.toBe(second.id);
+      expect(first.text.split(/\s+/).length).toBeLessThanOrEqual(20);
+      expect(second.text.split(/\s+/).length).toBeLessThanOrEqual(20);
+      expect(first.startTime).toBe(10);
+      expect(first.endTime).toBeGreaterThan(10);
+      expect(first.endTime).toBeLessThan(40);
+      expect(second.startTime).toBe(first.endTime);
+      expect(second.endTime).toBe(40);
+      expect(updated.longSentenceCount).toBe(0);
+    });
+
+    it('applies 80% pass rule with Alt+Shift skip: 8/10 completed + 2 skipped -> isCompleted=true; 7/10 completed + 3 skipped -> isCompleted=false; preserves completedAt & never lets skip override completed', async () => {
+      const exId = new Types.ObjectId();
+      const sentences = Array.from({ length: 10 }, (_, idx) => ({
+        _id: new Types.ObjectId(),
+        order: idx + 1,
+        text: `Sentence number ${idx + 1} for pass rule.`,
+      }));
+      exerciseModel.findOne.mockReturnValue(
+        mockExecQuery({
+          _id: exId,
+          title: 'Ten Sentence Exercise',
+          status: ExamTestStatus.PUBLISHED,
+          contentVersion: 1,
+          sentences,
+        }),
+      );
+
+      let dbProgress: any = null;
+      progressModel.findOne.mockImplementation(() => mockExecQuery(dbProgress));
+      progressModel.findOneAndUpdate.mockImplementation((_f: any, update: any) => {
+        dbProgress = {
+          ...(dbProgress ?? update.$setOnInsert ?? {}),
+          ...(update.$set ?? {}),
+          revision: (dbProgress?.revision ?? 0) + (update.$inc?.revision ?? 0),
+        };
+        if (update.$unset?.completedAt) delete dbProgress.completedAt;
+        return mockExecQuery(dbProgress);
+      });
+
+      const stats8of10 = sentences.map((s, idx) => ({
+        sentenceId: s._id.toHexString(),
+        sentenceIndex: idx,
+        listenCount: 2,
+        attempts: idx < 8 ? 1 : 0,
+        hintsUsed: 0,
+        completed: idx < 8,
+        incomplete: idx >= 8,
+        skipped: idx >= 8,
+        ...(idx < 8 ? { userText: s.text } : {}),
+      }));
+
+      const res8 = await service.saveProgress(
+        exId.toHexString(),
+        {
+          currentSentenceIndex: 9,
+          completedSentenceIndices: [0, 1, 2, 3, 4, 5, 6, 7],
+          completedSentenceIds: sentences.slice(0, 8).map((s) => s._id.toHexString()),
+          incompleteSentenceIds: sentences.slice(8).map((s) => s._id.toHexString()),
+          sentenceStats: stats8of10 as any,
+          contentVersion: 1,
+        },
+        student,
+      );
+      expect(res8.completedCount).toBe(8);
+      expect((res8 as any).skippedCount).toBe(2);
+      expect(res8.isCompleted).toBe(true);
+      expect(res8.sentenceStats[0]?.completedAt).toBeDefined();
+
+      // Skipping an already-completed sentence (index 0) MUST NOT override completed=true or wipe completedAt
+      const originalCompletedAt = res8.sentenceStats[0]?.completedAt;
+      const attemptOverride = await service.saveProgress(
+        exId.toHexString(),
+        {
+          currentSentenceIndex: 9,
+          completedSentenceIndices: [0],
+          completedSentenceIds: [sentences[0]!._id.toHexString()],
+          sentenceStats: [
+            {
+              sentenceId: sentences[0]!._id.toHexString(),
+              sentenceIndex: 0,
+              listenCount: 3,
+              attempts: 1,
+              hintsUsed: 0,
+              completed: false,
+              incomplete: true,
+              skipped: true,
+            } as any,
+          ],
+          contentVersion: 1,
+        },
+        student,
+      );
+      expect(attemptOverride.sentenceStats[0]?.completed).toBe(true);
+      expect((attemptOverride.sentenceStats[0] as any)?.skipped).toBeFalsy();
+      expect(attemptOverride.sentenceStats[0]?.completedAt).toBe(originalCompletedAt);
+
+      // 7/10 completed + 3/10 skipped -> isCompleted = false (70% < 80%)
+      dbProgress = null;
+      const stats7of10 = sentences.map((s, idx) => ({
+        sentenceId: s._id.toHexString(),
+        sentenceIndex: idx,
+        listenCount: 2,
+        attempts: idx < 7 ? 1 : 0,
+        hintsUsed: 0,
+        completed: idx < 7,
+        incomplete: idx >= 7,
+        skipped: idx >= 7,
+        ...(idx < 7 ? { userText: s.text } : {}),
+      }));
+      const res7 = await service.saveProgress(
+        exId.toHexString(),
+        {
+          currentSentenceIndex: 9,
+          completedSentenceIndices: [0, 1, 2, 3, 4, 5, 6],
+          completedSentenceIds: sentences.slice(0, 7).map((s) => s._id.toHexString()),
+          incompleteSentenceIds: sentences.slice(7).map((s) => s._id.toHexString()),
+          sentenceStats: stats7of10 as any,
+          contentVersion: 1,
+        },
+        student,
+      );
+      expect(res7.completedCount).toBe(7);
+      expect((res7 as any).skippedCount).toBe(3);
+      expect(res7.isCompleted).toBe(false);
+    });
+  });
 });

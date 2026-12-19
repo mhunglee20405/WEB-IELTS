@@ -1,6 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
-import { ExamDifficulty, ExamTestStatus } from './enums';
+import { DictationKind, ExamDifficulty, ExamTestStatus } from './enums';
 
 @Schema({ _id: true })
 export class DictationSentence {
@@ -31,6 +31,14 @@ export class DictationSentence {
   /** Optional Vietnamese translation revealed after completing the sentence */
   @Prop({ trim: true })
   translationVi?: string;
+
+  /** Optional source Listening section ordinal (1..4) for FULL_TEST imports */
+  @Prop({ type: Number, min: 1 })
+  sectionOrdinal?: number;
+
+  /** Optional source Listening section title for FULL_TEST imports */
+  @Prop({ trim: true })
+  sectionTitle?: string;
 }
 
 export const DictationSentenceSchema = SchemaFactory.createForClass(DictationSentence);
@@ -45,6 +53,19 @@ export class DictationDraftSnapshot {
 
   @Prop({ trim: true })
   description?: string;
+
+  @Prop({
+    type: String,
+    enum: Object.values(DictationKind),
+    default: DictationKind.LISTENING_SECTION,
+  })
+  kind?: DictationKind;
+
+  @Prop({ type: Types.ObjectId, ref: 'ExamTest' })
+  sourceExamTestId?: Types.ObjectId;
+
+  @Prop({ trim: true })
+  sourcePartId?: string;
 
   @Prop({
     type: String,
@@ -84,6 +105,19 @@ export class DictationExercise {
 
   @Prop({ trim: true })
   description?: string;
+
+  @Prop({
+    type: String,
+    enum: Object.values(DictationKind),
+    default: DictationKind.LISTENING_SECTION,
+  })
+  kind: DictationKind;
+
+  @Prop({ type: Types.ObjectId, ref: 'ExamTest' })
+  sourceExamTestId?: Types.ObjectId;
+
+  @Prop({ trim: true })
+  sourcePartId?: string;
 
   @Prop({
     type: String,
@@ -143,4 +177,6 @@ export const DictationExerciseSchema = SchemaFactory.createForClass(DictationExe
 
 DictationExerciseSchema.index({ status: 1, publishedAt: -1, createdAt: -1 });
 DictationExerciseSchema.index({ status: 1, difficulty: 1, publishedAt: -1 });
+DictationExerciseSchema.index({ status: 1, kind: 1, publishedAt: -1 });
+DictationExerciseSchema.index({ sourceExamTestId: 1, status: 1 });
 DictationExerciseSchema.index({ createdBy: 1, status: 1, updatedAt: -1 });

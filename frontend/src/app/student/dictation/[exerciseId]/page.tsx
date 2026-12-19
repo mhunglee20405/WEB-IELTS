@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { DictationWorkspace } from "@/components/dictation/dictation-workspace";
 import { QueryState } from "@/components/ui";
-import { dictationApi } from "@/lib/api/endpoints";
+import { dailyGoalsApi, dictationApi } from "@/lib/api/endpoints";
 import { dictationKeys } from "@/lib/api/query-keys";
 
 export default function StudentDictationExercisePage() {
@@ -19,15 +19,39 @@ export default function StudentDictationExercisePage() {
     staleTime: 0,
   });
 
+  const todayGoalsQuery = useQuery({
+    queryKey: ["student", "daily-goals", "today"],
+    queryFn: () => dailyGoalsApi.getStudentToday(),
+  });
+
+  const activeDictationGoal =
+    (todayGoalsQuery.data ?? []).find(
+      (g) =>
+        g.type === "DICTATION" &&
+        g.status !== "PAUSED" &&
+        g.status !== "ARCHIVED" &&
+        g.dictationExerciseId === exerciseId,
+    ) ??
+    (todayGoalsQuery.data ?? []).find(
+      (g) => g.type === "DICTATION" && g.status !== "PAUSED" && g.status !== "ARCHIVED",
+    ) ??
+    null;
+
   if (detailQuery.data) {
-    return <DictationWorkspace key={detailQuery.data.id} exercise={detailQuery.data} />;
+    return (
+      <DictationWorkspace
+        key={detailQuery.data.id}
+        exercise={detailQuery.data}
+        dailyGoal={activeDictationGoal}
+      />
+    );
   }
 
   return (
     <div className="mx-auto max-w-3xl space-y-4 p-6">
       <Link
         href="/student/dictation"
-        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+        className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-default)] bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]"
       >
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
         Quay lại danh sách bài Dictation

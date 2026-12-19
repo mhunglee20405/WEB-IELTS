@@ -1862,4 +1862,103 @@ export const StartMockExamResponseSchema = z.object({
   attempt: ExamAttemptDetailSchema,
 });
 
+// ---------------------------------------------------------------------------
+// Dictation 2.0 Schemas
+// ---------------------------------------------------------------------------
+
+export const ExamDifficultySchema = z.enum([
+  "FOUNDATION",
+  "INTERMEDIATE",
+  "TARGET_65",
+  "TARGET_75_PLUS",
+]);
+
+export const DictationKindSchema = z.enum([
+  "LISTENING_SECTION",
+  "FULL_TEST",
+  "SHORT_DRILL",
+]);
+
+export const DictationSentenceSchema = z.object({
+  id: z.string(),
+  order: z.number().int().min(1),
+  text: z.string(),
+  startTime: z.number().min(0).optional(),
+  endTime: z.number().min(0).optional(),
+  audioAssetId: z.string().optional(),
+  audioPlaybackUrl: z.string().optional(),
+  translationVi: z.string().optional(),
+  sectionOrdinal: z.number().int().min(1).optional(),
+  sectionTitle: z.string().optional(),
+});
+
+export const DictationSentenceStatSchema = z.object({
+  sentenceId: z.string().optional(),
+  sentenceIndex: z.number().int().min(0),
+  listenCount: z.number().int().min(0).max(50),
+  attempts: z.number().int().min(0),
+  hintsUsed: z.number().int().min(0).max(5),
+  completed: z.boolean(),
+  incomplete: z.boolean().optional(),
+  skipped: z.boolean().optional(),
+  userText: z.string().optional(),
+  completedAt: z.string().optional(),
+});
+
+export const DictationProgressSchema = z.object({
+  currentSentenceIndex: z.number().int().min(0),
+  completedSentenceIds: z.array(z.string()).optional(),
+  completedSentenceIndices: z.array(z.number().int().min(0)),
+  incompleteSentenceIds: z.array(z.string()).optional(),
+  incompleteSentenceIndices: z.array(z.number().int().min(0)).optional(),
+  skippedSentenceIds: z.array(z.string()).optional(),
+  completedCount: z.number().int().min(0),
+  incompleteCount: z.number().int().min(0).optional(),
+  skippedCount: z.number().int().min(0).optional(),
+  passThresholdCount: z.number().int().min(0).optional(),
+  totalSentences: z.number().int().min(0),
+  sentenceStats: z.array(DictationSentenceStatSchema),
+  totalListens: z.number().int().min(0),
+  revision: z.number().int().min(0).optional(),
+  resetCount: z.number().int().min(0).optional(),
+  contentVersion: z.number().int().min(1).optional(),
+  isCompleted: z.boolean(),
+  completedAt: z.string().optional(),
+});
+
+export const DictationExerciseSummarySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  subtitle: z.string().optional(),
+  description: z.string().optional(),
+  kind: DictationKindSchema.optional(),
+  sourceExamTestId: z.string().optional(),
+  sourcePartId: z.string().optional(),
+  difficulty: ExamDifficultySchema,
+  tags: z.array(z.string()),
+  status: ExamTestStatusSchema,
+  contentVersion: z.number().int().min(1).optional(),
+  editRevision: z.number().int().min(1).optional(),
+  hasUnpublishedDraft: z.boolean().optional(),
+  hasAudio: z.boolean(),
+  sentenceCount: z.number().int().min(0),
+  longSentenceCount: z.number().int().min(0).optional(),
+  sectionCount: z.number().int().min(1).optional(),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+  publishedAt: z.string().optional(),
+  progress: DictationProgressSchema.optional(),
+});
+
+export const DictationExerciseDetailSchema = DictationExerciseSummarySchema.extend({
+  audioAssetId: z.string().optional(),
+  audioPlaybackUrl: z.string().optional(),
+  sentences: z.array(DictationSentenceSchema),
+});
+
+export const ImportDictationFromListeningRequestSchema = z.object({
+  examTestId: z.string().min(1),
+  partId: z.string().min(1).optional(),
+});
+
 

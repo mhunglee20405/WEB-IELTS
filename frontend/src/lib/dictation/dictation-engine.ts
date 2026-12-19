@@ -1,6 +1,14 @@
 export const DICTATION_HINT_STEP = 10;
 export const MAX_DICTATION_LISTENS = 50;
 export const MAX_DICTATION_HINT_LEVEL = 5;
+export const DICTATION_LONG_SENTENCE_WORD_LIMIT = 25;
+export const DICTATION_PASS_RATIO = 0.8;
+
+export interface SplitDictationPart {
+  text: string;
+  startTime?: number;
+  endTime?: number;
+}
 
 export type DictationDiffStatus = "correct" | "wrong" | "missing" | "extra";
 
@@ -332,4 +340,132 @@ export function splitTranscriptIntoSentences(rawText: string): string[] {
     sentences.push(...parts);
   }
   return sentences;
+}
+
+export function countDictationWords(text: string): number {
+  return String(text || "")
+    .trim()
+    .split(/\s+/)
+    .filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
+}
+
+export function isLongDictationSentence(text: string): boolean {
+  return countDictationWords(text) > DICTATION_LONG_SENTENCE_WORD_LIMIT;
+}
+
+const SPLIT_CONJUNCTIONS = new Set([
+  "and",
+  "but",
+  "because",
+  "although",
+  "though",
+  "however",
+  "which",
+  "while",
+  "where",
+  "when",
+  "that",
+  "since",
+  "unless",
+  "so",
+  "yet",
+  "or",
+  "whereas",
+  "whether",
+  "after",
+  "before",
+  "until",
+  "if",
+]);
+
+export function splitLongDictationSentence(sentence: {
+  text: string;
+  startTime?: number;
+  endTime?: number;
+}): [SplitDictationPart, SplitDictationPart] {
+  const cleaned = String(sentence.text || "").replace(/\s+/g, " ").trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length < 2) {
+    return [{ text: cleaned }, { text: "" }];
+  }
+
+  const mid = words.length / 2;
+  const minSide = words.length >= 6 ? 3 : 1;
+
+  let bestPunctIdx = -1;
+  let bestPunctDist = Number.POSITIVE_INFINITY;
+  for (let i = minSide - 1; i < words.length - minSide; i++) {
+    const w = words[i]!;
+    const nextW = words[i + 1] ?? "";
+    const isPunctBreak =
+      /[,;:—–]$/.test(w) || nextW === "—" || nextW === "–" || nextW === "-";
+    if (isPunctBreak) {
+      const splitAfter = i + 1;
+      const dist = Math.abs(splitAfter - mid);
+      if (dist < bestPunctDist) {
+        bestPunctDist = dist;
+        bestPunctIdx = splitAfter;
+      }
+    }
+  }
+
+  let bestConjIdx = -1;
+  let bestConjDist = Number.POSITIVE_INFINITY;
+  if (bestPunctIdx === -1) {
+    for (let i = minSide; i <= words.length - minSide; i++) {
+      const norm = words[i]!
+        .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+        .toLowerCase();
+      if (SPLIT_CONJUNCTIONS.has(norm)) {
+        const dist = Math.abs(i - mid);
+        if (dist < bestConjDist) {
+          bestConjDist = dist;
+          bestConjIdx = i;
+        }
+      }
+    }
+  }
+
+  const splitIdx =
+    bestPunctIdx !== -1
+      ? bestPunctIdx
+      : bestConjIdx !== -1
+        ? bestConjIdx
+        : Math.ceil(mid);
+
+  const leftText = words
+    .slice(0, splitIdx)
+    .join(" ")
+    .replace(/[—–-]\s*$/, "")
+    .trim();
+  const rightText = words
+    .slice(splitIdx)
+    .join(" ")
+    .replace(/^[—–-]\s*/, "")
+    .trim();
+
+  const hasTiming =
+    typeof sentence.startTime === "number" &&
+    typeof sentence.endTime === "number" &&
+    Number.isFinite(sentence.startTime) &&
+    Number.isFinite(sentence.endTime) &&
+    sentence.endTime > sentence.startTime;
+
+  if (!hasTiming) {
+    return [{ text: leftText }, { text: rightText }];
+  }
+
+  const startTime = sentence.startTime!;
+  const endTime = sentence.endTime!;
+  const w1 = Math.max(1, countDictationWords(leftText));
+  const w2 = Math.max(1, countDictationWords(rightText));
+  let midTime = Number((startTime + ((endTime - startTime) * w1) / (w1 + w2)).toFixed(2));
+  if (midTime <= startTime || midTime >= endTime) {
+    midTime = (startTime + endTime) / 2;
+  }
+
+  return [
+    { text: leftText, startTime, endTime: midTime },
+    { text: rightText, startTime: midTime, endTime },
+  ];
 }

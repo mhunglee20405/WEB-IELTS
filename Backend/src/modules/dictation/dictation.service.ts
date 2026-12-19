@@ -21,7 +21,21 @@ import {
   DictationProgress,
   DictationProgressDocument,
 } from 'src/database/schemas/dictation-progress.schema';
-import { ExamDifficulty, ExamTestStatus } from 'src/database/schemas/enums';
+import {
+  ExamAttempt,
+  ExamAttemptDocument,
+} from 'src/database/schemas/exam-attempt.schema';
+import {
+  ExamTest,
+  ExamTestDocument,
+} from 'src/database/schemas/exam-test.schema';
+import {
+  AttemptStatus,
+  DictationKind,
+  ExamDifficulty,
+  ExamSkill,
+  ExamTestStatus,
+} from 'src/database/schemas/enums';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { isAdminActor } from 'src/common/utils/role.util';
 import { extractObjectId } from 'src/modules/exam-tests/mappers/exam-test.mapper';
@@ -29,9 +43,321 @@ import {
   CreateDictationExerciseDto,
   DictationQueryDto,
   DictationSentenceInputDto,
+  ImportDictationFromListeningDto,
   SaveDictationProgressDto,
   UpdateDictationExerciseDto,
 } from './dto/dictation.dto';
+
+export const DICTATION_LONG_SENTENCE_WORD_LIMIT = 25;
+export const DICTATION_PASS_RATIO = 0.8;
+
+export interface SplitDictationPart {
+  text: string;
+  startTime?: number;
+  endTime?: number;
+}
+
+export interface ParsedListeningSentence {
+  text: string;
+  startTime?: number;
+  endTime?: number;
+}
+
+export function countDictationWords(text: string): number {
+  return String(text || '')
+    .trim()
+    .split(/\s+/)
+    .filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
+}
+
+export function stripTranscriptDecorations(raw: string): string {
+  let cleaned = String(raw || '')
+    .replace(/\[\/?\s*Q\s*\d+(?:\s*[-–—]\s*\d+)?\s*\]/gi, ' ')
+    .replace(/\[(?:Audio|Music|Pause|Applause|Laughter)[^\]]*\]/gi, ' ')
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+
+  // Strip leading speaker prefix such as "Receptionist:", "Sara:", "Speaker 1:", "Tour guide:", "Dr. Smith:"
+  cleaned = cleaned.replace(
+    /^(?:[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z0-9.'-]+){0,3})\s*:\s+(?=\S)/,
+    '',
+  );
+
+  // Strip inline speaker prefix only when clearly not a clock time (e.g. "10:30") or URL ("http:")
+  cleaned = cleaned.replace(/\s+/g, ' ').trim();
+  return cleaned;
+}
+
+function splitTextIntoCleanSentences(rawText: string): string[] {
+  const clean = stripTranscriptDecorations(rawText);
+  if (!clean) return [];
+
+  // Protect common abbreviations from sentence boundary splits
+  const protectedText = clean.replace(
+    /\b(Mr|Mrs|Ms|Dr|Prof|St|Ave|Rd|e\.g|i\.e|vs|etc)\./gi,
+    '$1__ABBR_DOT__',
+  );
+  const rawParts = protectedText
+    .split(/(?<=[.!?])\s+(?=["'“‘(\[]?[A-Z0-9])/g)
+    .map((part) => part.replace(/__ABBR_DOT__/g, '.').replace(/\s+/g, ' ').trim())
+    .map((part) => stripTranscriptDecorations(part))
+    .filter((part) => countDictationWords(part) > 0);
+
+  return rawParts;
+}
+
+function parseTimestampSeconds(stamp: string): number {
+  const parts = stamp.split(':').map((n) => Number(n));
+  if (parts.length === 2) {
+    return parts[0]! * 60 + parts[1]!;
+  }
+  if (parts.length === 3) {
+    return parts[0]! * 3600 + parts[1]! * 60 + parts[2]!;
+  }
+  return 0;
+}
+
+function allocateProportionalTimings(
+  sentences: string[],
+  rangeStart: number,
+  rangeEnd: number,
+): ParsedListeningSentence[] {
+  if (sentences.length === 0) return [];
+  const safeStart = Math.max(0, Number.isFinite(rangeStart) ? rangeStart : 0);
+  const safeEnd = Math.max(safeStart + 0.5 * sentences.length, Number.isFinite(rangeEnd) ? rangeEnd : safeStart + sentences.length * 4);
+  const totalSpan = safeEnd - safeStart;
+  const wordCounts = sentences.map((s) => Math.max(1, countDictationWords(s)));
+  const totalWords = wordCounts.reduce((sum, w) => sum + w, 0) || sentences.length;
+
+  let cursor = safeStart;
+  return sentences.map((text, idx) => {
+    const isLast = idx === sentences.length - 1;
+    const rawStart = Number(cursor.toFixed(2));
+    const share = (wordCounts[idx]! / totalWords) * totalSpan;
+    const candidateEnd = isLast ? safeEnd : cursor + share;
+    const minEnd = rawStart + 0.05;
+    const maxAllowedEnd = isLast
+      ? safeEnd
+      : Math.max(minEnd, safeEnd - (sentences.length - 1 - idx) * 0.05);
+    const roundedEnd = Number(
+      Math.min(maxAllowedEnd, Math.max(minEnd, candidateEnd)).toFixed(2),
+    );
+    const finalEnd = roundedEnd > rawStart ? roundedEnd : Number((rawStart + 0.05).toFixed(2));
+    cursor = finalEnd;
+    return {
+      text,
+      startTime: rawStart,
+      endTime: finalEnd,
+    };
+  });
+}
+
+export function parseListeningTranscriptToSentences(
+  transcript: string,
+  knownDurationSeconds?: number,
+  options: { assignProportionalTimings?: boolean } = {},
+): ParsedListeningSentence[] {
+  const normalized = String(transcript || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .trim();
+  if (!normalized) return [];
+
+  const durationCap =
+    typeof knownDurationSeconds === 'number' &&
+    Number.isFinite(knownDurationSeconds) &&
+    knownDurationSeconds > 0
+      ? knownDurationSeconds
+      : undefined;
+
+  const tsRegex = /\[(\d{1,2}:\d{2}(?::\d{2})?)\]/g;
+  const matches: Array<{ index: number; endIndex: number; seconds: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = tsRegex.exec(normalized)) !== null) {
+    matches.push({
+      index: m.index,
+      endIndex: m.index + m[0].length,
+      seconds: parseTimestampSeconds(m[1]!),
+    });
+  }
+
+  if (matches.length > 0) {
+    const rawSegments: Array<{ startTime: number; rawEndTime?: number; texts: string[] }> = [];
+    for (let i = 0; i < matches.length; i++) {
+      const cur = matches[i]!;
+      const next = matches[i + 1];
+      const chunk = normalized.slice(cur.endIndex, next ? next.index : normalized.length);
+      const lineSentences = chunk
+        .split(/\n+/)
+        .flatMap((line) => splitTextIntoCleanSentences(line))
+        .filter((s) => countDictationWords(s) > 0);
+      if (lineSentences.length === 0) continue;
+      rawSegments.push({
+        startTime: cur.seconds,
+        rawEndTime: next?.seconds,
+        texts: lineSentences,
+      });
+    }
+
+    const result: ParsedListeningSentence[] = [];
+    for (let i = 0; i < rawSegments.length; i++) {
+      const seg = rawSegments[i]!;
+      const nextSegStart = rawSegments[i + 1]?.startTime;
+      const startTime = seg.startTime;
+      const totalSegWords = seg.texts.reduce((sum, s) => sum + countDictationWords(s), 0);
+      const fallbackEnd =
+        durationCap !== undefined && durationCap > startTime
+          ? durationCap
+          : startTime + Math.max(3, totalSegWords * 0.45);
+      let endTime = seg.rawEndTime ?? nextSegStart ?? fallbackEnd;
+      if (durationCap !== undefined && endTime > durationCap && durationCap > startTime) {
+        endTime = durationCap;
+      }
+      if (endTime <= startTime) {
+        endTime = startTime + Math.max(1, seg.texts.length);
+      }
+      result.push(...allocateProportionalTimings(seg.texts, startTime, endTime));
+    }
+    return result;
+  }
+
+  // No [mm:ss] markers — parse line by line and assign word-weighted proportional timings when audio exists
+  const allSentences = normalized
+    .split(/\n+/)
+    .flatMap((line) => splitTextIntoCleanSentences(line))
+    .filter((s) => countDictationWords(s) > 0);
+  if (allSentences.length === 0) return [];
+
+  const totalWords = allSentences.reduce((sum, s) => sum + countDictationWords(s), 0);
+  const assignTimings =
+    options.assignProportionalTimings !== false &&
+    (durationCap !== undefined || allSentences.length > 0);
+
+  if (!assignTimings) {
+    return allSentences.map((text) => ({ text }));
+  }
+
+  const totalDuration = durationCap ?? Math.max(60, Number((totalWords * 0.45).toFixed(2)));
+  return allocateProportionalTimings(allSentences, 0, totalDuration);
+}
+
+const SPLIT_CONJUNCTIONS = new Set([
+  'and',
+  'but',
+  'because',
+  'although',
+  'though',
+  'however',
+  'which',
+  'while',
+  'where',
+  'when',
+  'that',
+  'since',
+  'unless',
+  'so',
+  'yet',
+  'or',
+  'whereas',
+  'whether',
+  'after',
+  'before',
+  'until',
+  'if',
+]);
+
+export function splitLongDictationSentence(sentence: {
+  text: string;
+  startTime?: number;
+  endTime?: number;
+}): [SplitDictationPart, SplitDictationPart] {
+  const cleaned = String(sentence.text || '').replace(/\s+/g, ' ').trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length < 2) {
+    throw new BadRequestException('Câu quá ngắn để tách thành 2 câu.');
+  }
+
+  const mid = words.length / 2;
+  const minSide = words.length >= 6 ? 3 : 1;
+
+  // 1. Prefer natural punctuation clause boundaries (, ; : — – -) closest to midpoint
+  let bestPunctIdx = -1;
+  let bestPunctDist = Number.POSITIVE_INFINITY;
+  for (let i = minSide - 1; i < words.length - minSide; i++) {
+    const w = words[i]!;
+    const nextW = words[i + 1] ?? '';
+    const isPunctBreak =
+      /[,;:—–]$/.test(w) ||
+      nextW === '—' ||
+      nextW === '–' ||
+      nextW === '-';
+    if (isPunctBreak) {
+      const splitAfter = i + 1;
+      const dist = Math.abs(splitAfter - mid);
+      if (dist < bestPunctDist) {
+        bestPunctDist = dist;
+        bestPunctIdx = splitAfter;
+      }
+    }
+  }
+
+  // 2. Next prefer splitting right before a conjunction near midpoint
+  let bestConjIdx = -1;
+  let bestConjDist = Number.POSITIVE_INFINITY;
+  if (bestPunctIdx === -1) {
+    for (let i = minSide; i <= words.length - minSide; i++) {
+      const norm = words[i]!.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase();
+      if (SPLIT_CONJUNCTIONS.has(norm)) {
+        const dist = Math.abs(i - mid);
+        if (dist < bestConjDist) {
+          bestConjDist = dist;
+          bestConjIdx = i;
+        }
+      }
+    }
+  }
+
+  const splitIdx =
+    bestPunctIdx !== -1
+      ? bestPunctIdx
+      : bestConjIdx !== -1
+        ? bestConjIdx
+        : Math.ceil(mid);
+
+  const leftRaw = words.slice(0, splitIdx).join(' ').replace(/[—–-]\s*$/, '').trim();
+  const rightRaw = words.slice(splitIdx).join(' ').replace(/^[—–-]\s*/, '').trim();
+  const leftText = leftRaw || words[0]!;
+  const rightText = rightRaw || words.slice(1).join(' ');
+
+  const hasTiming =
+    typeof sentence.startTime === 'number' &&
+    typeof sentence.endTime === 'number' &&
+    Number.isFinite(sentence.startTime) &&
+    Number.isFinite(sentence.endTime) &&
+    sentence.endTime > sentence.startTime;
+
+  if (!hasTiming) {
+    return [{ text: leftText }, { text: rightText }];
+  }
+
+  const startTime = sentence.startTime!;
+  const endTime = sentence.endTime!;
+  const w1 = Math.max(1, countDictationWords(leftText));
+  const w2 = Math.max(1, countDictationWords(rightText));
+  const rawMid = startTime + ((endTime - startTime) * w1) / (w1 + w2);
+  let midTime = Number(rawMid.toFixed(2));
+  if (midTime <= startTime || midTime >= endTime) {
+    midTime = (startTime + endTime) / 2;
+  }
+
+  return [
+    { text: leftText, startTime, endTime: midTime },
+    { text: rightText, startTime: midTime, endTime },
+  ];
+}
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -227,6 +553,16 @@ function normalizeSentences(
         typeof s.translationVi === 'string' && s.translationVi.trim()
           ? s.translationVi.trim()
           : undefined;
+      const hasSectionOrdinal =
+        s.sectionOrdinal !== undefined && s.sectionOrdinal !== null;
+      const sectionOrdinal =
+        hasSectionOrdinal && Number.isInteger(Number(s.sectionOrdinal)) && Number(s.sectionOrdinal) >= 1
+          ? Number(s.sectionOrdinal)
+          : undefined;
+      const sectionTitle =
+        typeof s.sectionTitle === 'string' && s.sectionTitle.trim()
+          ? s.sectionTitle.trim()
+          : undefined;
 
       return {
         candidateId,
@@ -237,6 +573,8 @@ function normalizeSentences(
         audioAssetObjId,
         audioPlaybackUrl,
         translationVi,
+        sectionOrdinal,
+        sectionTitle,
       };
     })
     .filter((s): s is NonNullable<typeof s> => s !== null);
@@ -340,6 +678,8 @@ function normalizeSentences(
     ...(item.audioAssetObjId ? { audioAssetId: item.audioAssetObjId } : {}),
     ...(item.audioPlaybackUrl ? { audioPlaybackUrl: item.audioPlaybackUrl } : {}),
     ...(item.translationVi ? { translationVi: item.translationVi } : {}),
+    ...(item.sectionOrdinal !== undefined ? { sectionOrdinal: item.sectionOrdinal } : {}),
+    ...(item.sectionTitle ? { sectionTitle: item.sectionTitle } : {}),
   }));
 
   assertValidSentenceTimings(cleaned, hasSharedExerciseAudio);
@@ -357,6 +697,12 @@ export class DictationService {
     @Optional()
     @InjectModel(AudioAsset.name)
     private readonly audioAssetModel?: Model<AudioAssetDocument>,
+    @Optional()
+    @InjectModel(ExamTest.name)
+    private readonly examTestModel?: Model<ExamTestDocument>,
+    @Optional()
+    @InjectModel(ExamAttempt.name)
+    private readonly examAttemptModel?: Model<ExamAttemptDocument>,
   ) {}
 
   private async execQuery<T>(query: any): Promise<T> {
@@ -442,11 +788,14 @@ export class DictationService {
       audioAssetId: s.audioAssetId ? extractObjectId(s.audioAssetId) : undefined,
       audioPlaybackUrl: s.audioAssetId ? undefined : s.audioPlaybackUrl || undefined,
       translationVi: s.translationVi || undefined,
+      sectionOrdinal: s.sectionOrdinal ?? undefined,
+      sectionTitle: s.sectionTitle || undefined,
     };
   }
 
   private mapProgress(progress: any, sentences: any[], liveContentVersion = 1) {
     const sentenceCount = sentences.length;
+    const passThresholdCount = Math.ceil(sentenceCount * DICTATION_PASS_RATIO);
     if (!progress) {
       return {
         currentSentenceIndex: 0,
@@ -454,8 +803,11 @@ export class DictationService {
         completedSentenceIndices: [] as number[],
         incompleteSentenceIds: [] as string[],
         incompleteSentenceIndices: [] as number[],
+        skippedSentenceIds: [] as string[],
         completedCount: 0,
         incompleteCount: 0,
+        skippedCount: 0,
+        passThresholdCount,
         totalSentences: sentenceCount,
         sentenceStats: [] as any[],
         totalListens: 0,
@@ -479,6 +831,9 @@ export class DictationService {
     const rawIncompleteIds: string[] = Array.isArray(progress.incompleteSentenceIds)
       ? progress.incompleteSentenceIds.filter((v: any) => typeof v === 'string' && v.length > 0)
       : [];
+    const rawSkippedIds: string[] = Array.isArray(progress.skippedSentenceIds)
+      ? progress.skippedSentenceIds.filter((v: any) => typeof v === 'string' && v.length > 0)
+      : [];
     const rawStats: any[] = Array.isArray(progress.sentenceStats) ? progress.sentenceStats : [];
     const storedVersion =
       progress.contentVersion !== undefined ? Number(progress.contentVersion) : 1;
@@ -486,11 +841,13 @@ export class DictationService {
     const hasIdTracking =
       rawCompletedIds.length > 0 ||
       rawIncompleteIds.length > 0 ||
+      rawSkippedIds.length > 0 ||
       rawStats.some((st) => Boolean(st?.sentenceId)) ||
       progress.contentVersion !== undefined;
 
     const completedIndexSet = new Set<number>();
     const incompleteIndexSet = new Set<number>();
+    const skippedIndexSet = new Set<number>();
     if (hasIdTracking) {
       for (const sid of rawCompletedIds) {
         const idx = idToIndex.get(sid);
@@ -499,6 +856,13 @@ export class DictationService {
       for (const sid of rawIncompleteIds) {
         const idx = idToIndex.get(sid);
         if (idx !== undefined) incompleteIndexSet.add(idx);
+      }
+      for (const sid of rawSkippedIds) {
+        const idx = idToIndex.get(sid);
+        if (idx !== undefined && !completedIndexSet.has(idx)) {
+          skippedIndexSet.add(idx);
+          incompleteIndexSet.add(idx);
+        }
       }
     } else if (canFallbackToLegacyIndex) {
       for (const rawIdx of progress.completedSentenceIndices || []) {
@@ -540,20 +904,27 @@ export class DictationService {
       const forcedIncomplete =
         !prev?.completed &&
         (Boolean(st.incomplete) ||
+          Boolean(st.skipped) ||
           incompleteIndexSet.has(idx) ||
+          skippedIndexSet.has(idx) ||
           (!st.completed && listenCount >= 50));
 
       const completed = forcedIncomplete
         ? false
         : Boolean(prev?.completed || st.completed || completedIndexSet.has(idx));
       const incomplete = completed ? false : Boolean(prev?.incomplete || forcedIncomplete);
+      const skipped = completed
+        ? false
+        : Boolean(prev?.skipped || st.skipped || skippedIndexSet.has(idx));
 
       if (completed) {
         completedIndexSet.add(idx);
         incompleteIndexSet.delete(idx);
+        skippedIndexSet.delete(idx);
       } else if (incomplete) {
         completedIndexSet.delete(idx);
         incompleteIndexSet.add(idx);
+        if (skipped) skippedIndexSet.add(idx);
       }
 
       const resolvedUserText =
@@ -571,6 +942,7 @@ export class DictationService {
         hintsUsed,
         completed,
         incomplete,
+        ...(skipped ? { skipped: true } : {}),
         userText: resolvedUserText,
         ...(completedAt ? { completedAt } : {}),
       });
@@ -586,25 +958,32 @@ export class DictationService {
       .filter((idx) => !completedIndexSet.has(idx))
       .sort((a, b) => a - b);
     const incompleteIds = incompleteIndices.map((idx) => sentenceIds[idx]!);
+    const skippedIndices = Array.from(skippedIndexSet)
+      .filter((idx) => !completedIndexSet.has(idx))
+      .sort((a, b) => a - b);
+    const skippedIds = skippedIndices.map((idx) => sentenceIds[idx]!);
     const mappedStats = Array.from(mappedStatsByIndex.values()).sort(
       (a, b) => a.sentenceIndex - b.sentenceIndex,
     );
     const allIncompleteSet = new Set<number>(incompleteIndices);
     for (const st of mappedStats) {
-      if (st.incomplete && !completedIndexSet.has(st.sentenceIndex)) {
+      if ((st.incomplete || st.skipped) && !completedIndexSet.has(st.sentenceIndex)) {
         allIncompleteSet.add(st.sentenceIndex);
       }
     }
     const totalListens = mappedStats.reduce((sum, st) => sum + st.listenCount, 0);
 
-    // Strictly derive completion from current valid sentences (fixes M4 & H6)
-    const isCompleted = sentenceCount > 0 && completedIndices.length >= sentenceCount;
+    // Dictation 2.0: 80% pass rule once all sentences are resolved (completed or skipped/incomplete)
+    const resolvedSet = new Set<number>([...completedIndexSet, ...allIncompleteSet]);
+    const isCompleted =
+      sentenceCount > 0 &&
+      resolvedSet.size >= sentenceCount &&
+      completedIndices.length >= passThresholdCount;
 
     let resolvedCurrentIndex = Math.min(
       Math.max(0, Number(progress.currentSentenceIndex) || 0),
       Math.max(0, sentenceCount - 1),
     );
-    const resolvedSet = new Set<number>([...completedIndexSet, ...incompleteIndexSet]);
     if (!isCompleted && completedIndexSet.has(resolvedCurrentIndex)) {
       const firstUnresolved = sentenceIds.findIndex((_sid, idx) => !resolvedSet.has(idx));
       if (firstUnresolved >= 0) {
@@ -618,8 +997,11 @@ export class DictationService {
       completedSentenceIndices: completedIndices,
       incompleteSentenceIds: incompleteIds,
       incompleteSentenceIndices: incompleteIndices,
+      skippedSentenceIds: skippedIds,
       completedCount: completedIndices.length,
       incompleteCount: allIncompleteSet.size,
+      skippedCount: skippedIds.length,
+      passThresholdCount,
       totalSentences: sentenceCount,
       sentenceStats: mappedStats,
       totalListens,
@@ -651,12 +1033,29 @@ export class DictationService {
     const src = this.getEffectiveSource(doc, options.useDraft);
     const sentences = Array.isArray(src.sentences) ? src.sentences : [];
     const sentenceCount = sentences.length;
+    const longSentenceCount = sentences.filter(
+      (s: any) => countDictationWords(String(s?.text || '')) > DICTATION_LONG_SENTENCE_WORD_LIMIT,
+    ).length;
+    const distinctSections = new Set<number>(
+      sentences
+        .map((s: any) => Number(s?.sectionOrdinal))
+        .filter((n: number) => Number.isInteger(n) && n >= 1),
+    );
     const liveContentVersion = Math.max(1, Number(doc.contentVersion) || 1);
+    const resolvedKind: DictationKind =
+      src.kind ?? doc.kind ?? DictationKind.LISTENING_SECTION;
+    const resolvedSourceExamTestId = src.sourceExamTestId ?? doc.sourceExamTestId;
+    const resolvedSourcePartId = src.sourcePartId ?? doc.sourcePartId;
     return {
       id: extractObjectId(doc._id),
       title: src.title,
       subtitle: src.subtitle || undefined,
       description: src.description || undefined,
+      kind: resolvedKind,
+      sourceExamTestId: resolvedSourceExamTestId
+        ? extractObjectId(resolvedSourceExamTestId)
+        : undefined,
+      sourcePartId: resolvedSourcePartId || undefined,
       difficulty: src.difficulty ?? ExamDifficulty.INTERMEDIATE,
       tags: Array.isArray(src.tags) ? src.tags : [],
       status: doc.status ?? ExamTestStatus.DRAFT,
@@ -669,6 +1068,8 @@ export class DictationService {
           sentences.some((s: any) => s.audioAssetId || s.audioPlaybackUrl),
       ),
       sentenceCount,
+      longSentenceCount,
+      ...(distinctSections.size > 0 ? { sectionCount: distinctSections.size } : {}),
       createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
       updatedAt:
         options.useDraft && doc.draft?.updatedAt
@@ -718,6 +1119,21 @@ export class DictationService {
     }
     if (query.status) {
       andClauses.push({ status: query.status });
+    }
+    if (query.kind) {
+      andClauses.push({
+        $or: [
+          { draft: { $exists: true, $ne: null }, 'draft.kind': query.kind },
+          {
+            $and: [
+              { $or: [{ draft: { $exists: false } }, { draft: null }] },
+              query.kind === DictationKind.LISTENING_SECTION
+                ? { $or: [{ kind: query.kind }, { kind: { $exists: false } }] }
+                : { kind: query.kind },
+            ],
+          },
+        ],
+      });
     }
     if (query.difficulty) {
       // FR-M5: Match effective teacher view (`doc.draft` when present, otherwise live `doc`)
@@ -833,11 +1249,21 @@ export class DictationService {
       ),
     );
 
+    let sourceExamTestId: Types.ObjectId | undefined;
+    if (dto.sourceExamTestId && Types.ObjectId.isValid(dto.sourceExamTestId.trim())) {
+      sourceExamTestId = new Types.ObjectId(dto.sourceExamTestId.trim());
+    }
+
     const created = await this.exerciseModel.create({
       title,
       subtitle: typeof dto.subtitle === 'string' ? dto.subtitle.trim() || undefined : undefined,
       description:
         typeof dto.description === 'string' ? dto.description.trim() || undefined : undefined,
+      kind: dto.kind ?? DictationKind.LISTENING_SECTION,
+      ...(sourceExamTestId ? { sourceExamTestId } : {}),
+      ...(typeof dto.sourcePartId === 'string' && dto.sourcePartId.trim()
+        ? { sourcePartId: dto.sourcePartId.trim() }
+        : {}),
       difficulty: dto.difficulty ?? ExamDifficulty.INTERMEDIATE,
       tags,
       audioAssetId,
@@ -850,6 +1276,376 @@ export class DictationService {
     });
 
     return this.mapExerciseDetail(created);
+  }
+
+  async importFromListeningTest(
+    dto: ImportDictationFromListeningDto,
+    actor: UserDocument,
+  ) {
+    if (!this.examTestModel) {
+      throw new BadRequestException('Chưa cấu hình mô-đun đề thi Listening.');
+    }
+    if (!dto?.examTestId || !Types.ObjectId.isValid(dto.examTestId.trim())) {
+      throw new NotFoundException('Không tìm thấy đề thi Listening.');
+    }
+
+    const examTest = await this.execQuery<any>(
+      this.examTestModel.findById(dto.examTestId.trim()),
+    );
+    if (!examTest) {
+      throw new NotFoundException('Không tìm thấy đề thi Listening.');
+    }
+    if (examTest.skill !== ExamSkill.LISTENING) {
+      throw new BadRequestException('Chỉ hỗ trợ nhập transcript từ đề kỹ năng LISTENING.');
+    }
+    if (!isAdminActor(actor) && extractObjectId(examTest.createdBy) !== extractObjectId(actor._id)) {
+      throw new ForbiddenException(
+        'Bạn không có quyền nhập nội dung từ đề Listening của giảng viên khác.',
+      );
+    }
+
+    const rawParts: any[] = Array.isArray(examTest.parts) ? [...examTest.parts] : [];
+    rawParts.sort((a, b) => (Number(a?.ordinal) || 0) - (Number(b?.ordinal) || 0));
+
+    const trimmedPartId = typeof dto.partId === 'string' && dto.partId.trim() ? dto.partId.trim() : undefined;
+    let targetParts: any[];
+    let kind: DictationKind;
+    if (trimmedPartId) {
+      const matched = rawParts.find((p) => extractObjectId(p?._id) === trimmedPartId);
+      if (!matched) {
+        throw new NotFoundException('Không tìm thấy section Listening đã chọn.');
+      }
+      targetParts = [matched];
+      kind = DictationKind.LISTENING_SECTION;
+    } else {
+      targetParts = rawParts;
+      kind = DictationKind.FULL_TEST;
+    }
+
+    if (targetParts.length === 0) {
+      throw new BadRequestException('Đề Listening chưa có section nào để nhập.');
+    }
+
+    // Load AudioAsset metadata for durationSeconds & ownership/READY validation
+    const partAssetIds = Array.from(
+      new Set(
+        targetParts
+          .map((p) => (p?.audioAssetId ? extractObjectId(p.audioAssetId) : ''))
+          .filter((id) => id && Types.ObjectId.isValid(id)),
+      ),
+    );
+    const assetMap = new Map<string, any>();
+    if (
+      partAssetIds.length > 0 &&
+      this.audioAssetModel &&
+      typeof this.audioAssetModel.find === 'function'
+    ) {
+      const assets = (await this.execQuery<any[]>(
+        this.audioAssetModel.find({
+          _id: { $in: partAssetIds.map((id) => new Types.ObjectId(id)) },
+        }),
+      )) ?? [];
+      for (const asset of assets) {
+        if (asset?._id) assetMap.set(extractObjectId(asset._id), asset);
+      }
+    }
+
+    const isSinglePart = Boolean(trimmedPartId);
+    const singlePart = isSinglePart ? targetParts[0]! : undefined;
+    const exerciseAudioAssetId =
+      isSinglePart && singlePart?.audioAssetId && Types.ObjectId.isValid(extractObjectId(singlePart.audioAssetId))
+        ? new Types.ObjectId(extractObjectId(singlePart.audioAssetId))
+        : undefined;
+    const exerciseAudioPlaybackUrl =
+      isSinglePart && !exerciseAudioAssetId
+        ? sanitizeStaticPlaybackUrl(singlePart?.audioPlaybackUrl, false)
+        : undefined;
+
+    const importedSentences: Array<{
+      _id: Types.ObjectId;
+      order: number;
+      text: string;
+      startTime?: number;
+      endTime?: number;
+      audioAssetId?: Types.ObjectId;
+      audioPlaybackUrl?: string;
+      sectionOrdinal?: number;
+      sectionTitle?: string;
+    }> = [];
+
+    for (const part of targetParts) {
+      const transcript = typeof part?.transcript === 'string' ? part.transcript : '';
+      if (!transcript.trim()) continue;
+      const partAssetIdStr = part?.audioAssetId ? extractObjectId(part.audioAssetId) : '';
+      const assetMeta = partAssetIdStr ? assetMap.get(partAssetIdStr) : undefined;
+      const knownDuration =
+        typeof assetMeta?.durationSeconds === 'number' && assetMeta.durationSeconds > 0
+          ? assetMeta.durationSeconds
+          : typeof part?.durationSeconds === 'number' && part.durationSeconds > 0
+            ? part.durationSeconds
+            : undefined;
+
+      const parsed = parseListeningTranscriptToSentences(transcript, knownDuration, {
+        assignProportionalTimings: Boolean(
+          partAssetIdStr || part?.audioPlaybackUrl || knownDuration,
+        ),
+      });
+      if (parsed.length === 0) continue;
+
+      const partAudioAssetObjId =
+        !isSinglePart && partAssetIdStr && Types.ObjectId.isValid(partAssetIdStr)
+          ? new Types.ObjectId(partAssetIdStr)
+          : undefined;
+      const partAudioPlaybackUrl =
+        !isSinglePart && !partAudioAssetObjId
+          ? sanitizeStaticPlaybackUrl(part?.audioPlaybackUrl, false)
+          : undefined;
+
+      for (const s of parsed) {
+        importedSentences.push({
+          _id: new Types.ObjectId(),
+          order: importedSentences.length + 1,
+          text: s.text,
+          ...(s.startTime !== undefined ? { startTime: s.startTime } : {}),
+          ...(s.endTime !== undefined ? { endTime: s.endTime } : {}),
+          ...(partAudioAssetObjId ? { audioAssetId: partAudioAssetObjId } : {}),
+          ...(partAudioPlaybackUrl ? { audioPlaybackUrl: partAudioPlaybackUrl } : {}),
+          sectionOrdinal: Number(part?.ordinal) || 1,
+          ...(typeof part?.title === 'string' && part.title.trim()
+            ? { sectionTitle: part.title.trim() }
+            : {}),
+        });
+      }
+    }
+
+    if (importedSentences.length === 0) {
+      throw new BadRequestException(
+        'Đề Listening chưa có nội dung transcript hợp lệ để tạo bài nghe chép.',
+      );
+    }
+
+    const hasSharedAudio = Boolean(exerciseAudioAssetId || exerciseAudioPlaybackUrl);
+    await this.validateAudioAssetsAccess(
+      exerciseAudioAssetId,
+      importedSentences,
+      actor,
+      new Set(),
+      hasSharedAudio,
+    );
+
+    const validDifficulties = Object.values(ExamDifficulty) as string[];
+    const difficulty = validDifficulties.includes(String(examTest.difficulty))
+      ? (examTest.difficulty as ExamDifficulty)
+      : ExamDifficulty.INTERMEDIATE;
+
+    const title = isSinglePart
+      ? `${examTest.title} — ${singlePart?.title || `Section ${singlePart?.ordinal ?? 1}`}`
+      : `${examTest.title} — Full Test Dictation`;
+
+    const tags = Array.from(
+      new Set(
+        [
+          'Listening',
+          kind === DictationKind.FULL_TEST ? 'Full Test' : `Section ${singlePart?.ordinal ?? 1}`,
+          ...(Array.isArray(examTest.tags) ? examTest.tags : []),
+        ]
+          .filter((t): t is string => typeof t === 'string')
+          .map((t) => t.trim())
+          .filter(Boolean),
+      ),
+    );
+
+    const created = await this.exerciseModel.create({
+      title,
+      subtitle: isSinglePart
+        ? `Nhập tự động từ đề Listening (${singlePart?.title || `Section ${singlePart?.ordinal ?? 1}`})`
+        : `Nhập tự động toàn bộ ${targetParts.length} section từ đề Listening`,
+      kind,
+      sourceExamTestId: new Types.ObjectId(extractObjectId(examTest._id)),
+      ...(trimmedPartId ? { sourcePartId: trimmedPartId } : {}),
+      difficulty,
+      tags,
+      ...(exerciseAudioAssetId ? { audioAssetId: exerciseAudioAssetId } : {}),
+      ...(exerciseAudioPlaybackUrl ? { audioPlaybackUrl: exerciseAudioPlaybackUrl } : {}),
+      sentences: importedSentences,
+      contentVersion: 1,
+      editRevision: 1,
+      status: ExamTestStatus.DRAFT,
+      createdBy: actor._id,
+    });
+
+    return this.mapExerciseDetail(created);
+  }
+
+  async splitSentence(id: string, sentenceId: string, actor: UserDocument) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new NotFoundException('Không tìm thấy bài nghe chép chính tả.');
+    }
+    const doc = await this.exerciseModel.findById(id).exec();
+    if (!doc) {
+      throw new NotFoundException('Không tìm thấy bài nghe chép chính tả.');
+    }
+    this.assertOwnerOrAdmin(doc, actor);
+
+    const isolateInDraft =
+      doc.status === ExamTestStatus.PUBLISHED || Boolean(doc.draft);
+    const base = isolateInDraft && doc.draft ? doc.draft : doc;
+    const workingSentences: any[] = Array.isArray(base.sentences) ? base.sentences : [];
+    const targetIdx = workingSentences.findIndex(
+      (s) => s?._id && extractObjectId(s._id) === sentenceId,
+    );
+    if (targetIdx === -1) {
+      throw new NotFoundException('Không tìm thấy câu cần tách.');
+    }
+
+    const target = workingSentences[targetIdx]!;
+    const [part1, part2] = splitLongDictationSentence({
+      text: String(target.text || ''),
+      startTime: target.startTime ?? undefined,
+      endTime: target.endTime ?? undefined,
+    });
+
+    const sharedMeta = {
+      ...(target.audioAssetId
+        ? { audioAssetId: new Types.ObjectId(extractObjectId(target.audioAssetId)) }
+        : {}),
+      ...(target.audioAssetId
+        ? {}
+        : target.audioPlaybackUrl
+          ? { audioPlaybackUrl: target.audioPlaybackUrl }
+          : {}),
+      ...(target.sectionOrdinal !== undefined
+        ? { sectionOrdinal: target.sectionOrdinal }
+        : {}),
+      ...(target.sectionTitle ? { sectionTitle: target.sectionTitle } : {}),
+    };
+
+    const splitPair = [
+      {
+        _id: new Types.ObjectId(),
+        order: targetIdx + 1,
+        text: part1.text,
+        ...(part1.startTime !== undefined ? { startTime: part1.startTime } : {}),
+        ...(part1.endTime !== undefined ? { endTime: part1.endTime } : {}),
+        ...sharedMeta,
+        ...(target.translationVi ? { translationVi: target.translationVi } : {}),
+      },
+      {
+        _id: new Types.ObjectId(),
+        order: targetIdx + 2,
+        text: part2.text,
+        ...(part2.startTime !== undefined ? { startTime: part2.startTime } : {}),
+        ...(part2.endTime !== undefined ? { endTime: part2.endTime } : {}),
+        ...sharedMeta,
+      },
+    ];
+
+    const nextSentences = [
+      ...workingSentences.slice(0, targetIdx),
+      ...splitPair,
+      ...workingSentences.slice(targetIdx + 1),
+    ].map((s, idx) => ({
+      _id:
+        idx === targetIdx || idx === targetIdx + 1
+          ? s._id
+          : s._id
+            ? new Types.ObjectId(extractObjectId(s._id))
+            : new Types.ObjectId(),
+      order: idx + 1,
+      text: s.text,
+      ...(s.startTime !== undefined ? { startTime: s.startTime } : {}),
+      ...(s.endTime !== undefined ? { endTime: s.endTime } : {}),
+      ...(s.audioAssetId
+        ? { audioAssetId: new Types.ObjectId(extractObjectId(s.audioAssetId)) }
+        : {}),
+      ...(s.audioAssetId
+        ? {}
+        : s.audioPlaybackUrl
+          ? { audioPlaybackUrl: s.audioPlaybackUrl }
+          : {}),
+      ...(s.translationVi ? { translationVi: s.translationVi } : {}),
+      ...(s.sectionOrdinal !== undefined ? { sectionOrdinal: s.sectionOrdinal } : {}),
+      ...(s.sectionTitle ? { sectionTitle: s.sectionTitle } : {}),
+    }));
+
+    const hasSharedAudio = Boolean(base.audioAssetId || base.audioPlaybackUrl);
+    assertValidSentenceTimings(nextSentences, hasSharedAudio);
+
+    const currentEditRevision = Math.max(1, Number(doc.editRevision) || 1);
+    const nextEditRevision = currentEditRevision + 1;
+
+    if (isolateInDraft) {
+      const nextDraft = {
+        title: base.title,
+        subtitle: base.subtitle,
+        description: base.description,
+        kind: (base as any).kind ?? doc.kind ?? DictationKind.LISTENING_SECTION,
+        sourceExamTestId: (base as any).sourceExamTestId ?? doc.sourceExamTestId,
+        sourcePartId: (base as any).sourcePartId ?? doc.sourcePartId,
+        difficulty: base.difficulty,
+        tags: Array.isArray(base.tags) ? [...base.tags] : [],
+        audioAssetId: base.audioAssetId
+          ? new Types.ObjectId(extractObjectId(base.audioAssetId))
+          : undefined,
+        audioPlaybackUrl: base.audioAssetId ? undefined : base.audioPlaybackUrl,
+        sentences: nextSentences as any,
+        updatedAt: new Date(),
+      };
+
+      if (typeof this.exerciseModel.findOneAndUpdate === 'function') {
+        const atomicFilter: Record<string, any> = {
+          _id: doc._id,
+          ...(currentEditRevision === 1
+            ? { $or: [{ editRevision: 1 }, { editRevision: { $exists: false } }] }
+            : { editRevision: currentEditRevision }),
+        };
+        const updatedDoc = await this.exerciseModel
+          .findOneAndUpdate(
+            atomicFilter,
+            { $set: { draft: nextDraft, editRevision: nextEditRevision } },
+            { new: true },
+          )
+          .exec();
+        if (!updatedDoc) {
+          throw new ConflictException(
+            'Bài nghe chép đã được chỉnh sửa đồng thời từ phiên khác. Vui lòng tải lại.',
+          );
+        }
+        return this.mapExerciseDetail(updatedDoc, undefined, { useDraft: true });
+      }
+
+      doc.draft = nextDraft;
+      doc.editRevision = nextEditRevision;
+      const saved = await doc.save();
+      return this.mapExerciseDetail(saved, undefined, { useDraft: true });
+    }
+
+    if (typeof this.exerciseModel.findOneAndUpdate === 'function') {
+      const atomicFilter: Record<string, any> = {
+        _id: doc._id,
+        ...(currentEditRevision === 1
+          ? { $or: [{ editRevision: 1 }, { editRevision: { $exists: false } }] }
+          : { editRevision: currentEditRevision }),
+      };
+      const updatedDoc = await this.exerciseModel
+        .findOneAndUpdate(
+          atomicFilter,
+          { $set: { sentences: nextSentences, editRevision: nextEditRevision } },
+          { new: true },
+        )
+        .exec();
+      if (!updatedDoc) {
+        throw new ConflictException(
+          'Bài nghe chép đã được chỉnh sửa đồng thời từ phiên khác. Vui lòng tải lại.',
+        );
+      }
+      return this.mapExerciseDetail(updatedDoc);
+    }
+
+    doc.sentences = nextSentences as any;
+    doc.editRevision = nextEditRevision;
+    const saved = await doc.save();
+    return this.mapExerciseDetail(saved);
   }
 
   async update(id: string, dto: UpdateDictationExerciseDto, actor: UserDocument) {
@@ -916,6 +1712,30 @@ export class DictationService {
           : undefined;
 
     const nextDifficulty = dto.difficulty !== undefined ? dto.difficulty : base.difficulty;
+    const nextKind: DictationKind =
+      dto.kind !== undefined
+        ? dto.kind
+        : ((base as any).kind ?? doc.kind ?? DictationKind.LISTENING_SECTION);
+    let nextSourceExamTestId: Types.ObjectId | undefined = (base as any).sourceExamTestId
+      ? new Types.ObjectId(extractObjectId((base as any).sourceExamTestId))
+      : doc.sourceExamTestId
+        ? new Types.ObjectId(extractObjectId(doc.sourceExamTestId))
+        : undefined;
+    if (dto.sourceExamTestId !== undefined) {
+      if (dto.sourceExamTestId === null || dto.sourceExamTestId === '') {
+        nextSourceExamTestId = undefined;
+      } else if (Types.ObjectId.isValid(dto.sourceExamTestId.trim())) {
+        nextSourceExamTestId = new Types.ObjectId(dto.sourceExamTestId.trim());
+      } else {
+        throw new BadRequestException('sourceExamTestId không đúng định dạng ObjectId.');
+      }
+    }
+    const nextSourcePartId =
+      dto.sourcePartId === undefined
+        ? ((base as any).sourcePartId ?? doc.sourcePartId)
+        : typeof dto.sourcePartId === 'string' && dto.sourcePartId.trim()
+          ? dto.sourcePartId.trim()
+          : undefined;
 
     const nextTags =
       dto.tags !== undefined
@@ -973,6 +1793,8 @@ export class DictationService {
             ...(s.audioAssetId ? { audioAssetId: new Types.ObjectId(extractObjectId(s.audioAssetId)) } : {}),
             ...(s.audioAssetId ? {} : s.audioPlaybackUrl ? { audioPlaybackUrl: s.audioPlaybackUrl } : {}),
             ...(s.translationVi ? { translationVi: s.translationVi } : {}),
+            ...(s.sectionOrdinal !== undefined ? { sectionOrdinal: s.sectionOrdinal } : {}),
+            ...(s.sectionTitle ? { sectionTitle: s.sectionTitle } : {}),
           }));
 
     assertValidSentenceTimings(nextSentences, hasSharedAudio);
@@ -996,6 +1818,9 @@ export class DictationService {
         title: nextTitle,
         subtitle: nextSubtitle,
         description: nextDescription,
+        kind: nextKind,
+        sourceExamTestId: nextSourceExamTestId,
+        sourcePartId: nextSourcePartId,
         difficulty: nextDifficulty,
         tags: nextTags,
         audioAssetId: nextAudioAssetId,
@@ -1041,6 +1866,7 @@ export class DictationService {
       };
       const setPayload: Record<string, any> = {
         title: nextTitle,
+        kind: nextKind,
         difficulty: nextDifficulty,
         tags: nextTags,
         sentences: nextSentences,
@@ -1051,6 +1877,10 @@ export class DictationService {
       else unsetPayload.subtitle = 1;
       if (nextDescription !== undefined) setPayload.description = nextDescription;
       else unsetPayload.description = 1;
+      if (nextSourceExamTestId !== undefined) setPayload.sourceExamTestId = nextSourceExamTestId;
+      else unsetPayload.sourceExamTestId = 1;
+      if (nextSourcePartId !== undefined) setPayload.sourcePartId = nextSourcePartId;
+      else unsetPayload.sourcePartId = 1;
       if (nextAudioAssetId !== undefined) setPayload.audioAssetId = nextAudioAssetId;
       else unsetPayload.audioAssetId = 1;
       if (nextAudioPlaybackUrl !== undefined) setPayload.audioPlaybackUrl = nextAudioPlaybackUrl;
@@ -1078,6 +1908,9 @@ export class DictationService {
     doc.title = nextTitle;
     doc.subtitle = nextSubtitle;
     doc.description = nextDescription;
+    doc.kind = nextKind;
+    doc.sourceExamTestId = nextSourceExamTestId;
+    doc.sourcePartId = nextSourcePartId;
     doc.difficulty = nextDifficulty;
     doc.tags = nextTags;
     doc.audioAssetId = nextAudioAssetId;
@@ -1155,6 +1988,9 @@ export class DictationService {
       doc.title = doc.draft.title;
       doc.subtitle = doc.draft.subtitle;
       doc.description = doc.draft.description;
+      doc.kind = doc.draft.kind ?? doc.kind ?? DictationKind.LISTENING_SECTION;
+      doc.sourceExamTestId = doc.draft.sourceExamTestId ?? doc.sourceExamTestId;
+      doc.sourcePartId = doc.draft.sourcePartId ?? doc.sourcePartId;
       doc.difficulty = doc.draft.difficulty;
       doc.tags = doc.draft.tags ?? [];
       doc.audioAssetId = targetAudioAssetId;
@@ -1219,6 +2055,42 @@ export class DictationService {
     const filter: Record<string, any> = { status: ExamTestStatus.PUBLISHED };
 
     if (query.difficulty) filter.difficulty = query.difficulty;
+    if (query.kind) {
+      if (query.kind === DictationKind.LISTENING_SECTION) {
+        filter.$and = [
+          ...(filter.$and ?? []),
+          { $or: [{ kind: query.kind }, { kind: { $exists: false } }] },
+        ];
+      } else {
+        filter.kind = query.kind;
+      }
+    }
+    if (query.sourceExamTestId && Types.ObjectId.isValid(query.sourceExamTestId)) {
+      filter.sourceExamTestId = new Types.ObjectId(query.sourceExamTestId);
+    }
+    if (query.fromCompletedTests) {
+      if (!this.examAttemptModel || typeof this.examAttemptModel.find !== 'function') {
+        return { items: [], total: 0, page, limit, totalPages: 1 };
+      }
+      const attempts = (await this.execQuery<any[]>(
+        this.examAttemptModel.find({
+          studentId: actor._id,
+          skill: ExamSkill.LISTENING,
+          status: { $in: [AttemptStatus.SUBMITTED, AttemptStatus.AUTO_SUBMITTED] },
+        }),
+      )) ?? [];
+      const testIds = Array.from(
+        new Set(
+          attempts
+            .map((a) => (a?.testId ? extractObjectId(a.testId) : ''))
+            .filter((id) => id && Types.ObjectId.isValid(id)),
+        ),
+      ).map((id) => new Types.ObjectId(id));
+      if (testIds.length === 0) {
+        return { items: [], total: 0, page, limit, totalPages: 1 };
+      }
+      filter.sourceExamTestId = { $in: testIds };
+    }
     if (query.search?.trim()) {
       const regex = new RegExp(escapeRegex(query.search.trim()), 'i');
       filter.$or = [{ title: regex }, { subtitle: regex }, { tags: regex }];
@@ -1409,12 +2281,14 @@ export class DictationService {
           hintsUsed: number;
           completed: boolean;
           incomplete: boolean;
+          skipped?: boolean;
           userText?: string;
           completedAt?: Date;
         }
       >();
       const completedIndexSet = new Set<number>();
       const incompleteIndexSet = new Set<number>();
+      const skippedIndexSet = new Set<number>();
       const previouslyCompletedSet = new Set<number>();
       const previouslyLockedIncompleteSet = new Set<number>();
 
@@ -1430,20 +2304,28 @@ export class DictationService {
             previouslyLockedIncompleteSet.add(idx);
           }
         }
+        for (const sid of mappedExisting.skippedSentenceIds ?? []) {
+          const idx = idToIndex.get(sid);
+          if (idx !== undefined && !previouslyCompletedSet.has(idx)) {
+            skippedIndexSet.add(idx);
+          }
+        }
         for (const st of mappedExisting.sentenceStats) {
           if (st.completed) {
             previouslyCompletedSet.add(st.sentenceIndex);
           } else if (
-            (st.incomplete || st.listenCount >= 50) &&
+            (st.incomplete || st.skipped || st.listenCount >= 50) &&
             !previouslyCompletedSet.has(st.sentenceIndex)
           ) {
             incompleteIndexSet.add(st.sentenceIndex);
             previouslyLockedIncompleteSet.add(st.sentenceIndex);
+            if (st.skipped) skippedIndexSet.add(st.sentenceIndex);
           }
           mergedStatsByIndex.set(st.sentenceIndex, {
             ...st,
             ...(st.completedAt ? { completedAt: new Date(st.completedAt) } : {}),
-            incomplete: Boolean((st.incomplete || st.listenCount >= 50) && !st.completed),
+            incomplete: Boolean((st.incomplete || st.skipped || st.listenCount >= 50) && !st.completed),
+            ...(st.skipped && !st.completed ? { skipped: true } : {}),
           });
         }
       }
@@ -1529,13 +2411,18 @@ export class DictationService {
         );
         const incomingCompleted = Boolean(st.completed);
 
-        // 50th-listen rule: if sentence was NOT already completed prior to reaching 50 listens,
-        // reaching 50 listens (or incomplete=true) locks it as Chưa hoàn thành (completed=false, incomplete=true)!
+        // 50th-listen / Alt+Shift skip rule: if sentence was NOT already completed prior to this request,
+        // reaching 50 listens, incomplete=true, or skipped=true locks it as Chưa hoàn thành (never overrides completed=true)!
+        const incomingSkipped = Boolean(st.skipped);
+        const finalSkipped =
+          !wasPreviouslyCompleted &&
+          (skippedIndexSet.has(idx) || Boolean(prev?.skipped) || incomingSkipped);
         const lockedIncompleteAt50 =
           !wasPreviouslyCompleted &&
           (previouslyLockedIncompleteSet.has(idx) ||
             Boolean(prev?.incomplete) ||
             Boolean(st.incomplete) ||
+            finalSkipped ||
             incompleteIndexSet.has(idx) ||
             listenCount >= 50);
 
@@ -1547,9 +2434,13 @@ export class DictationService {
         if (finalCompleted) {
           completedIndexSet.add(idx);
           incompleteIndexSet.delete(idx);
+          skippedIndexSet.delete(idx);
         } else if (finalIncomplete) {
           completedIndexSet.delete(idx);
           incompleteIndexSet.add(idx);
+          if (finalSkipped) {
+            skippedIndexSet.add(idx);
+          }
         }
 
         const incomingUserText =
@@ -1583,6 +2474,7 @@ export class DictationService {
           hintsUsed,
           completed: finalCompleted,
           incomplete: finalIncomplete,
+          ...(finalSkipped && !finalCompleted ? { skipped: true } : {}),
           ...(resolvedUserText ? { userText: resolvedUserText } : {}),
           ...(completedAt ? { completedAt } : {}),
         });
@@ -1623,11 +2515,19 @@ export class DictationService {
         .filter((idx) => !completedIndexSet.has(idx))
         .sort((a, b) => a - b);
       const safeIncompleteIds = safeIncompleteIndices.map((idx) => sentenceIds[idx]!);
+      const safeSkippedIds = Array.from(skippedIndexSet)
+        .filter((idx) => !completedIndexSet.has(idx))
+        .sort((a, b) => a - b)
+        .map((idx) => sentenceIds[idx]!);
       const safeStats = Array.from(mergedStatsByIndex.values()).sort(
         (a, b) => a.sentenceIndex - b.sentenceIndex,
       );
       const totalListens = safeStats.reduce((sum, st) => sum + st.listenCount, 0);
-      const isCompleted = sentenceCount > 0 && safeCompletedIndices.length >= sentenceCount;
+      const resolvedCount = new Set<number>([...safeCompletedIndices, ...safeIncompleteIndices]).size;
+      const isCompleted =
+        sentenceCount > 0 &&
+        resolvedCount >= sentenceCount &&
+        safeCompletedIndices.length >= Math.ceil(sentenceCount * DICTATION_PASS_RATIO);
 
       const requestedIndex = isStaleRevision && existing
         ? Math.max(Number(existing.currentSentenceIndex) || 0, Number(dto.currentSentenceIndex) || 0)
@@ -1642,6 +2542,7 @@ export class DictationService {
         completedSentenceIndices: safeCompletedIndices,
         incompleteSentenceIds: safeIncompleteIds,
         incompleteSentenceIndices: safeIncompleteIndices,
+        skippedSentenceIds: safeSkippedIds,
         sentenceStats: safeStats,
         totalListens,
         contentVersion: liveContentVersion,
@@ -1741,6 +2642,7 @@ export class DictationService {
                 completedSentenceIndices: [],
                 incompleteSentenceIds: [],
                 incompleteSentenceIndices: [],
+                skippedSentenceIds: [],
                 sentenceStats: [],
                 totalListens: 0,
                 contentVersion: liveContentVersion,

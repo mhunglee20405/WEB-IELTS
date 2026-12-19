@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Plus,
   Save,
+  Scissors,
   Send,
   Sparkles,
   Trash2,
@@ -22,10 +24,16 @@ import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 import { dictationKeys } from "@/lib/api/query-keys";
 import type {
   DictationExerciseDetail,
+  DictationKind,
   ExamDifficulty,
   ExamTestStatus,
 } from "@/lib/api/types";
-import { splitTranscriptIntoSentences } from "@/lib/dictation/dictation-engine";
+import {
+  countDictationWords,
+  isLongDictationSentence,
+  splitLongDictationSentence,
+  splitTranscriptIntoSentences,
+} from "@/lib/dictation/dictation-engine";
 import { isMockApiMode } from "@/lib/env";
 
 interface DraftSentence {
@@ -36,10 +44,13 @@ interface DraftSentence {
   audioAssetId?: string;
   audioPlaybackUrl?: string;
   translationVi: string;
+  sectionOrdinal?: number;
+  sectionTitle?: string;
 }
 
 export interface DictationExerciseEditorProps {
   initialExercise?: DictationExerciseDetail;
+  initialKind?: DictationKind;
 }
 
 function createValidationError(message: string): ApiError {
@@ -52,6 +63,7 @@ function createValidationError(message: string): ApiError {
 
 export function DictationExerciseEditor({
   initialExercise,
+  initialKind = "LISTENING_SECTION",
 }: DictationExerciseEditorProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -65,6 +77,7 @@ export function DictationExerciseEditor({
   const [title, setTitle] = useState(initialExercise?.title ?? "");
   const [subtitle, setSubtitle] = useState(initialExercise?.subtitle ?? "");
   const [description, setDescription] = useState(initialExercise?.description ?? "");
+  const [kind, setKind] = useState<DictationKind>(initialExercise?.kind ?? initialKind);
   const [difficulty, setDifficulty] = useState<ExamDifficulty>(
     initialExercise?.difficulty ?? "INTERMEDIATE",
   );
@@ -90,6 +103,7 @@ export function DictationExerciseEditor({
     Boolean(initialExercise?.hasUnpublishedDraft),
   );
 
+  const [splittingSentenceId, setSplittingSentenceId] = useState<string | null>(null);
   const [bulkTranscript, setBulkTranscript] = useState("");
   const [sentences, setSentences] = useState<DraftSentence[]>(() =>
     initialExercise && initialExercise.sentences.length > 0
@@ -101,6 +115,8 @@ export function DictationExerciseEditor({
           audioAssetId: s.audioAssetId,
           audioPlaybackUrl: s.audioAssetId ? undefined : s.audioPlaybackUrl,
           translationVi: s.translationVi ?? "",
+          sectionOrdinal: s.sectionOrdinal,
+          sectionTitle: s.sectionTitle,
         }))
       : [{ text: "", startTime: "", endTime: "", translationVi: "" }],
   );
@@ -167,6 +183,8 @@ export function DictationExerciseEditor({
           audioAssetId: s.audioAssetId || null,
           audioPlaybackUrl: s.audioAssetId ? null : (s.audioPlaybackUrl?.trim() || null),
           translationVi: s.translationVi.trim() || null,
+          sectionOrdinal: s.sectionOrdinal ?? null,
+          sectionTitle: s.sectionTitle ?? null,
         };
       })
       .filter((s) => s.text.length > 0)
@@ -194,6 +212,7 @@ export function DictationExerciseEditor({
       title: title.trim(),
       subtitle: subtitle.trim() || null,
       description: description.trim() || null,
+      kind,
       difficulty,
       tags: tagsText
         .split(",")
@@ -215,6 +234,7 @@ export function DictationExerciseEditor({
     setTitle(saved.title);
     setSubtitle(saved.subtitle ?? "");
     setDescription(saved.description ?? "");
+    setKind(saved.kind ?? "LISTENING_SECTION");
     setDifficulty(saved.difficulty);
     setTagsText((saved.tags ?? []).join(", "));
     setAudioAssetId(saved.audioAssetId ?? "");
@@ -236,9 +256,72 @@ export function DictationExerciseEditor({
         audioAssetId: s.audioAssetId,
         audioPlaybackUrl: s.audioAssetId ? undefined : s.audioPlaybackUrl,
         translationVi: s.translationVi ?? "",
+        sectionOrdinal: s.sectionOrdinal,
+        sectionTitle: s.sectionTitle,
       })),
     );
   }, []);
+
+  const handleSplitRow = async (idx: number, row: DraftSentence) => {
+    const canServerSplit = Boolean(effectiveExerciseId && row.id && !isFormDirtyRef.current);
+    if (canServerSplit) {
+      setSplittingSentenceId(row.id!);
+      setBanner(null);
+      try {
+        const updated = await dictationApi.splitSentence(effectiveExerciseId!, row.id!);
+        syncEditorWithSavedDetail(updated);
+        queryClient.setQueryData(dictationKeys.teacherDetail(updated.id), updated);
+        void queryClient.invalidateQueries({ queryKey: dictationKeys.root });
+        setBanner({
+          type: "success",
+          text: `Đã tách câu ${idx + 1} thành 2 câu mới.`,
+        });
+      } catch (err) {
+        setBanner({ type: "error", text: getFriendlyErrorMessage(err) });
+      } finally {
+        setSplittingSentenceId(null);
+      }
+      return;
+    }
+
+    const startNum = row.startTime.trim() ? Number(row.startTime) : undefined;
+    const endNum = row.endTime.trim() ? Number(row.endTime) : undefined;
+    const [p1, p2] = splitLongDictationSentence({
+      text: row.text,
+      startTime: Number.isFinite(startNum) ? startNum : undefined,
+      endTime: Number.isFinite(endNum) ? endNum : undefined,
+    });
+    if (!p2.text) return;
+    isFormDirtyRef.current = true;
+    setSentences((prev) => [
+      ...prev.slice(0, idx),
+      {
+        text: p1.text,
+        startTime: p1.startTime !== undefined ? String(p1.startTime) : "",
+        endTime: p1.endTime !== undefined ? String(p1.endTime) : "",
+        audioAssetId: row.audioAssetId,
+        audioPlaybackUrl: row.audioPlaybackUrl,
+        translationVi: row.translationVi,
+        sectionOrdinal: row.sectionOrdinal,
+        sectionTitle: row.sectionTitle,
+      },
+      {
+        text: p2.text,
+        startTime: p2.startTime !== undefined ? String(p2.startTime) : "",
+        endTime: p2.endTime !== undefined ? String(p2.endTime) : "",
+        audioAssetId: row.audioAssetId,
+        audioPlaybackUrl: row.audioPlaybackUrl,
+        translationVi: "",
+        sectionOrdinal: row.sectionOrdinal,
+        sectionTitle: row.sectionTitle,
+      },
+      ...prev.slice(idx + 1),
+    ]);
+    setBanner({
+      type: "success",
+      text: `Đã tách câu ${idx + 1} thành 2 câu — hãy bấm Lưu để cập nhật.`,
+    });
+  };
 
   // FR-H3: Adopt fresher server detail when background refetch delivers a newer editRevision while form is clean
   useEffect(() => {
@@ -448,6 +531,24 @@ export function DictationExerciseEditor({
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Loại bài nghe chép
+            </label>
+            <select
+              value={kind}
+              onChange={(e) => {
+                isFormDirtyRef.current = true;
+                setKind(e.target.value as DictationKind);
+              }}
+              className="lms-input w-full"
+            >
+              <option value="LISTENING_SECTION">Từ bài Listening (1 section)</option>
+              <option value="FULL_TEST">Full Test Listening</option>
+              <option value="SHORT_DRILL">Bài câu ngắn (Short Drill)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
               Trình độ
             </label>
             <select
@@ -585,33 +686,67 @@ export function DictationExerciseEditor({
         </div>
 
         <div className="space-y-3">
-          {sentences.map((row, idx) => (
+          {sentences.map((row, idx) => {
+            const wordCount = countDictationWords(row.text);
+            const isLong = isLongDictationSentence(row.text);
+            return (
             <div
               key={row.id ?? `new-${idx}`}
-              className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5"
+              className={
+                isLong
+                  ? "space-y-2.5 rounded-none border border-[var(--semantic-warning)] bg-[var(--semantic-warning-bg)]/50 p-3.5"
+                  : "space-y-2.5 rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)]/50 p-3.5"
+              }
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex h-6 items-center rounded bg-slate-900 px-2 font-mono text-xs font-bold text-white">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex h-6 items-center rounded-none bg-black px-2 font-mono text-xs font-bold text-white dark:bg-white dark:text-black">
                     Câu {idx + 1}
                   </span>
+                  <span className="font-mono text-[11px] font-semibold text-[var(--text-secondary)]">
+                    {wordCount} từ
+                  </span>
+                  {row.sectionOrdinal && (
+                    <Badge variant="neutral">Section {row.sectionOrdinal}</Badge>
+                  )}
                   {(row.audioAssetId || row.audioPlaybackUrl) && (
                     <Badge variant="info">Có audio riêng</Badge>
                   )}
+                  {isLong && (
+                    <Badge variant="warning">
+                      <AlertTriangle className="mr-1 inline h-3 w-3" aria-hidden="true" />
+                      Câu dài hơn 25 từ khó chép trong một lần nghe. Nên tách đôi.
+                    </Badge>
+                  )}
                 </div>
-                {sentences.length > 1 && (
-                  <button
-                    type="button"
-                    aria-label={`Xóa câu ${idx + 1}`}
-                    onClick={() =>
-                      setSentences((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Xóa
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {isLong && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      loading={Boolean(row.id && splittingSentenceId === row.id)}
+                      onClick={() => void handleSplitRow(idx, row)}
+                    >
+                      <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
+                      Tách thành 2 câu
+                    </Button>
+                  )}
+                  {sentences.length > 1 && (
+                    <button
+                      type="button"
+                      aria-label={`Xóa câu ${idx + 1}`}
+                      onClick={() => {
+                        isFormDirtyRef.current = true;
+                        setSentences((prev) => prev.filter((_, i) => i !== idx));
+                      }}
+                      className="inline-flex items-center gap-1 rounded-none px-2 py-1 text-xs font-semibold text-[var(--semantic-error)] hover:bg-[var(--semantic-error-bg)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Xóa
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div>
@@ -620,13 +755,14 @@ export function DictationExerciseEditor({
                 </label>
                 <input
                   value={row.text}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    isFormDirtyRef.current = true;
                     setSentences((prev) =>
                       prev.map((item, i) =>
                         i === idx ? { ...item, text: e.target.value } : item,
                       ),
-                    )
-                  }
+                    );
+                  }}
                   placeholder="VD: Welcome to the university library orientation desk."
                   className="lms-input w-full bg-white text-sm"
                 />
@@ -639,13 +775,14 @@ export function DictationExerciseEditor({
                   </label>
                   <input
                     value={row.translationVi}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      isFormDirtyRef.current = true;
                       setSentences((prev) =>
                         prev.map((item, i) =>
                           i === idx ? { ...item, translationVi: e.target.value } : item,
                         ),
-                      )
-                    }
+                      );
+                    }}
                     placeholder="Tuỳ chọn..."
                     className="lms-input w-full bg-white text-xs"
                   />
@@ -659,13 +796,14 @@ export function DictationExerciseEditor({
                     min="0"
                     step="0.5"
                     value={row.startTime}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      isFormDirtyRef.current = true;
                       setSentences((prev) =>
                         prev.map((item, i) =>
                           i === idx ? { ...item, startTime: e.target.value } : item,
                         ),
-                      )
-                    }
+                      );
+                    }}
                     placeholder="VD: 0"
                     className="lms-input w-full bg-white text-xs"
                   />
@@ -679,20 +817,22 @@ export function DictationExerciseEditor({
                     min="0"
                     step="0.5"
                     value={row.endTime}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      isFormDirtyRef.current = true;
                       setSentences((prev) =>
                         prev.map((item, i) =>
                           i === idx ? { ...item, endTime: e.target.value } : item,
                         ),
-                      )
-                    }
+                      );
+                    }}
                     placeholder="VD: 4.5"
                     className="lms-input w-full bg-white text-xs"
                   />
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </Card>
 

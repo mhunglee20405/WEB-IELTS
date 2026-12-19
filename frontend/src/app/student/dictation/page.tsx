@@ -1,17 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Headphones,
-  Keyboard,
-  Layers,
   PlayCircle,
-  Sparkles,
+  Target,
 } from "lucide-react";
 import {
   Badge,
@@ -22,9 +21,12 @@ import {
   QueryState,
   SearchInput,
 } from "@/components/ui";
-import { dictationApi } from "@/lib/api/endpoints";
+import { dailyGoalsApi, dictationApi } from "@/lib/api/endpoints";
 import { dictationKeys } from "@/lib/api/query-keys";
-import type { ExamDifficulty } from "@/lib/api/types";
+import type { DictationKind, ExamDifficulty } from "@/lib/api/types";
+import { cn } from "@/lib/utils/cn";
+
+type LibraryFilter = "ALL" | "COMPLETED_TESTS" | "FULL_TEST" | "SHORT_DRILL";
 
 const DIFFICULTY_LABELS: Record<string, string> = {
   FOUNDATION: "Nền tảng (5.0–5.5)",
@@ -33,22 +35,62 @@ const DIFFICULTY_LABELS: Record<string, string> = {
   TARGET_75_PLUS: "Nâng cao 7.5+",
 };
 
-export default function StudentDictationLibraryPage() {
+const FILTER_OPTIONS: ReadonlyArray<{ id: LibraryFilter; label: string }> = [
+  { id: "ALL", label: "Tất cả" },
+  { id: "COMPLETED_TESTS", label: "Từ bài đã làm" },
+  { id: "FULL_TEST", label: "Full Test" },
+  { id: "SHORT_DRILL", label: "Câu ngắn" },
+];
+
+const KIND_LABELS: Record<DictationKind, string> = {
+  LISTENING_SECTION: "Listening Section",
+  FULL_TEST: "Full Test",
+  SHORT_DRILL: "Câu ngắn",
+};
+
+function StudentDictationLibraryInner() {
+  const searchParams = useSearchParams();
+  const sourceTestId = searchParams.get("sourceTestId") || undefined;
+
+  const [filter, setFilter] = useState<LibraryFilter>("ALL");
   const [search, setSearch] = useState("");
   const [difficulty, setDifficulty] = useState<"" | ExamDifficulty>("");
   const [page, setPage] = useState(1);
   const limit = 15;
+
+  const kindParam: DictationKind | undefined =
+    filter === "FULL_TEST"
+      ? "FULL_TEST"
+      : filter === "SHORT_DRILL"
+        ? "SHORT_DRILL"
+        : undefined;
+  const fromCompletedTests = filter === "COMPLETED_TESTS" ? true : undefined;
+
+  const todayGoalsQuery = useQuery({
+    queryKey: ["student", "daily-goals", "today"],
+    queryFn: () => dailyGoalsApi.getStudentToday(),
+  });
+
+  const activeDictationGoal = (todayGoalsQuery.data ?? []).find(
+    (g) => g.type === "DICTATION" && g.status !== "PAUSED" && g.status !== "ARCHIVED",
+  );
 
   const listQuery = useQuery({
     queryKey: dictationKeys.studentList(
       difficulty || undefined,
       search.trim() || undefined,
       page,
+      kindParam,
+      fromCompletedTests,
+      sourceTestId,
     ),
     queryFn: () =>
       dictationApi.list({
         difficulty: difficulty || undefined,
         search: search.trim() || undefined,
+        kind: kindParam,
+        fromCompletedTests,
+        sourceExamTestId: sourceTestId,
         page,
         limit,
       }),
@@ -60,7 +102,6 @@ export default function StudentDictationLibraryPage() {
     data && page > Math.max(1, data.totalPages || 1),
   );
 
-  // R13: Automatically clamp page when totalPages shrinks after filter changes or teacher updates
   useEffect(() => {
     if (!data) return;
     const maxValidPage = Math.max(1, data.totalPages || 1);
@@ -71,31 +112,80 @@ export default function StudentDictationLibraryPage() {
     return () => window.clearTimeout(timer);
   }, [data, page]);
 
+  const goalProgress = activeDictationGoal?.progressValue ?? 0;
+  const goalTarget =
+    activeDictationGoal?.targetValue ?? activeDictationGoal?.dailyTargetCount ?? 0;
+  const goalHref = activeDictationGoal?.dictationExerciseId
+    ? `/student/dictation/${encodeURIComponent(activeDictationGoal.dictationExerciseId)}`
+    : "/student/dictation";
+
   return (
     <div className="space-y-6">
       <PageHeader
         lead="Nghe chép chính tả"
         title="Dictation"
-        subtitle="Luyện nghe sâu hoàn toàn bằng bàn phím (Enter để kiểm tra → Enter lần 2 qua câu mới & tự phát audio, gợi ý sau mỗi 10 lần nghe)."
+        subtitle="Chọn một bài để chép. Câu chỉ được tính khi chép đúng toàn bộ; bài xong khi đúng từ 80% số câu."
       />
 
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-[#E2E0E8] bg-white px-4 py-3 text-xs text-[#47454F] dark:border-[#2B2936] dark:bg-[#17161C] dark:text-[#C9C7D1]">
-        <span className="inline-flex items-center gap-1.5 font-semibold text-black dark:text-white">
-          <Keyboard className="h-4 w-4 text-[#5538EE] dark:text-[#A998FF]" aria-hidden="true" />
-          Chế độ gõ nhanh không cần chuột:
-        </span>
-        <span>
-          <strong>Enter (lần 1):</strong> Kiểm tra chính tả
-        </span>
-        <span>
-          <strong>Enter (lần 2):</strong> Sang câu mới &amp; tự phát audio
-        </span>
-        <span>
-          <strong>Tab / F2:</strong> Nghe lại
-        </span>
-        <span>
-          <strong>Mỗi 10 lần nghe:</strong> Mở thêm gợi ý (lần 50 đánh dấu chưa hoàn thành)
-        </span>
+      {activeDictationGoal && (
+        <section
+          aria-label="Mục tiêu hôm nay"
+          data-testid="dictation-today-goal-card"
+          className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 border border-[var(--brand-iris)]/35 bg-[var(--surface-card)] px-5 py-4"
+        >
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-[0.06em] text-[var(--brand-iris-deep)] uppercase">
+              <Target className="h-3.5 w-3.5" aria-hidden="true" />
+              Mục tiêu hôm nay
+            </div>
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              {activeDictationGoal.title}
+            </h2>
+            <p className="text-sm font-medium text-[var(--text-secondary)] tabular-nums">
+              {goalProgress}/{goalTarget} câu đúng hôm nay
+            </p>
+          </div>
+          <Link
+            href={goalHref}
+            className={buttonVariants({ variant: "primary", size: "sm" })}
+          >
+            <PlayCircle className="h-4 w-4" aria-hidden="true" />
+            Chép tiếp
+          </Link>
+        </section>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        {FILTER_OPTIONS.map((opt) => {
+          const active = filter === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => {
+                setFilter(opt.id);
+                setPage(1);
+              }}
+              className={cn(
+                "rounded-none border px-3.5 py-2 text-xs font-semibold transition-colors",
+                active
+                  ? "border-[var(--brand-iris)] bg-[var(--brand-iris)] text-white"
+                  : "border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]",
+              )}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+        {sourceTestId && (
+          <Link
+            href="/student/dictation"
+            className="ml-auto text-xs font-semibold text-[var(--brand-iris-deep)] hover:underline"
+          >
+            Bỏ lọc theo đề Listening
+          </Link>
+        )}
       </div>
 
       <FilterToolbar>
@@ -134,109 +224,110 @@ export default function StudentDictationLibraryPage() {
         emptyDescription="Thử bỏ bộ lọc tìm kiếm hoặc quay lại sau khi Giảng viên xuất bản bài luyện mới."
         onRetry={() => void listQuery.refetch()}
       >
-        <div className="lms-card divide-y divide-[#E2E0E8] p-0 dark:divide-[#2B2936]">
-          {items.map((item) => {
-            const prog = item.progress;
-            const completedCount = prog?.completedCount ?? 0;
-            const incompleteCount = prog?.incompleteCount ?? 0;
-            const total = item.sentenceCount;
-            const pct = total > 0 ? Math.round((completedCount / total) * 100) : 0;
-            const isCompleted = Boolean(prog?.isCompleted);
-            const hasIncomplete = !isCompleted && incompleteCount > 0;
-            const href = `/student/dictation/${encodeURIComponent(item.id)}`;
+        <div className="overflow-x-auto border border-[var(--border-default)] bg-[var(--surface-card)]">
+          <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-[var(--border-default)] bg-[var(--surface-sunken)] text-xs font-semibold tracking-[0.04em] text-[var(--text-secondary)] uppercase">
+                <th className="px-4 py-3">Bài</th>
+                <th className="px-4 py-3 text-right">Số câu</th>
+                <th className="px-4 py-3 text-right">Đã chép đúng</th>
+                <th className="px-4 py-3">Trạng thái</th>
+                <th className="px-4 py-3 text-right">Hành động</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-default)]">
+              {items.map((item) => {
+                const prog = item.progress;
+                const completedCount = prog?.completedCount ?? 0;
+                const incompleteCount = prog?.incompleteCount ?? 0;
+                const total = item.sentenceCount;
+                const pct = total > 0 ? Math.round((completedCount / total) * 100) : 0;
+                const isCompleted = Boolean(prog?.isCompleted);
+                const hasIncomplete = !isCompleted && incompleteCount > 0;
+                const href = `/student/dictation/${encodeURIComponent(item.id)}`;
+                const kind = item.kind ?? "LISTENING_SECTION";
 
-            return (
-              <article
-                key={item.id}
-                className="flex flex-col gap-3 px-5 py-4 transition-colors sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-[2px] bg-[#ECE9FD] px-2 py-0.5 text-xs font-medium text-[#3A22C4] dark:bg-[#5538EE]/25 dark:text-[#A998FF]">
-                      <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
-                      Dictation
-                    </span>
-                    <Badge variant="neutral">
-                      {DIFFICULTY_LABELS[item.difficulty] ?? item.difficulty}
-                    </Badge>
-                    {isCompleted ? (
-                      <Badge variant="success">
-                        <CheckCircle2 className="mr-1 inline h-3 w-3" aria-hidden="true" />
-                        Đã hoàn thành
-                      </Badge>
-                    ) : hasIncomplete ? (
-                      <Badge variant="danger">
-                        Chưa hoàn thành ({incompleteCount} câu chạm 50 lần nghe)
-                      </Badge>
-                    ) : completedCount > 0 ? (
-                      <Badge variant="warning">Đang chép ({pct}%)</Badge>
-                    ) : null}
-                    <h2 className="text-[15px] font-semibold text-black dark:text-white">
+                return (
+                  <tr
+                    key={item.id}
+                    className="transition-colors hover:bg-[var(--surface-sunken)]/60"
+                  >
+                    <td className="px-4 py-3.5 align-middle">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-none bg-[var(--brand-iris-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--brand-iris-deep)]">
+                            <Headphones className="h-3 w-3" aria-hidden="true" />
+                            {KIND_LABELS[kind]}
+                          </span>
+                          <Badge variant="neutral">
+                            {DIFFICULTY_LABELS[item.difficulty] ?? item.difficulty}
+                          </Badge>
+                        </div>
+                        <Link
+                          href={href}
+                          className="block font-semibold text-[var(--text-primary)] hover:text-[var(--brand-iris-deep)] hover:underline"
+                        >
+                          {item.title}
+                        </Link>
+                        {item.subtitle && (
+                          <p className="text-xs text-[var(--text-secondary)]">
+                            {item.subtitle}
+                          </p>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5 text-right font-mono text-sm font-medium text-[var(--text-primary)] tabular-nums">
+                      {total}
+                    </td>
+                    <td className="px-4 py-3.5 text-right font-mono text-sm font-medium text-[var(--text-primary)] tabular-nums">
+                      {completedCount}/{total}
+                      <span className="ml-1 text-xs text-[var(--text-secondary)]">
+                        ({pct}%)
+                      </span>
+                    </td>
+                    <td className="px-4 py-3.5 align-middle">
+                      {isCompleted ? (
+                        <Badge variant="success">
+                          <CheckCircle2 className="mr-1 inline h-3 w-3" aria-hidden="true" />
+                          Đã xong (≥80%)
+                        </Badge>
+                      ) : hasIncomplete ? (
+                        <Badge variant="danger">
+                          Chưa đạt ({incompleteCount} bỏ qua/khóa)
+                        </Badge>
+                      ) : completedCount > 0 ? (
+                        <Badge variant="warning">Đang chép</Badge>
+                      ) : (
+                        <Badge variant="neutral">Chưa làm</Badge>
+                      )}
+                    </td>
+                    <td className="px-4 py-3.5 text-right align-middle">
                       <Link
                         href={href}
-                        className="rise-link hover:text-[#5538EE] dark:hover:text-[#A998FF]"
+                        className={buttonVariants({
+                          variant:
+                            (completedCount > 0 || incompleteCount > 0) && !isCompleted
+                              ? "primary"
+                              : "soft",
+                          size: "sm",
+                        })}
                       >
-                        {item.title}
+                        <PlayCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                        {isCompleted
+                          ? "Luyện lại"
+                          : completedCount > 0 || incompleteCount > 0
+                            ? "Tiếp tục chép"
+                            : "Bắt đầu"}
                       </Link>
-                    </h2>
-                  </div>
-
-                  {item.subtitle && (
-                    <p className="text-xs text-[#66636F] dark:text-[#A5A2B2]">
-                      {item.subtitle}
-                    </p>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#47454F] dark:text-[#C9C7D1]">
-                    <span className="inline-flex items-center gap-1 font-medium">
-                      <Layers className="h-3.5 w-3.5 text-[#66636F]" aria-hidden="true" />
-                      {total} câu
-                    </span>
-                    <span className="tabular-nums">
-                      Tiến độ: <strong>{completedCount}/{total}</strong> câu
-                    </span>
-                    {!item.hasAudio && (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-[#66636F]">
-                        <Sparkles className="h-3 w-3" aria-hidden="true" />
-                        Giọng đọc tự động
-                      </span>
-                    )}
-                    {item.tags.slice(0, 3).map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded-[2px] border border-[#E2E0E8] px-1.5 py-0.5 text-[11px] text-[#66636F] dark:border-[#2B2936] dark:text-[#A5A2B2]"
-                      >
-                        #{tag}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 items-center justify-end">
-                  <Link
-                    href={href}
-                    className={buttonVariants({
-                      variant:
-                        (completedCount > 0 || incompleteCount > 0) && !isCompleted
-                          ? "primary"
-                          : "soft",
-                      size: "sm",
-                    })}
-                  >
-                    <PlayCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                    {isCompleted
-                      ? "Xem & Luyện lại"
-                      : completedCount > 0 || incompleteCount > 0
-                        ? "Tiếp tục chép"
-                        : "Bắt đầu chép"}
-                  </Link>
-                </div>
-              </article>
-            );
-          })}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
 
           {data && data.totalPages > 1 && (
-            <div className="flex items-center justify-between bg-white px-5 py-3 text-xs text-[#47454F] dark:bg-[#17161C] dark:text-[#C9C7D1]">
+            <div className="flex items-center justify-between border-t border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-3 text-xs text-[var(--text-secondary)]">
               <span>
                 Trang {data.page} / {data.totalPages} ({data.total} bài)
               </span>
@@ -267,5 +358,19 @@ export default function StudentDictationLibraryPage() {
         </div>
       </QueryState>
     </div>
+  );
+}
+
+export default function StudentDictationLibraryPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-12 text-center text-sm text-[var(--text-secondary)]">
+          Đang tải thư viện Dictation...
+        </div>
+      }
+    >
+      <StudentDictationLibraryInner />
+    </Suspense>
   );
 }

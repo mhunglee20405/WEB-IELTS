@@ -17,7 +17,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { ExamDifficulty, ExamTestStatus } from 'src/database/schemas/enums';
+import { DictationKind, ExamDifficulty, ExamTestStatus } from 'src/database/schemas/enums';
 
 function preserveStrictBoolean({ obj, key }: { obj: Record<string, unknown>; key: string }) {
   const raw = obj?.[key];
@@ -77,6 +77,19 @@ export class DictationSentenceInputDto {
   @IsString()
   @MaxLength(1200)
   translationVi?: string | null;
+
+  @ApiPropertyOptional({ example: 1 })
+  @ValidateIf((_o, v) => v !== undefined && v !== null)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  sectionOrdinal?: number | null;
+
+  @ApiPropertyOptional({ example: 'Section 1 — Hotel Booking' })
+  @ValidateIf((_o, v) => v !== undefined && v !== null)
+  @IsString()
+  @MaxLength(240)
+  sectionTitle?: string | null;
 }
 
 export class CreateDictationExerciseDto {
@@ -97,6 +110,22 @@ export class CreateDictationExerciseDto {
   @IsString()
   @MaxLength(2000)
   description?: string | null;
+
+  @ApiPropertyOptional({ enum: DictationKind, default: DictationKind.LISTENING_SECTION })
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsEnum(DictationKind)
+  kind?: DictationKind;
+
+  @ApiPropertyOptional()
+  @ValidateIf((_o, v) => v !== undefined && v !== null && v !== '')
+  @IsMongoId({ message: 'sourceExamTestId không đúng định dạng ObjectId.' })
+  sourceExamTestId?: string | null;
+
+  @ApiPropertyOptional()
+  @ValidateIf((_o, v) => v !== undefined && v !== null)
+  @IsString()
+  @MaxLength(64)
+  sourcePartId?: string | null;
 
   @ApiPropertyOptional({ enum: ExamDifficulty, default: ExamDifficulty.INTERMEDIATE })
   @ValidateIf((_o, v) => v !== undefined)
@@ -148,6 +177,22 @@ export class UpdateDictationExerciseDto {
   @MaxLength(2000)
   description?: string | null;
 
+  @ApiPropertyOptional({ enum: DictationKind })
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsEnum(DictationKind)
+  kind?: DictationKind;
+
+  @ApiPropertyOptional()
+  @ValidateIf((_o, v) => v !== undefined && v !== null && v !== '')
+  @IsMongoId({ message: 'sourceExamTestId không đúng định dạng ObjectId.' })
+  sourceExamTestId?: string | null;
+
+  @ApiPropertyOptional()
+  @ValidateIf((_o, v) => v !== undefined && v !== null)
+  @IsString()
+  @MaxLength(64)
+  sourcePartId?: string | null;
+
   @ApiPropertyOptional({ enum: ExamDifficulty })
   @ValidateIf((_o, v) => v !== undefined)
   @IsEnum(ExamDifficulty)
@@ -186,11 +231,39 @@ export class UpdateDictationExerciseDto {
   expectedEditRevision?: number;
 }
 
+export class ImportDictationFromListeningDto {
+  @ApiProperty({ description: 'Source Listening ExamTest ID' })
+  @IsMongoId({ message: 'examTestId không đúng định dạng ObjectId.' })
+  examTestId: string;
+
+  @ApiPropertyOptional({ description: 'Optional single Listening part ID to import as LISTENING_SECTION' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  partId?: string;
+}
+
 export class DictationQueryDto {
   @ApiPropertyOptional({ enum: ExamTestStatus })
   @IsOptional()
   @IsEnum(ExamTestStatus)
   status?: ExamTestStatus;
+
+  @ApiPropertyOptional({ enum: DictationKind })
+  @IsOptional()
+  @IsEnum(DictationKind)
+  kind?: DictationKind;
+
+  @ApiPropertyOptional({ description: 'Filter exercises imported from a specific Listening ExamTest' })
+  @IsOptional()
+  @IsMongoId({ message: 'sourceExamTestId không đúng định dạng ObjectId.' })
+  sourceExamTestId?: string;
+
+  @ApiPropertyOptional({ description: 'Filter exercises imported from Listening tests the student has submitted' })
+  @IsOptional()
+  @Transform(preserveStrictBoolean)
+  @IsBoolean()
+  fromCompletedTests?: boolean;
 
   @ApiPropertyOptional({ enum: ExamDifficulty })
   @IsOptional()
@@ -261,6 +334,12 @@ export class DictationSentenceStatInputDto {
   @Transform(preserveStrictBoolean)
   @IsBoolean()
   incomplete?: boolean;
+
+  @ApiPropertyOptional()
+  @ValidateIf((_o, v) => v !== undefined)
+  @Transform(preserveStrictBoolean)
+  @IsBoolean()
+  skipped?: boolean;
 
   @ApiPropertyOptional()
   @ValidateIf((_o, v) => v !== undefined && v !== null)

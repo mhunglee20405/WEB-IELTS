@@ -24,6 +24,9 @@ export class DictationSentenceStat {
   @Prop({ required: true, default: false })
   incomplete: boolean;
 
+  @Prop({ type: Boolean, default: false })
+  skipped?: boolean;
+
   @Prop({ trim: true })
   userText?: string;
 
@@ -57,6 +60,9 @@ export class DictationProgress {
 
   @Prop({ type: [Number], default: [] })
   incompleteSentenceIndices: number[];
+
+  @Prop({ type: [String], default: [] })
+  skippedSentenceIds: string[];
 
   @Prop({ type: [DictationSentenceStatSchema], default: [] })
   sentenceStats: DictationSentenceStat[];

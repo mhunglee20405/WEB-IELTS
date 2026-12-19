@@ -1906,6 +1906,8 @@ export interface UpdateFeedbackStatusRequest {
 // Dictation (Nghe chép chính tả) Types
 // ---------------------------------------------------------------------------
 
+export type DictationKind = "LISTENING_SECTION" | "FULL_TEST" | "SHORT_DRILL";
+
 export interface DictationSentence {
   id: string;
   order: number;
@@ -1915,6 +1917,8 @@ export interface DictationSentence {
   audioAssetId?: string;
   audioPlaybackUrl?: string;
   translationVi?: string;
+  sectionOrdinal?: number;
+  sectionTitle?: string;
 }
 
 export interface DictationSentenceStat {
@@ -1925,7 +1929,9 @@ export interface DictationSentenceStat {
   hintsUsed: number;
   completed: boolean;
   incomplete?: boolean;
+  skipped?: boolean;
   userText?: string;
+  completedAt?: string;
 }
 
 export interface DictationProgress {
@@ -1934,8 +1940,11 @@ export interface DictationProgress {
   completedSentenceIndices: number[];
   incompleteSentenceIds?: string[];
   incompleteSentenceIndices?: number[];
+  skippedSentenceIds?: string[];
   completedCount: number;
   incompleteCount?: number;
+  skippedCount?: number;
+  passThresholdCount?: number;
   totalSentences: number;
   sentenceStats: DictationSentenceStat[];
   totalListens: number;
@@ -1951,6 +1960,9 @@ export interface DictationExerciseSummary {
   title: string;
   subtitle?: string;
   description?: string;
+  kind?: DictationKind;
+  sourceExamTestId?: string;
+  sourcePartId?: string;
   difficulty: ExamDifficulty;
   tags: string[];
   status: ExamTestStatus;
@@ -1959,6 +1971,8 @@ export interface DictationExerciseSummary {
   hasUnpublishedDraft?: boolean;
   hasAudio: boolean;
   sentenceCount: number;
+  longSentenceCount?: number;
+  sectionCount?: number;
   createdAt?: string;
   updatedAt?: string;
   publishedAt?: string;
@@ -1980,17 +1994,27 @@ export interface DictationSentenceInput {
   audioAssetId?: string | null;
   audioPlaybackUrl?: string | null;
   translationVi?: string | null;
+  sectionOrdinal?: number | null;
+  sectionTitle?: string | null;
 }
 
 export interface CreateDictationExerciseRequest {
   title: string;
   subtitle?: string | null;
   description?: string | null;
+  kind?: DictationKind;
+  sourceExamTestId?: string | null;
+  sourcePartId?: string | null;
   difficulty?: ExamDifficulty;
   tags?: string[];
   audioAssetId?: string | null;
   audioPlaybackUrl?: string | null;
   sentences: DictationSentenceInput[];
+}
+
+export interface ImportDictationFromListeningRequest {
+  examTestId: string;
+  partId?: string;
 }
 
 export type UpdateDictationExerciseRequest = Partial<CreateDictationExerciseRequest> & {

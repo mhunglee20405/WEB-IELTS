@@ -20,6 +20,7 @@ import type { DictationExerciseDetail } from "@/lib/api/types";
 vi.mock("next/navigation", () => ({
   useParams: () => ({}),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/lib/env", async (importOriginal) => {
@@ -906,7 +907,7 @@ describe("Dictation Engine & Keyboard-First 2-Pane Workspace", () => {
     const StudentDictationListPage = (await import("@/app/student/dictation/page")).default;
     const listView = renderWithQuery(<StudentDictationListPage />);
     const titleEl = await screen.findByText(ex2.title);
-    const card = titleEl.closest("article")!;
+    const card = titleEl.closest("tr, article") as HTMLElement;
     expect(within(card).getByRole("link", { name: /Tiếp tục chép/i })).toBeInTheDocument();
     listView.unmount();
   });
@@ -1229,5 +1230,100 @@ describe("Dictation Engine & Keyboard-First 2-Pane Workspace", () => {
     });
     viewG.unmount();
     saveSpy.mockRestore();
+  });
+
+  it("Alt+Shift skips the current sentence as skipped/incomplete and advances to the next sentence", async () => {
+    const saveSpy = vi.spyOn(dictationApi, "saveProgress");
+    const ex = await dictationApi.getById("dict-01");
+    renderWithQuery(<DictationWorkspace exercise={ex} />);
+
+    expect(screen.getByText("Câu 1 / 4")).toBeInTheDocument();
+    const input = screen.getByTestId("dictation-input");
+    fireEvent.keyDown(input, { key: "Shift", altKey: true, shiftKey: true });
+
+    expect(await screen.findByText("Câu 2 / 4")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalled();
+      const lastCall = saveSpy.mock.calls[saveSpy.mock.calls.length - 1]?.[1];
+      const s1Stat = lastCall?.sentenceStats?.find(
+        (st) => st.sentenceId === "dict-01-s1",
+      );
+      expect(s1Stat?.completed).toBe(false);
+      expect(s1Stat?.incomplete).toBe(true);
+      expect(s1Stat?.skipped).toBe(true);
+    });
+  });
+
+  it("hides the upper Đoạn đã chép pane when kind === 'SHORT_DRILL'", () => {
+    const shortDrill: DictationExerciseDetail = {
+      ...SAMPLE_EXERCISE,
+      id: "dict-short-1",
+      kind: "SHORT_DRILL",
+    };
+    renderWithQuery(<DictationWorkspace exercise={shortDrill} />);
+    expect(screen.queryByTestId("dictation-transcript-pane")).not.toBeInTheDocument();
+    expect(screen.getByTestId("dictation-typing-pane")).toBeInTheDocument();
+  });
+
+  it("replays the new sentence twice on advance when autoplay '2 lần' is selected", async () => {
+    const audioPlays: Array<{ index: number; rate: number }> = [];
+    const speakMock = vi.fn((utter: { onstart?: () => void; onend?: () => void }) => {
+      utter.onstart?.();
+      window.setTimeout(() => {
+        utter.onend?.();
+      }, 20);
+    });
+    const originalSpeech = window.speechSynthesis;
+    const originalUtter = window.SpeechSynthesisUtterance;
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: { speak: speakMock, cancel: vi.fn() },
+    });
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {
+      configurable: true,
+      value: class FakeUtterance {
+        lang = "";
+        rate = 1;
+        onstart: (() => void) | null = null;
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(public text: string) {}
+      },
+    });
+
+    try {
+      renderWithQuery(
+        <DictationWorkspace
+          exercise={SAMPLE_EXERCISE}
+          onAudioPlay={(index, rate) => audioPlays.push({ index, rate })}
+        />,
+      );
+
+      // Select autoplay "2 lần"
+      fireEvent.click(screen.getByRole("button", { name: "2 lần" }));
+
+      const input = screen.getByTestId("dictation-input");
+      fireEvent.change(input, {
+        target: { value: SAMPLE_EXERCISE.sentences[0]!.text },
+      });
+      fireEvent.keyDown(input, { key: "Enter" });
+      fireEvent.keyDown(input, { key: "Enter" });
+
+      await waitFor(
+        () => {
+          expect(audioPlays.filter((p) => p.index === 1).length).toBe(2);
+        },
+        { timeout: 2000 },
+      );
+    } finally {
+      Object.defineProperty(window, "speechSynthesis", {
+        configurable: true,
+        value: originalSpeech,
+      });
+      Object.defineProperty(window, "SpeechSynthesisUtterance", {
+        configurable: true,
+        value: originalUtter,
+      });
+    }
   });
 });
