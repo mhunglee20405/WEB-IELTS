@@ -364,12 +364,29 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
       await screen.findByText(/Đã gửi yêu cầu gia hạn bài tập lẻ/i),
     ).toBeInTheDocument();
 
-    // Submit 3rd request on sa-04 -> exhausts 3/3 monthly quota and disables submit button
+    // Overdue assignment (sa-04) routes to MANUAL_REVIEW (pending, 0 quota consumed, teacher review notice)
     fireEvent.change(screen.getByLabelText(/Chọn bài tập cần gia hạn/i), {
       target: { value: "sa-04" },
     });
+    expect(
+      await screen.findByText(/Bài tập này đã quá hạn/i),
+    ).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Lý do xin gia hạn/i), {
-      target: { value: "Em có lịch thi trên trường trùng tối nay nên xin lùi hạn thêm 1 ngày." },
+      target: { value: "Em bị ốm nên trễ hạn hôm qua, xin giảng viên xét duyệt giúp em." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Gửi giảng viên xét duyệt/i }));
+    expect(
+      await screen.findByText(/tới giảng viên xét duyệt\. Điểm phạt quá hạn chỉ được hoàn tác/i),
+    ).toBeInTheDocument();
+    // Quota still has 1 slot left (2/3 used, NOT 3/3)
+    expect(screen.getByText(/Đã dùng 2\/3/i)).toBeInTheDocument();
+
+    // Submit 3rd pre-deadline request on sa-05 -> exhausts 3/3 monthly quota and disables pre-deadline submit button
+    fireEvent.change(screen.getByLabelText(/Chọn bài tập cần gia hạn/i), {
+      target: { value: "sa-05" },
+    });
+    fireEvent.change(screen.getByLabelText(/Lý do xin gia hạn/i), {
+      target: { value: "Em có lịch thi trên trường trùng tối mai nên xin lùi hạn thêm 1 ngày." },
     });
     fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i }));
 

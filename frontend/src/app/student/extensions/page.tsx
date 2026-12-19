@@ -600,6 +600,14 @@ function SingleAssignmentExtensionForm({
     setServerError(null);
   };
 
+  const isSelectedOverdue = Boolean(
+    selectedAssignment &&
+      (selectedAssignment.status === "overdue" ||
+        (deadlineBounds.currentDueMs !== null && deadlineBounds.currentDueMs <= nowMs)),
+  );
+  const isQuotaExhausted = usedThisMonth >= maxPerMonth;
+  const isFormBlockedByQuota = isQuotaExhausted && !isSelectedOverdue;
+
   const requestMutation = useMutation({
     mutationFn: (payload: {
       studentAssignmentId: string;
@@ -610,13 +618,19 @@ function SingleAssignmentExtensionForm({
         requestedDueAt: payload.requestedDueAt,
         reason: payload.reason,
       }),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       setServerError(null);
       setValidationError(null);
       setReason("");
-      setSuccessBanner(
-        "Đã gửi yêu cầu gia hạn bài tập lẻ. Hệ thống đã cập nhật hoặc chuyển tới giảng viên theo hạn mức tháng.",
-      );
+      if (result.status === "pending" || result.approvalMode === "MANUAL_REVIEW") {
+        setSuccessBanner(
+          "Đã gửi yêu cầu gia hạn bài đã quá hạn tới giảng viên xét duyệt. Điểm phạt quá hạn chỉ được hoàn tác nếu giảng viên phê duyệt.",
+        );
+      } else {
+        setSuccessBanner(
+          "Đã gửi yêu cầu gia hạn bài tập lẻ. Hệ thống đã tự động duyệt và cập nhật hạn nộp mới.",
+        );
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["student", "extensions"] }),
         queryClient.invalidateQueries({ queryKey: studentKeys.profile }),
@@ -629,8 +643,6 @@ function SingleAssignmentExtensionForm({
       setServerError(getFriendlyErrorMessage(err));
     },
   });
-
-  const isQuotaExhausted = usedThisMonth >= maxPerMonth;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -691,9 +703,14 @@ function SingleAssignmentExtensionForm({
       className="rise-chamfer-16 space-y-5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 sm:p-6"
       aria-labelledby="single-ext-heading"
     >
-      <h2 id="single-ext-heading" className="text-[18px] font-semibold text-[var(--text-primary)]">
-        Xin gia hạn bài tập lẻ
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="single-ext-heading" className="text-[18px] font-semibold text-[var(--text-primary)]">
+          Xin gia hạn bài tập lẻ
+        </h2>
+        <MetaTag variant={isSelectedOverdue ? "warning" : "info"}>
+          {isSelectedOverdue ? "Giảng viên xét duyệt" : "Tự động duyệt ngay"}
+        </MetaTag>
+      </div>
 
       {successBanner ? (
         <div
@@ -715,7 +732,16 @@ function SingleAssignmentExtensionForm({
         </div>
       ) : null}
 
-      {isQuotaExhausted ? (
+      {isSelectedOverdue ? (
+        <div
+          role="note"
+          className="rounded-none border border-[var(--border-subtle)] border-l-4 border-l-[var(--semantic-warn)] bg-[var(--semantic-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-warn)] sm:text-sm"
+        >
+          Bài tập này đã quá hạn. Yêu cầu sẽ được gửi tới giảng viên xét duyệt thủ công (bắt buộc nhập lý do, không trừ lượt tự duyệt tháng). Điểm phạt quá hạn chỉ được hoàn tác nếu giảng viên phê duyệt.
+        </div>
+      ) : null}
+
+      {isFormBlockedByQuota ? (
         <div
           role="note"
           className="rounded-none border border-[var(--border-subtle)] border-l-4 border-l-[var(--semantic-warn)] bg-[var(--semantic-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-warn)] sm:text-sm"
@@ -735,7 +761,7 @@ function SingleAssignmentExtensionForm({
           </label>
           <select
             id="ext-assignment"
-            disabled={isQuotaExhausted || eligibleAssignments.length === 0}
+            disabled={eligibleAssignments.length === 0}
             value={selectedAssignmentId}
             onChange={(e) => handleAssignmentSelect(e.target.value)}
             className="lms-input h-11 rounded-none text-sm"
@@ -743,11 +769,18 @@ function SingleAssignmentExtensionForm({
             {eligibleAssignments.length === 0 ? (
               <option value="">Không còn bài tập nào cần gia hạn</option>
             ) : (
-              eligibleAssignments.map((item) => (
-                <option key={item.studentAssignmentId} value={item.studentAssignmentId}>
-                  {item.title} (Hạn: {formatVnDateTime(item.effectiveDueAt)})
-                </option>
-              ))
+              eligibleAssignments.map((item) => {
+                const itemOverdue =
+                  item.status === "overdue" ||
+                  (!Number.isNaN(Date.parse(item.effectiveDueAt)) &&
+                    Date.parse(item.effectiveDueAt) <= nowMs);
+                return (
+                  <option key={item.studentAssignmentId} value={item.studentAssignmentId}>
+                    {item.title} (Hạn: {formatVnDateTime(item.effectiveDueAt)}
+                    {itemOverdue ? " — Quá hạn, chờ GV duyệt" : ""})
+                  </option>
+                );
+              })
             )}
           </select>
         </div>
@@ -764,7 +797,7 @@ function SingleAssignmentExtensionForm({
             type="datetime-local"
             min={deadlineBounds.minDeadlineLocalValue}
             max={deadlineBounds.maxDeadlineLocalValue || undefined}
-            disabled={isQuotaExhausted || eligibleAssignments.length === 0}
+            disabled={isFormBlockedByQuota || eligibleAssignments.length === 0}
             value={requestedDateTime}
             onChange={(e) => {
               setRequestedDateTime(e.target.value);
@@ -781,7 +814,7 @@ function SingleAssignmentExtensionForm({
             htmlFor="ext-reason"
             className="block text-xs font-medium text-[var(--text-primary)] sm:text-sm"
           >
-            Lý do xin gia hạn (tối thiểu 10 ký tự)
+            Lý do xin gia hạn {isSelectedOverdue ? "(bắt buộc, tối thiểu 10 ký tự)" : "(tối thiểu 10 ký tự)"}
           </label>
           <span className="text-xs tabular-nums text-[var(--text-muted)]">
             {reason.trim().length} / 500
@@ -791,7 +824,7 @@ function SingleAssignmentExtensionForm({
           id="ext-reason"
           rows={3}
           maxLength={500}
-          disabled={isQuotaExhausted || eligibleAssignments.length === 0}
+          disabled={isFormBlockedByQuota || eligibleAssignments.length === 0}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           placeholder="Ví dụ: Em bị ốm và cần thêm 24 giờ để hoàn thành bài đọc..."
@@ -803,12 +836,16 @@ function SingleAssignmentExtensionForm({
         <button
           type="submit"
           disabled={
-            requestMutation.isPending || isQuotaExhausted || eligibleAssignments.length === 0
+            requestMutation.isPending || isFormBlockedByQuota || eligibleAssignments.length === 0
           }
           className={buttonVariants({ variant: "primary", size: "md" })}
         >
           <Send className="h-4 w-4" aria-hidden={true} />
-          {requestMutation.isPending ? "Đang gửi yêu cầu..." : "Gửi yêu cầu gia hạn"}
+          {requestMutation.isPending
+            ? "Đang gửi yêu cầu..."
+            : isSelectedOverdue
+              ? "Gửi giảng viên xét duyệt"
+              : "Gửi yêu cầu gia hạn"}
         </button>
       </div>
     </form>

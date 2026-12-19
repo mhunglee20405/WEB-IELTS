@@ -703,6 +703,8 @@ export function createInitialMockState(): MockStoreState {
       studentAssignmentId: "sa-06",
       passageTitle: "Urban Microclimates & Green Roofs",
       passageHtml: exercises[0]!.passageHtml!,
+      sampleTranslationHtml:
+        "<p>Các thành phố trên khắp châu Á và châu Âu đang áp dụng mái nhà xanh nhằm giảm hiệu ứng đảo nhiệt đô thị.</p>",
       draftText:
         "Các thành phố trên khắp châu Á và châu Âu đang áp dụng mái nhà xanh để giảm hiệu ứng đảo nhiệt đô thị. Thực vật hấp thụ bức xạ mặt trời thông qua quá trình thoát hơi nước, giúp hạ nhiệt bề mặt mái tới 30 độ C vào cao điểm mùa hè.",
       status: "submitted",

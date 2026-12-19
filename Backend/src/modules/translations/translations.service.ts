@@ -242,6 +242,7 @@ export class TranslationsService {
     if (normalizedQueryTab === 'pending') {
       subFilter.status = TranslationSubmissionStatus.SUBMITTED;
     } else if (normalizedQueryTab === 'reviewed') {
+      subFilter.status = { $ne: TranslationSubmissionStatus.SUBMITTED };
       subFilter.$or = [
         { status: { $in: [TranslationSubmissionStatus.REVIEWED, 'approved'] } },
         { verdict: { $in: [TranslationVerdict.APPROVED, TranslationVerdict.NEEDS_REVISION] } },
@@ -266,6 +267,9 @@ export class TranslationsService {
       }
       if (normalizedQueryTab === 'reviewed') {
         const eff = this.computeEffectiveTranslationStatus(sub);
+        if (eff === 'submitted') {
+          return false;
+        }
         return (
           eff === 'reviewed' ||
           eff === 'approved' ||
@@ -675,23 +679,11 @@ export class TranslationsService {
 
     const status = dto.status || TranslationSubmissionStatus.SUBMITTED;
     const isSubmitted = status === TranslationSubmissionStatus.SUBMITTED;
-
-    if (isSubmitted) {
-      const minTranslationWords =
-        typeof (snapshot as any)?.minTranslationWords === 'number' &&
-        (snapshot as any).minTranslationWords >= 1
-          ? (snapshot as any).minTranslationWords
-          : 30;
-      const wordCount = String(dto.translatedText || '')
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean).length;
-      if (wordCount < minTranslationWords) {
-        throw new BadRequestException(
-          `Bài dịch cần tối thiểu ${minTranslationWords} từ để hoàn thành và mở bài dịch mẫu (hiện có ${wordCount} từ).`,
-        );
-      }
-    }
+    const minTranslationWords =
+      typeof (snapshot as any)?.minTranslationWords === 'number' &&
+      (snapshot as any).minTranslationWords >= 1
+        ? (snapshot as any).minTranslationWords
+        : 30;
 
     if (existing) {
       const normalizedStatus = String(existing.status || '').toLowerCase();
@@ -703,10 +695,11 @@ export class TranslationsService {
         throw new BadRequestException('Cannot edit a submitted or reviewed translation');
       }
 
-      existing.translatedText = dto.translatedText;
-      existing.status = status;
       const submittedAt = isSubmitted ? new Date() : undefined;
       const submittedDateVn = submittedAt ? formatVnDateTime(submittedAt).slice(0, 10) : undefined;
+      let nextTranslatedText = dto.translatedText;
+      let nextSegments: any[] | undefined;
+
       if (Array.isArray(existing.segments) && existing.segments.length > 0) {
         const hadSubmitted = existing.segments.some((s) => s?.status === 'SUBMITTED');
         const synced = syncSegmentsFromTranslatedText({
@@ -716,11 +709,29 @@ export class TranslationsService {
           submittedAt,
           submittedDateVn,
         });
-        existing.segments = synced;
-        existing.markModified?.('segments');
+        nextSegments = synced;
         if (hadSubmitted) {
-          existing.translatedText = joinSegmentsText(synced);
+          nextTranslatedText = joinSegmentsText(synced);
         }
+      }
+
+      if (isSubmitted) {
+        const wordCount = String(nextTranslatedText || '')
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean).length;
+        if (wordCount < minTranslationWords) {
+          throw new BadRequestException(
+            `Bài dịch cần tối thiểu ${minTranslationWords} từ để hoàn thành và mở bài dịch mẫu (hiện có ${wordCount} từ).`,
+          );
+        }
+      }
+
+      existing.translatedText = nextTranslatedText;
+      existing.status = status;
+      if (nextSegments) {
+        existing.segments = nextSegments;
+        existing.markModified?.('segments');
       }
       if (isSubmitted && submittedAt && submittedDateVn) {
         appendSubmittedDateVn(existing, submittedDateVn);
@@ -733,6 +744,18 @@ export class TranslationsService {
         snapshot?.passage,
         (snapshot as any)?.sampleTranslationHtml ?? null,
       );
+    }
+
+    if (isSubmitted) {
+      const wordCount = String(dto.translatedText || '')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean).length;
+      if (wordCount < minTranslationWords) {
+        throw new BadRequestException(
+          `Bài dịch cần tối thiểu ${minTranslationWords} từ để hoàn thành và mở bài dịch mẫu (hiện có ${wordCount} từ).`,
+        );
+      }
     }
 
     const submittedAt = isSubmitted ? new Date() : undefined;
@@ -966,9 +989,22 @@ export class TranslationsService {
   ) {
     const raw = typeof doc.toObject === 'function' ? doc.toObject() : doc;
     const normalizedStatus = String(raw.status || '').toLowerCase();
+    const isNeedsRevision =
+      raw.verdict === TranslationVerdict.NEEDS_REVISION ||
+      normalizedStatus === 'needs_revision' ||
+      (normalizedStatus === TranslationSubmissionStatus.DRAFT &&
+        Boolean(raw.reviewedAt || raw.teacherComment));
+    const isPreviouslySubmittedFull =
+      Boolean(raw.submittedAt) &&
+      Array.isArray(raw.segments) &&
+      raw.segments.length > 0 &&
+      raw.segments.every((s: any) => Boolean(s?.submittedAt));
     const isCompleted =
       normalizedStatus === TranslationSubmissionStatus.SUBMITTED ||
-      normalizedStatus === TranslationSubmissionStatus.REVIEWED;
+      normalizedStatus === TranslationSubmissionStatus.REVIEWED ||
+      normalizedStatus === 'approved' ||
+      isNeedsRevision ||
+      isPreviouslySubmittedFull;
     const segments = originalPassage
       ? buildTranslationSegments({
           sourceHtml: originalPassage,

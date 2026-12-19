@@ -93,8 +93,11 @@ export interface MockDispatchOptions {
 
 let mockState: MockStoreState = createInitialMockState();
 
+let mockExtensionSeq = 0;
+
 export function resetMockStore(): void {
   mockState = createInitialMockState();
+  mockExtensionSeq = 0;
   resetMockDictationState();
 }
 
@@ -415,9 +418,17 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       (p) => p.studentId === user.id && !p.reversed,
     ).length;
     const currentMonth = getMonthKeyInTimezone(new Date());
-    const extensionsUsedThisMonth = mockState.extensions.filter(
-      (e) => e.studentId === user.id && getMonthKeyInTimezone(e.createdAt) === currentMonth,
-    ).length;
+    const extensionsUsedThisMonth = new Set(
+      mockState.extensions
+        .filter(
+          (e) =>
+            e.studentId === user.id &&
+            e.status === "approved" &&
+            e.approvalMode !== "MANUAL_REVIEW" &&
+            getMonthKeyInTimezone(e.createdAt) === currentMonth,
+        )
+        .map((e) => e.batchGroupId ?? e.id),
+    ).size;
     return {
       user,
       targetBand: 7.0,
@@ -447,9 +458,17 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     const todayKey = getZonedDateParts(new Date()).dateKey;
     const nowMs = Date.now();
     const currentMonth = getMonthKeyInTimezone(new Date());
-    const extensionsUsedThisMonth = mockState.extensions.filter(
-      (e) => e.studentId === user.id && getMonthKeyInTimezone(e.createdAt) === currentMonth,
-    ).length;
+    const extensionsUsedThisMonth = new Set(
+      mockState.extensions
+        .filter(
+          (e) =>
+            e.studentId === user.id &&
+            e.status === "approved" &&
+            e.approvalMode !== "MANUAL_REVIEW" &&
+            getMonthKeyInTimezone(e.createdAt) === currentMonth,
+        )
+        .map((e) => e.batchGroupId ?? e.id),
+    ).size;
 
     const mineAssignments = mockState.studentAssignments.filter(
       (sa) => !sa.studentId || sa.studentId === user.id,
@@ -2398,10 +2417,16 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
 
     if (subRoute?.startsWith("translation")) {
       const { workspace, sampleTranslationHtml } = getOrCreateMockTranslationWorkspace(sa);
+      const isNeedsRevision =
+        workspace.status === "needs_revision" ||
+        workspace.verdict === "NEEDS_REVISION" ||
+        (workspace.status === "draft" &&
+          Boolean(workspace.reviewedAt || workspace.teacherFeedback));
       const isCompleted =
         workspace.status === "submitted" ||
         workspace.status === "reviewed" ||
-        workspace.status === "approved";
+        workspace.status === "approved" ||
+        isNeedsRevision;
       if (subRoute === "translation" && method === "GET") {
         return {
           ...workspace,
@@ -2419,15 +2444,21 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       if (subRoute === "translation/draft" && method === "PUT") {
         const body = options.body as { translatedText: string };
         workspace.draftText = body.translatedText;
-        workspace.status = "draft";
-        sa.translationStatus = "draft";
+        workspace.status = isNeedsRevision ? "needs_revision" : "draft";
+        sa.translationStatus = workspace.status;
+        const unlockedSample = isNeedsRevision
+          ? (workspace.sampleTranslationHtml ?? sampleTranslationHtml)
+          : null;
         return {
           ...workspace,
+          sampleTranslationUnlocked: isNeedsRevision,
+          sampleTranslationHtml: unlockedSample,
           segments: buildClientTranslationSegments({
             passageHtml: workspace.passageHtml,
             translatedText: workspace.draftText,
-            sampleTranslationHtml: null,
-            isCompleted: false,
+            sampleTranslationHtml: unlockedSample,
+            serverSegments: workspace.segments,
+            isCompleted: isNeedsRevision,
           }),
         } as T;
       }
@@ -2438,11 +2469,12 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         workspace.verdict = undefined;
         workspace.submittedAt = new Date().toISOString();
         workspace.sampleTranslationUnlocked = true;
-        workspace.sampleTranslationHtml = sampleTranslationHtml;
+        workspace.sampleTranslationHtml =
+          sampleTranslationHtml ?? workspace.sampleTranslationHtml ?? null;
         workspace.segments = buildClientTranslationSegments({
           passageHtml: workspace.passageHtml,
           translatedText: workspace.draftText,
-          sampleTranslationHtml,
+          sampleTranslationHtml: workspace.sampleTranslationHtml,
           isCompleted: true,
         });
         sa.translationStatus = "submitted";
@@ -2487,12 +2519,66 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       }
 
       const userId = getCurrentUser().id;
+      const nowIso = new Date().toISOString();
+      const trimmedReason = (body.reason ?? "").trim();
+      const isOverdue =
+        (!Number.isNaN(currentDueMs) && currentDueMs <= Date.now()) ||
+        sa.status === "overdue";
+
+      if (isOverdue) {
+        if (!trimmedReason) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "EXTENSION_REASON_REQUIRED",
+            message:
+              "Vui lòng nhập lý do khi gửi yêu cầu gia hạn bài đã quá hạn để giáo viên xét duyệt.",
+            requestId: `mock-ext-reason-${Date.now()}`,
+            timestamp: nowIso,
+          });
+        }
+
+        const manualExtId = `ext-${Date.now()}-${++mockExtensionSeq}`;
+        const createdManual: ExtensionRequestItem = {
+          id: manualExtId,
+          studentAssignmentId: saId,
+          assignmentTitle: sa.title,
+          courseTitle: sa.courseTitle,
+          studentId: userId,
+          studentName: getCurrentUser().fullName,
+          approvalMode: "MANUAL_REVIEW",
+          reason: trimmedReason,
+          currentDueAt: sa.effectiveDueAt,
+          requestedDueAt: body.requestedDueAt,
+          status: "pending",
+          createdAt: nowIso,
+        };
+        mockState.extensions.unshift(createdManual);
+
+        mockState.notifications.unshift({
+          id: `notif-${manualExtId}`,
+          type: "extension_reviewed",
+          title: "Học viên gửi yêu cầu gia hạn bài đã quá hạn (chờ duyệt)",
+          message: `${getCurrentUser().fullName} xin gia hạn bài đã quá hạn "${sa.title}". Lý do: "${trimmedReason}"`,
+          read: false,
+          targetUrl: "/teacher/extensions",
+          createdAt: nowIso,
+        });
+
+        return createdManual as T;
+      }
+
       const monthKey = getMonthKeyInTimezone(new Date());
-      const usedThisMonth = mockState.extensions.filter(
-        (ext) =>
-          ext.studentId === userId &&
-          getMonthKeyInTimezone(ext.createdAt) === monthKey,
-      ).length;
+      const usedThisMonth = new Set(
+        mockState.extensions
+          .filter(
+            (ext) =>
+              ext.studentId === userId &&
+              ext.status === "approved" &&
+              ext.approvalMode !== "MANUAL_REVIEW" &&
+              getMonthKeyInTimezone(ext.createdAt) === monthKey,
+          )
+          .map((ext) => ext.batchGroupId ?? ext.id),
+      ).size;
 
       const maxExtLimit = mockState.academicSettings.maxExtensionsPerMonth;
       if (usedThisMonth >= maxExtLimit) {
@@ -2505,7 +2591,6 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         });
       }
 
-      const nowIso = new Date().toISOString();
       const usedSlot = usedThisMonth + 1;
       const previousDueAt = sa.effectiveDueAt;
       if (!sa.originalDueAt) {
@@ -2514,23 +2599,16 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       sa.effectiveDueAt = body.requestedDueAt;
       sa.status = "extended";
 
-      for (const pen of mockState.penalties) {
-        if (pen.studentAssignmentId === saId && !pen.reversed) {
-          pen.reversed = true;
-          pen.reversedAt = nowIso;
-          pen.reversedBy = "Hệ thống";
-          pen.reversalReason = "Tự động hoàn tác điểm phạt khi học viên gia hạn hợp lệ.";
-        }
-      }
-
+      const autoExtId = `ext-${Date.now()}-${++mockExtensionSeq}`;
       const created: ExtensionRequestItem = {
-        id: `ext-${Date.now()}`,
+        id: autoExtId,
         studentAssignmentId: saId,
         assignmentTitle: sa.title,
         courseTitle: sa.courseTitle,
         studentId: userId,
         studentName: getCurrentUser().fullName,
-        reason: body.reason,
+        approvalMode: "AUTO_QUOTA",
+        reason: trimmedReason,
         currentDueAt: previousDueAt,
         requestedDueAt: body.requestedDueAt,
         grantedDueAt: body.requestedDueAt,
@@ -2542,10 +2620,10 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       mockState.extensions.unshift(created);
 
       mockState.notifications.unshift({
-        id: `notif-ext-${Date.now()}`,
+        id: `notif-${autoExtId}`,
         type: "extension_reviewed",
         title: `Học viên tự gia hạn bài tập (${usedSlot}/${maxExtLimit} lượt tháng)`,
-        message: `${getCurrentUser().fullName} đã gia hạn bài "${sa.title}". Lý do: "${body.reason}"`,
+        message: `${getCurrentUser().fullName} đã gia hạn bài "${sa.title}". Lý do: "${trimmedReason}"`,
         read: false,
         targetUrl: `/teacher/assignments/${sa.assignmentId}/results`,
         createdAt: nowIso,
@@ -2605,11 +2683,12 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         }
         if (queueTab === "reviewed") {
           return (
-            entry.workspace.status === "approved" ||
-            entry.workspace.status === "reviewed" ||
-            entry.workspace.status === "needs_revision" ||
-            Boolean(entry.workspace.verdict) ||
-            Boolean(entry.workspace.reviewedAt)
+            entry.workspace.status !== "submitted" &&
+            (entry.workspace.status === "approved" ||
+              entry.workspace.status === "reviewed" ||
+              entry.workspace.status === "needs_revision" ||
+              Boolean(entry.workspace.verdict) ||
+              Boolean(entry.workspace.reviewedAt))
           );
         }
         return !statusFilter ? true : entry.workspace.status === statusFilter;
@@ -3449,6 +3528,14 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         }
         sa.effectiveDueAt = ext.requestedDueAt;
         sa.status = "extended";
+      }
+      for (const pen of mockState.penalties) {
+        if (pen.studentAssignmentId === ext.studentAssignmentId && !pen.reversed) {
+          pen.reversed = true;
+          pen.reversedAt = ext.decidedAt;
+          pen.reversedBy = getCurrentUser().fullName;
+          pen.reversalReason = "Hoàn tác điểm phạt khi giảng viên phê duyệt yêu cầu gia hạn.";
+        }
       }
     }
     return ext as T;

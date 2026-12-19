@@ -3368,10 +3368,11 @@ export function dispatchExamV2MockRequest<T>(
     } else if (queueTab === "reviewed") {
       items = items.filter(
         (item) =>
-          item.status === "REVIEWED" ||
-          item.status === "NEEDS_REVISION" ||
-          Boolean(item.verdict) ||
-          Boolean(item.reviewedAt),
+          item.status !== "SUBMITTED" &&
+          (item.status === "REVIEWED" ||
+            item.status === "NEEDS_REVISION" ||
+            Boolean(item.verdict) ||
+            Boolean(item.reviewedAt)),
       );
     } else if (statusFilter) {
       items = items.filter((item) => item.status === statusFilter);

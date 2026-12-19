@@ -809,8 +809,21 @@ export class StudentAssignmentsController {
       existing?.verdict === TranslationVerdict.NEEDS_REVISION && rawTrStatus === 'draft'
         ? 'needs_revision'
         : rawTrStatus;
+    const isNeedsRevision =
+      existing?.verdict === TranslationVerdict.NEEDS_REVISION ||
+      rawTrStatus === 'needs_revision' ||
+      (rawTrStatus === 'draft' && Boolean(existing?.reviewedAt || existing?.teacherComment));
+    const isPreviouslySubmittedFull =
+      Boolean(existing?.submittedAt) &&
+      Array.isArray(existing?.segments) &&
+      existing.segments.length > 0 &&
+      existing.segments.every((s: any) => Boolean(s?.submittedAt));
     const isCompleted =
-      rawTrStatus === 'submitted' || rawTrStatus === 'reviewed' || rawTrStatus === 'approved';
+      rawTrStatus === 'submitted' ||
+      rawTrStatus === 'reviewed' ||
+      rawTrStatus === 'approved' ||
+      isNeedsRevision ||
+      isPreviouslySubmittedFull;
     const isPassedForSample =
       accessMode === 'student' ? this.isStudentAssignmentPassed(sa, assignment) : true;
     const unlockSample = isCompleted && isPassedForSample;
@@ -930,12 +943,27 @@ export class StudentAssignmentsController {
 
     const draftPassageHtml =
       readingCtx.passageHtml || assignment.exerciseSnapshot?.passage || '';
+    const existingDraftStatus = String(existing.status || '').toLowerCase();
+    const draftIsNeedsRevision =
+      existing.verdict === TranslationVerdict.NEEDS_REVISION ||
+      existingDraftStatus === 'needs_revision' ||
+      (existingDraftStatus === 'draft' &&
+        Boolean(existing.reviewedAt || existing.teacherComment));
+    const draftPreviouslySubmittedFull =
+      Boolean(existing.submittedAt) &&
+      Array.isArray(existing.segments) &&
+      existing.segments.length > 0 &&
+      existing.segments.every((s: any) => Boolean(s?.submittedAt));
+    const draftUnlockSample = draftIsNeedsRevision || draftPreviouslySubmittedFull;
+    const draftSampleHtml = draftUnlockSample
+      ? (readingCtx.sampleTranslationHtml || null)
+      : null;
     const draftSegments = buildTranslationSegments({
       sourceHtml: draftPassageHtml,
-      sampleTranslationHtml: null,
+      sampleTranslationHtml: draftSampleHtml,
       translatedText: existing.translatedText,
       storedSegments: existing.segments,
-      isCompleted: false,
+      isCompleted: draftUnlockSample,
     });
 
     return {
@@ -950,8 +978,8 @@ export class StudentAssignmentsController {
       segments: draftSegments,
       draftText: existing.translatedText,
       minTranslationWords: readingCtx.minTranslationWords,
-      sampleTranslationUnlocked: false,
-      sampleTranslationHtml: null,
+      sampleTranslationUnlocked: draftUnlockSample,
+      sampleTranslationHtml: draftSampleHtml,
       status:
         existing.verdict === TranslationVerdict.NEEDS_REVISION
           ? 'needs_revision'
@@ -1003,7 +1031,22 @@ export class StudentAssignmentsController {
 
     const readingCtx = await this.resolveReadingExamContext(assignment, true);
     const translatedText = body.translatedText ?? body.textVi ?? '';
-    const wordCount = translatedText.trim().split(/\s+/).filter(Boolean).length;
+    const existingTr = await this.translationModel
+      .findOne({ studentId: sa.studentId, studentAssignmentId: sa._id })
+      .exec();
+    let effectiveTranslatedText = translatedText;
+    if (
+      existingTr &&
+      Array.isArray(existingTr.segments) &&
+      existingTr.segments.some((s) => s?.status === 'SUBMITTED')
+    ) {
+      const reconciled = syncSegmentsFromTranslatedText({
+        segments: existingTr.segments,
+        translatedText,
+      });
+      effectiveTranslatedText = joinSegmentsText(reconciled);
+    }
+    const wordCount = effectiveTranslatedText.trim().split(/\s+/).filter(Boolean).length;
     if (wordCount < readingCtx.minTranslationWords) {
       throw new BadRequestException(
         `Bài dịch cần tối thiểu ${readingCtx.minTranslationWords} từ để hoàn thành và mở bài dịch mẫu (hiện có ${wordCount} từ).`,
@@ -1021,10 +1064,11 @@ export class StudentAssignmentsController {
     const submitPassageHtml =
       readingCtx.passageHtml || assignment.exerciseSnapshot?.passage || '';
     const submitSampleHtml = readingCtx.sampleTranslationHtml || null;
+    const finalDraftText = (result as any).translatedText || effectiveTranslatedText;
     const submitSegments = buildTranslationSegments({
       sourceHtml: submitPassageHtml,
       sampleTranslationHtml: submitSampleHtml,
-      translatedText,
+      translatedText: finalDraftText,
       storedSegments: (result as any).segments,
       isCompleted: true,
     });
@@ -1039,7 +1083,7 @@ export class StudentAssignmentsController {
       passages: readingCtx.passages,
       passageVocabs: readingCtx.passageVocabs,
       segments: submitSegments,
-      draftText: translatedText,
+      draftText: finalDraftText,
       minTranslationWords: readingCtx.minTranslationWords,
       sampleTranslationUnlocked: true,
       sampleTranslationHtml: submitSampleHtml,

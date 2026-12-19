@@ -302,7 +302,9 @@ export class ExtensionsService {
 
     let createdRequest: ExtensionRequestDocument;
     let finalStudentAssignment: StudentAssignmentDocument = studentAssignment;
-    let usedInMonth = 1;
+    let usedInMonth = 0;
+    let isManualReview = false;
+    const trimmedReason = (dto.reason ?? '').trim();
     const session = await this.connection.startSession();
 
     try {
@@ -345,6 +347,33 @@ export class ExtensionsService {
         }
         finalStudentAssignment = txSa;
 
+        // Post-deadline / OVERDUE items must ALWAYS go through teacher MANUAL_REVIEW:
+        // do not consume auto-quota, do not shift deadline, and do not reverse active +1 penalties.
+        isManualReview =
+          txEffective.getTime() <= now.getTime() ||
+          txSa.status === StudentAssignmentStatus.OVERDUE;
+
+        if (isManualReview) {
+          if (!trimmedReason) {
+            throw new BadRequestException(
+              'Vui lòng nhập lý do khi gửi yêu cầu gia hạn bài đã quá hạn để giáo viên xét duyệt.',
+            );
+          }
+
+          const requestDoc = new this.extensionModel({
+            studentAssignmentId: txSa._id,
+            studentId: student._id,
+            courseId: assignment.courseId,
+            approvalMode: ExtensionApprovalMode.MANUAL_REVIEW,
+            reason: trimmedReason,
+            requestedDeadlineAt: requestedDate,
+            status: ExtensionRequestStatus.PENDING,
+          });
+
+          createdRequest = await requestDoc.save({ session });
+          return;
+        }
+
         // Document-level write lock on guaranteed-existing User document (fallback to StudentProfile) to serialize concurrent quota checks
         await this.acquireStudentWriteLock(student._id as Types.ObjectId, now, session);
 
@@ -372,7 +401,7 @@ export class ExtensionsService {
           studentId: student._id,
           courseId: assignment.courseId,
           approvalMode: ExtensionApprovalMode.AUTO_QUOTA,
-          reason: dto.reason,
+          reason: trimmedReason,
           requestedDeadlineAt: requestedDate,
           grantedDeadlineAt: requestedDate,
           status: ExtensionRequestStatus.APPROVED,
@@ -382,7 +411,7 @@ export class ExtensionsService {
 
         createdRequest = await requestDoc.save({ session });
 
-        // Immediately advance effective deadline on StudentAssignment
+        // Immediately advance effective deadline on pre-deadline StudentAssignment
         if (!txSa.originalDeadlineAt) {
           txSa.originalDeadlineAt = txSa.effectiveDeadlineAt;
         }
@@ -390,53 +419,6 @@ export class ExtensionsService {
         txSa.extendedDeadlineAt = requestedDate;
         txSa.effectiveDeadlineAt = requestedDate;
         await this.exams?.syncDeadlines(current, new Map([[String(txSa._id), requestedDate]]), session);
-
-        // If assignment was previously marked OVERDUE, revert to appropriate active status
-        if (txSa.status === StudentAssignmentStatus.OVERDUE) {
-          txSa.status = txSa.lastSubmittedAt
-            ? StudentAssignmentStatus.SUBMITTED
-            : StudentAssignmentStatus.NOT_STARTED;
-        }
-
-        // Reverse any active overdue penalties for this studentAssignment
-        const activePenalties = await this.penaltyModel
-          .find({
-            studentAssignmentId: txSa._id,
-            deltaPoints: { $gt: 0 },
-            isReversed: { $ne: true },
-          })
-          .session(session)
-          .exec();
-
-        for (const activePenalty of activePenalties) {
-          const reversalReason = `Automatic penalty reversal upon auto-approved extension request #${extractObjectId(createdRequest._id)}`;
-          const reversal = new this.penaltyModel({
-            studentId: txSa.studentId,
-            studentAssignmentId: txSa._id,
-            deltaPoints: -activePenalty.deltaPoints,
-            reason: reversalReason,
-            reversedTransactionId: activePenalty._id,
-            actorId: student._id,
-            idempotencyKey: `penalty:reversal:extension:${createdRequest._id}:${activePenalty._id}`,
-          });
-          await reversal.save({ session });
-
-          activePenalty.isReversed = true;
-          activePenalty.reversedBy = student._id as Types.ObjectId;
-          activePenalty.reversedAt = now;
-          activePenalty.reversalReason = reversalReason;
-          await activePenalty.save({ session });
-
-          await this.decrementAndClampPenaltyCache(
-            txSa.studentId,
-            activePenalty.deltaPoints,
-            session,
-          );
-        }
-
-        if (activePenalties.length > 0) {
-          txSa.penaltyAppliedAt = undefined;
-        }
 
         if (typeof (txSa as any).save === 'function') {
           await txSa.save({ session });
@@ -448,7 +430,7 @@ export class ExtensionsService {
 
     const finalCreated = createdRequest!;
 
-    // Notify course teacher (system auto-approved, teacher only receives informational notification)
+    // Notify course teacher
     if (this.notificationsService && course?.teacherId) {
       const studentDisplayName =
         (student as any).fullName ||
@@ -457,50 +439,68 @@ export class ExtensionsService {
         'Học viên';
       const assignmentTitle = assignment.title || 'Bài tập';
       const assignmentIdStr = assignment._id ? extractObjectId(assignment._id) : '';
-      const targetUrl = assignmentIdStr
-        ? `/teacher/assignments/${assignmentIdStr}/results`
-        : '/teacher/assignments';
+      const targetUrl = isManualReview
+        ? '/teacher/extensions'
+        : assignmentIdStr
+          ? `/teacher/assignments/${assignmentIdStr}/results`
+          : '/teacher/assignments';
 
       this.notificationsService
         .create({
           userId: extractObjectId(course.teacherId),
           type: NotificationType.EXTENSION_REVIEWED,
-          title: `Học viên tự gia hạn bài tập (${usedInMonth}/${maxPerMonth} lượt tháng)`,
-          body: `${studentDisplayName} đã gia hạn bài "${assignmentTitle}" đến ${formatVnDateTime(requestedDate)}. Lý do: "${dto.reason}"`,
+          title: isManualReview
+            ? 'Học viên gửi yêu cầu gia hạn bài đã quá hạn (chờ duyệt)'
+            : `Học viên tự gia hạn bài tập (${usedInMonth}/${maxPerMonth} lượt tháng)`,
+          body: isManualReview
+            ? `${studentDisplayName} xin gia hạn bài đã quá hạn "${assignmentTitle}" đến ${formatVnDateTime(requestedDate)}. Lý do: "${trimmedReason}"`
+            : `${studentDisplayName} đã gia hạn bài "${assignmentTitle}" đến ${formatVnDateTime(requestedDate)}. Lý do: "${trimmedReason}"`,
           payload: {
             requestId: extractObjectId(finalCreated._id),
             studentAssignmentId: extractObjectId(studentAssignment._id),
             assignmentId: assignmentIdStr || undefined,
             courseId: extractObjectId(assignment.courseId),
-            status: ExtensionRequestStatus.APPROVED,
-            usedInMonth,
-            limitPerMonth: maxPerMonth,
-            reason: dto.reason,
+            approvalMode: isManualReview
+              ? ExtensionApprovalMode.MANUAL_REVIEW
+              : ExtensionApprovalMode.AUTO_QUOTA,
+            status: isManualReview
+              ? ExtensionRequestStatus.PENDING
+              : ExtensionRequestStatus.APPROVED,
+            ...(isManualReview ? {} : { usedInMonth, limitPerMonth: maxPerMonth }),
+            reason: trimmedReason,
             targetUrl,
           },
         })
         .catch((err) =>
-          this.logger.warn(`Failed to notify teacher of auto-approved extension: ${err.message}`),
+          this.logger.warn(
+            `Failed to notify teacher of ${isManualReview ? 'manual' : 'auto-approved'} extension: ${err.message}`,
+          ),
         );
     }
 
     if (this.auditService) {
       this.auditService
         .log({
-          action: 'EXTENSION_AUTO_APPROVED',
+          action: isManualReview ? 'EXTENSION_MANUAL_REQUESTED' : 'EXTENSION_AUTO_APPROVED',
           entityType: 'ExtensionRequest',
           entityId: finalCreated._id,
           actorId: student._id,
           metadata: {
-            status: ExtensionRequestStatus.APPROVED,
-            usedInMonth,
-            limitPerMonth: maxPerMonth,
+            approvalMode: isManualReview
+              ? ExtensionApprovalMode.MANUAL_REVIEW
+              : ExtensionApprovalMode.AUTO_QUOTA,
+            status: isManualReview
+              ? ExtensionRequestStatus.PENDING
+              : ExtensionRequestStatus.APPROVED,
+            ...(isManualReview ? {} : { usedInMonth, limitPerMonth: maxPerMonth }),
             requestedDeadlineAt: requestedDate,
             studentAssignmentId: studentAssignment._id,
           },
         })
         .catch((err) =>
-          this.logger.warn(`Failed to audit auto-approved extension: ${err.message}`),
+          this.logger.warn(
+            `Failed to audit ${isManualReview ? 'manual' : 'auto-approved'} extension: ${err.message}`,
+          ),
         );
     }
 
@@ -1676,6 +1676,10 @@ export class ExtensionsService {
               activePenalty.deltaPoints,
               session,
             );
+          }
+
+          if (activePenalties.length > 0) {
+            studentAssignment.penaltyAppliedAt = undefined;
           }
 
           await studentAssignment.save({ session });

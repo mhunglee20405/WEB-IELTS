@@ -1413,6 +1413,7 @@ describe('ReadingTranslationsService', () => {
       });
       await service.findAllForTeacher({ queueTab: 'reviewed', page: 1, limit: 20 }, teacher);
       const queriedFilter = translationModel.find.mock.calls[0][0];
+      expect(queriedFilter.status).toEqual({ $ne: TranslationSubmissionStatus.SUBMITTED });
       expect(Array.isArray(queriedFilter.$and)).toBe(true);
       expect(JSON.stringify(queriedFilter.$and)).toContain('NEEDS_REVISION');
       expect(JSON.stringify(queriedFilter.$and)).toContain('reviewedAt');

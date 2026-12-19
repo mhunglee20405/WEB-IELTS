@@ -1401,6 +1401,7 @@ export class ReadingTranslationsService {
     if (query.queueTab === 'pending') {
       filter.status = TranslationSubmissionStatus.SUBMITTED;
     } else if (query.queueTab === 'reviewed') {
+      filter.status = { $ne: TranslationSubmissionStatus.SUBMITTED };
       tabOrConditions.push(
         { status: TranslationSubmissionStatus.REVIEWED },
         { verdict: { $in: [TranslationVerdict.APPROVED, TranslationVerdict.NEEDS_REVISION] } },

@@ -926,7 +926,21 @@ describe('TranslationsService', () => {
       );
       expect(needsRev.verdict).toBe('NEEDS_REVISION');
       expect(needsRev.status).toBe(TranslationSubmissionStatus.DRAFT);
+      expect(needsRev.sampleTranslationUnlocked).toBe(true);
       expect(needsRev.teacherComment).toBe('Xem lại câu 2.');
+
+      // findMine keeps sampleTranslationUnlocked=true and non-null sampleTranslationHtml during NEEDS_REVISION
+      studentAssignmentModel.findOne.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(sampleStudentAssignment),
+      });
+      translationModel.findOne.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(mockDoc),
+        }),
+      });
+      const mineNeedsRev: any = await service.findMine(assignmentId.toHexString(), studentActor);
+      expect(mineNeedsRev.sampleTranslationUnlocked).toBe(true);
+      expect(mineNeedsRev.sampleTranslationHtml).toContain('Đoạn mẫu 1.');
 
       // Student can resubmit and immediately gets sampleTranslationHtml unlocked + backfills 2026-12-11
       studentAssignmentModel.findOne.mockReturnValue({
@@ -1040,6 +1054,7 @@ describe('TranslationsService', () => {
       translationModel.find = jest.fn().mockReturnValue(
         qChain([
           { _id: new Types.ObjectId(), assignmentId, studentAssignmentId, studentId, translatedText: 'Pending', status: TranslationSubmissionStatus.SUBMITTED },
+          { _id: new Types.ObjectId(), assignmentId, studentAssignmentId, studentId, translatedText: 'Resubmitted', status: TranslationSubmissionStatus.SUBMITTED, reviewedAt: new Date('2026-12-18T07:00:00.000Z'), teacherComment: 'Sửa lại trước đó' },
           { _id: new Types.ObjectId(), assignmentId, studentAssignmentId, studentId, translatedText: 'Needs rev', status: TranslationSubmissionStatus.DRAFT, verdict: 'NEEDS_REVISION', reviewedAt: new Date('2026-12-18T08:00:00.000Z') },
           { _id: new Types.ObjectId(), assignmentId, studentAssignmentId, studentId, translatedText: 'Approved', status: TranslationSubmissionStatus.REVIEWED, verdict: 'APPROVED', reviewedAt: new Date('2026-12-18T09:00:00.000Z') },
         ]),
@@ -1049,7 +1064,107 @@ describe('TranslationsService', () => {
       const reviewedQueue = await service.getTeacherQueue({ queueTab: 'reviewed', page: 1, limit: 20 }, teacherActor);
       expect(reviewedQueue.items.map((it: any) => it.workspace.draftText).sort()).toEqual(['Approved', 'Needs rev']);
       const trQueryFilter = translationModel.find.mock.calls[0][0];
+      expect(trQueryFilter.status).toEqual({ $ne: TranslationSubmissionStatus.SUBMITTED });
       expect(Array.isArray(trQueryFilter.$or)).toBe(true);
+
+      const pendingQueue = await service.getTeacherQueue({ queueTab: 'pending', page: 1, limit: 20 }, teacherActor);
+      expect(pendingQueue.items.map((it: any) => it.workspace.draftText).sort()).toEqual(['Pending', 'Resubmitted']);
+    });
+
+    it('Final Fix Wave (Important #4): submit() evaluates minTranslationWords on reconciled text when immutable SUBMITTED segments exist', async () => {
+      assignmentModel.findById.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            ...sampleReadingAssignment,
+            exerciseSnapshot: {
+              ...sampleReadingAssignment.exerciseSnapshot,
+              passage: '<p>Para A.</p><p>Para B.</p>',
+              minTranslationWords: 10,
+            },
+          }),
+        }),
+      });
+      studentAssignmentModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(sampleStudentAssignment),
+      });
+
+      // Locked [A] has 9 words; submitting short [B] only -> reconciled >= 10 -> succeeds!
+      const lockedLongDoc: any = {
+        _id: translationId,
+        assignmentId,
+        studentAssignmentId,
+        studentId,
+        translatedText: '[A] Một hai ba bốn năm sáu bảy tám chín',
+        status: TranslationSubmissionStatus.DRAFT,
+        segments: [
+          {
+            key: 'A',
+            sourceHtml: '<p>Para A.</p>',
+            translatedText: 'Một hai ba bốn năm sáu bảy tám chín',
+            status: 'SUBMITTED',
+            submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-18'],
+          },
+          {
+            key: 'B',
+            sourceHtml: '<p>Para B.</p>',
+            translatedText: '',
+            status: 'DRAFT',
+            submittedDatesVn: [],
+          },
+        ],
+        markModified: jest.fn(),
+        save: jest.fn().mockImplementation(function (this: any) { return Promise.resolve(this); }),
+        toObject: function () { return { ...this }; },
+      };
+      translationModel.findOne.mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(lockedLongDoc) });
+
+      const okRes = await service.submit(
+        assignmentId.toHexString(),
+        { translatedText: '[B] mười', status: TranslationSubmissionStatus.SUBMITTED },
+        studentActor,
+      );
+      expect(okRes.status).toBe(TranslationSubmissionStatus.SUBMITTED);
+      expect(okRes.translatedText).toContain('Một hai ba bốn năm sáu bảy tám chín');
+      expect(okRes.translatedText).toContain('mười');
+      expect(lockedLongDoc.save).toHaveBeenCalledTimes(1);
+
+      // Locked [A] has 2 words; tampering [A] to 15 fake words -> reconciled < 10 -> 400 and no save!
+      const lockedShortDoc: any = {
+        ...lockedLongDoc,
+        segments: [
+          {
+            key: 'A',
+            sourceHtml: '<p>Para A.</p>',
+            translatedText: 'Hai từ',
+            status: 'SUBMITTED',
+            submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-18'],
+          },
+          {
+            key: 'B',
+            sourceHtml: '<p>Para B.</p>',
+            translatedText: '',
+            status: 'DRAFT',
+            submittedDatesVn: [],
+          },
+        ],
+        save: jest.fn(),
+      };
+      translationModel.findOne.mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(lockedShortDoc) });
+
+      await expect(
+        service.submit(
+          assignmentId.toHexString(),
+          {
+            translatedText:
+              '[A] giả mạo thêm rất nhiều từ để vượt qua giới hạn tối thiểu mười từ\n\n[B] ngắn',
+            status: TranslationSubmissionStatus.SUBMITTED,
+          },
+          studentActor,
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(lockedShortDoc.save).not.toHaveBeenCalled();
     });
   });
 });

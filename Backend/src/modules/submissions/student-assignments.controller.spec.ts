@@ -831,9 +831,12 @@ describe('StudentAssignmentsController', () => {
       const got: any = await controller.getTranslation(saId.toHexString(), studentA);
       expect(got.verdict).toBe('NEEDS_REVISION');
       expect(got.status).toBe('needs_revision');
+      expect(got.sampleTranslationUnlocked).toBe(true);
+      expect(got.sampleTranslationHtml).toContain('Đoạn mẫu 1.');
       expect(got.segments.map((s: any) => s.key)).toEqual(['A', 'B']);
+      expect(got.segments[0].sampleHtml).toContain('Đoạn mẫu 1.');
 
-      // PUT draft allows editing when verdict === 'NEEDS_REVISION' AND syncs existing.segments (never echoing stale text!)
+      // PUT draft allows editing when verdict === 'NEEDS_REVISION', syncs existing.segments, AND keeps sample unlocked
       const saved: any = await controller.saveTranslationDraft(
         saId.toHexString(),
         { translatedText: '[A] Bản dịch một đã sửa.\n\n[B] Bản dịch hai đã sửa.' },
@@ -845,7 +848,9 @@ describe('StudentAssignmentsController', () => {
       expect(saved.segments[1].translatedText).toBe('Bản dịch hai đã sửa.');
       expect(saved.segments[0].submittedDatesVn).toBeUndefined();
       expect(existingTr.markModified).toHaveBeenCalledWith('segments');
-      expect(saved.sampleTranslationHtml).toBeNull();
+      expect(saved.sampleTranslationUnlocked).toBe(true);
+      expect(saved.sampleTranslationHtml).toContain('Đoạn mẫu 1.');
+      expect(saved.segments[0].sampleHtml).toContain('Đoạn mẫu 1.');
 
       // POST submit returns segments and immediately unlocks sampleTranslationHtml
       translationsService.submit.mockResolvedValueOnce({
@@ -927,6 +932,102 @@ describe('StudentAssignmentsController', () => {
       expect(saved.draftText).toContain('Bản gốc đoạn A đã nộp.');
       expect(saved.draftText).not.toContain('Tampered A');
       expect(existingTr.markModified).toHaveBeenCalledWith('segments');
+    });
+
+    it('Final Fix Wave (Important #4): submitTranslation checks minTranslationWords against reconciled text with immutable SUBMITTED segments', async () => {
+      const multiParaAsg = {
+        ...sampleAssignment,
+        exerciseSnapshot: {
+          ...sampleAssignment.exerciseSnapshot,
+          passage: '<p>First paragraph.</p><p>Second paragraph.</p>',
+          sampleTranslationHtml: '<p>Đoạn mẫu A.</p><p>Đoạn mẫu B.</p>',
+          minTranslationWords: 10,
+        },
+      };
+      studentAssignmentModel.findById.mockReturnValue(
+        createChainableQuery({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId: multiParaAsg,
+          status: StudentAssignmentStatus.PASSED,
+          isTargetAchieved: true,
+          bestScore: 90,
+        }),
+      );
+      assignmentModel.findById.mockReturnValue(createChainableQuery(multiParaAsg));
+
+      // Case A: locked [A] carries 9 words; student submits only short [B] -> reconciled has >= 10 words -> succeeds!
+      const lockedLongTr: any = {
+        _id: new Types.ObjectId(),
+        studentAssignmentId: saId,
+        assignmentId,
+        studentId: studentAId,
+        status: TranslationSubmissionStatus.DRAFT,
+        segments: [
+          {
+            key: 'A',
+            sourceHtml: '<p>First paragraph.</p>',
+            translatedText: 'Một hai ba bốn năm sáu bảy tám chín',
+            status: 'SUBMITTED',
+            submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-18'],
+          },
+          {
+            key: 'B',
+            sourceHtml: '<p>Second paragraph.</p>',
+            translatedText: '',
+            status: 'DRAFT',
+            submittedDatesVn: [],
+          },
+        ],
+      };
+      translationModel.findOne.mockReturnValueOnce(createChainableQuery(lockedLongTr));
+      translationsService.submit.mockResolvedValueOnce({
+        id: lockedLongTr._id.toHexString(),
+        status: TranslationSubmissionStatus.SUBMITTED,
+        translatedText: '[A] Một hai ba bốn năm sáu bảy tám chín\n\n[B] mười',
+        submittedAt: new Date('2026-12-19T10:00:00.000Z'),
+      });
+      const ok: any = await controller.submitTranslation(
+        saId.toHexString(),
+        { translatedText: '[B] mười' },
+        studentA,
+      );
+      expect(ok.sampleTranslationUnlocked).toBe(true);
+      expect(ok.draftText).toContain('Một hai ba bốn năm sáu bảy tám chín');
+
+      // Case B: locked [A] has only 2 words; student tampers [A] with 15 fake words -> reconciled < 10 -> 400!
+      const lockedShortTr: any = {
+        ...lockedLongTr,
+        segments: [
+          {
+            key: 'A',
+            sourceHtml: '<p>First paragraph.</p>',
+            translatedText: 'Hai từ',
+            status: 'SUBMITTED',
+            submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-18'],
+          },
+          {
+            key: 'B',
+            sourceHtml: '<p>Second paragraph.</p>',
+            translatedText: '',
+            status: 'DRAFT',
+            submittedDatesVn: [],
+          },
+        ],
+      };
+      translationModel.findOne.mockReturnValueOnce(createChainableQuery(lockedShortTr));
+      await expect(
+        controller.submitTranslation(
+          saId.toHexString(),
+          {
+            translatedText:
+              '[A] giả mạo thêm rất nhiều từ để vượt qua giới hạn tối thiểu mười từ\n\n[B] ngắn',
+          },
+          studentA,
+        ),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

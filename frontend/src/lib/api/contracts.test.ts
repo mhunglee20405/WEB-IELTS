@@ -171,21 +171,32 @@ describe("API contracts, error normalization & security invariants", () => {
     });
     expect(updatedSa03.effectiveDueAt).toBe(futureDueIso);
 
-    // 3rd request in same VN month -> 3/3 auto-approved
-    const req3 = await dispatchMockRequest<ExtensionRequestItem>({
+    // Overdue assignment (sa-04) routes to MANUAL_REVIEW (pending, 0 auto-quota consumed)
+    const reqOverdue = await dispatchMockRequest<ExtensionRequestItem>({
       method: "POST",
       path: "/student-assignments/sa-04/extensions",
+      body: createPayload,
+    });
+    expect(reqOverdue.approvalMode).toBe("MANUAL_REVIEW");
+    expect(reqOverdue.status).toBe("pending");
+    expect(reqOverdue.grantedDueAt).toBeUndefined();
+
+    // 3rd pre-deadline request in same VN month (sa-05) -> 3/3 auto-approved
+    const req3 = await dispatchMockRequest<ExtensionRequestItem>({
+      method: "POST",
+      path: "/student-assignments/sa-05/extensions",
       body: createPayload,
     });
     expect(req3.status).toBe("approved");
     expect(req3.decisionNote).toContain("3/3");
 
-    // 4th request in same VN month -> blocked with 400 EXTENSION_MONTHLY_LIMIT_REACHED
+    // 4th pre-deadline request in same VN month -> blocked with 400 EXTENSION_MONTHLY_LIMIT_REACHED
+    const fifthDayIso = new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString();
     await expect(
       dispatchMockRequest({
         method: "POST",
-        path: "/student-assignments/sa-05/extensions",
-        body: createPayload,
+        path: "/student-assignments/sa-03/extensions",
+        body: { ...createPayload, requestedDueAt: fifthDayIso },
       }),
     ).rejects.toMatchObject({
       statusCode: 400,
@@ -290,6 +301,60 @@ describe("API contracts, error normalization & security invariants", () => {
       vi.unstubAllEnvs();
       vi.restoreAllMocks();
     }
+  });
+
+  it("keeps sampleTranslationHtml unlocked during NEEDS_REVISION and excludes resubmitted items from queueTab=reviewed in mocks", async () => {
+    await dispatchMockRequest({
+      method: "PATCH",
+      path: "/translations/tr-06/review",
+      body: { verdict: "NEEDS_REVISION", feedback: "Cần sửa lại đoạn đầu." },
+    });
+
+    const duringRev = await dispatchMockRequest<{
+      status: string;
+      sampleTranslationUnlocked: boolean;
+      sampleTranslationHtml: string | null;
+    }>({
+      method: "GET",
+      path: "/student-assignments/sa-06/translation",
+    });
+    expect(duringRev.status).toBe("needs_revision");
+    expect(duringRev.sampleTranslationUnlocked).toBe(true);
+    expect(duringRev.sampleTranslationHtml).toBeTruthy();
+
+    const afterDraft = await dispatchMockRequest<{
+      status: string;
+      sampleTranslationUnlocked: boolean;
+      sampleTranslationHtml: string | null;
+    }>({
+      method: "PUT",
+      path: "/student-assignments/sa-06/translation/draft",
+      body: { translatedText: "Bản dịch nháp đã chỉnh sửa theo góp ý của giảng viên." },
+    });
+    expect(afterDraft.status).toBe("needs_revision");
+    expect(afterDraft.sampleTranslationUnlocked).toBe(true);
+    expect(afterDraft.sampleTranslationHtml).toBeTruthy();
+
+    await dispatchMockRequest({
+      method: "POST",
+      path: "/student-assignments/sa-06/translation/submit",
+      body: { translatedText: "Bản dịch đầy đủ đã chỉnh sửa và nộp lại cho giảng viên kiểm tra." },
+    });
+
+    const pending = await dispatchMockRequest<{
+      items: Array<{ workspace: { translationId: string } }>;
+    }>({
+      method: "GET",
+      path: "/translations/teacher-queue?queueTab=pending",
+    });
+    const reviewed = await dispatchMockRequest<{
+      items: Array<{ workspace: { translationId: string } }>;
+    }>({
+      method: "GET",
+      path: "/translations/teacher-queue?queueTab=reviewed",
+    });
+    expect(pending.items.some((i) => i.workspace.translationId === "tr-06")).toBe(true);
+    expect(reviewed.items.some((i) => i.workspace.translationId === "tr-06")).toBe(false);
   });
 });
 

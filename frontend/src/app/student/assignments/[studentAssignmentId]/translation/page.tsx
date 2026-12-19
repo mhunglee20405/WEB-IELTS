@@ -286,7 +286,8 @@ function TranslationEditor({
     workspace.sampleTranslationUnlocked ||
     workspace.status === "submitted" ||
     workspace.status === "reviewed" ||
-    workspace.status === "approved";
+    workspace.status === "approved" ||
+    isNeedsRevision;
 
   const bilingualSegments = useMemo(
     () =>
