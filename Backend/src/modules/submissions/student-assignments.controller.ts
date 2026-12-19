@@ -35,7 +35,10 @@ import {
   TranslationVerdict,
   EnrollmentStatus,
 } from 'src/database/schemas/enums';
-import { buildTranslationSegments } from 'src/common/utils/translation-segments.util';
+import {
+  buildTranslationSegments,
+  syncSegmentsFromTranslatedText,
+} from 'src/common/utils/translation-segments.util';
 import {
   StudentAssignment,
   StudentAssignmentDocument,
@@ -896,6 +899,13 @@ export class StudentAssignmentsController {
       }
       existing.translatedText = translatedText;
       existing.status = TranslationSubmissionStatus.DRAFT;
+      if (Array.isArray(existing.segments) && existing.segments.length > 0) {
+        existing.segments = syncSegmentsFromTranslatedText({
+          segments: existing.segments,
+          translatedText,
+        });
+        existing.markModified?.('segments');
+      }
       await existing.save();
     } else {
       existing = new this.translationModel({

@@ -1418,6 +1418,97 @@ describe('ReadingTranslationsService', () => {
       expect(JSON.stringify(queriedFilter.$and)).toContain('reviewedAt');
       expect(JSON.stringify(queriedFilter.$and)).toContain(multiParagraphTestId.toHexString());
     });
+
+    it('Fix Round 2 (Critical #2 & Important #4): unwraps Mongoose-style subdocuments cleanly on NEEDS_REVISION with markModified and keeps sampleTranslationHtml unlocked during revision', async () => {
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(multiParagraphTest),
+      });
+      examAttemptModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: new Types.ObjectId(),
+              studentId: studentAId,
+              testId: multiParagraphTestId,
+              mode: ExamMode.PART,
+              partId: multiParagraphPassageId.toHexString(),
+              status: AttemptStatus.SUBMITTED,
+              scopeQuestionIds: ['1'],
+              savedAnswers: new Map([['1', 'TRUE']]),
+            },
+          ]),
+        }),
+      });
+
+      const makeMongooseLikeSubdoc = (data: Record<string, any>) => {
+        const sub = { $__internal: true, _doc: data };
+        Object.defineProperty(sub, 'toObject', {
+          enumerable: false,
+          value: () => ({ ...data }),
+        });
+        for (const [k, v] of Object.entries(data)) {
+          Object.defineProperty(sub, k, {
+            enumerable: false,
+            get: () => v,
+          });
+        }
+        return sub;
+      };
+
+      const rawSegA = {
+        key: 'A',
+        sourceHtml: '<p>Paragraph alpha about coastal dunes.</p>',
+        translatedText: 'Đoạn A cũ.',
+        status: 'SUBMITTED',
+        submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+        submittedDatesVn: ['2026-12-18'],
+      };
+      const subDoc: any = {
+        _id: new Types.ObjectId(),
+        studentId: studentAId,
+        testId: multiParagraphTestId,
+        passageId: multiParagraphPassageId.toHexString(),
+        translatedText: '[A] Đoạn A cũ.',
+        status: TranslationSubmissionStatus.SUBMITTED,
+        submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+        submittedDatesVn: ['2026-12-18'],
+        segments: [makeMongooseLikeSubdoc(rawSegA)],
+        markModified: jest.fn(),
+        save: jest.fn().mockImplementation(function (this: any) {
+          return Promise.resolve(this);
+        }),
+      };
+
+      translationModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(subDoc) });
+      await service.reviewTranslation(
+        subDoc._id.toHexString(),
+        { verdict: 'NEEDS_REVISION', teacherComment: 'Dịch lại cho mượt.' } as any,
+        teacher,
+      );
+
+      expect(subDoc.markModified).toHaveBeenCalledWith('segments');
+      expect(subDoc.segments[0]).toEqual({
+        key: 'A',
+        sourceHtml: '<p>Paragraph alpha about coastal dunes.</p>',
+        translatedText: 'Đoạn A cũ.',
+        status: 'DRAFT',
+        submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+        submittedDatesVn: ['2026-12-18'],
+      });
+      expect('$__internal' in subDoc.segments[0]).toBe(false);
+
+      // GET during NEEDS_REVISION keeps sampleTranslationUnlocked & sampleTranslationHtml true
+      translationModel.findOne.mockReturnValue({ exec: jest.fn().mockResolvedValue(subDoc) });
+      const openedAfterRev = await service.getPassageTranslation(
+        multiParagraphPassageId.toHexString(),
+        multiParagraphTestId.toHexString(),
+        undefined,
+        studentA,
+      );
+      expect(openedAfterRev.sampleTranslationUnlocked).toBe(true);
+      expect(openedAfterRev.sampleTranslationHtml).toContain('Đoạn A về cồn cát ven biển.');
+      expect((openedAfterRev as any).segments[0].sampleHtml).toContain('Đoạn A về cồn cát ven biển.');
+    });
   });
 });
 

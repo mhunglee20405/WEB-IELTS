@@ -791,6 +791,25 @@ describe('StudentAssignmentsController', () => {
         status: TranslationSubmissionStatus.DRAFT,
         verdict: 'NEEDS_REVISION',
         teacherComment: 'Sửa lại đoạn B.',
+        segments: [
+          {
+            key: 'A',
+            sourceHtml: '<p>First paragraph.</p>',
+            translatedText: 'Bản dịch một cũ.',
+            status: 'DRAFT',
+            submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-18'],
+          },
+          {
+            key: 'B',
+            sourceHtml: '<p>Second paragraph.</p>',
+            translatedText: 'Bản dịch hai cũ.',
+            status: 'DRAFT',
+            submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-18'],
+          },
+        ],
+        markModified: jest.fn(),
         save: jest.fn().mockImplementation(function (this: any) {
           return Promise.resolve(this);
         }),
@@ -814,7 +833,7 @@ describe('StudentAssignmentsController', () => {
       expect(got.status).toBe('needs_revision');
       expect(got.segments.map((s: any) => s.key)).toEqual(['A', 'B']);
 
-      // PUT draft allows editing when verdict === 'NEEDS_REVISION'
+      // PUT draft allows editing when verdict === 'NEEDS_REVISION' AND syncs existing.segments (never echoing stale text!)
       const saved: any = await controller.saveTranslationDraft(
         saId.toHexString(),
         { translatedText: '[A] Bản dịch một đã sửa.\n\n[B] Bản dịch hai đã sửa.' },
@@ -822,6 +841,10 @@ describe('StudentAssignmentsController', () => {
       );
       expect(saved.verdict).toBe('NEEDS_REVISION');
       expect(saved.segments.map((s: any) => s.key)).toEqual(['A', 'B']);
+      expect(saved.segments[0].translatedText).toBe('Bản dịch một đã sửa.');
+      expect(saved.segments[1].translatedText).toBe('Bản dịch hai đã sửa.');
+      expect(saved.segments[0].submittedDatesVn).toBeUndefined();
+      expect(existingTr.markModified).toHaveBeenCalledWith('segments');
       expect(saved.sampleTranslationHtml).toBeNull();
 
       // POST submit returns segments and immediately unlocks sampleTranslationHtml

@@ -59,6 +59,8 @@ import {
   appendSubmittedDateVn,
   buildTranslationSegments,
   joinSegmentsText,
+  syncSegmentsFromTranslatedText,
+  toPlainSegmentRecord,
 } from 'src/common/utils/translation-segments.util';
 
 @Injectable()
@@ -127,6 +129,19 @@ export class ReadingTranslationsService {
       }
       throw new BadRequestException('Cannot edit a submitted or reviewed translation');
     }
+  }
+
+  private isFullSampleUnlocked(
+    sub: { status?: string; verdict?: string; submittedAt?: Date | string } | null | undefined,
+    segments: Array<{ status?: string; submittedAt?: string }>,
+  ): boolean {
+    const normalized = String(sub?.status || '').toUpperCase();
+    if (normalized === 'SUBMITTED' || normalized === 'REVIEWED') return true;
+    if (sub?.verdict === TranslationVerdict.NEEDS_REVISION) return true;
+    if (sub?.submittedAt && segments.length > 0 && segments.every((s) => Boolean(s.submittedAt))) {
+      return true;
+    }
+    return false;
   }
 
   private async hasActiveRetranslationGoal(
@@ -717,7 +732,7 @@ export class ReadingTranslationsService {
     const minTranslationWords = this.resolveMinTranslationWords(part);
 
     const canReadLockedPassage = this.isPrivilegedTestReader(student, test) || unlockInfo.unlocked;
-    const segments = canReadLockedPassage
+    const preSegments = canReadLockedPassage
       ? buildTranslationSegments({
           sourceHtml: part.contentHtml || '',
           sourceParagraphs: part.paragraphs,
@@ -727,7 +742,22 @@ export class ReadingTranslationsService {
           isCompleted,
         })
       : [];
-    const anySegmentSubmitted = segments.some((s) => s.status === 'SUBMITTED');
+    const fullSampleUnlocked = this.isFullSampleUnlocked(existing, preSegments);
+    const segments =
+      canReadLockedPassage && fullSampleUnlocked && !isCompleted
+        ? buildTranslationSegments({
+            sourceHtml: part.contentHtml || '',
+            sourceParagraphs: part.paragraphs,
+            sampleTranslationHtml: part.sampleTranslationHtml || null,
+            translatedText: existing?.translatedText || '',
+            storedSegments: existing?.segments,
+            isCompleted: false,
+            includeAllSamples: true,
+          })
+        : preSegments;
+    const anySegmentSubmitted = segments.some(
+      (s) => s.status === 'SUBMITTED' || Boolean(s.submittedAt),
+    );
 
     return {
       id,
@@ -749,8 +779,8 @@ export class ReadingTranslationsService {
       textVi: existing?.translatedText || '',
       translatedText: existing?.translatedText || '',
       minTranslationWords,
-      sampleTranslationUnlocked: isCompleted || anySegmentSubmitted,
-      sampleTranslationHtml: isCompleted ? (part.sampleTranslationHtml || null) : null,
+      sampleTranslationUnlocked: fullSampleUnlocked || anySegmentSubmitted,
+      sampleTranslationHtml: fullSampleUnlocked ? (part.sampleTranslationHtml || null) : null,
       teacherFeedback: existing?.teacherComment || null,
       teacherComment: existing?.teacherComment || null,
       reviewedBy: existing?.reviewedBy ? extractObjectId(existing.reviewedBy) : null,
@@ -877,6 +907,13 @@ export class ReadingTranslationsService {
       sub.translatedText = resolvedTextVi;
       if ((dto.segments && dto.segments.length > 0) || dto.segmentKey) {
         sub.segments = mergedSegments;
+        sub.markModified?.('segments');
+      } else if (Array.isArray(sub.segments) && sub.segments.length > 0) {
+        sub.segments = syncSegmentsFromTranslatedText({
+          segments: sub.segments,
+          translatedText: resolvedTextVi,
+        });
+        sub.markModified?.('segments');
       }
       sub.status = TranslationSubmissionStatus.DRAFT;
       sub.testId = test._id as Types.ObjectId;
@@ -907,6 +944,7 @@ export class ReadingTranslationsService {
     }
 
     const id = extractObjectId(sub._id);
+    const fullSampleUnlocked = this.isFullSampleUnlocked(sub, []);
     const responseSegments = buildTranslationSegments({
       sourceHtml: part.contentHtml || '',
       sourceParagraphs: part.paragraphs,
@@ -914,7 +952,11 @@ export class ReadingTranslationsService {
       translatedText: sub.translatedText,
       storedSegments: sub.segments,
       isCompleted: false,
+      includeAllSamples: fullSampleUnlocked,
     });
+    const anyUnlocked =
+      fullSampleUnlocked ||
+      responseSegments.some((s) => s.status === 'SUBMITTED' || Boolean(s.submittedAt));
     return {
       id,
       testId: extractObjectId(test._id),
@@ -931,8 +973,8 @@ export class ReadingTranslationsService {
       textVi: sub.translatedText,
       translatedText: sub.translatedText,
       minTranslationWords: this.resolveMinTranslationWords(part),
-      sampleTranslationUnlocked: responseSegments.some((s) => s.status === 'SUBMITTED'),
-      sampleTranslationHtml: null,
+      sampleTranslationUnlocked: anyUnlocked,
+      sampleTranslationHtml: fullSampleUnlocked ? (part.sampleTranslationHtml || null) : null,
       updatedAt: sub.updatedAt ? sub.updatedAt.toISOString() : new Date().toISOString(),
       revision: (sub as any).version || (sub as any).__v || 1,
     };
@@ -1112,6 +1154,7 @@ export class ReadingTranslationsService {
         await sub.save();
       }
 
+      const incFullSampleUnlocked = this.isFullSampleUnlocked(sub, []);
       const responseSegments = buildTranslationSegments({
         sourceHtml: part.contentHtml || '',
         sourceParagraphs: part.paragraphs,
@@ -1119,6 +1162,7 @@ export class ReadingTranslationsService {
         translatedText: sub.translatedText,
         storedSegments: sub.segments,
         isCompleted: allSubmitted,
+        includeAllSamples: incFullSampleUnlocked,
       });
 
       return {
@@ -1137,8 +1181,10 @@ export class ReadingTranslationsService {
         textVi: sub.translatedText,
         translatedText: sub.translatedText,
         minTranslationWords,
-        sampleTranslationUnlocked: responseSegments.some((s) => s.status === 'SUBMITTED'),
-        sampleTranslationHtml: allSubmitted ? (part.sampleTranslationHtml || null) : null,
+        sampleTranslationUnlocked:
+          incFullSampleUnlocked ||
+          responseSegments.some((s) => s.status === 'SUBMITTED' || Boolean(s.submittedAt)),
+        sampleTranslationHtml: incFullSampleUnlocked ? (part.sampleTranslationHtml || null) : null,
         submittedAt: sub.submittedAt ? sub.submittedAt.toISOString() : submittedAt.toISOString(),
         revision: (sub as any).version || (sub as any).__v || 1,
       };
@@ -1167,28 +1213,36 @@ export class ReadingTranslationsService {
           appendSegmentSubmittedDateVn(nextSeg, submittedDateVn);
           return nextSeg;
         })
-      : buildTranslationSegments({
-          sourceHtml: part.contentHtml || '',
-          sourceParagraphs: part.paragraphs,
-          sampleTranslationHtml: null,
-          translatedText: finalText,
-          storedSegments: sub?.segments,
-          isCompleted: true,
-        }).map((s) => {
-          const prevDates = storedDatesByKey.get(s.key.toUpperCase()) ?? [];
-          const nextSeg = {
-            key: s.key,
-            sourceHtml: s.sourceHtml,
-            translatedText: s.translatedText,
-            status: 'SUBMITTED' as const,
-            submittedAt: s.submittedAt ? new Date(s.submittedAt) : submittedAt,
-            submittedDatesVn: prevDates,
-          };
-          if (!s.submittedAt || prevDates.length === 0) {
-            appendSegmentSubmittedDateVn(nextSeg, submittedDateVn);
-          }
-          return nextSeg;
-        });
+      : Array.isArray(sub?.segments) && sub.segments.length > 0
+        ? syncSegmentsFromTranslatedText({
+            segments: sub.segments,
+            translatedText: finalText,
+            markSubmitted: true,
+            submittedAt,
+            submittedDateVn,
+          })
+        : buildTranslationSegments({
+            sourceHtml: part.contentHtml || '',
+            sourceParagraphs: part.paragraphs,
+            sampleTranslationHtml: null,
+            translatedText: finalText,
+            storedSegments: null,
+            isCompleted: true,
+          }).map((s) => {
+            const prevDates = storedDatesByKey.get(s.key.toUpperCase()) ?? [];
+            const nextSeg = {
+              key: s.key,
+              sourceHtml: s.sourceHtml,
+              translatedText: s.translatedText,
+              status: 'SUBMITTED' as const,
+              submittedAt: s.submittedAt ? new Date(s.submittedAt) : submittedAt,
+              submittedDatesVn: prevDates,
+            };
+            if (!s.submittedAt || prevDates.length === 0) {
+              appendSegmentSubmittedDateVn(nextSeg, submittedDateVn);
+            }
+            return nextSeg;
+          });
 
     if (sub) {
       this.assertTranslationEditable(sub);
@@ -1199,6 +1253,7 @@ export class ReadingTranslationsService {
       }
       sub.translatedText = finalText;
       sub.segments = finalizedSegments;
+      sub.markModified?.('segments');
       sub.status = TranslationSubmissionStatus.SUBMITTED;
       sub.verdict = undefined;
       appendSubmittedDateVn(sub, submittedDateVn);
@@ -1559,9 +1614,10 @@ export class ReadingTranslationsService {
       // historical submittedAt & submittedDatesVn intact for Daily Goal credit!
       if (Array.isArray(sub.segments) && sub.segments.length > 0) {
         sub.segments = sub.segments.map((seg) => ({
-          ...seg,
+          ...toPlainSegmentRecord(seg),
           status: 'DRAFT' as const,
         }));
+        sub.markModified?.('segments');
       }
     } else {
       sub.status = TranslationSubmissionStatus.REVIEWED;

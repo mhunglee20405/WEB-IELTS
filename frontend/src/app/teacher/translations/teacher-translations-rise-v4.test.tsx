@@ -108,7 +108,7 @@ describe("Screen 18 GVChamDich — Bilingual A-B-C Translation Grader", () => {
     expect(screen.getByText("A")).toBeInTheDocument();
     expect(screen.getByText("B")).toBeInTheDocument();
     expect(screen.getByText("C")).toBeInTheDocument();
-    expect(screen.getByText(/Paragraph beta about mangrove roots/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Paragraph beta about mangrove roots/i)).toBeInTheDocument();
     expect(screen.getByText(/Đoạn B về rễ rừng ngập mặn/i)).toBeInTheDocument();
 
     // Verdict radios/buttons: Đạt / Cần dịch lại

@@ -956,21 +956,48 @@ describe('TranslationsService', () => {
       expect(approved.status).toBe(TranslationSubmissionStatus.REVIEWED);
     });
 
-    it('Fix Round 1 (Critical #2b & Important #2): resets segments to DRAFT on NEEDS_REVISION and filters queueTab=reviewed server-side', async () => {
+    it('Fix Round 2: unwraps Mongoose-like subdocuments on NEEDS_REVISION with markModified, syncs existing.segments on submit, and filters getTeacherQueue({ queueTab: "reviewed" })', async () => {
+      const segSub = { $__internal: true };
+      const rawSeg = {
+        key: 'A',
+        sourceHtml: '<p>A</p>',
+        translatedText: 'Old A',
+        status: 'SUBMITTED',
+        submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+        submittedDatesVn: ['2026-12-18'],
+      };
+      Object.defineProperty(segSub, 'toObject', { enumerable: false, value: () => ({ ...rawSeg }) });
+      for (const [k, v] of Object.entries(rawSeg)) {
+        Object.defineProperty(segSub, k, { enumerable: false, get: () => v });
+      }
+
       const segDoc: any = {
         _id: translationId,
         assignmentId,
+        studentAssignmentId,
         studentId,
         translatedText: VALID_LONG_TRANSLATION,
         status: TranslationSubmissionStatus.SUBMITTED,
-        segments: [
-          { key: 'A', sourceHtml: '<p>A</p>', translatedText: 'A', status: 'SUBMITTED', submittedAt: new Date('2026-12-18T05:00:00.000Z'), submittedDatesVn: ['2026-12-18'] },
-        ],
+        submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+        submittedDatesVn: ['2026-12-18'],
+        segments: [segSub],
+        markModified: jest.fn(),
         save: jest.fn().mockImplementation(function (this: any) { return Promise.resolve(this); }),
         toObject: function () { return { ...this }; },
       };
       translationModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(segDoc) });
-      assignmentModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(sampleReadingAssignment) });
+      assignmentModel.findById.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            ...sampleReadingAssignment,
+            exerciseSnapshot: {
+              ...sampleReadingAssignment.exerciseSnapshot,
+              passage: '<p>A</p>',
+            },
+          }),
+        }),
+        exec: jest.fn().mockResolvedValue(sampleReadingAssignment),
+      });
       courseModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue({ _id: courseId, teacherId }) });
 
       await service.review(
@@ -978,8 +1005,51 @@ describe('TranslationsService', () => {
         { verdict: 'NEEDS_REVISION', teacherComment: 'Sửa lại.' } as any,
         teacherActor,
       );
+      expect(segDoc.markModified).toHaveBeenCalledWith('segments');
       expect(segDoc.segments[0].status).toBe('DRAFT');
+      expect(segDoc.segments[0].key).toBe('A');
       expect(segDoc.segments[0].submittedDatesVn).toEqual(['2026-12-18']);
+      expect('$__internal' in segDoc.segments[0]).toBe(false);
+
+      // Resubmit updates segDoc.segments[0].translatedText instead of echoing stale "Old A"
+      studentAssignmentModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(sampleStudentAssignment),
+      });
+      translationModel.findOne.mockReturnValue({ exec: jest.fn().mockResolvedValue(segDoc) });
+      const resub = await service.submit(
+        assignmentId.toHexString(),
+        { translatedText: VALID_LONG_TRANSLATION },
+        studentActor,
+      );
+      expect(resub.segments[0].translatedText).toBe(VALID_LONG_TRANSLATION);
+      expect(segDoc.segments[0].translatedText).toBe(VALID_LONG_TRANSLATION);
+
+      // Actually execute getTeacherQueue({ queueTab: 'reviewed' })
+      const qChain = (data: any) => {
+        const c: any = {
+          select: jest.fn().mockImplementation(() => c),
+          lean: jest.fn().mockImplementation(() => c),
+          exec: jest.fn().mockResolvedValue(data),
+        };
+        return c;
+      };
+      courseModel.find = jest.fn().mockReturnValue(qChain([{ _id: courseId, code: 'C1', title: 'Course 1', teacherId }]));
+      assignmentModel.find = jest.fn().mockReturnValue(
+        qChain([{ _id: assignmentId, courseId, title: 'Asg 1', status: AssignmentStatus.PUBLISHED, exerciseSnapshot: { type: ExerciseType.READING, passage: '<p>A</p>' } }]),
+      );
+      translationModel.find = jest.fn().mockReturnValue(
+        qChain([
+          { _id: new Types.ObjectId(), assignmentId, studentAssignmentId, studentId, translatedText: 'Pending', status: TranslationSubmissionStatus.SUBMITTED },
+          { _id: new Types.ObjectId(), assignmentId, studentAssignmentId, studentId, translatedText: 'Needs rev', status: TranslationSubmissionStatus.DRAFT, verdict: 'NEEDS_REVISION', reviewedAt: new Date('2026-12-18T08:00:00.000Z') },
+          { _id: new Types.ObjectId(), assignmentId, studentAssignmentId, studentId, translatedText: 'Approved', status: TranslationSubmissionStatus.REVIEWED, verdict: 'APPROVED', reviewedAt: new Date('2026-12-18T09:00:00.000Z') },
+        ]),
+      );
+      studentAssignmentModel.find = jest.fn().mockReturnValue(qChain([sampleStudentAssignment]));
+
+      const reviewedQueue = await service.getTeacherQueue({ queueTab: 'reviewed', page: 1, limit: 20 }, teacherActor);
+      expect(reviewedQueue.items.map((it: any) => it.workspace.draftText).sort()).toEqual(['Approved', 'Needs rev']);
+      const trQueryFilter = translationModel.find.mock.calls[0][0];
+      expect(Array.isArray(trQueryFilter.$or)).toBe(true);
     });
   });
 });

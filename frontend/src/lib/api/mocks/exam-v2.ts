@@ -2935,9 +2935,10 @@ export function dispatchExamV2MockRequest<T>(
   const hasActiveMockRetranslationGoal = (targetTestId: string, targetPassageId: string): boolean => {
     const goals = ctx.dailyGoals ?? [];
     const enrolled = ctx.enrolledCourseIds;
+    if (!enrolled || enrolled.length === 0) return false;
     return goals.some((g) => {
       if (g.type !== "RETRANSLATION" || g.status !== "ACTIVE") return false;
-      if (enrolled && enrolled.length > 0 && !enrolled.includes(g.courseId)) return false;
+      if (!enrolled.includes(g.courseId)) return false;
       if (g.examTestId !== targetTestId) return false;
       return !g.passageId || g.passageId === targetPassageId;
     });

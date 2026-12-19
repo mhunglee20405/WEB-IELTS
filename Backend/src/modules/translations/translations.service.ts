@@ -34,6 +34,8 @@ import { formatVnDateTime } from 'src/common/utils/timezone.util';
 import {
   appendSubmittedDateVn,
   buildTranslationSegments,
+  syncSegmentsFromTranslatedText,
+  toPlainSegmentRecord,
 } from 'src/common/utils/translation-segments.util';
 import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { SubmitTranslationDto } from './dto/submit-translation.dto';
@@ -702,9 +704,19 @@ export class TranslationsService {
 
       existing.translatedText = dto.translatedText;
       existing.status = status;
-      if (isSubmitted) {
-        const submittedAt = new Date();
-        const submittedDateVn = formatVnDateTime(submittedAt).slice(0, 10);
+      const submittedAt = isSubmitted ? new Date() : undefined;
+      const submittedDateVn = submittedAt ? formatVnDateTime(submittedAt).slice(0, 10) : undefined;
+      if (Array.isArray(existing.segments) && existing.segments.length > 0) {
+        existing.segments = syncSegmentsFromTranslatedText({
+          segments: existing.segments,
+          translatedText: dto.translatedText,
+          markSubmitted: isSubmitted,
+          submittedAt,
+          submittedDateVn,
+        });
+        existing.markModified?.('segments');
+      }
+      if (isSubmitted && submittedAt && submittedDateVn) {
         appendSubmittedDateVn(existing, submittedDateVn);
         existing.submittedAt = submittedAt;
         existing.verdict = undefined;
@@ -927,9 +939,10 @@ export class TranslationsService {
       submission.status = TranslationSubmissionStatus.DRAFT;
       if (Array.isArray(submission.segments) && submission.segments.length > 0) {
         submission.segments = submission.segments.map((seg) => ({
-          ...seg,
+          ...toPlainSegmentRecord(seg),
           status: 'DRAFT' as const,
         }));
+        submission.markModified?.('segments');
       }
     } else {
       submission.status = TranslationSubmissionStatus.REVIEWED;

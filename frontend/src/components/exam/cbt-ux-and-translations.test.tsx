@@ -547,6 +547,51 @@ describe("CBT Exam Room, SignedAudioPlayer, Translations & Student UX (F-15..F-2
     expect(eligRes.data?.passages[0]?.eligible).toBe(true);
     expect(eligRes.data?.passages[0]?.isRetranslationGoal).toBe(true);
 
+    // Fix Round 2 (Important #3): Unenrolled student (enrolledCourseIds: []) MUST get eligible=false & 403 TRANSLATION_LOCKED
+    const unenrolledElig = dispatchExamV2MockRequest<{ passages: Array<{ eligible: boolean }> }>(
+      mockState,
+      {
+        method: "GET",
+        pathname: "/reading-translations/eligibility",
+        sp: new URLSearchParams("testId=t-goal-1"),
+        body: undefined,
+        currentUser: { id: "stu-unenrolled", fullName: "Outsider", email: "o@test.vn", roles: ["student"] },
+        enrolledCourseIds: [],
+        dailyGoals: [
+          {
+            id: "dg-1",
+            courseId: "crs-01",
+            type: "RETRANSLATION",
+            status: "ACTIVE",
+            examTestId: "t-goal-1",
+            passageId: "p-goal-1",
+          },
+        ],
+      },
+    );
+    expect(unenrolledElig.data?.passages[0]?.eligible).toBe(false);
+
+    expect(() =>
+      dispatchExamV2MockRequest(mockState, {
+        method: "GET",
+        pathname: "/reading-translations/p-goal-1",
+        sp: new URLSearchParams("testId=t-goal-1"),
+        body: undefined,
+        currentUser: { id: "stu-unenrolled", fullName: "Outsider", email: "o@test.vn", roles: ["student"] },
+        enrolledCourseIds: [],
+        dailyGoals: [
+          {
+            id: "dg-1",
+            courseId: "crs-01",
+            type: "RETRANSLATION",
+            status: "ACTIVE",
+            examTestId: "t-goal-1",
+            passageId: "p-goal-1",
+          },
+        ],
+      }),
+    ).toThrow(/chưa được mở khóa dịch/i);
+
     // Check data-ielts-ignore-selection wraps right-hand translation column and headers inside passageRef
     mockParams = { testId: "t-goal-1", passageId: "p-goal-1" };
     vi.spyOn(readingTranslationsApi, "getEligibility").mockResolvedValue({
@@ -573,12 +618,22 @@ describe("CBT Exam Room, SignedAudioPlayer, Translations & Student UX (F-15..F-2
       passageTitle: "Passage Goal",
       passageHtml: "<p>Alpha sentence one.</p><p>Beta sentence two.</p>",
       segments: [
-        { key: "A", sourceHtml: "<p>Alpha sentence one.</p>", translatedText: "", status: "DRAFT" },
+        {
+          key: "A",
+          sourceHtml: "<p>Alpha sentence one.</p>",
+          translatedText: "Câu alpha cũ.",
+          sampleHtml: "<p>Mẫu A đã mở.</p>",
+          status: "DRAFT",
+          submittedAt: "2026-12-18T05:00:00.000Z",
+        },
         { key: "B", sourceHtml: "<p>Beta sentence two.</p>", translatedText: "", status: "DRAFT" },
       ],
       unlocked: true,
       isRetranslationGoal: true,
       status: "DRAFT",
+      verdict: "NEEDS_REVISION",
+      sampleTranslationUnlocked: true,
+      sampleTranslationHtml: "<p>Mẫu A đã mở.</p><p>Mẫu B.</p>",
       revision: 1,
       textVi: "",
       minTranslationWords: 10,
@@ -589,5 +644,7 @@ describe("CBT Exam Room, SignedAudioPlayer, Translations & Student UX (F-15..F-2
     expect(segAInput.closest('[data-ielts-ignore-selection="true"]')).not.toBeNull();
     const alphaSource = screen.getByText(/Alpha sentence one/i);
     expect(alphaSource.closest('[data-ielts-ignore-selection="true"]')).toBeNull();
+    // Fix Round 2: Sample for segment A remains visible after NEEDS_REVISION resets status to DRAFT
+    expect(screen.getAllByText(/Mẫu A đã mở\./i).length).toBeGreaterThanOrEqual(1);
   });
 });

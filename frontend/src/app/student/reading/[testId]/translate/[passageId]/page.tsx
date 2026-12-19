@@ -345,6 +345,7 @@ function StudentReadingTranslationWorkspaceInner({
     detail &&
       (detail.status === "SUBMITTED" ||
         detail.status === "REVIEWED" ||
+        detail.verdict === "NEEDS_REVISION" ||
         (detail.sampleTranslationUnlocked && Boolean(detail.sampleTranslationHtml))),
   );
 
@@ -561,7 +562,10 @@ function StudentReadingTranslationWorkspaceInner({
                       const segText = getSegmentValue(seg.key, seg.translatedText);
                       const segFrozen = !isNeedsRevision && seg.status === "SUBMITTED";
                       const segSampleUnlocked = Boolean(
-                        seg.sampleHtml && (seg.status === "SUBMITTED" || isFullSampleUnlocked),
+                        seg.sampleHtml &&
+                          (seg.status === "SUBMITTED" ||
+                            Boolean(seg.submittedAt) ||
+                            isFullSampleUnlocked),
                       );
                       const isSegSubmitting =
                         submitMutation.isPending && submittingSegmentKey === seg.key;

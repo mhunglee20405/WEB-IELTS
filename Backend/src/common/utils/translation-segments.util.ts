@@ -209,6 +209,67 @@ export function buildTranslationSegments(params: {
   });
 }
 
+export function toPlainSegmentRecord(seg: any): TranslationSegmentRecord {
+  const raw =
+    seg && typeof seg === 'object' && typeof seg.toObject === 'function'
+      ? seg.toObject()
+      : seg;
+  const plain: TranslationSegmentRecord = {
+    key: String(raw?.key ?? '').toUpperCase(),
+    sourceHtml: typeof raw?.sourceHtml === 'string' ? raw.sourceHtml : '',
+    translatedText: typeof raw?.translatedText === 'string' ? raw.translatedText : '',
+    status: raw?.status === 'SUBMITTED' ? 'SUBMITTED' : 'DRAFT',
+  };
+  if (typeof raw?.sampleHtml === 'string') {
+    plain.sampleHtml = raw.sampleHtml;
+  }
+  if (raw?.submittedAt) {
+    plain.submittedAt = raw.submittedAt;
+  }
+  if (Array.isArray(raw?.submittedDatesVn)) {
+    plain.submittedDatesVn = raw.submittedDatesVn.filter(
+      (d: unknown): d is string => typeof d === 'string' && d.trim().length > 0,
+    );
+  } else {
+    plain.submittedDatesVn = [];
+  }
+  return plain;
+}
+
+export function syncSegmentsFromTranslatedText(params: {
+  segments: TranslationSegmentRecord[];
+  translatedText: string;
+  markSubmitted?: boolean;
+  submittedAt?: Date;
+  submittedDateVn?: string;
+}): TranslationSegmentRecord[] {
+  const plain = params.segments.map(toPlainSegmentRecord);
+  const keys = plain.map((s) => s.key);
+  const parsedMap = parseTranslatedTextToMap(params.translatedText, keys);
+  return plain.map((seg) => {
+    const nextSeg: TranslationSegmentRecord = {
+      key: seg.key,
+      sourceHtml: seg.sourceHtml,
+      translatedText: parsedMap.get(seg.key) ?? '',
+      ...(seg.sampleHtml !== undefined ? { sampleHtml: seg.sampleHtml } : {}),
+      status: seg.status,
+      ...(seg.submittedAt ? { submittedAt: seg.submittedAt } : {}),
+      submittedDatesVn: [...(seg.submittedDatesVn ?? [])],
+    };
+    if (params.markSubmitted) {
+      const wasSubmitted = seg.status === 'SUBMITTED';
+      nextSeg.status = 'SUBMITTED';
+      if (!wasSubmitted) {
+        nextSeg.submittedAt = params.submittedAt ?? seg.submittedAt;
+        if (params.submittedDateVn) {
+          appendSegmentSubmittedDateVn(nextSeg, params.submittedDateVn);
+        }
+      }
+    }
+    return nextSeg;
+  });
+}
+
 export function joinSegmentsText(segments: Array<{ key: string; translatedText: string }>): string {
   const nonEmpty = segments.filter((s) => s.translatedText.trim().length > 0);
   if (nonEmpty.length === 0) return '';
