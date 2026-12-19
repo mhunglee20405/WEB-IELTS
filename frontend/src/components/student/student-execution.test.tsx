@@ -81,17 +81,30 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
       translationStatus: "not_started", penaltyApplied: false, allowRetake: false,
     } as const;
     const list = vi.spyOn(assignmentsApi, "listMine").mockImplementation(async (query) => ({
-      items: query?.tab === "failed" ? [] : [{ ...item, title: query?.page === 2 ? "Reading B" : item.title }],
+      items:
+        query?.tab === "failed"
+          ? []
+          : [
+              {
+                ...item,
+                studentAssignmentId: `row-p${query?.page ?? 1}`,
+                title: query?.page === 2 ? "Reading B" : `Reading A${(query?.page ?? 1) > 1 ? ` p${query?.page}` : ""}`,
+              },
+            ],
       page: query?.page ?? 1, total: 109, totalPages: 6, limit: 20,
-      counts: { all: 109, open: 0, failed: 0, today: 0, upcoming: 0, passed: 0, overdue: 0 },
+      counts: { all: 109, open: 109, failed: 0, today: 0, upcoming: 0, passed: 0, overdue: 0 },
     }));
     try {
       renderWithQuery(<StudentAssignmentsPage />);
       expect(await screen.findByText("Reading A")).toBeInTheDocument();
       expect(screen.getByRole("tab", { name: /Tất cả/ })).toHaveTextContent("109");
-      expect(screen.getByText(/Yêu cầu ≥ 80%/)).toBeInTheDocument();
+      expect(screen.getAllByText(/Yêu cầu ≥ 80%/).length).toBeGreaterThanOrEqual(1);
       expect(screen.queryByText(/70%/)).not.toBeInTheDocument();
       expect(screen.queryByRole("link", { name: /Làm lại bài/ })).not.toBeInTheDocument();
+      // Pagination is rendered on filtered tabs (e.g. "Đang mở"), not the aggregated daily overview
+      fireEvent.click(screen.getByRole("tab", { name: /Đang mở/ }));
+      expect(await screen.findByText("Reading A")).toBeInTheDocument();
+      expect(screen.getByText(/Yêu cầu ≥ 80%/)).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Trang sau" }));
       expect(await screen.findByText("Reading B")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("tab", { name: /Cần làm lại/ }));
@@ -313,7 +326,7 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
     );
 
     expect(
-      await screen.findByText(/Đã hoàn thành và lưu bài dịch của bạn/i),
+      await screen.findByText(/Bản dịch đã được hoàn thành\. Bài dịch mẫu tham khảo đã mở khóa ngay bên dưới/i),
     ).toBeInTheDocument();
     await waitFor(() => {
       expect(
@@ -325,7 +338,12 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
   it("displays monthly 3-request extension quota, auto-approves within quota, and locks form when 3/3 used", async () => {
     renderWithQuery(<StudentExtensionsPage />);
 
-    expect(await screen.findByText(/Reading Ngày 12\/11 — Urban Microclimates/i)).toBeInTheDocument();
+    // Switch to single-assignment mode tab ("Chọn bài lẻ")
+    fireEvent.click(await screen.findByRole("tab", { name: /Chọn bài lẻ/i }));
+
+    expect(
+      (await screen.findAllByText(/Reading Ngày 12\/11 — Urban Microclimates/i)).length,
+    ).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i })).toBeInTheDocument();
 
     // Short reason (< 10 chars) triggers accessible alert
@@ -343,7 +361,7 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
     fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i }));
 
     expect(
-      await screen.findByText(/Hệ thống đã tự động duyệt gia hạn/i),
+      await screen.findByText(/Đã gửi yêu cầu gia hạn bài tập lẻ/i),
     ).toBeInTheDocument();
 
     // Submit 3rd request on sa-04 -> exhausts 3/3 monthly quota and disables submit button
@@ -356,7 +374,7 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
     fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i }));
 
     expect(
-      await screen.findByText(/Bạn đã sử dụng hết hạn mức 3 \/ 3 lượt gia hạn/i),
+      await screen.findByText(/Bạn đã dùng hết 3\/3 lượt tự duyệt tháng này/i),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Gửi yêu cầu gia hạn/i })).toBeDisabled();
   });
@@ -439,13 +457,15 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
     try {
       renderWithQuery(<StudentExtensionsPage />);
 
+      // Switch to single-assignment mode tab ("Chọn bài lẻ")
+      fireEvent.click(await screen.findByRole("tab", { name: /Chọn bài lẻ/i }));
+
       const dateInput = (await screen.findByLabelText(
         /Hạn nộp mới đề xuất/i,
       )) as HTMLInputElement;
       expect(dateInput).toHaveAttribute("type", "datetime-local");
       // 2027-06-10T10:30:00.000Z in Asia/Ho_Chi_Minh (+07:00) is 2027-06-10T17:30 -> +7d = 2027-06-17T17:30
       expect(dateInput).toHaveAttribute("max", "2027-06-17T17:30");
-      expect(document.getElementById("ext-date-hint")).toHaveTextContent(/7 ngày/i);
 
       // Switching assignment updates max attribute dynamically:
       // 2027-06-12T02:00:00.000Z in Asia/Ho_Chi_Minh (+07:00) is 2027-06-12T09:00 -> +7d = 2027-06-19T09:00
@@ -483,9 +503,13 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
   });
 
   it("renders positive penalty total and audited reversal history on /student/penalties", async () => {
-    const penSpy = vi.spyOn(penaltiesApi, "getMine").mockResolvedValueOnce({
-      totalActivePoints: 1,
-      records: [
+    const penSpy = vi.spyOn(penaltiesApi, "getMySummary").mockResolvedValueOnce({
+      month: "2026-12",
+      activeMonthPoints: 1,
+      monthlyRecordedCount: 2,
+      monthlyReversedCount: 1,
+      nextResetDateVn: "01/01/2027",
+      transactions: [
         {
           id: "pen-1",
           studentId: "stu-01",
@@ -494,7 +518,7 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
           courseTitle: "IELTS Academic 6.5",
           points: 1,
           reason: "Quá hạn 23:59 GMT+7",
-          occurredAt: "2026-11-11T17:01:00.000Z",
+          occurredAt: "2026-12-11T17:01:00.000Z",
           reversed: false,
         },
         {
@@ -505,22 +529,24 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
           courseTitle: "IELTS Academic 6.5",
           points: 1,
           reason: "Quá hạn hệ thống cũ",
-          occurredAt: "2026-11-04T17:01:00.000Z",
+          occurredAt: "2026-12-04T17:01:00.000Z",
           reversed: true,
-          reversedAt: "2026-11-05T03:00:00.000Z",
+          reversedAt: "2026-12-05T03:00:00.000Z",
           reversedBy: "Huỳnh Khôi",
           reversalReason: "Sự cố bảo trì server đêm 04/11",
         },
       ],
+      courseAttendance: [],
     });
 
     renderWithQuery(<StudentPenaltiesPage />);
 
     expect(await screen.findByText("Listening Hôm qua")).toBeInTheDocument();
+    expect(screen.getByText(/1 điểm phạt đang tính/i)).toBeInTheDocument();
     expect(screen.getByText(/Hoàn tác bởi: Huỳnh Khôi/i)).toBeInTheDocument();
     expect(screen.getByText(/Sự cố bảo trì server đêm 04\/11/i)).toBeInTheDocument();
-    expect(screen.getByText("Đang hiệu lực")).toBeInTheDocument();
-    expect(screen.getByText("Đã hoàn tác")).toBeInTheDocument();
+    expect(screen.getByText("+1 Đang tính")).toBeInTheDocument();
+    expect(screen.getByText("+1 Đã hoàn tác")).toBeInTheDocument();
 
     penSpy.mockRestore();
   });

@@ -94,21 +94,21 @@ function CreateUserForm({
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
       {fieldError ? (
-        <div role="alert" className="rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs font-medium text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]">
+        <div role="alert" className="rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--semantic-error)] sm:text-sm">
           {fieldError}
         </div>
       ) : null}
 
       {mutation.isError ? (
-        <div role="alert" className="rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs font-medium text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]">
+        <div role="alert" className="rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--semantic-error)] sm:text-sm">
           {getFriendlyErrorMessage(mutation.error)}
         </div>
       ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <label htmlFor="new-user-name" className="block text-xs font-semibold text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
-            Họ và tên <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
+          <label htmlFor="new-user-name" className="block text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
+            Họ và tên <span className="text-[var(--semantic-error)]">*</span>
           </label>
           <input
             id="new-user-name"
@@ -118,13 +118,13 @@ function CreateUserForm({
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
             placeholder="Nguyễn Văn A"
-            className="lms-input mt-1.5 h-11"
+            className="lms-input mt-1.5 h-11 rounded-none"
           />
         </div>
 
         <div>
-          <label htmlFor="new-user-email" className="block text-xs font-semibold text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
-            Email đăng nhập <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
+          <label htmlFor="new-user-email" className="block text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
+            Email đăng nhập <span className="text-[var(--semantic-error)]">*</span>
           </label>
           <input
             id="new-user-email"
@@ -133,14 +133,14 @@ function CreateUserForm({
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="nguoidung@ielts.vn"
-            className="lms-input mt-1.5 h-11"
+            className="lms-input mt-1.5 h-11 rounded-none"
           />
         </div>
       </div>
 
       <div>
-        <label htmlFor="new-user-pass" className="block text-xs font-semibold text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
-          Mật khẩu ban đầu <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
+        <label htmlFor="new-user-pass" className="block text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
+          Mật khẩu ban đầu <span className="text-[var(--semantic-error)]">*</span>
         </label>
         <input
           id="new-user-pass"
@@ -149,15 +149,15 @@ function CreateUserForm({
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="Tối thiểu 8 ký tự"
-          className="lms-input mt-1.5 h-11"
+          className="lms-input mt-1.5 h-11 rounded-none"
         />
       </div>
 
       <fieldset className="space-y-1.5">
-        <legend className="text-xs font-semibold text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">Vai trò truy cập</legend>
+        <legend className="text-xs font-semibold text-[var(--text-primary)] sm:text-sm">Vai trò truy cập</legend>
         <div className="flex flex-wrap gap-2.5">
           {ALL_ROLES.map((r) => (
-            <label key={r} className="lms-choice-label">
+            <label key={r} className="lms-choice-label rounded-none">
               <input
                 type="radio"
                 name="create-user-role"
@@ -165,7 +165,7 @@ function CreateUserForm({
                 checked={role === r}
                 onChange={() => setRole(r)}
               />
-              <span className="text-sm font-medium text-[#17161C] dark:text-[#E2E0E8]">
+              <span className="text-sm font-medium text-[var(--text-primary)]">
                 {getRoleLabelVi(r)}
               </span>
             </label>
@@ -173,7 +173,7 @@ function CreateUserForm({
         </div>
       </fieldset>
 
-      <div className="flex justify-end gap-2 border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
+      <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
         <button
           type="button"
           onClick={onClose}
@@ -260,7 +260,7 @@ function EditUserForm({
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
       {fieldError ? (
-        <div role="alert" className="rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs font-medium text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]">
+        <div role="alert" className="rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--semantic-error)] sm:text-sm">
           {fieldError}
         </div>
       ) : null}
@@ -268,27 +268,27 @@ function EditUserForm({
       {mutation.isError ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs font-medium text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
+          className="flex items-start gap-2 rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--semantic-error)] sm:text-sm"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{getFriendlyErrorMessage(mutation.error)}</span>
         </div>
       ) : null}
 
-      <p className="text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">
-        Email: <span className="font-semibold text-[#17161C] dark:text-[#F5F5F5]">{target.email}</span>
+      <p className="text-xs font-medium text-[var(--text-muted)]">
+        Email: <span className="font-semibold text-[var(--text-primary)]">{target.email}</span>
       </p>
 
       {isSelf ? (
-        <div className="rounded-[2px] border border-[#855400]/30 bg-[#FBF0D9] px-3.5 py-2.5 text-xs font-medium text-[#855400] dark:border-[#F2BD55]/30 dark:bg-[#33240C] dark:text-[#F2BD55]">
+        <div className="rounded-none border border-[var(--semantic-warn)]/30 bg-[var(--semantic-warn-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--semantic-warn)]">
           Bạn đang chỉnh sửa tài khoản của chính mình: hệ thống khóa thao tác tự tạm ngưng/khóa tài khoản và tự gỡ quyền Quản trị viên để tránh mất quyền quản trị.
         </div>
       ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <label htmlFor="edit-user-name" className="block text-xs font-semibold text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
-            Họ và tên <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
+          <label htmlFor="edit-user-name" className="block text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
+            Họ và tên <span className="text-[var(--semantic-error)]">*</span>
           </label>
           <input
             id="edit-user-name"
@@ -296,12 +296,12 @@ function EditUserForm({
             autoFocus
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
-            className="lms-input mt-1.5 h-11"
+            className="lms-input mt-1.5 h-11 rounded-none"
           />
         </div>
 
         <div>
-          <label htmlFor="edit-user-status" className="block text-xs font-semibold text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
+          <label htmlFor="edit-user-status" className="block text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
             Trạng thái tài khoản
           </label>
           <select
@@ -309,7 +309,7 @@ function EditUserForm({
             disabled={isSelf}
             value={status}
             onChange={(e) => setStatus(e.target.value as UserStatus)}
-            className="lms-input mt-1.5 h-11 disabled:cursor-not-allowed disabled:bg-[#F5F5F5] disabled:text-[#66636F]"
+            className="lms-input mt-1.5 h-11 rounded-none disabled:cursor-not-allowed disabled:bg-[var(--surface-page)] disabled:text-[var(--text-muted)]"
           >
             <option value="active">Đang hoạt động</option>
             <option value="inactive">Tạm ngưng</option>
@@ -319,14 +319,14 @@ function EditUserForm({
       </div>
 
       <fieldset className="space-y-1.5">
-        <legend className="text-xs font-semibold text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
+        <legend className="text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
           Vai trò truy cập (có thể chọn nhiều vai trò)
         </legend>
         <div className="flex flex-wrap gap-2.5">
           {ALL_ROLES.map((r) => {
             const lockedAdminSelf = isSelf && r === "admin";
             return (
-              <label key={r} className="lms-choice-label">
+              <label key={r} className="lms-choice-label rounded-none">
                 <input
                   type="checkbox"
                   name={`edit-user-role-${target.id}`}
@@ -335,7 +335,7 @@ function EditUserForm({
                   checked={roles.includes(r)}
                   onChange={() => toggleRole(r)}
                 />
-                <span className="text-sm font-medium text-[#17161C] dark:text-[#E2E0E8]">
+                <span className="text-sm font-medium text-[var(--text-primary)]">
                   {getRoleLabelVi(r)}
                 </span>
               </label>
@@ -344,7 +344,7 @@ function EditUserForm({
         </div>
       </fieldset>
 
-      <div className="flex justify-end gap-2 border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
+      <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
         <button
           type="button"
           onClick={onClose}
@@ -438,14 +438,14 @@ function ResetUserPasswordForm({
       <div className="space-y-3">
         <div
           role="status"
-          className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950 sm:text-sm"
+          className="rounded-none border border-[var(--semantic-warn)]/35 bg-[var(--semantic-warn-bg)] px-3 py-2 text-xs font-medium text-[var(--semantic-warn)] sm:text-sm"
         >
           Chỉ hiển thị 1 lần — hãy sao chép và gửi cho {roleSummaryLower}. Toàn bộ phiên đăng nhập
           cũ đã bị thu hồi.
         </div>
 
         <div>
-          <label htmlFor="temp-password-box" className="block text-xs font-semibold text-slate-900 sm:text-sm">
+          <label htmlFor="temp-password-box" className="block text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
             Mật khẩu tạm thời
           </label>
           <div className="mt-1 flex items-center gap-2">
@@ -454,7 +454,7 @@ function ResetUserPasswordForm({
               type="text"
               readOnly
               value={result.temporaryPassword}
-              className="lms-input font-mono font-semibold"
+              className="lms-input rounded-none font-mono font-semibold"
             />
             <button
               type="button"
@@ -463,7 +463,7 @@ function ResetUserPasswordForm({
             >
               {copied ? (
                 <>
-                  <Check className="h-4 w-4 text-emerald-700" aria-hidden={true} />
+                  <Check className="h-4 w-4 text-[var(--semantic-pass)]" aria-hidden={true} />
                   Đã sao chép
                 </>
               ) : (
@@ -476,7 +476,7 @@ function ResetUserPasswordForm({
           </div>
         </div>
 
-        <div className="flex justify-end border-t border-slate-200 pt-3">
+        <div className="flex justify-end border-t border-[var(--border-subtle)] pt-3">
           <button
             type="button"
             onClick={onClose}
@@ -492,7 +492,7 @@ function ResetUserPasswordForm({
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-3">
       {fieldError ? (
-        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-900 sm:text-sm">
+        <div role="alert" className="rounded-none border border-[var(--semantic-error)]/35 bg-[var(--semantic-error-bg)] px-3 py-2 text-xs font-medium text-[var(--semantic-error)] sm:text-sm">
           {fieldError}
         </div>
       ) : null}
@@ -500,16 +500,16 @@ function ResetUserPasswordForm({
       {mutation.isError ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-900 sm:text-sm"
+          className="flex items-start gap-2 rounded-none border border-[var(--semantic-error)]/35 bg-[var(--semantic-error-bg)] px-3 py-2 text-xs font-medium text-[var(--semantic-error)] sm:text-sm"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{getFriendlyErrorMessage(mutation.error)}</span>
         </div>
       ) : null}
 
-      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 space-y-0.5">
+      <div className="space-y-0.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-3 py-2 text-xs text-[var(--text-secondary)]">
         <p>
-          {roleSummary}: <strong className="text-slate-950">{target.fullName}</strong> ({target.email})
+          {roleSummary}: <strong className="text-[var(--text-primary)]">{target.fullName}</strong> ({target.email})
         </p>
         <p>
           Thao tác này sẽ thu hồi toàn bộ phiên đăng nhập hiện tại của {roleSummaryLower} và ghi nhật ký kiểm
@@ -518,7 +518,7 @@ function ResetUserPasswordForm({
       </div>
 
       <div>
-        <label htmlFor="reset-user-pw" className="block text-xs font-semibold text-slate-900 sm:text-sm">
+        <label htmlFor="reset-user-pw" className="block text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
           Mật khẩu mới tùy chọn (để trống để tự sinh)
         </label>
         <input
@@ -528,12 +528,12 @@ function ResetUserPasswordForm({
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
           placeholder="Để trống để hệ thống tự sinh mật khẩu an toàn..."
-          className="lms-input mt-1"
+          className="lms-input mt-1 rounded-none"
         />
       </div>
 
       <div>
-        <label htmlFor="reset-user-reason" className="block text-xs font-semibold text-slate-900 sm:text-sm">
+        <label htmlFor="reset-user-reason" className="block text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
           Lý do cấp lại mật khẩu (tùy chọn)
         </label>
         <input
@@ -547,22 +547,22 @@ function ResetUserPasswordForm({
               ? "Ví dụ: Giảng viên báo quên mật khẩu..."
               : "Ví dụ: Học viên báo quên mật khẩu..."
           }
-          className="lms-input mt-1"
+          className="lms-input mt-1 rounded-none"
         />
       </div>
 
-      <label className="lms-choice-label">
+      <label className="lms-choice-label rounded-none">
         <input
           type="checkbox"
           checked={requirePasswordChange}
           onChange={(e) => setRequirePasswordChange(e.target.checked)}
         />
-        <span className="text-sm font-medium text-slate-900">
+        <span className="text-sm font-medium text-[var(--text-primary)]">
           Yêu cầu {roleSummaryLower} đổi mật khẩu ở lần đăng nhập kế tiếp
         </span>
       </label>
 
-      <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+      <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
         <button
           type="button"
           onClick={onClose}
@@ -618,8 +618,8 @@ export default function AdminUsersPage() {
       header: "Người dùng",
       renderCell: (row) => (
         <div className="leading-tight">
-          <p className="text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">{row.fullName}</p>
-          <p className="mt-0.5 text-xs text-[#66636F] dark:text-[#A39FB0]">{row.email}</p>
+          <p className="text-sm font-semibold text-[var(--text-primary)]">{row.fullName}</p>
+          <p className="mt-0.5 text-xs text-[var(--text-muted)]">{row.email}</p>
         </div>
       ),
     },
@@ -644,7 +644,7 @@ export default function AdminUsersPage() {
     {
       key: "timezone",
       header: "Múi giờ",
-      renderCell: (row) => <span className="text-xs text-slate-700">{row.timezone}</span>,
+      renderCell: (row) => <span className="text-xs text-[var(--text-secondary)]">{row.timezone}</span>,
     },
     {
       key: "actions",
@@ -705,7 +705,7 @@ export default function AdminUsersPage() {
       {feedback ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-4 py-3 text-sm font-medium text-[#0B6E4F] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
+          className="flex items-center gap-2 rounded-none border border-[var(--semantic-pass)]/30 bg-[var(--semantic-pass-bg)] px-4 py-3 text-sm font-medium text-[var(--semantic-pass)]"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{feedback}</span>

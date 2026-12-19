@@ -49,47 +49,47 @@ const NOTIFICATION_META: Record<
 > = {
   new_assignment: {
     label: "Bài tập mới",
-    badgeClasses: "bg-[#ECE9FD] text-[#3A22C4] dark:bg-[#231C4A] dark:text-[#A998FF]",
+    badgeClasses: "bg-[var(--semantic-info-bg)] text-[var(--semantic-info)]",
     Icon: FileText,
   },
   assignment_new: {
     label: "Bài tập mới",
-    badgeClasses: "bg-[#ECE9FD] text-[#3A22C4] dark:bg-[#231C4A] dark:text-[#A998FF]",
+    badgeClasses: "bg-[var(--semantic-info-bg)] text-[var(--semantic-info)]",
     Icon: FileText,
   },
   overdue: {
     label: "Cảnh báo quá hạn",
-    badgeClasses: "bg-[#FCE9E7] text-[#B3261E] dark:bg-[#361515] dark:text-[#FF9389]",
+    badgeClasses: "bg-[var(--semantic-error-bg)] text-[var(--semantic-error)]",
     Icon: AlertTriangle,
   },
   course_enrolled: {
     label: "Ghi danh lớp",
-    badgeClasses: "bg-[#E3F3EC] text-[#0B6E4F] dark:bg-[#0E2E24] dark:text-[#5FD3A6]",
+    badgeClasses: "bg-[var(--semantic-pass-bg)] text-[var(--semantic-pass)]",
     Icon: BookPlus,
   },
   course_added: {
     label: "Ghi danh lớp",
-    badgeClasses: "bg-[#E3F3EC] text-[#0B6E4F] dark:bg-[#0E2E24] dark:text-[#5FD3A6]",
+    badgeClasses: "bg-[var(--semantic-pass-bg)] text-[var(--semantic-pass)]",
     Icon: BookPlus,
   },
   extension_reviewed: {
     label: "Kết quả gia hạn",
-    badgeClasses: "bg-[#FBF0D9] text-[#855400] dark:bg-[#33240C] dark:text-[#F2BD55]",
+    badgeClasses: "bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)]",
     Icon: Clock,
   },
   extension_decided: {
     label: "Kết quả gia hạn",
-    badgeClasses: "bg-[#FBF0D9] text-[#855400] dark:bg-[#33240C] dark:text-[#F2BD55]",
+    badgeClasses: "bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)]",
     Icon: Clock,
   },
   assignment_schedule_reminder: {
     label: "Nhắc lịch giao bài",
-    badgeClasses: "bg-[#FBF0D9] text-[#855400] dark:bg-[#33240C] dark:text-[#F2BD55]",
+    badgeClasses: "bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)]",
     Icon: CalendarClock,
   },
   other: {
     label: "Thông báo hệ thống",
-    badgeClasses: "bg-[#F5F5F5] text-[#47454F] dark:bg-[#22202B] dark:text-[#C9C7D1]",
+    badgeClasses: "bg-[var(--surface-subtle)] text-[var(--text-secondary)]",
     Icon: Bell,
   },
 };
@@ -153,7 +153,7 @@ export default function StudentNotificationsPage() {
             onClick={() => markAllReadMutation.mutate()}
             className={buttonVariants({ variant: "secondary", size: "sm" })}
           >
-            <CheckCheck className="h-4 w-4 text-[#0B6E4F] dark:text-[#5FD3A6]" aria-hidden={true} />
+            <CheckCheck className="h-4 w-4 text-[var(--semantic-pass)]" aria-hidden={true} />
             {markAllReadMutation.isPending ? "Đang cập nhật..." : "Đánh dấu tất cả đã đọc"}
           </button>
         }
@@ -190,7 +190,7 @@ export default function StudentNotificationsPage() {
             {items.map((item) => {
               const typeConfig = NOTIFICATION_META[item.type] ?? {
                 label: "Thông báo",
-                badgeClasses: "bg-[#F5F5F5] text-[#47454F] dark:bg-[#22202B] dark:text-[#C9C7D1]",
+                badgeClasses: "bg-[var(--surface-subtle)] text-[var(--text-secondary)]",
                 Icon: Bell,
               };
               const TypeIcon = typeConfig.Icon;
@@ -204,15 +204,15 @@ export default function StudentNotificationsPage() {
                 <li key={item.id}>
                   <article
                     className={cn(
-                      "lms-card lms-card-split gap-4 px-5 py-4",
-                      !item.read && "border-l-[3px] border-l-[#5538EE] bg-[#ECE9FD]/30 dark:border-l-[#A998FF] dark:bg-[#231C4A]/35",
+                      "lms-card lms-card-split rounded-none gap-4 px-5 py-4",
+                      !item.read && "border-l-[3px] border-l-[var(--brand-primary)] bg-[var(--semantic-info-bg)]/50",
                     )}
                   >
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={cn(
-                            "inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-xs font-semibold",
+                            "inline-flex items-center gap-1 rounded-none px-2 py-0.5 text-xs font-semibold",
                             typeConfig.badgeClasses,
                           )}
                         >
@@ -220,25 +220,25 @@ export default function StudentNotificationsPage() {
                           {typeConfig.label}
                         </span>
                         {!item.read ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#5538EE]/30 bg-[#ECE9FD] px-2 py-0.5 text-xs font-semibold text-[#3A22C4] dark:border-[#A998FF]/30 dark:bg-[#231C4A] dark:text-[#A998FF]">
-                            <span className="h-1.5 w-1.5 rounded-full bg-[#5538EE] dark:bg-[#A998FF]" aria-hidden={true} />
+                          <span className="inline-flex items-center gap-1.5 rounded-none border border-[var(--accent-primary)]/30 bg-[var(--semantic-info-bg)] px-2 py-0.5 text-xs font-semibold text-[var(--semantic-info)]">
+                            <span className="h-1.5 w-1.5 rounded-none bg-[var(--brand-primary)]" aria-hidden={true} />
                             Chưa đọc
                           </span>
                         ) : (
-                          <span className="text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">Đã đọc</span>
+                          <span className="text-xs font-medium text-[var(--text-muted)]">Đã đọc</span>
                         )}
                         <time
                           dateTime={item.createdAt}
-                          className="text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]"
+                          className="text-xs tabular-nums text-[var(--text-muted)]"
                         >
                           {formatVnDateTime(item.createdAt)}
                         </time>
                       </div>
 
-                      <h2 className="text-[15px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+                      <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
                         {item.title}
                       </h2>
-                      <p className="text-[13px] leading-relaxed text-[#47454F] dark:text-[#C9C7D1]">
+                      <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
                         {item.message}
                       </p>
                     </div>
@@ -251,7 +251,7 @@ export default function StudentNotificationsPage() {
                           onClick={() => markReadMutation.mutate(item.id)}
                           className={buttonVariants({ variant: "secondary", size: "sm" })}
                         >
-                          <Check className="h-3.5 w-3.5 text-[#0B6E4F] dark:text-[#5FD3A6]" aria-hidden={true} />
+                          <Check className="h-3.5 w-3.5 text-[var(--semantic-pass)]" aria-hidden={true} />
                           {isMarkingThis ? "Đang cập nhật..." : "Đánh dấu đã đọc"}
                           <span className="sr-only">: {item.title}</span>
                         </button>

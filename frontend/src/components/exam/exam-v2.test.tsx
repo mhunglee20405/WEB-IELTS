@@ -335,13 +335,13 @@ describe("Phase 9 IELTS Practice, CBT Exam Engine, Question Bank & Translation W
     // 5. Teacher Translations Queue switches cleanly to v2 Passage Translations and grades
     const { unmount: unmountTrans } = renderWithQuery(<TeacherTranslationsPage />);
     fireEvent.click(await screen.findByTestId("switch-v2-passage-translations"));
-    expect(await screen.findByText(/Nguyễn Minh Anh/i)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Nguyễn Minh Anh/i)).length).toBeGreaterThanOrEqual(1);
     fireEvent.change(screen.getByLabelText(/Nhận xét cho học viên/i), {
       target: { value: "Dịch chính xác khái niệm urban heat islands." },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Lưu nhận xét Passage/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Gửi kết quả chấm dịch/i }));
     expect(
-      await screen.findByText(/Đã chấm hoàn tất Passage 1/i),
+      await screen.findByText(/Đã chấm Đạt cho Passage 1/i),
     ).toBeInTheDocument();
     unmountTrans();
 

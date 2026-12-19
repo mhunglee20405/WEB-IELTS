@@ -89,11 +89,11 @@ export default function AdminCoursesPage() {
           <button
             type="button"
             onClick={() => setViewingStudentsCourse(row)}
-            className="rise-link text-left text-sm font-semibold text-[#3A22C4] hover:text-[#5538EE] dark:text-[#A998FF]"
+            className="rise-link text-left text-sm font-semibold text-[var(--semantic-info)] hover:text-[var(--brand-primary)]"
           >
             {row.title}
           </button>
-          <p className="mt-0.5 font-mono text-[11px] text-[#66636F] dark:text-[#A39FB0]">{row.code}</p>
+          <p className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">{row.code}</p>
         </div>
       ),
     },
@@ -115,9 +115,9 @@ export default function AdminCoursesPage() {
           (typeof row.teacherId === "string" ? row.teacherId : "");
         return (
           <div className="leading-tight">
-            <p className="text-xs font-medium text-slate-900 sm:text-sm">{displayName}</p>
+            <p className="text-xs font-medium text-[var(--text-primary)] sm:text-sm">{displayName}</p>
             {displayId ? (
-              <p className="mt-0.5 font-mono text-[11px] text-slate-600">{displayId}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">{displayId}</p>
             ) : null}
           </div>
         );
@@ -128,10 +128,10 @@ export default function AdminCoursesPage() {
       header: "Hình thức / Band",
       renderCell: (row) => (
         <div className="leading-tight text-xs">
-          <p className="font-semibold text-slate-900">
+          <p className="font-semibold text-[var(--text-primary)]">
             {row.courseType === "1:1" ? "Lớp 1:1" : "Lớp nhóm"}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-600">
+          <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
             Band {row.startBand ?? "—"} → {row.targetBand ?? "—"}
           </p>
         </div>
@@ -141,7 +141,7 @@ export default function AdminCoursesPage() {
       key: "students",
       header: "Sĩ số",
       renderCell: (row) => (
-        <span className="text-xs font-semibold tabular-nums text-slate-900 sm:text-sm">
+        <span className="text-xs font-semibold tabular-nums text-[var(--text-primary)] sm:text-sm">
           {row.studentCount ?? 0}
           {row.courseType === "1:1" ? " / 1" : ""}
         </span>
@@ -164,7 +164,7 @@ export default function AdminCoursesPage() {
               disabled={approveMutation.isPending && approveMutation.variables === row.id}
               onClick={() => approveMutation.mutate(row.id)}
               aria-label={`Phê duyệt khóa ${row.code}`}
-              className="inline-flex min-h-9 items-center gap-1 rounded-[2px] bg-[#0B6E4F] px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-[#08573E] disabled:opacity-60"
+              className="rise-chamfer-8 inline-flex min-h-9 items-center gap-1 rounded-none bg-[var(--semantic-pass)] px-3 py-1 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60 dark:text-[var(--surface-page)]"
             >
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden={true} />
               Phê duyệt
@@ -212,7 +212,7 @@ export default function AdminCoursesPage() {
       {feedback ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-4 py-3 text-sm font-medium text-[#0B6E4F] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
+          className="flex items-center gap-2 rounded-none border border-[var(--semantic-pass)]/30 bg-[var(--semantic-pass-bg)] px-4 py-3 text-sm font-medium text-[var(--semantic-pass)]"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{feedback}</span>

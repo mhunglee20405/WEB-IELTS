@@ -170,7 +170,7 @@ describe("Task 6 Frontend Remediation Regression Suite", () => {
     expect(textarea).toHaveAttribute("readonly");
     expect(screen.queryByRole("button", { name: /Lưu bản nháp/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Nộp bản dịch/i })).not.toBeInTheDocument();
-    expect(screen.getByText(/được giảng viên duyệt hoàn tất/i)).toBeInTheDocument();
+    expect(screen.getByText(/Bản dịch đã được giảng viên chấm Đạt/i)).toBeInTheDocument();
 
     getTransSpy.mockRestore();
   });
@@ -359,14 +359,14 @@ describe("Task 6 Frontend Remediation Regression Suite", () => {
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
 
     fireEvent.click(await screen.findByTestId("switch-v2-passage-translations"));
-    expect(await screen.findByText(/Nguyễn Minh Anh/i)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Nguyễn Minh Anh/i)).length).toBeGreaterThanOrEqual(1);
 
     fireEvent.change(screen.getByLabelText(/Nhận xét cho học viên/i), {
       target: { value: "Dịch rất sát nghĩa học thuật." },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Lưu nhận xét Passage/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Gửi kết quả chấm dịch/i }));
 
-    expect(await screen.findByText(/Đã chấm hoàn tất Passage 1/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Đã chấm Đạt cho Passage 1/i)).toBeInTheDocument();
     await waitFor(() => {
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: examKeys.teacherTranslationsRoot,

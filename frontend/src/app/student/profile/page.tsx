@@ -90,17 +90,17 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
     <form
       noValidate
       onSubmit={handleSubmit(onSubmit)}
-      className="lms-card h-full justify-between space-y-5 p-6"
+      className="lms-card rounded-none h-full justify-between space-y-5 p-6"
       aria-labelledby="profile-form-heading"
     >
-      <h2 id="profile-form-heading" className="text-[18px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+      <h2 id="profile-form-heading" className="text-[18px] font-semibold text-[var(--text-primary)]">
         Cập nhật thông tin cá nhân
       </h2>
 
       {savedMessage ? (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-3.5 py-2.5 text-xs text-[#0B6E4F] sm:text-sm dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
+          className="flex items-start gap-2.5 rounded-none border border-[var(--semantic-pass)]/30 bg-[var(--semantic-pass-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-pass)] sm:text-sm"
         >
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{savedMessage}</span>
@@ -110,7 +110,7 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
       {submitError ? (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
+          className="flex items-start gap-2.5 rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-error)] sm:text-sm"
         >
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{submitError}</span>
@@ -118,7 +118,7 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
       ) : null}
 
       <div className="space-y-1.5">
-        <label htmlFor="profile-email" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
+        <label htmlFor="profile-email" className="block text-xs font-medium text-[var(--text-primary)] sm:text-sm">
           Email tài khoản
         </label>
         <input
@@ -126,12 +126,12 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
           type="email"
           readOnly
           value={profile.user.email}
-          className="lms-input h-11 cursor-not-allowed bg-[#F5F5F5] text-sm text-[#66636F] dark:bg-[#22202B] dark:text-[#A39FB0]"
+          className="lms-input h-11 cursor-not-allowed rounded-none bg-[var(--surface-page)] text-sm text-[var(--text-muted)]"
         />
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="profile-full-name" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
+        <label htmlFor="profile-full-name" className="block text-xs font-medium text-[var(--text-primary)] sm:text-sm">
           Họ và tên
         </label>
         <input
@@ -139,23 +139,23 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
           type="text"
           autoComplete="name"
           aria-invalid={errors.fullName ? "true" : undefined}
-          className="lms-input h-11 text-sm"
+          className="lms-input h-11 rounded-none text-sm"
           {...register("fullName")}
         />
         {errors.fullName ? (
-          <p role="alert" className="text-xs font-medium text-[#B3261E] dark:text-[#FF9389]">
+          <p role="alert" className="text-xs font-medium text-[var(--semantic-error)]">
             {errors.fullName.message}
           </p>
         ) : null}
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="profile-phone" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
+        <label htmlFor="profile-phone" className="block text-xs font-medium text-[var(--text-primary)] sm:text-sm">
           Số điện thoại liên hệ
         </label>
         <div className="relative">
           <Phone
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]"
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
             aria-hidden={true}
           />
           <input
@@ -164,18 +164,18 @@ function ProfileEditForm({ profile }: ProfileEditFormProps) {
             autoComplete="tel"
             placeholder="Ví dụ: 0901234567"
             aria-invalid={errors.phone ? "true" : undefined}
-            className="lms-input h-11 w-full pl-10 text-sm"
+            className="lms-input h-11 w-full rounded-none pl-10 text-sm"
             {...register("phone")}
           />
         </div>
         {errors.phone ? (
-          <p role="alert" className="text-xs font-medium text-[#B3261E] dark:text-[#FF9389]">
+          <p role="alert" className="text-xs font-medium text-[var(--semantic-error)]">
             {errors.phone.message}
           </p>
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
+      <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border-subtle)] pt-4">
         <button
           type="submit"
           disabled={updateMutation.isPending || !isDirty}
@@ -256,16 +256,16 @@ function StudentPasswordChangeSection() {
   return (
     <section
       aria-labelledby="student-change-password-heading"
-      className="lms-card p-6 lg:col-span-12"
+      className="lms-card rounded-none p-6 lg:col-span-12"
     >
-      <div className="flex items-center gap-3 border-b border-[#E2E0E8] pb-4 dark:border-[#2B2936]">
-        <div className="rise-chamfer-sm flex h-9 w-9 shrink-0 items-center justify-center bg-[#FBF0D9] text-[#855400] dark:bg-[#33240C] dark:text-[#F2BD55]">
+      <div className="flex items-center gap-3 border-b border-[var(--border-subtle)] pb-4">
+        <div className="rise-chamfer-8 flex h-9 w-9 shrink-0 items-center justify-center rounded-none bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)]">
           <Lock className="h-4 w-4" aria-hidden={true} />
         </div>
         <div>
           <h2
             id="student-change-password-heading"
-            className="text-[15px] font-bold text-[#17161C] dark:text-[#F5F5F5]"
+            className="text-[15px] font-bold text-[var(--text-primary)]"
           >
             Đổi Mật khẩu Tài khoản
           </h2>
@@ -276,7 +276,7 @@ function StudentPasswordChangeSection() {
         {passwordSuccess ? (
           <div
             role="status"
-            className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-3.5 py-2.5 text-xs font-medium text-[#0B6E4F] sm:text-sm dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
+            className="flex items-center gap-2 rounded-none border border-[var(--semantic-pass)]/30 bg-[var(--semantic-pass-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--semantic-pass)] sm:text-sm"
           >
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
             <span>{passwordSuccess}</span>
@@ -286,7 +286,7 @@ function StudentPasswordChangeSection() {
         {passwordError ? (
           <div
             role="alert"
-            className="flex items-center gap-2 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs font-medium text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
+            className="flex items-center gap-2 rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--semantic-error)] sm:text-sm"
           >
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden={true} />
             <span>{passwordError}</span>
@@ -297,13 +297,13 @@ function StudentPasswordChangeSection() {
           <div>
             <label
               htmlFor={currentPasswordId}
-              className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]"
+              className="block text-xs font-semibold text-[var(--text-primary)]"
             >
-              Mật khẩu đăng nhập hiện tại <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
+              Mật khẩu đăng nhập hiện tại <span className="text-[var(--semantic-error)]">*</span>
             </label>
             <div className="relative mt-1.5">
               <Lock
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
                 aria-hidden={true}
               />
               <input
@@ -314,13 +314,13 @@ function StudentPasswordChangeSection() {
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 placeholder="Mật khẩu hiện tại"
-                className="lms-input h-11 w-full pl-10 pr-10 text-sm"
+                className="lms-input h-11 w-full rounded-none pl-10 pr-10 text-sm"
               />
               <button
                 type="button"
                 aria-label={showCurrentPassword ? "Ẩn mật khẩu hiện tại" : "Hiện mật khẩu hiện tại"}
                 onClick={() => setShowCurrentPassword((prev) => !prev)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#66636F] hover:text-[#17161C] dark:hover:text-[#F5F5F5]"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
                 {showCurrentPassword ? (
                   <EyeOff className="h-4 w-4" aria-hidden={true} />
@@ -334,13 +334,13 @@ function StudentPasswordChangeSection() {
           <div>
             <label
               htmlFor={newPasswordId}
-              className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]"
+              className="block text-xs font-semibold text-[var(--text-primary)]"
             >
-              Mật khẩu mới <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
+              Mật khẩu mới <span className="text-[var(--semantic-error)]">*</span>
             </label>
             <div className="relative mt-1.5">
               <Lock
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
                 aria-hidden={true}
               />
               <input
@@ -351,13 +351,13 @@ function StudentPasswordChangeSection() {
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="Tối thiểu 8 ký tự"
-                className="lms-input h-11 w-full pl-10 pr-10 text-sm"
+                className="lms-input h-11 w-full rounded-none pl-10 pr-10 text-sm"
               />
               <button
                 type="button"
                 aria-label={showNewPassword ? "Ẩn mật khẩu mới" : "Hiện mật khẩu mới"}
                 onClick={() => setShowNewPassword((prev) => !prev)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#66636F] hover:text-[#17161C] dark:hover:text-[#F5F5F5]"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
                 {showNewPassword ? (
                   <EyeOff className="h-4 w-4" aria-hidden={true} />
@@ -371,13 +371,13 @@ function StudentPasswordChangeSection() {
           <div>
             <label
               htmlFor={confirmPasswordId}
-              className="block text-xs font-semibold text-[#17161C] dark:text-[#E2E0E8]"
+              className="block text-xs font-semibold text-[var(--text-primary)]"
             >
-              Xác nhận mật khẩu mới <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
+              Xác nhận mật khẩu mới <span className="text-[var(--semantic-error)]">*</span>
             </label>
             <div className="relative mt-1.5">
               <Lock
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66636F]"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
                 aria-hidden={true}
               />
               <input
@@ -388,13 +388,13 @@ function StudentPasswordChangeSection() {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Nhập lại mật khẩu mới"
-                className="lms-input h-11 w-full pl-10 pr-10 text-sm"
+                className="lms-input h-11 w-full rounded-none pl-10 pr-10 text-sm"
               />
               <button
                 type="button"
                 aria-label={showConfirmPassword ? "Ẩn mật khẩu xác nhận" : "Hiện mật khẩu xác nhận"}
                 onClick={() => setShowConfirmPassword((prev) => !prev)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#66636F] hover:text-[#17161C] dark:hover:text-[#F5F5F5]"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
                 {showConfirmPassword ? (
                   <EyeOff className="h-4 w-4" aria-hidden={true} />
@@ -407,15 +407,15 @@ function StudentPasswordChangeSection() {
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-4 py-3 text-xs text-[#47454F] sm:flex-1 dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]">
-            <div className="flex items-center gap-1.5 font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+          <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-4 py-3 text-xs text-[var(--text-secondary)] sm:flex-1">
+            <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
               <ShieldAlert
-                className="h-3.5 w-3.5 text-[#855400] dark:text-[#F2BD55]"
+                className="h-3.5 w-3.5 text-[var(--semantic-warn)]"
                 aria-hidden={true}
               />
               <span>Tiêu chuẩn bảo mật mật khẩu:</span>
             </div>
-            <ul className="mt-1 list-inside list-disc space-y-0.5 text-[11px] text-[#66636F] dark:text-[#A39FB0]">
+            <ul className="mt-1 list-inside list-disc space-y-0.5 text-[11px] text-[var(--text-muted)]">
               <li>Tối thiểu 8 ký tự, tối đa 128 ký tự.</li>
               <li>
                 Bao gồm ít nhất: 1 chữ hoa, 1 chữ thường, 1 chữ số và 1 ký tự đặc biệt.
@@ -468,17 +468,17 @@ export default function StudentProfilePage() {
         {profile ? (
           <div className="grid items-stretch gap-5 lg:grid-cols-12">
             <section aria-label="Thông tin học tập tổng hợp" className="lg:col-span-5">
-              <article className="lms-card h-full justify-between space-y-4 p-6">
+              <article className="lms-card rounded-none h-full justify-between space-y-4 p-6">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="rise-chamfer-sm flex h-11 w-11 shrink-0 items-center justify-center bg-[#ECE9FD] text-[#5538EE] dark:bg-[#231C4A] dark:text-[#A998FF]">
+                    <div className="rise-chamfer-8 flex h-11 w-11 shrink-0 items-center justify-center rounded-none bg-[var(--semantic-info-bg)] text-[var(--accent-primary)]">
                       <UserCircle2 className="h-6 w-6" aria-hidden={true} />
                     </div>
                     <div className="min-w-0">
-                      <h2 className="truncate text-base font-bold text-[#17161C] dark:text-[#F5F5F5]">
+                      <h2 className="truncate text-base font-bold text-[var(--text-primary)]">
                         {profile.user.fullName}
                       </h2>
-                      <p className="truncate text-xs text-[#66636F] dark:text-[#A39FB0]">
+                      <p className="truncate text-xs text-[var(--text-muted)]">
                         {profile.user.email}
                       </p>
                     </div>
@@ -486,34 +486,34 @@ export default function StudentProfilePage() {
                   <StatusBadge status={profile.user.status} />
                 </div>
 
-                <dl className="grid gap-2.5 border-t border-[#E2E0E8] pt-4 text-xs sm:text-sm dark:border-[#2B2936]">
+                <dl className="grid gap-2.5 border-t border-[var(--border-subtle)] pt-4 text-xs sm:text-sm">
                   <div className="flex items-center justify-between">
-                    <dt className="text-[#66636F] dark:text-[#A39FB0]">Số điện thoại</dt>
-                    <dd className="font-semibold tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
+                    <dt className="text-[var(--text-muted)]">Số điện thoại</dt>
+                    <dd className="font-semibold tabular-nums text-[var(--text-primary)]">
                       {profile.user.phone || "Chưa cập nhật"}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">
-                    <dt className="text-[#66636F] dark:text-[#A39FB0]">Mục tiêu IELTS Band</dt>
-                    <dd className="font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+                    <dt className="text-[var(--text-muted)]">Mục tiêu IELTS Band</dt>
+                    <dd className="font-semibold text-[var(--text-primary)]">
                       {profile.targetBand ? `Band ${profile.targetBand.toFixed(1)}` : "Chưa đặt"}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">
-                    <dt className="text-[#66636F] dark:text-[#A39FB0]">Khóa học đang tham gia</dt>
-                    <dd className="font-semibold tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
+                    <dt className="text-[var(--text-muted)]">Khóa học đang tham gia</dt>
+                    <dd className="font-semibold tabular-nums text-[var(--text-primary)]">
                       {profile.enrolledCoursesCount}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">
-                    <dt className="text-[#66636F] dark:text-[#A39FB0]">Điểm phạt đang hiệu lực</dt>
-                    <dd className="font-semibold tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
+                    <dt className="text-[var(--text-muted)]">Điểm phạt đang hiệu lực</dt>
+                    <dd className="font-semibold tabular-nums text-[var(--text-primary)]">
                       {profile.activePenaltiesCount}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">
-                    <dt className="text-[#66636F] dark:text-[#A39FB0]">Gia hạn đã dùng trong tháng</dt>
-                    <dd className="font-semibold tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
+                    <dt className="text-[var(--text-muted)]">Gia hạn đã dùng trong tháng</dt>
+                    <dd className="font-semibold tabular-nums text-[var(--text-primary)]">
                       {profile.extensionsUsedThisMonth} / {profile.maxExtensionsPerMonth} lượt
                     </dd>
                   </div>

@@ -67,10 +67,10 @@ export default function StudentFeedbackPage() {
       <div className="mx-auto w-full max-w-3xl space-y-5">
       <section
         aria-label="Cam kết bảo mật danh tính"
-        className="flex items-center gap-3 rounded-[2px] border border-[#5538EE]/25 bg-[#ECE9FD]/75 px-4 py-3 text-xs text-[#17161C] dark:border-[#A998FF]/30 dark:bg-[#231C4A] dark:text-[#F5F5F5]"
+        className="rise-chamfer-8 flex items-center gap-3 rounded-none bg-[var(--semantic-info-bg)] px-4 py-3 text-xs text-[var(--text-primary)]"
       >
-        <Lock className="h-4 w-4 shrink-0 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
-        <p className="font-semibold text-[#3A22C4] dark:text-[#A998FF]">
+        <Lock className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" aria-hidden={true} />
+        <p className="font-semibold text-[var(--semantic-info)]">
           Góp ý của bạn hoàn toàn ẩn danh
         </p>
       </section>
@@ -78,12 +78,12 @@ export default function StudentFeedbackPage() {
       <form
         noValidate
         onSubmit={handleSubmit}
-        className="lms-card w-full space-y-5 p-6"
+        className="lms-card rounded-none w-full space-y-5 p-6"
         aria-labelledby="anonymous-feedback-form-title"
       >
         <h2
           id="anonymous-feedback-form-title"
-          className="text-[18px] font-semibold text-[#17161C] dark:text-[#F5F5F5]"
+          className="text-[18px] font-semibold text-[var(--text-primary)]"
         >
           Biểu mẫu gửi góp ý
         </h2>
@@ -91,7 +91,7 @@ export default function StudentFeedbackPage() {
         {submittedNotice ? (
           <div
             role="status"
-            className="flex items-start gap-2.5 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-3.5 py-2.5 text-xs font-medium text-[#0B6E4F] sm:text-sm dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
+            className="flex items-start gap-2.5 rounded-none border border-[var(--semantic-pass)]/30 bg-[var(--semantic-pass-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--semantic-pass)] sm:text-sm"
           >
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
             <span>{submittedNotice}</span>
@@ -101,7 +101,7 @@ export default function StudentFeedbackPage() {
         {fieldError ? (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
+            className="flex items-start gap-2.5 rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-error)] sm:text-sm"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
             <span>{fieldError}</span>
@@ -111,7 +111,7 @@ export default function StudentFeedbackPage() {
         {mutation.isError ? (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
+            className="flex items-start gap-2.5 rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-error)] sm:text-sm"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
             <span>{getFriendlyErrorMessage(mutation.error)}</span>
@@ -120,14 +120,14 @@ export default function StudentFeedbackPage() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <label htmlFor="feedback-category" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
-              Phân loại góp ý <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
+            <label htmlFor="feedback-category" className="block text-xs font-medium text-[var(--text-primary)] sm:text-sm">
+              Phân loại góp ý <span className="text-[var(--semantic-error)]">*</span>
             </label>
             <select
               id="feedback-category"
               value={category}
               onChange={(e) => setCategory(e.target.value as FeedbackCategory)}
-              className="lms-input h-11 text-sm"
+              className="lms-input h-11 rounded-none text-sm"
             >
               {FEEDBACK_CATEGORY_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -138,7 +138,7 @@ export default function StudentFeedbackPage() {
           </div>
 
           <fieldset className="space-y-1.5">
-            <legend className="text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
+            <legend className="text-xs font-medium text-[var(--text-primary)] sm:text-sm">
               Mức độ hài lòng (tùy chọn)
             </legend>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -153,16 +153,16 @@ export default function StudentFeedbackPage() {
                     aria-pressed={selected}
                     onClick={() => setRating(selected ? undefined : starValue)}
                     className={cn(
-                      "inline-flex h-11 min-h-11 items-center gap-1 rounded-[2px] border px-3 text-xs font-medium transition-colors",
+                      "inline-flex h-11 min-h-11 items-center gap-1 rounded-none border px-3 text-xs font-medium transition-colors",
                       selected
-                        ? "border-[#5538EE] bg-[#ECE9FD] text-[#3A22C4] dark:border-[#A998FF] dark:bg-[#231C4A] dark:text-[#A998FF]"
-                        : "border-[#C9C7D1] bg-white text-[#47454F] hover:border-[#5538EE]/50 hover:bg-[#F5F5F5] dark:border-[#343242] dark:bg-[#17161C] dark:text-[#C9C7D1] dark:hover:bg-[#22202B]",
+                        ? "border-[var(--brand-primary)] bg-[var(--semantic-info-bg)] text-[var(--semantic-info)]"
+                        : "border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)]/50 hover:bg-[var(--surface-page)]",
                     )}
                   >
                     <Star
                       className={cn(
                         "h-3.5 w-3.5",
-                        filled ? "fill-[#5538EE] text-[#5538EE] dark:fill-[#A998FF] dark:text-[#A998FF]" : "text-[#C9C7D1] dark:text-[#66636F]",
+                        filled ? "fill-[var(--accent-primary)] text-[var(--accent-primary)]" : "text-[var(--border-input)]",
                       )}
                       aria-hidden={true}
                     />
@@ -174,7 +174,7 @@ export default function StudentFeedbackPage() {
                 <button
                   type="button"
                   onClick={() => setRating(undefined)}
-                  className="rise-link ml-1 text-xs font-medium text-[#66636F] hover:text-[#17161C] dark:text-[#A39FB0] dark:hover:text-[#F5F5F5]"
+                  className="rise-link ml-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 >
                   Bỏ chọn
                 </button>
@@ -185,10 +185,10 @@ export default function StudentFeedbackPage() {
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <label htmlFor="feedback-content" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
-              Nội dung góp ý <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
+            <label htmlFor="feedback-content" className="block text-xs font-medium text-[var(--text-primary)] sm:text-sm">
+              Nội dung góp ý <span className="text-[var(--semantic-error)]">*</span>
             </label>
-            <span className="text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]">
+            <span className="text-xs tabular-nums text-[var(--text-muted)]">
               {content.trim().length} / 2000 ký tự
             </span>
           </div>
@@ -202,11 +202,11 @@ export default function StudentFeedbackPage() {
               if (fieldError) setFieldError(null);
             }}
             placeholder="Mô tả chi tiết góp ý của bạn (tối thiểu 10 ký tự, chỉ dùng văn bản thuần)..."
-            className="lms-input min-h-[116px] text-sm"
+            className="lms-input min-h-[116px] rounded-none text-sm"
           />
         </div>
 
-        <div className="flex justify-end border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
+        <div className="flex justify-end border-t border-[var(--border-subtle)] pt-4">
           <button
             type="submit"
             disabled={mutation.isPending}

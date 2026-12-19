@@ -15,6 +15,7 @@ vi.mock("next/navigation", () => ({
     replace: vi.fn(),
     refresh: vi.fn(),
   }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/lib/env", async (importOriginal) => {
@@ -76,8 +77,8 @@ describe("Vocabulary & Grammar Multiple-Choice Tests (Teacher & Student)", () =>
 
   it("displays Vocabulary & Grammar filters in Student Practice Library and 1-column QuizExamView", async () => {
     renderWithQuery(<StudentPracticeLibraryPage />);
-    expect(await screen.findByRole("tab", { name: "Vocabulary" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Grammar" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Vocabulary" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Grammar" })).toBeInTheDocument();
     expect(
       await screen.findByText(/Academic Vocabulary — Environment & Urbanisation/i),
     ).toBeInTheDocument();

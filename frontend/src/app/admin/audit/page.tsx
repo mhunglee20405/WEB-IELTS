@@ -84,14 +84,14 @@ function ReversePenaltyModalForm({
       {mutation.isError ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs font-medium text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
+          className="flex items-start gap-2 rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--semantic-error)] sm:text-sm"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{getFriendlyErrorMessage(mutation.error)}</span>
         </div>
       ) : null}
 
-      <div className="space-y-0.5 rounded-[2px] border border-[#855400]/30 bg-[#FBF0D9] px-3.5 py-2.5 text-xs text-[#855400] dark:border-[#F2BD55]/30 dark:bg-[#33240C] dark:text-[#F2BD55]">
+      <div className="space-y-0.5 rounded-none border border-[var(--semantic-warn)]/30 bg-[var(--semantic-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-warn)]">
         <p className="font-semibold">Thao tác đặc quyền Quản trị viên (lưu nhật ký bất biến)</p>
         <p>
           Học viên: <strong>{penalty.studentName ?? penalty.studentId}</strong> · Bài tập:{" "}
@@ -112,8 +112,8 @@ function ReversePenaltyModalForm({
       </div>
 
       <div>
-        <label htmlFor="reverse-reason" className="block text-xs font-semibold text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
-          Lý do hoàn tác bắt buộc <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
+        <label htmlFor="reverse-reason" className="block text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
+          Lý do hoàn tác bắt buộc <span className="text-[var(--semantic-error)]">*</span>
         </label>
         <textarea
           id="reverse-reason"
@@ -127,16 +127,16 @@ function ReversePenaltyModalForm({
           aria-invalid={Boolean(reasonError)}
           aria-describedby={reasonError ? "reverse-reason-err" : undefined}
           placeholder="Ghi rõ căn cứ miễn/hoàn tác điểm phạt (tối thiểu 10 ký tự)..."
-          className="lms-input mt-1.5 min-h-[88px] text-sm"
+          className="lms-input mt-1.5 min-h-[88px] rounded-none text-sm"
         />
         {reasonError ? (
-          <p id="reverse-reason-err" className="mt-1 text-xs font-medium text-[#B3261E] dark:text-[#FF9389]">
+          <p id="reverse-reason-err" className="mt-1 text-xs font-medium text-[var(--semantic-error)]">
             {reasonError}
           </p>
         ) : null}
       </div>
 
-      <div className="flex justify-end gap-2 border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
+      <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
         <button
           type="button"
           onClick={onClose}
@@ -183,7 +183,7 @@ export default function AdminAuditPage() {
       key: "action",
       header: "Hành động",
       renderCell: (row) => (
-        <span className="inline-flex items-center rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-2 py-0.5 font-mono text-xs font-semibold text-[#17161C] dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#F5F5F5]">
+        <span className="inline-flex items-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-2 py-0.5 font-mono text-xs font-semibold text-[var(--text-primary)]">
           {row.action}
         </span>
       ),
@@ -193,9 +193,9 @@ export default function AdminAuditPage() {
       header: "Người thực hiện",
       renderCell: (row) => (
         <div className="leading-tight">
-          <p className="text-sm font-semibold text-slate-950">{row.actor}</p>
+          <p className="text-sm font-semibold text-[var(--text-primary)]">{row.actor}</p>
           {row.actorEmail ? (
-            <p className="mt-0.5 text-xs text-slate-600">{row.actorEmail}</p>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">{row.actorEmail}</p>
           ) : null}
         </div>
       ),
@@ -205,9 +205,9 @@ export default function AdminAuditPage() {
       header: "Loại đối tượng",
       renderCell: (row) => (
         <div className="leading-tight text-xs">
-          <p className="font-semibold text-slate-800">{row.entityType}</p>
+          <p className="font-semibold text-[var(--text-primary)]">{row.entityType}</p>
           {row.entityId ? (
-            <p className="mt-0.5 font-mono text-[11px] text-slate-500">{row.entityId}</p>
+            <p className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">{row.entityId}</p>
           ) : null}
         </div>
       ),
@@ -217,7 +217,7 @@ export default function AdminAuditPage() {
       header: "Thời gian ghi nhận",
       align: "end",
       renderCell: (row) => (
-        <span className="text-xs font-medium text-slate-700 tabular-nums">
+        <span className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
           {formatVnDateTime(row.createdAt)}
         </span>
       ),
@@ -245,16 +245,16 @@ export default function AdminAuditPage() {
       header: "Học viên & Bài tập",
       renderCell: (row) => (
         <div className="leading-tight">
-          <p className="text-sm font-semibold text-slate-950">{row.studentName ?? row.studentId}</p>
-          <p className="mt-0.5 text-xs text-slate-700">{row.assignmentTitle}</p>
-          {row.courseTitle ? <p className="text-[11px] text-slate-500">{row.courseTitle}</p> : null}
+          <p className="text-sm font-semibold text-[var(--text-primary)]">{row.studentName ?? row.studentId}</p>
+          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{row.assignmentTitle}</p>
+          {row.courseTitle ? <p className="text-[11px] text-[var(--text-muted)]">{row.courseTitle}</p> : null}
         </div>
       ),
     },
     {
       key: "points",
       header: "Điểm",
-      renderCell: (row) => <span className="font-bold text-red-800 tabular-nums">+{row.points}</span>,
+      renderCell: (row) => <span className="font-bold text-[var(--semantic-error)] tabular-nums">+{row.points}</span>,
     },
     {
       key: "reason",
@@ -270,8 +270,8 @@ export default function AdminAuditPage() {
             : raw;
         return (
           <div className="max-w-xs leading-tight text-xs">
-            <p className="font-semibold text-slate-800">{displayReason}</p>
-            <p className="mt-0.5 text-[11px] text-slate-600">{formatVnDateTime(row.occurredAt)}</p>
+            <p className="font-semibold text-[var(--text-primary)]">{displayReason}</p>
+            <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{formatVnDateTime(row.occurredAt)}</p>
           </div>
         );
       },
@@ -283,11 +283,11 @@ export default function AdminAuditPage() {
         row.reversed ? (
           <div className="space-y-0.5 leading-tight text-xs">
             <StatusBadge status="reversed" />
-            <p className="text-slate-700">
-              Hoàn tác bởi: <strong>{row.reversedBy ?? "Admin"}</strong>
+            <p className="text-[var(--text-secondary)]">
+              Hoàn tác bởi: <strong className="text-[var(--text-primary)]">{row.reversedBy ?? "Admin"}</strong>
             </p>
             {row.reversalReason ? (
-              <p className="text-slate-600">Lý do: {row.reversalReason}</p>
+              <p className="text-[var(--text-muted)]">Lý do: {row.reversalReason}</p>
             ) : null}
           </div>
         ) : (
@@ -309,7 +309,7 @@ export default function AdminAuditPage() {
             Hoàn tác phạt
           </button>
         ) : (
-          <span className="text-xs font-medium text-slate-700">Đã khóa kiểm toán</span>
+          <span className="text-xs font-medium text-[var(--text-muted)]">Đã khóa kiểm toán</span>
         ),
     },
   ];
@@ -334,30 +334,30 @@ export default function AdminAuditPage() {
       {section === "penalties" ? (
         <>
           <section aria-label="Thống kê sổ kiểm toán" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <article className="lms-card gap-2 px-5 py-4">
-              <span className="text-[13px] font-medium text-[#66636F] dark:text-[#A39FB0]">
+            <article className="lms-card rounded-none gap-2 px-5 py-4">
+              <span className="text-[13px] font-medium text-[var(--text-muted)]">
                 Tổng bản ghi phạt
               </span>
-              <strong className="text-[28px] font-bold leading-none tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
+              <strong className="text-[28px] font-bold leading-none tabular-nums text-[var(--text-primary)]">
                 {stats.total}
               </strong>
             </article>
-            <article className="lms-card gap-2 px-5 py-4">
-              <span className="text-[13px] font-medium text-[#66636F] dark:text-[#A39FB0]">
+            <article className="lms-card rounded-none gap-2 px-5 py-4">
+              <span className="text-[13px] font-medium text-[var(--text-muted)]">
                 Phạt đang áp dụng
               </span>
-              <strong className="text-[28px] font-bold leading-none tabular-nums text-[#B3261E] dark:text-[#FF9389]">
+              <strong className="text-[28px] font-bold leading-none tabular-nums text-[var(--semantic-error)]">
                 {stats.activeCount}{" "}
                 <span className="text-sm font-semibold">
                   ({stats.activePoints > 0 ? `+${stats.activePoints}` : "0"} đ)
                 </span>
               </strong>
             </article>
-            <article className="lms-card gap-2 px-5 py-4">
-              <span className="text-[13px] font-medium text-[#66636F] dark:text-[#A39FB0]">
+            <article className="lms-card rounded-none gap-2 px-5 py-4">
+              <span className="text-[13px] font-medium text-[var(--text-muted)]">
                 Phạt đã gỡ bỏ
               </span>
-              <strong className="text-[28px] font-bold leading-none tabular-nums text-[#0B6E4F] dark:text-[#5FD3A6]">
+              <strong className="text-[28px] font-bold leading-none tabular-nums text-[var(--semantic-pass)]">
                 {stats.reversedCount}
               </strong>
             </article>
@@ -366,7 +366,7 @@ export default function AdminAuditPage() {
           {feedback ? (
             <div
               role="status"
-              className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-4 py-3 text-sm font-medium text-[#0B6E4F] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
+              className="flex items-center gap-2 rounded-none border border-[var(--semantic-pass)]/30 bg-[var(--semantic-pass-bg)] px-4 py-3 text-sm font-medium text-[var(--semantic-pass)]"
             >
               <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
               <span>{feedback}</span>
@@ -385,7 +385,7 @@ export default function AdminAuditPage() {
             }
           >
             <MetaTag variant="neutral">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
+              <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden={true} />
               Chỉ Quản trị viên có quyền hoàn tác điểm phạt
             </MetaTag>
           </Toolbar>
@@ -413,7 +413,7 @@ export default function AdminAuditPage() {
         <section aria-label="Nhật ký kiểm toán hệ thống" className="space-y-3">
           <Toolbar>
             <MetaTag variant="neutral">
-              <FileClock className="h-3.5 w-3.5 text-blue-700" aria-hidden={true} />
+              <FileClock className="h-3.5 w-3.5 text-[var(--semantic-info)]" aria-hidden={true} />
               Nhật ký hoạt động bất biến toàn hệ thống
             </MetaTag>
           </Toolbar>

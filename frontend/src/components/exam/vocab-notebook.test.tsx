@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import StudentAssignmentWorkspacePage from "@/app/student/assignments/[studentAssignmentId]/page";
 import StudentAssignmentReviewPage from "@/app/student/assignments/[studentAssignmentId]/review/page";
@@ -19,10 +18,12 @@ let mockParams: Record<string, string> = {};
 vi.mock("next/navigation", () => ({
   useParams: () => mockParams,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
-vi.mock("@/components/auth/auth-provider", () => ({
-  useAuth: () => ({
+vi.mock("@/components/auth/auth-provider", async () => {
+  const { createContext } = await import("react");
+  const mockAuthValue = {
     status: "authenticated" as const,
     user: {
       id: "stu-01",
@@ -32,8 +33,12 @@ vi.mock("@/components/auth/auth-provider", () => ({
       status: "active" as const,
       timezone: "Asia/Ho_Chi_Minh",
     },
-  }),
-}));
+  };
+  return {
+    AuthContext: createContext(mockAuthValue),
+    useAuth: () => mockAuthValue,
+  };
+});
 
 vi.mock("@/lib/env", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/env")>();
