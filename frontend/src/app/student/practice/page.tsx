@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -96,7 +96,7 @@ function formatSkillLabel(skill: ExamSkill): string {
   }
 }
 
-export default function StudentPracticeLibraryPage() {
+function StudentPracticeLibraryContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialTabParam = searchParams.get("tab");
@@ -106,6 +106,11 @@ export default function StudentPracticeLibraryPage() {
       : "practice";
 
   const [activeTab, setActiveTab] = useState<HubTab>(resolvedInitialTab);
+  const [prevUrlTabParam, setPrevUrlTabParam] = useState(initialTabParam);
+  if (prevUrlTabParam !== initialTabParam) {
+    setPrevUrlTabParam(initialTabParam);
+    setActiveTab(resolvedInitialTab);
+  }
   const [search, setSearch] = useState("");
   const [skillFilter, setSkillFilter] = useState<SkillFilter>("ALL");
   const [modeFilter, setModeFilter] = useState<"" | ExamMode>("");
@@ -363,7 +368,7 @@ export default function StudentPracticeLibraryPage() {
                 return (
                   <tr
                     key={test.id}
-                    className="transition-colors hover:bg-[var(--brand-soft)]/50"
+                    className="transition-colors hover:bg-[var(--surface-muted)]"
                   >
                     <td className="px-4 py-3.5">
                       <div className="space-y-1">
@@ -501,13 +506,26 @@ export default function StudentPracticeLibraryPage() {
                       : "—"}
                   </div>
                 </div>
-                {answersUnlocked && item.participation.readingAttemptId ? (
-                  <Link
-                    href={`/student/exam/${encodeURIComponent(item.participation.readingAttemptId)}/result`}
-                    className={buttonVariants({ variant: "primary", size: "sm" })}
-                  >
-                    Xem đáp án
-                  </Link>
+                {answersUnlocked &&
+                (item.participation.listeningAttemptId || item.participation.readingAttemptId) ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {item.participation.listeningAttemptId && (
+                      <Link
+                        href={`/student/exam/${encodeURIComponent(item.participation.listeningAttemptId)}/result`}
+                        className={buttonVariants({ variant: "secondary", size: "sm" })}
+                      >
+                        Đáp án Listening
+                      </Link>
+                    )}
+                    {item.participation.readingAttemptId && (
+                      <Link
+                        href={`/student/exam/${encodeURIComponent(item.participation.readingAttemptId)}/result`}
+                        className={buttonVariants({ variant: "primary", size: "sm" })}
+                      >
+                        Đáp án Reading
+                      </Link>
+                    )}
+                  </div>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 border border-[var(--border-subtle)] bg-[var(--surface-muted)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)]">
                     <Lock className="h-3.5 w-3.5" aria-hidden={true} />
@@ -596,7 +614,7 @@ export default function StudentPracticeLibraryPage() {
         <div
           role="region"
           aria-label="Bài thi đang làm dở"
-          className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 border border-[var(--brand-primary)] bg-[var(--brand-soft)] px-5 py-4"
+          className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 border border-[var(--brand-primary)] bg-[var(--surface-muted)] px-5 py-4"
         >
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -812,7 +830,7 @@ export default function StudentPracticeLibraryPage() {
             {blockingPlacementTarget && (
               <div
                 role="alert"
-                className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 border border-[var(--brand-primary)] bg-[var(--brand-soft)] px-5 py-4"
+                className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 border border-[var(--brand-primary)] bg-[var(--surface-muted)] px-5 py-4"
               >
                 <div className="flex items-start gap-3">
                   <AlertTriangle
@@ -956,7 +974,7 @@ export default function StudentPracticeLibraryPage() {
                     className={cn(
                       "flex cursor-pointer items-center gap-2 border p-3 text-sm font-medium transition-colors",
                       drawerMode === "FULL"
-                        ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--text-primary)]"
+                        ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] text-[var(--text-primary)]"
                         : "border-[var(--border-subtle)] text-[var(--text-secondary)]",
                     )}
                   >
@@ -974,7 +992,7 @@ export default function StudentPracticeLibraryPage() {
                     className={cn(
                       "flex cursor-pointer items-center gap-2 border p-3 text-sm font-medium transition-colors",
                       drawerMode === "PART"
-                        ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--text-primary)]"
+                        ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] text-[var(--text-primary)]"
                         : "border-[var(--border-subtle)] text-[var(--text-secondary)]",
                     )}
                   >
@@ -1004,7 +1022,7 @@ export default function StudentPracticeLibraryPage() {
                         className={cn(
                           "flex cursor-pointer items-center justify-between gap-2 border px-3 py-2.5 text-xs transition-colors",
                           drawerPartId === part.id
-                            ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--text-primary)]"
+                            ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] text-[var(--text-primary)]"
                             : "border-[var(--border-subtle)] text-[var(--text-secondary)]",
                         )}
                       >
@@ -1037,7 +1055,7 @@ export default function StudentPracticeLibraryPage() {
                   className={cn(
                     "flex cursor-pointer items-start gap-2.5 border p-3 text-sm transition-colors",
                     !drawerUntimed
-                      ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--text-primary)]"
+                      ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] text-[var(--text-primary)]"
                       : "border-[var(--border-subtle)] text-[var(--text-secondary)]",
                   )}
                 >
@@ -1060,7 +1078,7 @@ export default function StudentPracticeLibraryPage() {
                   className={cn(
                     "flex cursor-pointer items-start gap-2.5 border p-3 text-sm transition-colors",
                     drawerUntimed
-                      ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--text-primary)]"
+                      ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] text-[var(--text-primary)]"
                       : "border-[var(--border-subtle)] text-[var(--text-secondary)]",
                   )}
                 >
@@ -1166,5 +1184,19 @@ export default function StudentPracticeLibraryPage() {
         )}
       </ModalDialog>
     </div>
+  );
+}
+
+export default function StudentPracticeLibraryPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-sm text-[var(--text-secondary)]">
+          Đang tải thư viện luyện thi...
+        </div>
+      }
+    >
+      <StudentPracticeLibraryContent />
+    </Suspense>
   );
 }

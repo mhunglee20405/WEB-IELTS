@@ -74,6 +74,7 @@ import {
 import {
   createMockExamLegAttemptInState,
   dispatchExamV2MockRequest,
+  finalizeExpiredMockAttemptInState,
   getMockExamAttemptDetailInState,
 } from "./exam-v2";
 import {
@@ -2634,9 +2635,20 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
 
   if (method === "GET" && pathname === "/mock-exams/student") {
     const user = getCurrentUser();
+    const isAdminOrTeacher = user.roles.includes("admin") || user.roles.includes("teacher");
+    const enrolledCourseIds = new Set<string>();
+    for (const [cid, roster] of Object.entries(mockState.courseStudents)) {
+      if (roster.some((stu) => stu.studentId === user.id && stu.status !== "inactive")) {
+        enrolledCourseIds.add(cid);
+      }
+    }
     const now = Date.now();
     const items = mockState.mockExamSessions
-      .filter((s) => s.status !== "ARCHIVED")
+      .filter((s) => {
+        if (s.status === "ARCHIVED") return false;
+        if (isAdminOrTeacher || !s.courseId) return true;
+        return enrolledCourseIds.has(s.courseId);
+      })
       .sort((a, b) => a.milestoneOrder - b.milestoneOrder)
       .map((s) => {
         const part = mockState.mockExamParticipations.find(
@@ -2813,12 +2825,72 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       const existingAtt = getMockExamAttemptDetailInState(mockState.examV2, part.readingAttemptId);
       if (existingAtt) return { sessionId: session.id, participation: part, attempt: existingAtt } as T;
     }
-    const attempt = createMockExamLegAttemptInState(mockState.examV2, {
-      sessionId: session.id,
-      studentId: user.id,
-      testId: session.readingTestId,
-      durationSeconds: session.readingDurationSeconds,
-    });
+    if (!part.listeningAttemptId) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "LISTENING_NOT_SUBMITTED",
+        message: "Bạn cần nộp phần Listening trước khi chuyển sang phần Reading.",
+      });
+    }
+    const mockCtx = {
+      method,
+      pathname,
+      sp,
+      body: options.body,
+      currentUser: user,
+      mockExamSessions: mockState.mockExamSessions.map((s) => ({
+        id: s.id,
+        answersUnlockAt: s.answersUnlockAt,
+      })),
+      onMockExamAttemptSubmitted: (payload: {
+        sessionId: string;
+        studentId: string;
+        attemptId: string;
+        skill: string;
+        correctCount: number;
+        totalQuestions: number;
+        band: number;
+        submittedAt: string;
+      }) => {
+        const target = mockState.mockExamParticipations.find(
+          (item) => item.sessionId === payload.sessionId && item.studentId === payload.studentId,
+        );
+        if (!target) return;
+        if (payload.skill === "LISTENING") {
+          target.listeningAttemptId = payload.attemptId;
+          target.listeningCorrectCount = payload.correctCount;
+          target.listeningTotalQuestions = payload.totalQuestions;
+          target.listeningBand = payload.band;
+        }
+      },
+    };
+    const listeningAttempt = finalizeExpiredMockAttemptInState(
+      mockState.examV2,
+      part.listeningAttemptId,
+      mockCtx,
+    );
+    if (
+      !listeningAttempt ||
+      (listeningAttempt.status !== "SUBMITTED" &&
+        listeningAttempt.status !== "AUTO_SUBMITTED" &&
+        listeningAttempt.status !== "EXPIRED")
+    ) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "LISTENING_NOT_SUBMITTED",
+        message: "Bạn cần nộp phần Listening trước khi chuyển sang phần Reading.",
+      });
+    }
+    const attempt = createMockExamLegAttemptInState(
+      mockState.examV2,
+      {
+        sessionId: session.id,
+        studentId: user.id,
+        testId: session.readingTestId,
+        durationSeconds: session.readingDurationSeconds,
+      },
+      mockCtx,
+    );
     part.phase = "READING";
     part.readingAttemptId = attempt.attemptId;
     return { sessionId: session.id, participation: part, attempt } as T;

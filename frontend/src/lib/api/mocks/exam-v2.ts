@@ -1957,6 +1957,7 @@ export function createMockExamLegAttemptInState(
     testId: string;
     durationSeconds: number;
   },
+  ctx?: ExamV2DispatchContext,
 ): ExamAttemptDetail {
   const test = state.tests.find((t) => t.id === params.testId);
   if (!test) {
@@ -1966,17 +1967,31 @@ export function createMockExamLegAttemptInState(
       message: "Không tìm thấy đề thi thử.",
     });
   }
+  const nowMs = Date.now();
   const existing = Object.values(state.attempts).find(
     (a) =>
       a.studentId === params.studentId &&
       a.testId === params.testId &&
+      a.mode === "FULL" &&
+      a.partId === null &&
       a.status === "IN_PROGRESS",
   );
   if (existing) {
-    existing.mockExamSessionId = params.sessionId;
-    return toAttemptDetail(existing);
+    const isExpired = Boolean(existing.expiresAt && nowMs >= Date.parse(existing.expiresAt));
+    if (isExpired) {
+      finalizeMockAttemptSubmission(state, existing, "EXPIRED", ctx);
+    } else if (existing.mockExamSessionId === params.sessionId) {
+      return toAttemptDetail(existing);
+    } else {
+      throw new ApiError({
+        statusCode: 409,
+        code: "ATTEMPT_ALREADY_IN_PROGRESS",
+        message:
+          "Bạn đang có một lượt thi khác chưa nộp cho đề này. Vui lòng hoàn tất hoặc nộp bài trước khi bắt đầu kỳ thi thử.",
+        details: { attemptId: existing.attemptId },
+      });
+    }
   }
-  const nowMs = Date.now();
   const attemptId = `att-mock-${nowMs}-${Math.random().toString(36).slice(2, 6)}`;
   const attempt: StoredMockExamAttempt = {
     attemptId,
@@ -2004,6 +2019,22 @@ export function createMockExamLegAttemptInState(
   };
   state.attempts[attemptId] = attempt;
   return toAttemptDetail(attempt);
+}
+
+export function finalizeExpiredMockAttemptInState(
+  state: ExamV2MockState,
+  attemptId: string,
+  ctx?: ExamV2DispatchContext,
+): StoredMockExamAttempt | null {
+  const attempt = state.attempts[attemptId];
+  if (!attempt) return null;
+  if (attempt.status === "IN_PROGRESS") {
+    const expired = Boolean(attempt.expiresAt && Date.now() >= Date.parse(attempt.expiresAt));
+    if (expired) {
+      finalizeMockAttemptSubmission(state, attempt, "EXPIRED", ctx);
+    }
+  }
+  return attempt;
 }
 
 export function getMockExamAttemptDetailInState(
@@ -2785,6 +2816,36 @@ export function dispatchExamV2MockRequest<T>(
       return { handled: true, data: result as T };
     }
 
+    const applyMockExamUnlockFence = (targetAttempt: StoredMockExamAttempt) => {
+      const linkedMock = targetAttempt.mockExamSessionId
+        ? ctx?.mockExamSessions?.find((s) => s.id === targetAttempt.mockExamSessionId)
+        : undefined;
+      if (!targetAttempt.result || !linkedMock) {
+        return;
+      }
+      const isTeacherOrAdmin = Boolean(
+        currentUser.roles?.some((r) => r === "teacher" || r === "admin"),
+      );
+      const locked =
+        !isTeacherOrAdmin &&
+        Boolean(linkedMock.answersUnlockAt) &&
+        Date.now() < Date.parse(linkedMock.answersUnlockAt!);
+      targetAttempt.result = {
+        ...targetAttempt.result,
+        mockExamSessionId: linkedMock.id,
+        mockAnswersUnlockAt: linkedMock.answersUnlockAt,
+        answerReviewAvailable: !locked,
+        canViewAnswers: !locked,
+        translationEligible:
+          targetAttempt.skill === "READING" &&
+          Boolean(targetAttempt.result.passed) &&
+          !locked,
+        answerReviewLockedReason: locked
+          ? `Đáp án và giải thích của kỳ thi thử sẽ mở khóa vào lúc ${linkedMock.answersUnlockAt}.`
+          : null,
+      };
+    };
+
     if (subRoute === "result" && method === "GET") {
       if (!attempt.result) {
         finalizeMockAttemptSubmission(
@@ -2794,33 +2855,13 @@ export function dispatchExamV2MockRequest<T>(
           ctx,
         );
       }
-      const linkedMock = attempt.mockExamSessionId
-        ? ctx?.mockExamSessions?.find((s) => s.id === attempt.mockExamSessionId)
-        : undefined;
-      if (attempt.result && linkedMock) {
-        const isTeacherOrAdmin = Boolean(
-          currentUser.roles?.some((r) => r === "teacher" || r === "admin"),
-        );
-        const locked =
-          !isTeacherOrAdmin &&
-          Boolean(linkedMock.answersUnlockAt) &&
-          Date.now() < Date.parse(linkedMock.answersUnlockAt!);
-        attempt.result = {
-          ...attempt.result,
-          mockExamSessionId: linkedMock.id,
-          mockAnswersUnlockAt: linkedMock.answersUnlockAt,
-          answerReviewAvailable: !locked,
-          canViewAnswers: !locked,
-          answerReviewLockedReason: locked
-            ? `Đáp án và giải thích của kỳ thi thử sẽ mở khóa vào lúc ${linkedMock.answersUnlockAt}.`
-            : null,
-        };
-      }
+      applyMockExamUnlockFence(attempt);
       return { handled: true, data: attempt.result as T };
     }
 
     if (subRoute === "review" && method === "GET") {
       if (!attempt.result) mockNotFound("Chưa có kết quả cho lượt làm bài này.");
+      applyMockExamUnlockFence(attempt);
       const isTeacherOrAdmin = Boolean(
         currentUser.roles?.some((r) => r === "teacher" || r === "admin"),
       );

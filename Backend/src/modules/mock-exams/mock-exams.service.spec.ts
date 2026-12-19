@@ -610,4 +610,212 @@ describe('MockExamsService & Review Focus #5 (answersUnlockAt Fence)', () => {
       'NOT_STARTED',
     );
   });
+
+  it('Critical #1: createMockExamLegAttempt never hijacks unrelated active IN_PROGRESS attempt and auto-finalizes expired one', async () => {
+    const unrelatedAttempt = wrapDoc(attemptStore, {
+      studentId: studentAId,
+      testId: listeningTestId,
+      exerciseVersion: 1,
+      mockExamSessionId: undefined,
+      skill: ExamSkill.LISTENING,
+      mode: ExamMode.FULL,
+      partId: null,
+      status: AttemptStatus.IN_PROGRESS,
+      startedAt: new Date(Date.now() - 60_000),
+      expiresAt: new Date(Date.now() + 1800_000),
+      scopeQuestionIds: ['1'],
+      savedAnswers: new Map([['1', 'A']]),
+    });
+    attemptStore.push(unrelatedAttempt);
+
+    await expect(
+      attemptsService.createMockExamLegAttempt({
+        sessionId: periodicSessionId,
+        student: studentA,
+        test: listeningTest,
+        durationSeconds: 1800,
+      }),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({
+        code: 'ATTEMPT_ALREADY_IN_PROGRESS',
+        attemptId: unrelatedAttempt._id.toHexString(),
+      }),
+    });
+    // Must NEVER overwrite unrelated attempt's mockExamSessionId
+    expect(unrelatedAttempt.mockExamSessionId).toBeUndefined();
+
+    // If the unrelated attempt is expired, auto-finalize it and create a fresh mock leg attempt
+    unrelatedAttempt.expiresAt = new Date(Date.now() - 5_000);
+    const fresh = await attemptsService.createMockExamLegAttempt({
+      sessionId: periodicSessionId,
+      student: studentA,
+      test: listeningTest,
+      durationSeconds: 1800,
+    });
+    expect(unrelatedAttempt.status).toBe(AttemptStatus.AUTO_SUBMITTED);
+    expect(unrelatedAttempt.mockExamSessionId).toBeUndefined();
+    expect(fresh.attemptId).not.toBe(unrelatedAttempt._id.toHexString());
+    expect(fresh.mockExamSessionId).toBe(periodicSessionId.toHexString());
+  });
+
+  it('Important #3: concurrent startSession E11000 race re-reads winner participation instead of throwing 500', async () => {
+    sessionStore.push(
+      wrapDoc(sessionStore, {
+        _id: placementSessionId,
+        title: 'Test đầu vào',
+        courseId,
+        createdBy: teacherId,
+        milestoneType: MockExamMilestoneType.PLACEMENT,
+        milestoneOrder: 0,
+        listeningTestId,
+        readingTestId,
+        listeningDurationSeconds: 1800,
+        readingDurationSeconds: 3600,
+        opensAt: null,
+        closesAt: null,
+        requiresPlacement: false,
+        status: MockExamSessionStatus.LIVE,
+      }),
+    );
+
+    const winnerListeningAtt = wrapDoc(attemptStore, {
+      studentId: studentAId,
+      testId: listeningTestId,
+      exerciseVersion: 1,
+      mockExamSessionId: placementSessionId,
+      skill: ExamSkill.LISTENING,
+      mode: ExamMode.FULL,
+      partId: null,
+      status: AttemptStatus.IN_PROGRESS,
+      startedAt: new Date(Date.now() - 10_000),
+      expiresAt: new Date(Date.now() + 1800_000),
+      scopeQuestionIds: Array.from({ length: 40 }, (_, i) => String(i + 1)),
+      savedAnswers: new Map(),
+    });
+    const winnerParticipation = wrapDoc(participationStore, {
+      sessionId: placementSessionId,
+      studentId: studentAId,
+      listeningAttemptId: winnerListeningAtt._id,
+      phase: MockExamPhase.LISTENING,
+      startedAt: new Date(Date.now() - 10_000),
+    });
+
+    const pModel = (service as any).participationModel;
+    const origImpl = pModel.getMockImplementation();
+    pModel.findOne.mockImplementationOnce(() => makeExecQuery(null));
+    pModel.mockImplementationOnce((data: any) => ({
+      ...data,
+      save: jest.fn().mockImplementation(async () => {
+        attemptStore.push(winnerListeningAtt);
+        participationStore.push(winnerParticipation);
+        const dupErr: any = new Error('E11000 duplicate key error');
+        dupErr.code = 11000;
+        throw dupErr;
+      }),
+    }));
+    pModel.findOne.mockImplementationOnce(() => makeExecQuery(winnerParticipation));
+
+    const res = await service.startSession(placementSessionId.toHexString(), studentA);
+    pModel.mockImplementation(origImpl);
+    expect(res.attempt.attemptId).toBe(winnerListeningAtt._id.toHexString());
+    expect(res.participation?.id).toBe(winnerParticipation._id.toHexString());
+  });
+
+  it('Important #5: createSession rejects DRAFT/ARCHIVED tests, and advanceToReading auto-finalizes an expired Listening attempt', async () => {
+    const draftStatus = listeningTest.status;
+    listeningTest.status = ExamTestStatus.DRAFT;
+    await expect(
+      service.createSession(
+        {
+          title: 'Invalid Draft Mock',
+          courseId: courseId.toHexString(),
+          milestoneType: MockExamMilestoneType.PERIODIC,
+          listeningTestId: listeningTestId.toHexString(),
+          readingTestId: readingTestId.toHexString(),
+        },
+        teacher,
+      ),
+    ).rejects.toThrow(BadRequestException);
+    listeningTest.status = draftStatus;
+
+    sessionStore.push(
+      wrapDoc(sessionStore, {
+        _id: placementSessionId,
+        title: 'Test đầu vào',
+        courseId,
+        createdBy: teacherId,
+        milestoneType: MockExamMilestoneType.PLACEMENT,
+        milestoneOrder: 0,
+        listeningTestId,
+        readingTestId,
+        listeningDurationSeconds: 1800,
+        readingDurationSeconds: 3600,
+        opensAt: null,
+        closesAt: null,
+        requiresPlacement: false,
+        status: MockExamSessionStatus.LIVE,
+      }),
+    );
+
+    const expiredListeningAtt = wrapDoc(attemptStore, {
+      studentId: studentAId,
+      testId: listeningTestId,
+      exerciseVersion: 1,
+      mockExamSessionId: placementSessionId,
+      skill: ExamSkill.LISTENING,
+      mode: ExamMode.FULL,
+      partId: null,
+      status: AttemptStatus.IN_PROGRESS,
+      startedAt: new Date(Date.now() - 2000_000),
+      expiresAt: new Date(Date.now() - 10_000),
+      scopeQuestionIds: Array.from({ length: 40 }, (_, i) => String(i + 1)),
+      savedAnswers: new Map(
+        Array.from({ length: 40 }, (_, i) => [String(i + 1), i < 20 ? 'A' : 'B']),
+      ),
+    });
+    attemptStore.push(expiredListeningAtt);
+    participationStore.push(
+      wrapDoc(participationStore, {
+        sessionId: placementSessionId,
+        studentId: studentAId,
+        listeningAttemptId: expiredListeningAtt._id,
+        phase: MockExamPhase.LISTENING,
+        startedAt: new Date(Date.now() - 2000_000),
+      }),
+    );
+
+    const advanced = await service.advanceToReading(placementSessionId.toHexString(), studentA);
+    expect(expiredListeningAtt.status).toBe(AttemptStatus.AUTO_SUBMITTED);
+    expect(advanced.participation?.phase).toBe(MockExamPhase.READING);
+    expect(advanced.participation?.listeningCorrectCount).toBe(20);
+    expect(advanced.attempt.skill).toBe(ExamSkill.READING);
+  });
+
+  it('Important #4: non-mock submitAttempt does not query mockExamParticipationModel', async () => {
+    const pModel = (service as any).participationModel;
+    pModel.findOne.mockClear();
+
+    const standaloneAtt = wrapDoc(attemptStore, {
+      studentId: studentAId,
+      testId: readingTestId,
+      exerciseVersion: 1,
+      mockExamSessionId: undefined,
+      skill: ExamSkill.READING,
+      mode: ExamMode.FULL,
+      partId: null,
+      status: AttemptStatus.IN_PROGRESS,
+      startedAt: new Date(Date.now() - 60_000),
+      expiresAt: new Date(Date.now() + 3600_000),
+      scopeQuestionIds: ['1'],
+      savedAnswers: new Map([['1', 'A']]),
+    });
+    attemptStore.push(standaloneAtt);
+
+    await attemptsService.submitAttempt(
+      standaloneAtt._id.toHexString(),
+      { answers: { '1': 'A' } },
+      studentA,
+    );
+    expect(pModel.findOne).not.toHaveBeenCalled();
+  });
 });

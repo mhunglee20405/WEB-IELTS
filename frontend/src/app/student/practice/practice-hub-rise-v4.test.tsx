@@ -168,6 +168,47 @@ const MOCK_EXAMS: StudentMockExamItem[] = [
     placementSessionTitle: "Test đầu vào IELTS",
     participation: null,
   },
+  {
+    id: "mock-submitted-unlocked-1",
+    title: "Thi thử đã mở đáp án",
+    courseId: "course-1",
+    courseTitle: "IELTS Intensive 6.5",
+    milestoneType: "PERIODIC",
+    milestoneOrder: 2,
+    listeningTestId: "ml-3",
+    listeningTestTitle: "Unlocked Listening",
+    readingTestId: "mr-3",
+    readingTestTitle: "Unlocked Reading",
+    listeningDurationSeconds: 1800,
+    readingDurationSeconds: 3600,
+    opensAt: "2026-12-10T00:00:00.000Z",
+    closesAt: "2026-12-12T00:00:00.000Z",
+    answersUnlockAt: "2026-12-12T08:00:00.000Z",
+    requiresPlacement: false,
+    status: "CLOSED",
+    effectiveStatus: "CLOSED",
+    answersUnlocked: true,
+    placementRequired: false,
+    placementSessionId: null,
+    placementSessionTitle: null,
+    participation: {
+      id: "mep-unlocked-1",
+      sessionId: "mock-submitted-unlocked-1",
+      studentId: "stu-01",
+      phase: "SUBMITTED",
+      listeningAttemptId: "att-mock-l-unlocked",
+      readingAttemptId: "att-mock-r-unlocked",
+      startedAt: "2026-12-10T01:00:00.000Z",
+      completedAt: "2026-12-10T02:30:00.000Z",
+      listeningCorrectCount: 30,
+      readingCorrectCount: 32,
+      listeningTotalQuestions: 40,
+      readingTotalQuestions: 40,
+      listeningBand: 7.5,
+      readingBand: 7.5,
+      overallBand: 7.5,
+    },
+  },
 ];
 
 describe("Screen 6 LuyenThi — Practice, Forecast & Mock Exam Hub", () => {
@@ -270,5 +311,14 @@ describe("Screen 6 LuyenThi — Practice, Forecast & Mock Exam Hub", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/Cần hoàn thành Test đầu vào/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Làm Test đầu vào ngay/i })).toBeInTheDocument();
+    expect(screen.getAllByText("Đang mở").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("link", { name: "Đáp án Listening" })).toHaveAttribute(
+      "href",
+      "/student/exam/att-mock-l-unlocked/result",
+    );
+    expect(screen.getByRole("link", { name: "Đáp án Reading" })).toHaveAttribute(
+      "href",
+      "/student/exam/att-mock-r-unlocked/result",
+    );
   });
 });

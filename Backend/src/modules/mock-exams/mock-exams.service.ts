@@ -24,6 +24,7 @@ import {
   AttemptStatus,
   EnrollmentStatus,
   ExamSkill,
+  ExamTestStatus,
   MockExamMilestoneType,
   MockExamPhase,
   MockExamSessionStatus,
@@ -232,6 +233,12 @@ export class MockExamsService {
     }
     if (readingTest.skill !== ExamSkill.READING) {
       throw new BadRequestException('readingTestId must reference a READING ExamTest');
+    }
+    if (listeningTest.status !== ExamTestStatus.PUBLISHED) {
+      throw new BadRequestException('listeningTestId must reference a PUBLISHED ExamTest');
+    }
+    if (readingTest.status !== ExamTestStatus.PUBLISHED) {
+      throw new BadRequestException('readingTestId must reference a PUBLISHED ExamTest');
     }
 
     const opensAt = dto.opensAt ? new Date(dto.opensAt) : null;
@@ -568,13 +575,59 @@ export class MockExamsService {
       startedAt: now,
       completedAt: null,
     });
-    const savedParticipation = await participationDoc.save();
 
-    return {
-      sessionId: extractObjectId(session._id),
-      participation: this.serializeParticipation(savedParticipation),
-      attempt: listeningAttempt,
-    };
+    try {
+      const savedParticipation = await participationDoc.save();
+      return {
+        sessionId: extractObjectId(session._id),
+        participation: this.serializeParticipation(savedParticipation),
+        attempt: listeningAttempt,
+      };
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        const winner = await this.execQuery<MockExamParticipationDocument | null>(
+          this.participationModel.findOne({
+            sessionId: session._id,
+            studentId: student._id,
+          }),
+        );
+        if (winner) {
+          if (winner.phase === MockExamPhase.SUBMITTED) {
+            throw new ConflictException({
+              code: 'MOCK_EXAM_ALREADY_SUBMITTED',
+              message: 'Bạn đã hoàn thành kỳ thi thử này.',
+            });
+          }
+          if (winner.phase === MockExamPhase.READING && winner.readingAttemptId) {
+            const attempt = await this.examAttemptsService.getAttempt(
+              extractObjectId(winner.readingAttemptId),
+              student,
+            );
+            return {
+              sessionId: extractObjectId(session._id),
+              participation: this.serializeParticipation(winner),
+              attempt,
+            };
+          }
+          if (winner.listeningAttemptId) {
+            const attempt = await this.examAttemptsService.getAttempt(
+              extractObjectId(winner.listeningAttemptId),
+              student,
+            );
+            return {
+              sessionId: extractObjectId(session._id),
+              participation: this.serializeParticipation(winner),
+              attempt,
+            };
+          }
+        }
+        throw new ConflictException({
+          code: 'MOCK_EXAM_ALREADY_STARTED',
+          message: 'Phiên thi thử đã được khởi tạo trước đó. Vui lòng tải lại trang.',
+        });
+      }
+      throw err;
+    }
   }
 
   async advanceToReading(sessionId: string, student: UserDocument) {
@@ -621,13 +674,41 @@ export class MockExamsService {
       throw new BadRequestException('Listening attempt has not been started');
     }
 
+    const now = new Date();
     const listeningAtt = await this.execQuery<ExamAttemptDocument | null>(
       this.examAttemptModel.findById(participation.listeningAttemptId),
     );
-    if (
-      !listeningAtt ||
-      (listeningAtt.status !== AttemptStatus.SUBMITTED &&
-        listeningAtt.status !== AttemptStatus.AUTO_SUBMITTED)
+    if (!listeningAtt) {
+      throw new BadRequestException({
+        code: 'LISTENING_NOT_SUBMITTED',
+        message: 'Bạn cần nộp phần Listening trước khi chuyển sang phần Reading.',
+      });
+    }
+
+    if (listeningAtt.status === AttemptStatus.IN_PROGRESS) {
+      const listeningExpired = Boolean(
+        listeningAtt.expiresAt && now.getTime() >= new Date(listeningAtt.expiresAt).getTime(),
+      );
+      if (!listeningExpired) {
+        throw new BadRequestException({
+          code: 'LISTENING_NOT_SUBMITTED',
+          message: 'Bạn cần nộp phần Listening trước khi chuyển sang phần Reading.',
+        });
+      }
+      const listeningTest = await this.execQuery<ExamTestDocument | null>(
+        this.examTestModel.findById(session.listeningTestId),
+      );
+      if (!listeningTest) {
+        throw new NotFoundException('Listening exam test not found');
+      }
+      await this.examAttemptsService.autoFinalizeExpiredMockAttempt(
+        listeningAtt,
+        listeningTest,
+        now,
+      );
+    } else if (
+      listeningAtt.status !== AttemptStatus.SUBMITTED &&
+      listeningAtt.status !== AttemptStatus.AUTO_SUBMITTED
     ) {
       throw new BadRequestException({
         code: 'LISTENING_NOT_SUBMITTED',
@@ -647,7 +728,7 @@ export class MockExamsService {
       student,
       test: readingTest,
       durationSeconds: session.readingDurationSeconds ?? 3600,
-      now: new Date(),
+      now,
     });
 
     const updateSet: Record<string, any> = {

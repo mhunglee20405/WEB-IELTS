@@ -635,31 +635,16 @@ export class ExamAttemptsService {
   private async resolveLinkedMockSession(
     attempt: ExamAttemptDocument,
   ): Promise<MockExamSessionDocument | null> {
-    if (!this.mockExamSessionModel || typeof this.mockExamSessionModel.findById !== 'function') {
+    if (
+      !attempt.mockExamSessionId ||
+      !this.mockExamSessionModel ||
+      typeof this.mockExamSessionModel.findById !== 'function'
+    ) {
       return null;
     }
-    if (attempt.mockExamSessionId) {
-      return this.execWithOptionalSession<MockExamSessionDocument | null>(
-        this.mockExamSessionModel.findById(attempt.mockExamSessionId),
-      );
-    }
-    if (
-      attempt._id &&
-      this.mockExamParticipationModel &&
-      typeof this.mockExamParticipationModel.findOne === 'function'
-    ) {
-      const participation = await this.execWithOptionalSession<MockExamParticipationDocument | null>(
-        this.mockExamParticipationModel.findOne({
-          $or: [{ listeningAttemptId: attempt._id }, { readingAttemptId: attempt._id }],
-        }),
-      );
-      if (participation?.sessionId) {
-        return this.execWithOptionalSession<MockExamSessionDocument | null>(
-          this.mockExamSessionModel.findById(participation.sessionId),
-        );
-      }
-    }
-    return null;
+    return this.execWithOptionalSession<MockExamSessionDocument | null>(
+      this.mockExamSessionModel.findById(attempt.mockExamSessionId),
+    );
   }
 
   private async syncMockParticipationOnSubmit(
@@ -735,6 +720,7 @@ export class ExamAttemptsService {
   /**
    * Creates or returns an active ExamAttempt for a 90-minute combined Mock Exam leg (Listening or Reading).
    * Bypasses standalone MOCK_EXAM blocking because authorization is enforced by MockExamsService.
+   * Never hijacks an unrelated standalone or other-session IN_PROGRESS attempt.
    */
   async createMockExamLegAttempt(params: {
     sessionId: Types.ObjectId;
@@ -744,6 +730,7 @@ export class ExamAttemptsService {
     now?: Date;
   }) {
     const { sessionId, student, test, durationSeconds, now = new Date() } = params;
+    const targetSessionId = extractObjectId(sessionId);
     const existingActive = await this.examAttemptModel
       .findOne({
         studentId: student._id,
@@ -755,17 +742,33 @@ export class ExamAttemptsService {
       .exec();
 
     if (existingActive) {
-      if (!existingActive.mockExamSessionId) {
-        await this.execWithOptionalSession(
-          this.examAttemptModel.findOneAndUpdate(
-            { _id: existingActive._id },
-            { $set: { mockExamSessionId: sessionId } },
-            { new: true },
-          ),
-        );
-        existingActive.mockExamSessionId = sessionId;
+      const isExpired = Boolean(
+        existingActive.expiresAt && now.getTime() >= new Date(existingActive.expiresAt).getTime(),
+      );
+      if (isExpired) {
+        await this.finalizeAttemptSubmission({
+          attempt: existingActive,
+          test,
+          expectedStatus: AttemptStatus.IN_PROGRESS,
+          finalStatus: AttemptStatus.AUTO_SUBMITTED,
+          now,
+        });
+      } else {
+        const existingSessionId = existingActive.mockExamSessionId
+          ? extractObjectId(existingActive.mockExamSessionId)
+          : null;
+        if (existingSessionId && existingSessionId === targetSessionId) {
+          return this.formatAttemptResponse(existingActive, test, null);
+        }
+        throw new ConflictException({
+          statusCode: 409,
+          error: 'Conflict',
+          code: 'ATTEMPT_ALREADY_IN_PROGRESS',
+          message:
+            'Bạn đang có một lượt thi khác chưa nộp cho đề này. Vui lòng hoàn tất hoặc nộp bài trước khi bắt đầu kỳ thi thử.',
+          attemptId: extractObjectId(existingActive._id),
+        });
       }
-      return this.formatAttemptResponse(existingActive, test, null);
     }
 
     const { scopeQuestionIds } = this.collectTargetQuestions(test, ExamMode.FULL, null, null);
@@ -795,6 +798,23 @@ export class ExamAttemptsService {
 
     const saved = await attempt.save();
     return this.formatAttemptResponse(saved, test, null);
+  }
+
+  /**
+   * Finalizes an expired IN_PROGRESS mock exam leg attempt (e.g. Listening timed out before advancing).
+   */
+  async autoFinalizeExpiredMockAttempt(
+    attempt: ExamAttemptDocument,
+    test: ExamTestDocument,
+    now: Date = new Date(),
+  ) {
+    return this.finalizeAttemptSubmission({
+      attempt,
+      test,
+      expectedStatus: AttemptStatus.IN_PROGRESS,
+      finalStatus: AttemptStatus.AUTO_SUBMITTED,
+      now,
+    });
   }
 
   async startAttempt(dto: CreateExamAttemptDto, student: UserDocument) {
@@ -1649,7 +1669,7 @@ export class ExamAttemptsService {
       attempt.flaggedQuestionIds = mergeFlaggedQuestionIds;
     }
 
-    if (attempt.mockExamSessionId || this.mockExamParticipationModel) {
+    if (attempt.mockExamSessionId && this.mockExamParticipationModel) {
       await this.syncMockParticipationOnSubmit(
         updatedAttempt || attempt,
         correctCount,

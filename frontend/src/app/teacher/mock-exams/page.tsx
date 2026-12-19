@@ -44,6 +44,13 @@ const PHASE_LABELS: Record<string, string> = {
   SUBMITTED: "Đã nộp bài",
 };
 
+const SESSION_STATUS_LABELS: Record<string, string> = {
+  SCHEDULED: "Đã lên lịch",
+  LIVE: "Đang diễn ra",
+  CLOSED: "Đã đóng",
+  ARCHIVED: "Lưu trữ",
+};
+
 function formatVnDateTimeShort(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -52,9 +59,25 @@ function formatVnDateTimeShort(iso: string | null | undefined): string {
 }
 
 function toIsoFromLocalInput(val: string): string | null {
-  if (!val.trim()) return null;
-  const parsed = new Date(val);
-  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] ? Number(match[6]) : 0;
+  const utcShifted = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  if (
+    utcShifted.getUTCFullYear() !== year ||
+    utcShifted.getUTCMonth() !== month - 1 ||
+    utcShifted.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return new Date(utcShifted.getTime() - 7 * 60 * 60 * 1000).toISOString();
 }
 
 export default function TeacherMockExamsPage() {
@@ -410,7 +433,7 @@ export default function TeacherMockExamsPage() {
                                     : "neutral"
                               }
                             >
-                              {item.effectiveStatus}
+                              {SESSION_STATUS_LABELS[item.effectiveStatus] ?? item.effectiveStatus}
                             </Badge>
                             {item.requiresPlacement && (
                               <Badge variant="info">Yêu cầu Test đầu vào</Badge>
