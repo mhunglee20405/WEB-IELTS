@@ -1646,6 +1646,14 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         requestId: `mock-${Date.now()}`,
       });
     }
+    if (lesson.status === "cancelled") {
+      throw new ApiError({
+        statusCode: 422,
+        code: "LESSON_ALREADY_CANCELLED",
+        message: "Buổi học này đã được báo nghỉ trước đó.",
+        requestId: `mock-${Date.now()}`,
+      });
+    }
     const endMs = Date.parse(lesson.endAt || lesson.endTime);
     if (lesson.status === "completed" || (!Number.isNaN(endMs) && Date.now() >= endMs)) {
       throw new ApiError({

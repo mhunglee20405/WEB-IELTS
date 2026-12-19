@@ -414,6 +414,10 @@ export class LessonsService {
       this.coursesService.assertTeacherOwns(course, extractObjectId(actor._id));
     }
 
+    if (lesson.status === LessonStatus.CANCELLED) {
+      throw new UnprocessableEntityException('Buổi học này đã được báo nghỉ trước đó.');
+    }
+
     if (
       computeEffectiveLessonStatus(lesson.status, lesson.startAt, lesson.endAt) ===
       LessonStatus.COMPLETED

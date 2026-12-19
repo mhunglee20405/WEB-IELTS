@@ -653,6 +653,36 @@ describe('LessonsService', () => {
       );
     });
 
+    it('rejects re-cancelling an already CANCELLED lesson with 422 without creating a duplicate makeup lesson', async () => {
+      const futureStart = new Date(Date.now() + 24 * 3600_000);
+      const futureEnd = new Date(Date.now() + 26 * 3600_000);
+      lessonModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleLessonDoc,
+          startAt: futureStart,
+          endAt: futureEnd,
+          status: LessonStatus.CANCELLED,
+        }),
+      });
+
+      await expect(
+        service.cancelLesson(
+          lessonId.toHexString(),
+          {
+            reason: 'Retry cancel',
+            makeupStartAt: new Date(Date.now() + 48 * 3600_000).toISOString(),
+            makeupEndAt: new Date(Date.now() + 50 * 3600_000).toISOString(),
+          },
+          teacherAActor,
+        ),
+      ).rejects.toThrow(
+        new UnprocessableEntityException('Buổi học này đã được báo nghỉ trước đó.'),
+      );
+
+      expect(lessonModel.findByIdAndUpdate).not.toHaveBeenCalled();
+      expect(lessonModel).not.toHaveBeenCalled();
+    });
+
     it('rejects partial makeup timestamps or makeupStartAt >= makeupEndAt', async () => {
       const futureStart = new Date(Date.now() + 24 * 3600_000);
       const futureEnd = new Date(Date.now() + 26 * 3600_000);
