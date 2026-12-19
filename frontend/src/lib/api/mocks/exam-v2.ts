@@ -56,6 +56,7 @@ export interface StoredMockExamAttempt {
   status: ExamAttemptStatus;
   partId: string | null;
   studentAssignmentId: string | null;
+  mockExamSessionId?: string | null;
   strictExamMode?: boolean;
   revision: number;
   startedAt: string;
@@ -1760,20 +1761,33 @@ function finalizeMockAttemptSubmission(
   const isTeacherOrAdmin = Boolean(
     ctx?.currentUser?.roles?.some((r) => r === "teacher" || r === "admin"),
   );
+  const linkedMockSession = attempt.mockExamSessionId
+    ? ctx?.mockExamSessions?.find((s) => s.id === attempt.mockExamSessionId)
+    : undefined;
+  const mockUnlockMs = linkedMockSession?.answersUnlockAt
+    ? Date.parse(linkedMockSession.answersUnlockAt)
+    : null;
+  const isMockBeforeUnlock = Boolean(
+    linkedMockSession && mockUnlockMs !== null && Date.now() < mockUnlockMs,
+  );
   const isHomeworkOrStrict = Boolean(
     attempt.studentAssignmentId || attempt.strictExamMode,
   );
   const answerReviewAvailable = isTeacherOrAdmin
     ? true
-    : isHomeworkOrStrict
-      ? passed
-      : true;
+    : linkedMockSession
+      ? !isMockBeforeUnlock
+      : isHomeworkOrStrict
+        ? passed
+        : true;
   const answerReviewLockedReason = !answerReviewAvailable
-    ? "Bạn cần đạt điểm chuẩn của bài thi để mở khóa đáp án chi tiết và transcript."
+    ? linkedMockSession && linkedMockSession.answersUnlockAt
+      ? `Đáp án và giải thích của kỳ thi thử sẽ mở khóa vào lúc ${linkedMockSession.answersUnlockAt}.`
+      : "Bạn cần đạt điểm chuẩn của bài thi để mở khóa đáp án chi tiết và transcript."
     : null;
 
   // Unlock translation passages strictly on backend threshold rule (>= passThreshold Reading)
-  if (attempt.skill === "READING" && passed) {
+  if (attempt.skill === "READING" && passed && !isMockBeforeUnlock) {
     const unlockedMap = (state.unlockedPassagesByStudent[attempt.studentId] ??= {});
     if (attempt.mode === "PART" && attempt.partId) {
       unlockedMap[attempt.partId] = attempt.attemptId;
@@ -1868,6 +1882,9 @@ function finalizeMockAttemptSubmission(
     mode: attempt.mode,
     partId: attempt.partId,
     studentAssignmentId: attempt.studentAssignmentId,
+    mockExamSessionId: attempt.mockExamSessionId ?? null,
+    mockAnswersUnlockAt: linkedMockSession?.answersUnlockAt ?? null,
+    canViewAnswers: answerReviewAvailable,
     strictExamMode: Boolean(attempt.strictExamMode),
     status: nextStatus,
     totalQuestions,
@@ -1878,7 +1895,7 @@ function finalizeMockAttemptSubmission(
     ieltsBandEstimate: estimateBand(scorePercent),
     answerReviewAvailable,
     answerReviewLockedReason,
-    translationEligible: attempt.skill === "READING" && passed,
+    translationEligible: attempt.skill === "READING" && passed && !isMockBeforeUnlock,
     translationEligibilityHint:
       attempt.skill === "READING"
         ? passed
@@ -1917,7 +1934,84 @@ function finalizeMockAttemptSubmission(
   attempt.submittedAt = submittedAt;
   attempt.result = result;
   attempt.reviewItems = reviewItems;
+  if (attempt.mockExamSessionId && ctx?.onMockExamAttemptSubmitted) {
+    ctx.onMockExamAttemptSubmitted({
+      sessionId: attempt.mockExamSessionId,
+      studentId: attempt.studentId,
+      attemptId: attempt.attemptId,
+      skill: attempt.skill,
+      correctCount: totalCorrect,
+      totalQuestions,
+      band: estimateBand(scorePercent),
+      submittedAt,
+    });
+  }
   return result;
+}
+
+export function createMockExamLegAttemptInState(
+  state: ExamV2MockState,
+  params: {
+    sessionId: string;
+    studentId: string;
+    testId: string;
+    durationSeconds: number;
+  },
+): ExamAttemptDetail {
+  const test = state.tests.find((t) => t.id === params.testId);
+  if (!test) {
+    throw new ApiError({
+      statusCode: 404,
+      code: "NOT_FOUND",
+      message: "Không tìm thấy đề thi thử.",
+    });
+  }
+  const existing = Object.values(state.attempts).find(
+    (a) =>
+      a.studentId === params.studentId &&
+      a.testId === params.testId &&
+      a.status === "IN_PROGRESS",
+  );
+  if (existing) {
+    existing.mockExamSessionId = params.sessionId;
+    return toAttemptDetail(existing);
+  }
+  const nowMs = Date.now();
+  const attemptId = `att-mock-${nowMs}-${Math.random().toString(36).slice(2, 6)}`;
+  const attempt: StoredMockExamAttempt = {
+    attemptId,
+    studentId: params.studentId,
+    testId: test.id,
+    testTitle: test.title,
+    skill: test.skill,
+    mode: "FULL",
+    status: "IN_PROGRESS",
+    partId: null,
+    studentAssignmentId: null,
+    mockExamSessionId: params.sessionId,
+    strictExamMode: true,
+    revision: 0,
+    startedAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(nowMs + params.durationSeconds * 1000).toISOString(),
+    durationSeconds: params.durationSeconds,
+    partsAuthoring: test.parts,
+    answers: {},
+    flaggedQuestionIds: [],
+    lockedCorrectQuestionIds: [],
+    attemptOrdinal: 1,
+    submittedAt: null,
+    submitIdempotencyKeys: {},
+  };
+  state.attempts[attemptId] = attempt;
+  return toAttemptDetail(attempt);
+}
+
+export function getMockExamAttemptDetailInState(
+  state: ExamV2MockState,
+  attemptId: string,
+): ExamAttemptDetail | null {
+  const attempt = state.attempts[attemptId];
+  return attempt ? toAttemptDetail(attempt) : null;
 }
 
 function toAttemptDetail(attempt: StoredMockExamAttempt): ExamAttemptDetail {
@@ -1935,6 +2029,7 @@ function toAttemptDetail(attempt: StoredMockExamAttempt): ExamAttemptDetail {
     status: attempt.status,
     partId: attempt.partId,
     studentAssignmentId: attempt.studentAssignmentId,
+    mockExamSessionId: attempt.mockExamSessionId ?? null,
     strictExamMode: Boolean(attempt.strictExamMode),
     revision: attempt.revision,
     startedAt: attempt.startedAt,
@@ -1965,6 +2060,17 @@ export interface ExamV2DispatchContext {
   headers?: Record<string, string>;
   currentUser: { id: string; fullName: string; email: string; roles?: string[] };
   strictExamModeByStudentAssignmentId?: Record<string, boolean>;
+  mockExamSessions?: Array<{ id: string; answersUnlockAt: string | null }>;
+  onMockExamAttemptSubmitted?: (payload: {
+    sessionId: string;
+    studentId: string;
+    attemptId: string;
+    skill: ExamSkill;
+    correctCount: number;
+    totalQuestions: number;
+    band: number;
+    submittedAt: string;
+  }) => void;
   legacyExercises?: Array<{
     id: string;
     title: string;
@@ -2430,6 +2536,7 @@ export function dispatchExamV2MockRequest<T>(
         partTitle: a.partId
           ? (a.partsAuthoring.find((p) => p.id === a.partId)?.title ?? null)
           : null,
+        mockExamSessionId: a.mockExamSessionId ?? null,
         status: a.status,
         scorePercent: a.result?.scorePercent ?? null,
         passed: a.result?.passed ?? null,
@@ -2686,6 +2793,28 @@ export function dispatchExamV2MockRequest<T>(
           attempt.status === "EXPIRED" ? "EXPIRED" : "SUBMITTED",
           ctx,
         );
+      }
+      const linkedMock = attempt.mockExamSessionId
+        ? ctx?.mockExamSessions?.find((s) => s.id === attempt.mockExamSessionId)
+        : undefined;
+      if (attempt.result && linkedMock) {
+        const isTeacherOrAdmin = Boolean(
+          currentUser.roles?.some((r) => r === "teacher" || r === "admin"),
+        );
+        const locked =
+          !isTeacherOrAdmin &&
+          Boolean(linkedMock.answersUnlockAt) &&
+          Date.now() < Date.parse(linkedMock.answersUnlockAt!);
+        attempt.result = {
+          ...attempt.result,
+          mockExamSessionId: linkedMock.id,
+          mockAnswersUnlockAt: linkedMock.answersUnlockAt,
+          answerReviewAvailable: !locked,
+          canViewAnswers: !locked,
+          answerReviewLockedReason: locked
+            ? `Đáp án và giải thích của kỳ thi thử sẽ mở khóa vào lúc ${linkedMock.answersUnlockAt}.`
+            : null,
+        };
       }
       return { handled: true, data: attempt.result as T };
     }

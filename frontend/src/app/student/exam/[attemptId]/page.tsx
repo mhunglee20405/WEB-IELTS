@@ -26,6 +26,7 @@ import {
 import { Button, QueryState, RiseLogo } from "@/components/ui";
 import { createIdempotencyKey } from "@/lib/api/client";
 import { examAttemptsApi } from "@/lib/api/endpoints/exam-attempts";
+import { mockExamsApi } from "@/lib/api/endpoints/mock-exams";
 import { ApiError, getFriendlyErrorMessage, normalizeApiError } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
 import type {
@@ -407,9 +408,11 @@ function ActiveExamWorkspace({
     },
   });
 
+  const [advanceMockError, setAdvanceMockError] = useState<string | null>(null);
   const submitMutation = useMutation({
     onMutate: () => {
       setIsSubmitPending(true);
+      setAdvanceMockError(null);
     },
     mutationFn: async () => {
       let flushed: {
@@ -436,9 +439,20 @@ function ActiveExamWorkspace({
         idempotencyKeyRef.current,
       );
     },
-    onSuccess: () => {
+    onSuccess: async (result) => {
       clearCachedExamDraft(attempt.attemptId);
       setSubmitOpen(false);
+      const mockSessionId = result.mockExamSessionId ?? attempt.mockExamSessionId ?? null;
+      if (result.skill === "LISTENING" && mockSessionId) {
+        try {
+          const nextLeg = await mockExamsApi.advanceToReading(mockSessionId);
+          router.replace(`/student/exam/${encodeURIComponent(nextLeg.attempt.attemptId)}`);
+          return;
+        } catch (err) {
+          setAdvanceMockError(getFriendlyErrorMessage(err));
+          return;
+        }
+      }
       onCompleted();
     },
     onSettled: () => {
@@ -719,6 +733,38 @@ function ActiveExamWorkspace({
           >
             Xem kết quả ngay
           </Link>
+        </div>
+      )}
+
+      {advanceMockError && (
+        <div
+          role="alert"
+          className="mx-auto mt-3 flex max-w-3xl flex-wrap items-center justify-between gap-2 border border-[var(--semantic-warn)] bg-[var(--semantic-warn-bg)] px-4 py-2 text-sm text-[var(--semantic-warn)]"
+        >
+          <span>
+            Đã nộp xong phần Listening nhưng chưa tự chuyển sang Reading: {advanceMockError}
+          </span>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => {
+              const sid = attempt.mockExamSessionId;
+              if (!sid) {
+                onCompleted();
+                return;
+              }
+              void (async () => {
+                try {
+                  const nextLeg = await mockExamsApi.advanceToReading(sid);
+                  router.replace(`/student/exam/${encodeURIComponent(nextLeg.attempt.attemptId)}`);
+                } catch (err) {
+                  setAdvanceMockError(getFriendlyErrorMessage(err));
+                }
+              })();
+            }}
+          >
+            Vào phần Reading
+          </Button>
         </div>
       )}
 

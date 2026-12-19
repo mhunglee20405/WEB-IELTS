@@ -1364,6 +1364,7 @@ export const ExamAttemptDetailSchema = z
     status: ExamAttemptStatusSchema,
     partId: z.string().nullable().optional(),
     studentAssignmentId: z.string().nullable().optional(),
+    mockExamSessionId: z.string().nullable().optional(),
     strictExamMode: z.boolean().optional(),
     revision: z.number(),
     startedAt: z.string(),
@@ -1392,6 +1393,9 @@ export const ExamResultResponseSchema = z.object({
   mode: ExamModeSchema,
   partId: z.string().nullable().optional(),
   studentAssignmentId: z.string().nullable().optional(),
+  mockExamSessionId: z.string().nullable().optional(),
+  mockAnswersUnlockAt: z.string().nullable().optional(),
+  canViewAnswers: z.boolean().optional(),
   strictExamMode: z.boolean().optional(),
   status: z
     .enum(["SUBMITTED", "EXPIRED", "AUTO_SUBMITTED", "IN_PROGRESS"])
@@ -1739,6 +1743,123 @@ export const AdminResetPasswordFormSchema = z.object({
     .trim()
     .max(300, "Lý do không vượt quá 300 ký tự.")
     .optional(),
+});
+
+export const MockExamMilestoneTypeSchema = z.enum(["PLACEMENT", "PERIODIC", "FINAL"]);
+export const MockExamSessionStatusSchema = z.enum(["SCHEDULED", "LIVE", "CLOSED", "ARCHIVED"]);
+export const MockExamPhaseSchema = z.enum(["LISTENING", "READING", "SUBMITTED"]);
+
+export const MockExamParticipationSummarySchema = z.object({
+  id: z.string(),
+  sessionId: z.string(),
+  studentId: z.string(),
+  phase: MockExamPhaseSchema,
+  listeningAttemptId: z.string().nullable(),
+  readingAttemptId: z.string().nullable(),
+  startedAt: z.string(),
+  completedAt: z.string().nullable(),
+  listeningCorrectCount: z.number().nullable(),
+  readingCorrectCount: z.number().nullable(),
+  listeningTotalQuestions: z.number().nullable(),
+  readingTotalQuestions: z.number().nullable(),
+  listeningBand: z.number().nullable(),
+  readingBand: z.number().nullable(),
+  overallBand: z.number().nullable(),
+});
+
+export const StudentMockExamItemSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  courseId: z.string().nullable(),
+  courseTitle: z.string().nullable(),
+  milestoneType: MockExamMilestoneTypeSchema,
+  milestoneOrder: z.number(),
+  listeningTestId: z.string(),
+  listeningTestTitle: z.string(),
+  readingTestId: z.string(),
+  readingTestTitle: z.string(),
+  listeningDurationSeconds: z.number(),
+  readingDurationSeconds: z.number(),
+  opensAt: z.string().nullable(),
+  closesAt: z.string().nullable(),
+  answersUnlockAt: z.string().nullable(),
+  requiresPlacement: z.boolean(),
+  status: MockExamSessionStatusSchema,
+  effectiveStatus: MockExamSessionStatusSchema,
+  answersUnlocked: z.boolean(),
+  placementRequired: z.boolean(),
+  placementSessionId: z.string().nullable(),
+  placementSessionTitle: z.string().nullable(),
+  participation: MockExamParticipationSummarySchema.nullable(),
+});
+
+export const TeacherMockExamItemSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  courseId: z.string().nullable(),
+  courseTitle: z.string().nullable(),
+  milestoneType: MockExamMilestoneTypeSchema,
+  milestoneOrder: z.number(),
+  listeningTestId: z.string(),
+  listeningTestTitle: z.string(),
+  readingTestId: z.string(),
+  readingTestTitle: z.string(),
+  listeningDurationSeconds: z.number(),
+  readingDurationSeconds: z.number(),
+  opensAt: z.string().nullable(),
+  closesAt: z.string().nullable(),
+  answersUnlockAt: z.string().nullable(),
+  requiresPlacement: z.boolean(),
+  status: MockExamSessionStatusSchema,
+  effectiveStatus: MockExamSessionStatusSchema,
+  answersUnlocked: z.boolean(),
+  enrolledCount: z.number(),
+  submittedCount: z.number(),
+  inProgressCount: z.number(),
+  notStartedCount: z.number(),
+  averageOverallBand: z.number().nullable(),
+});
+
+export const MockExamMonitorStudentRowSchema = z.object({
+  studentId: z.string(),
+  fullName: z.string(),
+  email: z.string(),
+  phase: z.enum(["NOT_STARTED", "LISTENING", "READING", "SUBMITTED"]),
+  startedAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+  listeningCorrectCount: z.number().nullable(),
+  readingCorrectCount: z.number().nullable(),
+  listeningTotalQuestions: z.number().nullable(),
+  readingTotalQuestions: z.number().nullable(),
+  listeningBand: z.number().nullable(),
+  readingBand: z.number().nullable(),
+  overallBand: z.number().nullable(),
+  listeningAttemptId: z.string().nullable(),
+  readingAttemptId: z.string().nullable(),
+});
+
+export const MockExamMonitorResponseSchema = z.object({
+  sessionId: z.string(),
+  title: z.string(),
+  courseId: z.string().nullable(),
+  milestoneType: MockExamMilestoneTypeSchema,
+  milestoneOrder: z.number(),
+  effectiveStatus: MockExamSessionStatusSchema,
+  opensAt: z.string().nullable(),
+  closesAt: z.string().nullable(),
+  answersUnlockAt: z.string().nullable(),
+  enrolledCount: z.number(),
+  submittedCount: z.number(),
+  inProgressCount: z.number(),
+  notStartedCount: z.number(),
+  averageOverallBand: z.number().nullable(),
+  students: z.array(MockExamMonitorStudentRowSchema),
+});
+
+export const StartMockExamResponseSchema = z.object({
+  sessionId: z.string(),
+  participation: MockExamParticipationSummarySchema,
+  attempt: ExamAttemptDetailSchema,
 });
 
 

@@ -5,6 +5,8 @@ import { DatabaseModule } from '../database.module';
 import { AssignmentSchema } from './assignment.schema';
 import { CourseSchema } from './course.schema';
 import { DailyGoalSchema } from './daily-goal.schema';
+import { MockExamSessionSchema } from './mock-exam-session.schema';
+import { MockExamParticipationSchema } from './mock-exam-participation.schema';
 import { AuditLogSchema } from './audit-log.schema';
 import { SCRIPT_MODEL_DEFINITIONS } from '../scripts/script-models.util';
 import { EmailDeliverySchema } from './email-delivery.schema';
@@ -198,7 +200,7 @@ describe('MongoDB Schema & Index Integrity', () => {
       expect(ExtensionRequestSchema.path('approvalMode')).toBeDefined();
     });
 
-    it('DailyGoalSchema defines daily_goals collection, valid indexes without compound unique sparse, and is registered in SCRIPT_MODEL_DEFINITIONS (28 collections)', () => {
+    it('DailyGoalSchema defines daily_goals collection, valid indexes without compound unique sparse, and is registered in SCRIPT_MODEL_DEFINITIONS (30 collections)', () => {
       expect(DailyGoalSchema.get('collection')).toBe('daily_goals');
       expect(DailyGoalSchema.get('timestamps')).toBe(true);
 
@@ -213,8 +215,43 @@ describe('MongoDB Schema & Index Integrity', () => {
         }
       }
 
-      expect(SCRIPT_MODEL_DEFINITIONS.length).toBe(28);
+      expect(SCRIPT_MODEL_DEFINITIONS.length).toBe(30);
       expect(SCRIPT_MODEL_DEFINITIONS.some((m) => m.collection === 'daily_goals')).toBe(true);
+    });
+
+    it('MockExamSessionSchema & MockExamParticipationSchema define valid collections, unique { sessionId: 1, studentId: 1 }, no compound unique sparse, no $exists:false, and ExamAttemptSchema links mockExamSessionId', () => {
+      expect(MockExamSessionSchema.get('collection')).toBe('mock_exam_sessions');
+      expect(MockExamSessionSchema.get('timestamps')).toBe(true);
+      expect(MockExamParticipationSchema.get('collection')).toBe('mock_exam_participations');
+      expect(MockExamParticipationSchema.get('timestamps')).toBe(true);
+
+      for (const schema of [MockExamSessionSchema, MockExamParticipationSchema]) {
+        const indexes = schema.indexes() as IndexEntry[];
+        const compoundUniqueSparse = indexes.filter(
+          ([keys, opts]) => Object.keys(keys).length > 1 && opts.unique === true && opts.sparse === true,
+        );
+        expect(compoundUniqueSparse).toEqual([]);
+        for (const [, opts] of indexes) {
+          if (opts.partialFilterExpression) {
+            expect(JSON.stringify(opts.partialFilterExpression)).not.toContain('"$exists":false');
+          }
+        }
+      }
+
+      const uniqueParticipantIdx = findIndex(MockExamParticipationSchema, {
+        sessionId: 1,
+        studentId: 1,
+      });
+      expect(uniqueParticipantIdx).toBeDefined();
+      expect(uniqueParticipantIdx![1]).toMatchObject({ unique: true });
+      expect(uniqueParticipantIdx![1].sparse).toBeUndefined();
+
+      expect(ExamAttemptSchema.path('mockExamSessionId')).toBeDefined();
+      expect(ExamAttemptSchema.path('mockExamSessionId').options.ref).toBe('MockExamSession');
+      expect(findIndex(ExamAttemptSchema, { mockExamSessionId: 1, studentId: 1 })).toBeDefined();
+
+      expect(SCRIPT_MODEL_DEFINITIONS.some((m) => m.collection === 'mock_exam_sessions')).toBe(true);
+      expect(SCRIPT_MODEL_DEFINITIONS.some((m) => m.collection === 'mock_exam_participations')).toBe(true);
     });
 
     it('PenaltyTransactionSchema drops studentId single-field index and preserves covering compound index', () => {

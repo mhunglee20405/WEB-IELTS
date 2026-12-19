@@ -28,6 +28,8 @@ import { StudentStudyDailySchema } from '../schemas/student-study-daily.schema';
 import { DictationExerciseSchema } from '../schemas/dictation-exercise.schema';
 import { DictationProgressSchema } from '../schemas/dictation-progress.schema';
 import { DailyGoalSchema } from '../schemas/daily-goal.schema';
+import { MockExamSessionSchema } from '../schemas/mock-exam-session.schema';
+import { MockExamParticipationSchema } from '../schemas/mock-exam-participation.schema';
 import { redactMongoCredentials } from './r2-backup';
 
 export interface ScriptModelEntry {
@@ -100,6 +102,16 @@ export const SCRIPT_MODEL_DEFINITIONS: readonly ScriptModelEntry[] = [
     collection: 'daily_goals',
     modelName: 'DailyGoal',
     schema: DailyGoalSchema,
+  },
+  {
+    collection: 'mock_exam_sessions',
+    modelName: 'MockExamSession',
+    schema: MockExamSessionSchema,
+  },
+  {
+    collection: 'mock_exam_participations',
+    modelName: 'MockExamParticipation',
+    schema: MockExamParticipationSchema,
   },
 ] as const;
 

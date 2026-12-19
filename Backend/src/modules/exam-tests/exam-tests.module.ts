@@ -10,6 +10,14 @@ import {
 import { Submission, SubmissionSchema } from 'src/database/schemas/submission.schema';
 import { PassageVocab, PassageVocabSchema } from 'src/database/schemas/passage-vocab.schema';
 import {
+  MockExamSession,
+  MockExamSessionSchema,
+} from 'src/database/schemas/mock-exam-session.schema';
+import {
+  MockExamParticipation,
+  MockExamParticipationSchema,
+} from 'src/database/schemas/mock-exam-participation.schema';
+import {
   ExamTestsController,
   TeacherExamTestsController,
 } from './exam-tests.controller';
@@ -24,6 +32,8 @@ import { ExamTestsService } from './exam-tests.service';
       { name: StudentAssignment.name, schema: StudentAssignmentSchema },
       { name: Submission.name, schema: SubmissionSchema },
       { name: PassageVocab.name, schema: PassageVocabSchema },
+      { name: MockExamSession.name, schema: MockExamSessionSchema },
+      { name: MockExamParticipation.name, schema: MockExamParticipationSchema },
     ]),
   ],
   controllers: [ExamTestsController, TeacherExamTestsController],

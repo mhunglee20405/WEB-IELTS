@@ -1369,6 +1369,7 @@ export interface ExamAttemptDetail {
   status: ExamAttemptStatus;
   partId?: string | null;
   studentAssignmentId?: string | null;
+  mockExamSessionId?: string | null;
   strictExamMode?: boolean;
   revision: number;
   startedAt: string;
@@ -1455,6 +1456,9 @@ export interface ExamResultResponse {
   mode: ExamMode;
   partId?: string | null;
   studentAssignmentId?: string | null;
+  mockExamSessionId?: string | null;
+  mockAnswersUnlockAt?: string | null;
+  canViewAnswers?: boolean;
   strictExamMode?: boolean;
   status: "SUBMITTED" | "EXPIRED";
   totalQuestions: number;
@@ -1521,6 +1525,7 @@ export interface ExamAttemptSummaryItem {
   mode: ExamMode;
   partId?: string | null;
   partTitle?: string | null;
+  mockExamSessionId?: string | null;
   status: ExamAttemptStatus;
   scorePercent?: number | null;
   passed?: boolean | null;
@@ -2074,6 +2079,142 @@ export interface AdminResetPasswordResponse {
   temporaryPassword: string;
   mustChangePassword: boolean;
   revokedAllSessions: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 90-Min Combined Mock Exams
+// ---------------------------------------------------------------------------
+
+export type MockExamMilestoneType = "PLACEMENT" | "PERIODIC" | "FINAL";
+export type MockExamSessionStatus = "SCHEDULED" | "LIVE" | "CLOSED" | "ARCHIVED";
+export type MockExamPhase = "LISTENING" | "READING" | "SUBMITTED";
+
+export interface MockExamParticipationSummary {
+  id: string;
+  sessionId: string;
+  studentId: string;
+  phase: MockExamPhase;
+  listeningAttemptId: string | null;
+  readingAttemptId: string | null;
+  startedAt: string;
+  completedAt: string | null;
+  listeningCorrectCount: number | null;
+  readingCorrectCount: number | null;
+  listeningTotalQuestions: number | null;
+  readingTotalQuestions: number | null;
+  listeningBand: number | null;
+  readingBand: number | null;
+  overallBand: number | null;
+}
+
+export interface StudentMockExamItem {
+  id: string;
+  title: string;
+  courseId: string | null;
+  courseTitle: string | null;
+  milestoneType: MockExamMilestoneType;
+  milestoneOrder: number;
+  listeningTestId: string;
+  listeningTestTitle: string;
+  readingTestId: string;
+  readingTestTitle: string;
+  listeningDurationSeconds: number;
+  readingDurationSeconds: number;
+  opensAt: string | null;
+  closesAt: string | null;
+  answersUnlockAt: string | null;
+  requiresPlacement: boolean;
+  status: MockExamSessionStatus;
+  effectiveStatus: MockExamSessionStatus;
+  answersUnlocked: boolean;
+  placementRequired: boolean;
+  placementSessionId: string | null;
+  placementSessionTitle: string | null;
+  participation: MockExamParticipationSummary | null;
+}
+
+export interface TeacherMockExamItem {
+  id: string;
+  title: string;
+  courseId: string | null;
+  courseTitle: string | null;
+  milestoneType: MockExamMilestoneType;
+  milestoneOrder: number;
+  listeningTestId: string;
+  listeningTestTitle: string;
+  readingTestId: string;
+  readingTestTitle: string;
+  listeningDurationSeconds: number;
+  readingDurationSeconds: number;
+  opensAt: string | null;
+  closesAt: string | null;
+  answersUnlockAt: string | null;
+  requiresPlacement: boolean;
+  status: MockExamSessionStatus;
+  effectiveStatus: MockExamSessionStatus;
+  answersUnlocked: boolean;
+  enrolledCount: number;
+  submittedCount: number;
+  inProgressCount: number;
+  notStartedCount: number;
+  averageOverallBand: number | null;
+}
+
+export interface MockExamMonitorStudentRow {
+  studentId: string;
+  fullName: string;
+  email: string;
+  phase: "NOT_STARTED" | MockExamPhase;
+  startedAt: string | null;
+  completedAt: string | null;
+  listeningCorrectCount: number | null;
+  readingCorrectCount: number | null;
+  listeningTotalQuestions: number | null;
+  readingTotalQuestions: number | null;
+  listeningBand: number | null;
+  readingBand: number | null;
+  overallBand: number | null;
+  listeningAttemptId: string | null;
+  readingAttemptId: string | null;
+}
+
+export interface MockExamMonitorResponse {
+  sessionId: string;
+  title: string;
+  courseId: string | null;
+  milestoneType: MockExamMilestoneType;
+  milestoneOrder: number;
+  effectiveStatus: MockExamSessionStatus;
+  opensAt: string | null;
+  closesAt: string | null;
+  answersUnlockAt: string | null;
+  enrolledCount: number;
+  submittedCount: number;
+  inProgressCount: number;
+  notStartedCount: number;
+  averageOverallBand: number | null;
+  students: MockExamMonitorStudentRow[];
+}
+
+export interface CreateMockExamRequest {
+  title: string;
+  courseId?: string | null;
+  milestoneType: MockExamMilestoneType;
+  milestoneOrder?: number;
+  listeningTestId: string;
+  readingTestId: string;
+  listeningDurationSeconds?: number;
+  readingDurationSeconds?: number;
+  opensAt?: string | null;
+  closesAt?: string | null;
+  answersUnlockAt?: string | null;
+  requiresPlacement?: boolean;
+}
+
+export interface StartMockExamResponse {
+  sessionId: string;
+  participation: MockExamParticipationSummary;
+  attempt: ExamAttemptDetail;
 }
 
 

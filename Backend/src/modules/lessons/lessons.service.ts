@@ -18,11 +18,16 @@ import {
   StudentAssignmentDocument,
 } from 'src/database/schemas/student-assignment.schema';
 import {
+  MockExamSession,
+  MockExamSessionDocument,
+} from 'src/database/schemas/mock-exam-session.schema';
+import {
   AssignmentStatus,
   CourseStatus,
   EnrollmentStatus,
   LessonStatus,
   LessonType,
+  MockExamSessionStatus,
   StudentAssignmentStatus,
   UserRole,
 } from 'src/database/schemas/enums';
@@ -175,6 +180,9 @@ export class LessonsService {
     @Optional()
     @InjectModel(StudentAssignment.name)
     private studentAssignmentModel?: Model<StudentAssignmentDocument>,
+    @Optional()
+    @InjectModel(MockExamSession.name)
+    private mockExamSessionModel?: Model<MockExamSessionDocument>,
   ) {}
 
   async create(
@@ -888,7 +896,63 @@ export class LessonsService {
       }
     }
 
-    // MOCK_EXAM events will be merged here in Task 11 ([] until then).
+    if (
+      this.mockExamSessionModel &&
+      typeof this.mockExamSessionModel.find === 'function'
+    ) {
+      const mockSessions =
+        (await this.execQuery<any[]>(
+          this.selectIfAvailable(
+            this.mockExamSessionModel.find({
+              courseId: { $in: targetCourseIds },
+              status: { $ne: MockExamSessionStatus.ARCHIVED },
+              opensAt: { $ne: null, $lte: toDate },
+            }),
+            '_id courseId title opensAt closesAt status milestoneType',
+          ),
+        )) ?? [];
+
+      const fromMs = fromDate.getTime();
+      const toMs = toDate.getTime();
+
+      for (const session of mockSessions) {
+        const sid = toIdString(session?._id);
+        const cid = toIdString(session?.courseId);
+        if (!sid || !cid || !session?.opensAt) continue;
+        const openDate =
+          session.opensAt instanceof Date ? session.opensAt : new Date(session.opensAt);
+        const closeDate = session.closesAt
+          ? session.closesAt instanceof Date
+            ? session.closesAt
+            : new Date(session.closesAt)
+          : null;
+        const openMs = openDate.getTime();
+        const closeMs = closeDate ? closeDate.getTime() : openMs;
+        if (Number.isNaN(openMs) || Number.isNaN(closeMs)) continue;
+        if (openMs > toMs || closeMs < fromMs) continue;
+
+        const managesCourse = isAdmin || teacherCourseIdSet.has(cid);
+        const statusStr =
+          closeDate && nowMs >= closeMs
+            ? MockExamSessionStatus.CLOSED
+            : nowMs < openMs
+              ? MockExamSessionStatus.SCHEDULED
+              : MockExamSessionStatus.LIVE;
+
+        events.push({
+          id: `mock_exam:${sid}`,
+          kind: 'MOCK_EXAM',
+          startAt: openDate.toISOString(),
+          ...(closeDate ? { endAt: closeDate.toISOString() } : {}),
+          courseId: cid,
+          courseTitle: courseTitleMap.get(cid),
+          title: String(session.title ?? 'Đề thi thử'),
+          status: statusStr,
+          ctaHref: managesCourse ? '/teacher/mock-exams' : '/student/practice?tab=mock',
+          ctaLabel: managesCourse ? 'Giám sát thi thử' : 'Vào phòng thi',
+        });
+      }
+    }
 
     events.sort((a, b) => {
       const diff = Date.parse(a.startAt) - Date.parse(b.startAt);

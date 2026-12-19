@@ -29,6 +29,10 @@ import {
   StudentStudyDaily,
   StudentStudyDailyDocument,
 } from 'src/database/schemas/student-study-daily.schema';
+import {
+  MockExamParticipation,
+  MockExamParticipationDocument,
+} from 'src/database/schemas/mock-exam-participation.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   StudentStudyDetailQueryDto,
@@ -191,6 +195,9 @@ export class StudySessionsService {
     @Optional()
     @InjectModel(Lesson.name)
     private readonly lessonModel?: Model<LessonDocument>,
+    @Optional()
+    @InjectModel(MockExamParticipation.name)
+    private readonly mockExamParticipationModel?: Model<MockExamParticipationDocument>,
   ) {}
 
   /**
@@ -738,6 +745,37 @@ export class StudySessionsService {
       }
     }
 
+    const mockExamDateSet = new Set<string>();
+    if (
+      this.mockExamParticipationModel &&
+      typeof this.mockExamParticipationModel.find === 'function'
+    ) {
+      const mockQuery = this.mockExamParticipationModel.find({
+        studentId: studentObjectId,
+        $or: [
+          { startedAt: { $gte: monthStartUtc, $lte: monthEndUtc } },
+          { completedAt: { $gte: monthStartUtc, $lte: monthEndUtc } },
+        ],
+      });
+      const selectedMockQuery =
+        typeof (mockQuery as any)?.select === 'function'
+          ? (mockQuery as any).select('startedAt completedAt')
+          : mockQuery;
+      const mockParticipations = await execSafe<
+        Array<{ startedAt?: Date | string; completedAt?: Date | string | null }>
+      >(leanIfAvailable(selectedMockQuery));
+      for (const p of mockParticipations || []) {
+        if (p?.startedAt) {
+          const d = new Date(p.startedAt);
+          if (!Number.isNaN(d.getTime())) mockExamDateSet.add(getVnDateString(d));
+        }
+        if (p?.completedAt) {
+          const d = new Date(p.completedAt);
+          if (!Number.isNaN(d.getTime())) mockExamDateSet.add(getVnDateString(d));
+        }
+      }
+    }
+
     const days: StudyHeatmapDayCell[] = [];
     let monthStudyDays = 0;
     for (let day = 1; day <= daysInMonth; day += 1) {
@@ -750,7 +788,7 @@ export class StudySessionsService {
         dateVn,
         studySeconds,
         intensity: computeStudyIntensity(studySeconds),
-        hasMockExam: false,
+        hasMockExam: mockExamDateSet.has(dateVn),
         hasCancelledLesson: cancelledDateSet.has(dateVn),
         isToday: dateVn === todayVn,
       });

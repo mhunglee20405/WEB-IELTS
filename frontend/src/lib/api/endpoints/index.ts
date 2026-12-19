@@ -23,5 +23,6 @@ export { studySessionsApi } from "./study-sessions";
 export { auditApi } from "./audit";
 export { dictationApi } from "./dictation";
 export { dailyGoalsApi } from "./daily-goals";
+export { mockExamsApi } from "./mock-exams";
 
 

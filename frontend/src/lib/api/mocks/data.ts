@@ -19,6 +19,9 @@ import {
   type ExtensionRequestItem,
   type FeedbackItem,
   type Lesson,
+  type MockExamMilestoneType,
+  type MockExamParticipationSummary,
+  type MockExamSessionStatus,
   type NotificationItem,
   type PenaltyRecord,
   type StudentAssignmentDetail,
@@ -48,6 +51,24 @@ export interface MockStoreState {
   translations: Record<string, TranslationWorkspace>;
   extensions: ExtensionRequestItem[];
   dailyGoals: DailyGoalItem[];
+  mockExamSessions: Array<{
+    id: string;
+    title: string;
+    courseId: string | null;
+    createdBy: string;
+    milestoneType: MockExamMilestoneType;
+    milestoneOrder: number;
+    listeningTestId: string;
+    readingTestId: string;
+    listeningDurationSeconds: number;
+    readingDurationSeconds: number;
+    opensAt: string | null;
+    closesAt: string | null;
+    answersUnlockAt: string | null;
+    requiresPlacement: boolean;
+    status: MockExamSessionStatus;
+  }>;
+  mockExamParticipations: MockExamParticipationSummary[];
   penalties: PenaltyRecord[];
   auditLogs: AuditLogItem[];
   notifications: NotificationItem[];
@@ -863,6 +884,60 @@ export function createInitialMockState(): MockStoreState {
     translations,
     extensions,
     dailyGoals: [],
+    mockExamSessions: [
+      {
+        id: "mock-placement-01",
+        title: "Test đầu vào IELTS (Placement)",
+        courseId: "crs-01",
+        createdBy: "tch-01",
+        milestoneType: "PLACEMENT",
+        milestoneOrder: 0,
+        listeningTestId: "exam-listen-full-01",
+        readingTestId: "exam-read-full-01",
+        listeningDurationSeconds: 1800,
+        readingDurationSeconds: 3600,
+        opensAt: null,
+        closesAt: null,
+        answersUnlockAt: null,
+        requiresPlacement: false,
+        status: "LIVE",
+      },
+      {
+        id: "mock-periodic-01",
+        title: "Thi thử định kỳ 1 — Tháng 12",
+        courseId: "crs-01",
+        createdBy: "tch-01",
+        milestoneType: "PERIODIC",
+        milestoneOrder: 1,
+        listeningTestId: "exam-listen-full-01",
+        readingTestId: "exam-read-full-01",
+        listeningDurationSeconds: 1800,
+        readingDurationSeconds: 3600,
+        opensAt: vnLocalDateTimeToIso(yesterdayKey, 8.0),
+        closesAt: vnLocalDateTimeToIso(addDaysToDateKey(todayKey, 5), 22.0),
+        answersUnlockAt: vnLocalDateTimeToIso(addDaysToDateKey(todayKey, 6), 8.0),
+        requiresPlacement: true,
+        status: "LIVE",
+      },
+      {
+        id: "mock-final-01",
+        title: "Thi thử cuối khóa IELTS 6.5",
+        courseId: "crs-01",
+        createdBy: "tch-01",
+        milestoneType: "FINAL",
+        milestoneOrder: 2,
+        listeningTestId: "exam-listen-full-01",
+        readingTestId: "exam-read-full-01",
+        listeningDurationSeconds: 1800,
+        readingDurationSeconds: 3600,
+        opensAt: vnLocalDateTimeToIso(addDaysToDateKey(todayKey, 10), 8.0),
+        closesAt: vnLocalDateTimeToIso(addDaysToDateKey(todayKey, 14), 22.0),
+        answersUnlockAt: vnLocalDateTimeToIso(addDaysToDateKey(todayKey, 15), 8.0),
+        requiresPlacement: true,
+        status: "SCHEDULED",
+      },
+    ],
+    mockExamParticipations: [],
     penalties,
     auditLogs: [
       {

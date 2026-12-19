@@ -12,19 +12,19 @@ import {
 } from './script-models.util';
 import { parseBootstrapCliArgs } from './bootstrap-admin';
 
-describe('Database Operational Scripts & 28-Schema Coverage', () => {
-  it('registers all 28 Mongoose schema collections matching src/database/schemas/*.schema.ts', () => {
+describe('Database Operational Scripts & 30-Schema Coverage', () => {
+  it('registers all 30 Mongoose schema collections matching src/database/schemas/*.schema.ts', () => {
     const schemasDir = path.resolve(__dirname, '../schemas');
     const schemaFiles = fs
       .readdirSync(schemasDir)
       .filter((f) => f.endsWith('.schema.ts'))
       .sort();
 
-    expect(schemaFiles).toHaveLength(28);
-    expect(SCRIPT_MODEL_DEFINITIONS).toHaveLength(28);
+    expect(schemaFiles).toHaveLength(30);
+    expect(SCRIPT_MODEL_DEFINITIONS).toHaveLength(30);
 
     const models = registerAllScriptModels(mongoose);
-    expect(Object.keys(models)).toHaveLength(28);
+    expect(Object.keys(models)).toHaveLength(30);
 
     const requiredCollections = [
       'users',
@@ -55,6 +55,8 @@ describe('Database Operational Scripts & 28-Schema Coverage', () => {
       'dictation_exercises',
       'dictation_progresses',
       'daily_goals',
+      'mock_exam_sessions',
+      'mock_exam_participations',
     ];
     expect(Object.keys(models).sort()).toEqual(requiredCollections.sort());
   });

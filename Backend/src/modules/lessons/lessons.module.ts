@@ -11,6 +11,10 @@ import {
   StudentAssignment,
   StudentAssignmentSchema,
 } from 'src/database/schemas/student-assignment.schema';
+import {
+  MockExamSession,
+  MockExamSessionSchema,
+} from 'src/database/schemas/mock-exam-session.schema';
 import { CoursesModule } from '../courses/courses.module';
 
 @Module({
@@ -22,6 +26,7 @@ import { CoursesModule } from '../courses/courses.module';
       { name: User.name, schema: UserSchema },
       { name: Assignment.name, schema: AssignmentSchema },
       { name: StudentAssignment.name, schema: StudentAssignmentSchema },
+      { name: MockExamSession.name, schema: MockExamSessionSchema },
     ]),
     CoursesModule,
   ],

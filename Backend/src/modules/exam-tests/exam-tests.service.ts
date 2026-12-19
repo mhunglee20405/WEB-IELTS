@@ -29,6 +29,14 @@ import {
   PassageVocab,
   PassageVocabDocument,
 } from 'src/database/schemas/passage-vocab.schema';
+import {
+  MockExamSession,
+  MockExamSessionDocument,
+} from 'src/database/schemas/mock-exam-session.schema';
+import {
+  MockExamParticipation,
+  MockExamParticipationDocument,
+} from 'src/database/schemas/mock-exam-participation.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   AssignmentStatus,
@@ -76,6 +84,12 @@ export class ExamTestsService {
     @Optional()
     @InjectModel(PassageVocab.name)
     private passageVocabModel?: Model<PassageVocabDocument>,
+    @Optional()
+    @InjectModel(MockExamSession.name)
+    private mockExamSessionModel?: Model<MockExamSessionDocument>,
+    @Optional()
+    @InjectModel(MockExamParticipation.name)
+    private mockExamParticipationModel?: Model<MockExamParticipationDocument>,
   ) {}
 
   private async execOptionalQuery<T>(query: any): Promise<T> {
@@ -107,6 +121,35 @@ export class ExamTestsService {
       );
       if (activeAttempt) {
         return;
+      }
+    }
+    if (
+      actor?._id &&
+      this.mockExamSessionModel &&
+      this.mockExamParticipationModel &&
+      typeof this.mockExamSessionModel.find === 'function' &&
+      typeof this.mockExamParticipationModel.findOne === 'function'
+    ) {
+      const mockSessions: any[] =
+        (await this.execOptionalQuery(
+          this.mockExamSessionModel.find({
+            $or: [{ listeningTestId: test._id }, { readingTestId: test._id }],
+          }),
+        )) || [];
+      const sessionIds = mockSessions
+        .map((s) => extractObjectId(s?._id))
+        .filter((id) => Types.ObjectId.isValid(id))
+        .map((id) => new Types.ObjectId(id));
+      if (sessionIds.length > 0) {
+        const participation = await this.execOptionalQuery<any>(
+          this.mockExamParticipationModel.findOne({
+            sessionId: { $in: sessionIds },
+            studentId: actor._id,
+          }),
+        );
+        if (participation) {
+          return;
+        }
       }
     }
     if (

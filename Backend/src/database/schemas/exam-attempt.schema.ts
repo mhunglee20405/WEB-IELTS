@@ -28,6 +28,10 @@ export class ExamAttempt {
   @Prop({ type: Types.ObjectId, ref: 'StudentAssignment' })
   studentAssignmentId?: Types.ObjectId;
 
+  /** Populated when the attempt belongs to a 90-min combined MockExamSession */
+  @Prop({ type: Types.ObjectId, ref: 'MockExamSession' })
+  mockExamSessionId?: Types.ObjectId;
+
   @Prop({
     type: String,
     enum: Object.values(ExamSkill),
@@ -137,6 +141,7 @@ export const ExamAttemptSchema = SchemaFactory.createForClass(ExamAttempt);
 
 ExamAttemptSchema.index({ studentId: 1, status: 1 });
 ExamAttemptSchema.index({ studentAssignmentId: 1, status: 1 });
+ExamAttemptSchema.index({ mockExamSessionId: 1, studentId: 1 });
 ExamAttemptSchema.index({ testId: 1, studentId: 1 });
 ExamAttemptSchema.index(
   { studentId: 1, testId: 1, mode: 1, partId: 1 },

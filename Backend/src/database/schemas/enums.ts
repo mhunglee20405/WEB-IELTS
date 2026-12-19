@@ -222,3 +222,24 @@ export enum ExtensionApprovalMode {
   MANUAL_REVIEW = 'MANUAL_REVIEW',
 }
 
+// ─── 90-Min Combined Mock Exams ───────────────────────────────────────────────
+
+export enum MockExamMilestoneType {
+  PLACEMENT = 'PLACEMENT',
+  PERIODIC = 'PERIODIC',
+  FINAL = 'FINAL',
+}
+
+export enum MockExamSessionStatus {
+  SCHEDULED = 'SCHEDULED',
+  LIVE = 'LIVE',
+  CLOSED = 'CLOSED',
+  ARCHIVED = 'ARCHIVED',
+}
+
+export enum MockExamPhase {
+  LISTENING = 'LISTENING',
+  READING = 'READING',
+  SUBMITTED = 'SUBMITTED',
+}
+

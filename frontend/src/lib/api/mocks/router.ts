@@ -20,6 +20,7 @@ import {
   type CreateCourseRequest,
   type CreateDailyGoalRequest,
   type CreateDayExtensionRequest,
+  type CreateMockExamRequest,
   type CreateExerciseRequest,
   type CreateExtensionRequest,
   type CreateLessonRequest,
@@ -70,7 +71,11 @@ import {
   createInitialMockState,
   type MockStoreState,
 } from "./data";
-import { dispatchExamV2MockRequest } from "./exam-v2";
+import {
+  createMockExamLegAttemptInState,
+  dispatchExamV2MockRequest,
+  getMockExamAttemptDetailInState,
+} from "./exam-v2";
 import {
   dispatchDictationMockRequest,
   resetMockDictationState,
@@ -1563,6 +1568,34 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       });
     }
 
+    for (const session of mockState.mockExamSessions) {
+      if (session.status === "ARCHIVED" || !session.courseId || !session.opensAt) continue;
+      if (!targetCourseIds.has(session.courseId)) continue;
+      const openMs = Date.parse(session.opensAt);
+      const closeMs = session.closesAt ? Date.parse(session.closesAt) : openMs;
+      if (Number.isNaN(openMs) || Number.isNaN(closeMs)) continue;
+      if (openMs > toMs || closeMs < fromMs) continue;
+      const managesCourse = isAdmin || teacherCourseIds.has(session.courseId);
+      const effStatus =
+        session.closesAt && nowMs >= closeMs
+          ? "CLOSED"
+          : nowMs < openMs
+            ? "SCHEDULED"
+            : "LIVE";
+      events.push({
+        id: `mock_exam:${session.id}`,
+        kind: "MOCK_EXAM",
+        startAt: new Date(openMs).toISOString(),
+        ...(session.closesAt ? { endAt: new Date(closeMs).toISOString() } : {}),
+        courseId: session.courseId,
+        courseTitle: courseTitleMap.get(session.courseId),
+        title: session.title,
+        status: effStatus,
+        ctaHref: managesCourse ? "/teacher/mock-exams" : "/student/practice?tab=mock",
+        ctaLabel: managesCourse ? "Giám sát thi thử" : "Vào phòng thi",
+      });
+    }
+
     events.sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt));
     return {
       from: fromDate.toISOString(),
@@ -2543,6 +2576,336 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     return workspace as T;
   }
 
+  // 90-Min Combined Mock Exams
+  const computeMockStatus = (s: { status: string; opensAt: string | null; closesAt: string | null }) => {
+    if (s.status === "ARCHIVED") return "ARCHIVED" as const;
+    const now = Date.now();
+    if (s.closesAt && now >= Date.parse(s.closesAt)) return "CLOSED" as const;
+    if (s.opensAt && now < Date.parse(s.opensAt)) return "SCHEDULED" as const;
+    return "LIVE" as const;
+  };
+
+  if (method === "POST" && pathname === "/mock-exams") {
+    const body = options.body as CreateMockExamRequest;
+    const user = getCurrentUser();
+    const lTest = mockState.examV2.tests.find((t) => t.id === body.listeningTestId);
+    const rTest = mockState.examV2.tests.find((t) => t.id === body.readingTestId);
+    const created = {
+      id: `mock-sess-${Date.now()}`,
+      title: body.title.trim(),
+      courseId: body.courseId ?? null,
+      createdBy: user.id,
+      milestoneType: body.milestoneType,
+      milestoneOrder: body.milestoneOrder ?? (body.milestoneType === "PLACEMENT" ? 0 : 1),
+      listeningTestId: body.listeningTestId,
+      readingTestId: body.readingTestId,
+      listeningDurationSeconds: body.listeningDurationSeconds ?? 1800,
+      readingDurationSeconds: body.readingDurationSeconds ?? 3600,
+      opensAt: body.opensAt ?? null,
+      closesAt: body.closesAt ?? null,
+      answersUnlockAt: body.answersUnlockAt ?? null,
+      requiresPlacement:
+        body.requiresPlacement ?? body.milestoneType !== "PLACEMENT",
+      status: "SCHEDULED" as const,
+    };
+    const effStatus = computeMockStatus(created);
+    mockState.mockExamSessions.push({ ...created, status: effStatus });
+    const course = created.courseId
+      ? mockState.courses.find((c) => c.id === created.courseId)
+      : undefined;
+    const enrolledCount = created.courseId
+      ? (mockState.courseStudents[created.courseId] ?? []).filter((s) => s.status !== "inactive").length
+      : 0;
+    return {
+      ...created,
+      status: effStatus,
+      effectiveStatus: effStatus,
+      courseTitle: course?.title ?? null,
+      listeningTestTitle: lTest?.title ?? "Listening Test",
+      readingTestTitle: rTest?.title ?? "Reading Test",
+      answersUnlocked: !created.answersUnlockAt || Date.now() >= Date.parse(created.answersUnlockAt),
+      enrolledCount,
+      submittedCount: 0,
+      inProgressCount: 0,
+      notStartedCount: enrolledCount,
+      averageOverallBand: null,
+    } as T;
+  }
+
+  if (method === "GET" && pathname === "/mock-exams/student") {
+    const user = getCurrentUser();
+    const now = Date.now();
+    const items = mockState.mockExamSessions
+      .filter((s) => s.status !== "ARCHIVED")
+      .sort((a, b) => a.milestoneOrder - b.milestoneOrder)
+      .map((s) => {
+        const part = mockState.mockExamParticipations.find(
+          (p) => p.sessionId === s.id && p.studentId === user.id,
+        ) ?? null;
+        const blockingPlacement =
+          s.requiresPlacement && s.milestoneType !== "PLACEMENT" && part?.phase !== "SUBMITTED"
+            ? mockState.mockExamSessions.find(
+                (ps) =>
+                  ps.milestoneType === "PLACEMENT" &&
+                  ps.status !== "ARCHIVED" &&
+                  (!ps.courseId || ps.courseId === s.courseId) &&
+                  !mockState.mockExamParticipations.some(
+                    (pp) => pp.sessionId === ps.id && pp.studentId === user.id && pp.phase === "SUBMITTED",
+                  ),
+              ) ?? null
+            : null;
+        const lTest = mockState.examV2.tests.find((t) => t.id === s.listeningTestId);
+        const rTest = mockState.examV2.tests.find((t) => t.id === s.readingTestId);
+        const course = s.courseId ? mockState.courses.find((c) => c.id === s.courseId) : undefined;
+        return {
+          ...s,
+          courseTitle: course?.title ?? null,
+          listeningTestTitle: lTest?.title ?? "Listening Test",
+          readingTestTitle: rTest?.title ?? "Reading Test",
+          effectiveStatus: computeMockStatus(s),
+          answersUnlocked: !s.answersUnlockAt || now >= Date.parse(s.answersUnlockAt),
+          placementRequired: Boolean(blockingPlacement),
+          placementSessionId: blockingPlacement?.id ?? null,
+          placementSessionTitle: blockingPlacement?.title ?? null,
+          participation: part,
+        };
+      });
+    return { items } as T;
+  }
+
+  if (method === "GET" && pathname === "/mock-exams/teacher") {
+    const courseIdFilter = sp.get("courseId");
+    const now = Date.now();
+    const items = mockState.mockExamSessions
+      .filter((s) => s.status !== "ARCHIVED" && (!courseIdFilter || s.courseId === courseIdFilter))
+      .sort((a, b) => a.milestoneOrder - b.milestoneOrder)
+      .map((s) => {
+        const course = s.courseId ? mockState.courses.find((c) => c.id === s.courseId) : undefined;
+        const roster = s.courseId ? mockState.courseStudents[s.courseId] ?? [] : [];
+        const parts = mockState.mockExamParticipations.filter((p) => p.sessionId === s.id);
+        const submittedCount = parts.filter((p) => p.phase === "SUBMITTED").length;
+        const inProgressCount = parts.filter((p) => p.phase !== "SUBMITTED").length;
+        const enrolledCount = Math.max(roster.length, parts.length);
+        const bands = parts
+          .filter((p) => p.phase === "SUBMITTED" && typeof p.overallBand === "number")
+          .map((p) => p.overallBand!);
+        const avg =
+          bands.length > 0
+            ? Math.round((bands.reduce((a, b) => a + b, 0) / bands.length) * 2) / 2
+            : null;
+        const lTest = mockState.examV2.tests.find((t) => t.id === s.listeningTestId);
+        const rTest = mockState.examV2.tests.find((t) => t.id === s.readingTestId);
+        return {
+          ...s,
+          courseTitle: course?.title ?? null,
+          listeningTestTitle: lTest?.title ?? "Listening Test",
+          readingTestTitle: rTest?.title ?? "Reading Test",
+          effectiveStatus: computeMockStatus(s),
+          answersUnlocked: !s.answersUnlockAt || now >= Date.parse(s.answersUnlockAt),
+          enrolledCount,
+          submittedCount,
+          inProgressCount,
+          notStartedCount: Math.max(0, enrolledCount - submittedCount - inProgressCount),
+          averageOverallBand: avg,
+        };
+      });
+    return { items } as T;
+  }
+
+  const mockStartMatch = /^\/mock-exams\/([^/]+)\/start$/.exec(pathname);
+  if (method === "POST" && mockStartMatch) {
+    const user = getCurrentUser();
+    const session = mockState.mockExamSessions.find((s) => s.id === mockStartMatch[1]);
+    if (!session) notFound("Không tìm thấy kỳ thi thử.");
+    const existing = mockState.mockExamParticipations.find(
+      (p) => p.sessionId === session.id && p.studentId === user.id,
+    );
+    if (existing) {
+      if (existing.phase === "SUBMITTED") {
+        throw new ApiError({
+          statusCode: 409,
+          code: "MOCK_EXAM_ALREADY_SUBMITTED",
+          message: "Bạn đã hoàn thành kỳ thi thử này.",
+        });
+      }
+      const attId = existing.phase === "READING" ? existing.readingAttemptId : existing.listeningAttemptId;
+      const att = attId ? getMockExamAttemptDetailInState(mockState.examV2, attId) : null;
+      if (att) return { sessionId: session.id, participation: existing, attempt: att } as T;
+    }
+    const now = Date.now();
+    if (session.opensAt && now < Date.parse(session.opensAt)) {
+      throw new ApiError({
+        statusCode: 403,
+        code: "MOCK_EXAM_NOT_OPEN",
+        message: "Kỳ thi thử chưa đến giờ mở.",
+      });
+    }
+    if (session.closesAt && now >= Date.parse(session.closesAt)) {
+      throw new ApiError({
+        statusCode: 403,
+        code: "MOCK_EXAM_CLOSED",
+        message: "Kỳ thi thử đã đóng.",
+      });
+    }
+    if (session.requiresPlacement && session.milestoneType !== "PLACEMENT") {
+      const blocking = mockState.mockExamSessions.find(
+        (ps) =>
+          ps.milestoneType === "PLACEMENT" &&
+          ps.status !== "ARCHIVED" &&
+          (!ps.courseId || ps.courseId === session.courseId) &&
+          !mockState.mockExamParticipations.some(
+            (pp) => pp.sessionId === ps.id && pp.studentId === user.id && pp.phase === "SUBMITTED",
+          ),
+      );
+      if (blocking) {
+        throw new ApiError({
+          statusCode: 403,
+          code: "PLACEMENT_REQUIRED",
+          message: "Bạn cần hoàn thành Test đầu vào trước khi vào thi thử.",
+          details: { placementSessionId: blocking.id },
+        });
+      }
+    }
+    const attempt = createMockExamLegAttemptInState(mockState.examV2, {
+      sessionId: session.id,
+      studentId: user.id,
+      testId: session.listeningTestId,
+      durationSeconds: session.listeningDurationSeconds,
+    });
+    const participation = {
+      id: `mep-${Date.now()}`,
+      sessionId: session.id,
+      studentId: user.id,
+      phase: "LISTENING" as const,
+      listeningAttemptId: attempt.attemptId,
+      readingAttemptId: null,
+      startedAt: new Date(now).toISOString(),
+      completedAt: null,
+      listeningCorrectCount: null,
+      readingCorrectCount: null,
+      listeningTotalQuestions: null,
+      readingTotalQuestions: null,
+      listeningBand: null,
+      readingBand: null,
+      overallBand: null,
+    };
+    mockState.mockExamParticipations.push(participation);
+    return { sessionId: session.id, participation, attempt } as T;
+  }
+
+  const mockAdvanceMatch = /^\/mock-exams\/([^/]+)\/advance-to-reading$/.exec(pathname);
+  if (method === "POST" && mockAdvanceMatch) {
+    const user = getCurrentUser();
+    const session = mockState.mockExamSessions.find((s) => s.id === mockAdvanceMatch[1]);
+    if (!session) notFound("Không tìm thấy kỳ thi thử.");
+    const part = mockState.mockExamParticipations.find(
+      (p) => p.sessionId === session.id && p.studentId === user.id,
+    );
+    if (!part) notFound("Không tìm thấy lượt dự thi thử.");
+    if (part.phase === "SUBMITTED") {
+      throw new ApiError({
+        statusCode: 409,
+        code: "MOCK_EXAM_ALREADY_SUBMITTED",
+        message: "Bạn đã hoàn thành kỳ thi thử này.",
+      });
+    }
+    if (part.phase === "READING" && part.readingAttemptId) {
+      const existingAtt = getMockExamAttemptDetailInState(mockState.examV2, part.readingAttemptId);
+      if (existingAtt) return { sessionId: session.id, participation: part, attempt: existingAtt } as T;
+    }
+    const attempt = createMockExamLegAttemptInState(mockState.examV2, {
+      sessionId: session.id,
+      studentId: user.id,
+      testId: session.readingTestId,
+      durationSeconds: session.readingDurationSeconds,
+    });
+    part.phase = "READING";
+    part.readingAttemptId = attempt.attemptId;
+    return { sessionId: session.id, participation: part, attempt } as T;
+  }
+
+  const mockMonitorMatch = /^\/mock-exams\/([^/]+)\/monitor$/.exec(pathname);
+  if (method === "GET" && mockMonitorMatch) {
+    const session = mockState.mockExamSessions.find((s) => s.id === mockMonitorMatch[1]);
+    if (!session) notFound("Không tìm thấy kỳ thi thử.");
+    const roster = session.courseId ? mockState.courseStudents[session.courseId] ?? [] : [];
+    const parts = mockState.mockExamParticipations.filter((p) => p.sessionId === session.id);
+    const byStudent = new Map(parts.map((p) => [p.studentId, p]));
+    const studentMap = new Map<string, { fullName: string; email: string }>();
+    for (const s of roster) studentMap.set(s.studentId, { fullName: s.fullName, email: s.email });
+    for (const p of parts) {
+      if (!studentMap.has(p.studentId)) {
+        const u = mockState.users.find((usr) => usr.id === p.studentId);
+        studentMap.set(p.studentId, { fullName: u?.fullName ?? "Học viên", email: u?.email ?? "" });
+      }
+    }
+    const students = Array.from(studentMap.entries()).map(([sid, info]) => {
+      const p = byStudent.get(sid);
+      return p
+        ? {
+            studentId: sid,
+            fullName: info.fullName,
+            email: info.email,
+            phase: p.phase,
+            startedAt: p.startedAt,
+            completedAt: p.completedAt,
+            listeningCorrectCount: p.listeningCorrectCount,
+            readingCorrectCount: p.readingCorrectCount,
+            listeningTotalQuestions: p.listeningTotalQuestions,
+            readingTotalQuestions: p.readingTotalQuestions,
+            listeningBand: p.listeningBand,
+            readingBand: p.readingBand,
+            overallBand: p.overallBand,
+            listeningAttemptId: p.listeningAttemptId,
+            readingAttemptId: p.readingAttemptId,
+          }
+        : {
+            studentId: sid,
+            fullName: info.fullName,
+            email: info.email,
+            phase: "NOT_STARTED" as const,
+            startedAt: null,
+            completedAt: null,
+            listeningCorrectCount: null,
+            readingCorrectCount: null,
+            listeningTotalQuestions: null,
+            readingTotalQuestions: null,
+            listeningBand: null,
+            readingBand: null,
+            overallBand: null,
+            listeningAttemptId: null,
+            readingAttemptId: null,
+          };
+    });
+    const submittedCount = students.filter((s) => s.phase === "SUBMITTED").length;
+    const inProgressCount = students.filter(
+      (s) => s.phase === "LISTENING" || s.phase === "READING",
+    ).length;
+    const bands = students
+      .filter((s) => s.phase === "SUBMITTED" && typeof s.overallBand === "number")
+      .map((s) => s.overallBand!);
+    return {
+      sessionId: session.id,
+      title: session.title,
+      courseId: session.courseId,
+      milestoneType: session.milestoneType,
+      milestoneOrder: session.milestoneOrder,
+      effectiveStatus: computeMockStatus(session),
+      opensAt: session.opensAt,
+      closesAt: session.closesAt,
+      answersUnlockAt: session.answersUnlockAt,
+      enrolledCount: students.length,
+      submittedCount,
+      inProgressCount,
+      notStartedCount: Math.max(0, students.length - submittedCount - inProgressCount),
+      averageOverallBand:
+        bands.length > 0
+          ? Math.round((bands.reduce((a, b) => a + b, 0) / bands.length) * 2) / 2
+          : null,
+      students,
+    } as T;
+  }
+
   // Daily Goals
   if (method === "POST" && pathname === "/daily-goals") {
     const body = options.body as CreateDailyGoalRequest;
@@ -3256,6 +3619,33 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     headers: options.headers,
     currentUser: getCurrentUser(),
     strictExamModeByStudentAssignmentId,
+    mockExamSessions: mockState.mockExamSessions.map((s) => ({
+      id: s.id,
+      answersUnlockAt: s.answersUnlockAt,
+    })),
+    onMockExamAttemptSubmitted: (payload) => {
+      const p = mockState.mockExamParticipations.find(
+        (item) => item.sessionId === payload.sessionId && item.studentId === payload.studentId,
+      );
+      if (!p) return;
+      if (payload.skill === "LISTENING") {
+        p.listeningAttemptId = payload.attemptId;
+        p.listeningCorrectCount = payload.correctCount;
+        p.listeningTotalQuestions = payload.totalQuestions;
+        p.listeningBand = payload.band;
+      } else if (payload.skill === "READING") {
+        p.readingAttemptId = payload.attemptId;
+        p.readingCorrectCount = payload.correctCount;
+        p.readingTotalQuestions = payload.totalQuestions;
+        p.readingBand = payload.band;
+        p.overallBand =
+          typeof p.listeningBand === "number"
+            ? Math.round(((p.listeningBand + payload.band) / 2) * 2) / 2
+            : payload.band;
+        p.phase = "SUBMITTED";
+        p.completedAt = payload.submittedAt;
+      }
+    },
     legacyExercises: mockState.exercises.map((ex) => ({
       id: ex.id,
       title: ex.title,
@@ -3490,6 +3880,12 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         .filter((l) => l.status === "cancelled")
         .map((l) => getZonedDateParts(new Date(l.startAt ?? l.startTime)).dateKey),
     );
+    const mockExamDateSet = new Set<string>();
+    for (const mp of mockState.mockExamParticipations) {
+      if (mp.studentId !== user.id) continue;
+      if (mp.startedAt) mockExamDateSet.add(getZonedDateParts(new Date(mp.startedAt)).dateKey);
+      if (mp.completedAt) mockExamDateSet.add(getZonedDateParts(new Date(mp.completedAt)).dateKey);
+    }
     const days: StudyHeatmapDayCell[] = [];
     let monthStudyDays = 0;
     for (let day = 1; day <= daysInMonth; day += 1) {
@@ -3502,7 +3898,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         dateVn,
         studySeconds,
         intensity,
-        hasMockExam: false,
+        hasMockExam: mockExamDateSet.has(dateVn),
         hasCancelledLesson: cancelledSet.has(dateVn),
         isToday: dateVn === todayKey,
       });

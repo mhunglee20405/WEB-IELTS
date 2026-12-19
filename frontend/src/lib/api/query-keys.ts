@@ -150,3 +150,10 @@ export const dictationKeys = {
     ["dictation", "teacher", "list", status ?? "ALL", difficulty ?? "ALL", search ?? "", page] as const,
   teacherDetail: (id: string) => ["dictation", "teacher", "detail", id] as const,
 };
+
+export const mockExamKeys = {
+  root: ["mock-exams"] as const,
+  studentList: ["mock-exams", "student"] as const,
+  teacherList: (courseId?: string) => ["mock-exams", "teacher", courseId ?? "ALL"] as const,
+  monitor: (sessionId: string) => ["mock-exams", "monitor", sessionId] as const,
+};

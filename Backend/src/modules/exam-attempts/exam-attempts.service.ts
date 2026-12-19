@@ -32,6 +32,14 @@ import {
 } from 'src/database/schemas/submission.schema';
 import { Course, CourseDocument } from 'src/database/schemas/course.schema';
 import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
+import {
+  MockExamSession,
+  MockExamSessionDocument,
+} from 'src/database/schemas/mock-exam-session.schema';
+import {
+  MockExamParticipation,
+  MockExamParticipationDocument,
+} from 'src/database/schemas/mock-exam-participation.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   ExamMode,
@@ -44,6 +52,7 @@ import {
   EnrollmentStatus,
   ExamQuestionType,
   AssignmentStatus,
+  MockExamPhase,
 } from 'src/database/schemas/enums';
 import {
   CreateExamAttemptDto,
@@ -76,6 +85,12 @@ export class ExamAttemptsService {
     @Optional()
     @InjectModel(Enrollment.name)
     private enrollmentModel?: Model<EnrollmentDocument>,
+    @Optional()
+    @InjectModel(MockExamSession.name)
+    private mockExamSessionModel?: Model<MockExamSessionDocument>,
+    @Optional()
+    @InjectModel(MockExamParticipation.name)
+    private mockExamParticipationModel?: Model<MockExamParticipationDocument>,
   ) {}
 
   private async runInTransaction<T>(work: (session?: any) => Promise<T>): Promise<T> {
@@ -249,11 +264,11 @@ export class ExamAttemptsService {
       ...(studentAssignmentId
         ? { studentAssignmentId }
         : {
-            studentAssignmentId: null,
-            testId,
-            mode,
-            partId: mode === ExamMode.PART ? partId : null,
-          }),
+          studentAssignmentId: null,
+          testId,
+          mode,
+          partId: mode === ExamMode.PART ? partId : null,
+        }),
     };
     const rawQuery = this.examAttemptModel.find(historyFilter);
     if (!rawQuery) {
@@ -393,8 +408,8 @@ export class ExamAttemptsService {
       const threshold = a.targetScorePercent ?? defaultPass;
       const passed = Boolean(
         sa.isTargetAchieved ||
-          sa.status === StudentAssignmentStatus.PASSED ||
-          (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= threshold),
+        sa.status === StudentAssignmentStatus.PASSED ||
+        (sa.bestScore !== undefined && sa.bestScore !== null && sa.bestScore >= threshold),
       );
       if (Boolean(a.strictExamMode) && !passed) {
         throw new ForbiddenException({
@@ -428,16 +443,16 @@ export class ExamAttemptsService {
 
     const customGroups =
       Array.isArray(linkedAssignment?.customQuestionGroups) &&
-      linkedAssignment.customQuestionGroups.length > 0
+        linkedAssignment.customQuestionGroups.length > 0
         ? linkedAssignment.customQuestionGroups
         : null;
     const selectedGroupSet =
       !customGroups &&
-      Array.isArray(linkedAssignment?.selectedQuestionGroupIds) &&
-      linkedAssignment.selectedQuestionGroupIds.length > 0
+        Array.isArray(linkedAssignment?.selectedQuestionGroupIds) &&
+        linkedAssignment.selectedQuestionGroupIds.length > 0
         ? new Set(
-            linkedAssignment.selectedQuestionGroupIds.map((id: any) => extractObjectId(id)),
-          )
+          linkedAssignment.selectedQuestionGroupIds.map((id: any) => extractObjectId(id)),
+        )
         : null;
 
     return filteredParts.map((part: any, pIdx: number) => {
@@ -553,8 +568,8 @@ export class ExamAttemptsService {
   // that exact legacy window, never reset a submitted attempt or a shorter cap.
   private async restoreUntimedWindow(attempt: ExamAttemptDocument, test?: ExamTestDocument | null) {
     if (attempt.status !== AttemptStatus.IN_PROGRESS || attempt.durationSeconds != null ||
-        !attempt.expiresAt || !attempt.startedAt ||
-        new Date(attempt.expiresAt).getTime() - new Date(attempt.startedAt).getTime() !== 86400000) return;
+      !attempt.expiresAt || !attempt.startedAt ||
+      new Date(attempt.expiresAt).getTime() - new Date(attempt.startedAt).getTime() !== 86400000) return;
     const assignment = await this.resolveLinkedAssignment(attempt);
     const exam = test ?? await this.examTestModel.findById(attempt.testId).exec();
     if (this.resolveConfiguredDurationSeconds(exam, attempt.mode, attempt.partId?.toString(), assignment) !== 0) return;
@@ -615,6 +630,171 @@ export class ExamAttemptsService {
         finalStatus: AttemptStatus.AUTO_SUBMITTED,
       });
     }
+  }
+
+  private async resolveLinkedMockSession(
+    attempt: ExamAttemptDocument,
+  ): Promise<MockExamSessionDocument | null> {
+    if (!this.mockExamSessionModel || typeof this.mockExamSessionModel.findById !== 'function') {
+      return null;
+    }
+    if (attempt.mockExamSessionId) {
+      return this.execWithOptionalSession<MockExamSessionDocument | null>(
+        this.mockExamSessionModel.findById(attempt.mockExamSessionId),
+      );
+    }
+    if (
+      attempt._id &&
+      this.mockExamParticipationModel &&
+      typeof this.mockExamParticipationModel.findOne === 'function'
+    ) {
+      const participation = await this.execWithOptionalSession<MockExamParticipationDocument | null>(
+        this.mockExamParticipationModel.findOne({
+          $or: [{ listeningAttemptId: attempt._id }, { readingAttemptId: attempt._id }],
+        }),
+      );
+      if (participation?.sessionId) {
+        return this.execWithOptionalSession<MockExamSessionDocument | null>(
+          this.mockExamSessionModel.findById(participation.sessionId),
+        );
+      }
+    }
+    return null;
+  }
+
+  private async syncMockParticipationOnSubmit(
+    attempt: ExamAttemptDocument,
+    correctCount: number,
+    totalQuestions: number,
+    scorePercent: number,
+    now: Date,
+  ): Promise<void> {
+    if (
+      !this.mockExamParticipationModel ||
+      typeof this.mockExamParticipationModel.findOne !== 'function'
+    ) {
+      return;
+    }
+    const queryFilter = attempt.mockExamSessionId
+      ? { sessionId: attempt.mockExamSessionId, studentId: attempt.studentId }
+      : { $or: [{ listeningAttemptId: attempt._id }, { readingAttemptId: attempt._id }] };
+
+    const participation = await this.execWithOptionalSession<MockExamParticipationDocument | null>(
+      this.mockExamParticipationModel.findOne(queryFilter),
+    );
+    if (!participation) {
+      return;
+    }
+
+    const band = estimateBandFromPercent(scorePercent);
+    const updateSet: Record<string, any> = {};
+
+    if (attempt.skill === ExamSkill.LISTENING) {
+      updateSet.listeningCorrectCount = correctCount;
+      updateSet.listeningTotalQuestions = totalQuestions;
+      updateSet.listeningBand = band;
+      if (!participation.listeningAttemptId) {
+        updateSet.listeningAttemptId = attempt._id;
+      }
+    } else if (attempt.skill === ExamSkill.READING) {
+      updateSet.readingCorrectCount = correctCount;
+      updateSet.readingTotalQuestions = totalQuestions;
+      updateSet.readingBand = band;
+      if (!participation.readingAttemptId) {
+        updateSet.readingAttemptId = attempt._id;
+      }
+      const listeningBand =
+        typeof participation.listeningBand === 'number' ? participation.listeningBand : null;
+      if (listeningBand !== null) {
+        updateSet.overallBand = Math.round(((listeningBand + band) / 2) * 2) / 2;
+      } else {
+        updateSet.overallBand = band;
+      }
+      updateSet.phase = MockExamPhase.SUBMITTED;
+      updateSet.completedAt = now;
+    }
+
+    if (Object.keys(updateSet).length === 0) {
+      return;
+    }
+
+    if (typeof this.mockExamParticipationModel.findOneAndUpdate === 'function') {
+      await this.execWithOptionalSession(
+        this.mockExamParticipationModel.findOneAndUpdate(
+          { _id: participation._id },
+          { $set: updateSet },
+          { new: true },
+        ),
+      );
+    } else if (typeof (participation as any).save === 'function') {
+      Object.assign(participation, updateSet);
+      await (participation as any).save();
+    }
+  }
+
+  /**
+   * Creates or returns an active ExamAttempt for a 90-minute combined Mock Exam leg (Listening or Reading).
+   * Bypasses standalone MOCK_EXAM blocking because authorization is enforced by MockExamsService.
+   */
+  async createMockExamLegAttempt(params: {
+    sessionId: Types.ObjectId;
+    student: UserDocument;
+    test: ExamTestDocument;
+    durationSeconds: number;
+    now?: Date;
+  }) {
+    const { sessionId, student, test, durationSeconds, now = new Date() } = params;
+    const existingActive = await this.examAttemptModel
+      .findOne({
+        studentId: student._id,
+        testId: test._id,
+        mode: ExamMode.FULL,
+        partId: null,
+        status: AttemptStatus.IN_PROGRESS,
+      })
+      .exec();
+
+    if (existingActive) {
+      if (!existingActive.mockExamSessionId) {
+        await this.execWithOptionalSession(
+          this.examAttemptModel.findOneAndUpdate(
+            { _id: existingActive._id },
+            { $set: { mockExamSessionId: sessionId } },
+            { new: true },
+          ),
+        );
+        existingActive.mockExamSessionId = sessionId;
+      }
+      return this.formatAttemptResponse(existingActive, test, null);
+    }
+
+    const { scopeQuestionIds } = this.collectTargetQuestions(test, ExamMode.FULL, null, null);
+    const safeDuration = Math.max(60, Math.floor(durationSeconds));
+    const expiresAt = new Date(now.getTime() + safeDuration * 1000);
+
+    const attempt = new this.examAttemptModel({
+      studentId: student._id,
+      testId: test._id,
+      exerciseVersion: test.version ?? 1,
+      mockExamSessionId: sessionId,
+      skill: test.skill,
+      mode: ExamMode.FULL,
+      partId: null,
+      status: AttemptStatus.IN_PROGRESS,
+      startedAt: now,
+      expiresAt,
+      durationSeconds: safeDuration,
+      answersRevision: 0,
+      scopeQuestionIds,
+      lockedCorrectQuestionIds: [],
+      retryFromAttemptId: null,
+      attemptOrdinal: 1,
+      isLateAttempt: false,
+      savedAnswers: new Map<string, unknown>(),
+    });
+
+    const saved = await attempt.save();
+    return this.formatAttemptResponse(saved, test, null);
   }
 
   async startAttempt(dto: CreateExamAttemptDto, student: UserDocument) {
@@ -688,8 +868,8 @@ export class ExamAttemptsService {
         });
         const enrollment = enrQuery
           ? await (typeof (enrQuery as any).exec === 'function'
-              ? (enrQuery as any).exec()
-              : enrQuery)
+            ? (enrQuery as any).exec()
+            : enrQuery)
           : undefined;
         if (enrollment !== undefined && (!enrollment || enrollment.status !== EnrollmentStatus.ACTIVE)) {
           throw new ForbiddenException('Your enrollment in this course is not active');
@@ -1469,6 +1649,16 @@ export class ExamAttemptsService {
       attempt.flaggedQuestionIds = mergeFlaggedQuestionIds;
     }
 
+    if (attempt.mockExamSessionId || this.mockExamParticipationModel) {
+      await this.syncMockParticipationOnSubmit(
+        updatedAttempt || attempt,
+        correctCount,
+        questionCount,
+        scorePercent,
+        now,
+      );
+    }
+
     return this.buildResultPayload(
       updatedAttempt || attempt,
       test,
@@ -1629,14 +1819,16 @@ export class ExamAttemptsService {
       });
     }
 
-    // Grade and check PASS status
+    // Grade and check answer review availability (universal answersUnlockAt fence for mock exams)
     const result = await this.buildResultPayload(attempt, test, undefined, undefined, accessRole);
-    if (accessRole === UserRole.STUDENT && !result.passed) {
+    if (accessRole === UserRole.STUDENT && !result.answerReviewAvailable) {
       throw new ForbiddenException({
         statusCode: 403,
         error: 'Forbidden',
         code: 'ANSWER_LOCKED',
-        message: 'Bạn cần đạt điểm chuẩn của bài thi để mở khóa đáp án chi tiết và transcript.',
+        message:
+          result.answerReviewLockedReason ||
+          'Bạn cần đạt điểm chuẩn của bài thi để mở khóa đáp án chi tiết và transcript.',
       });
     }
 
@@ -1764,11 +1956,11 @@ export class ExamAttemptsService {
       ...(attempt.studentAssignmentId
         ? { studentAssignmentId: attempt.studentAssignmentId }
         : {
-            studentAssignmentId: null,
-            testId: attempt.testId,
-            mode: attempt.mode,
-            partId: attempt.mode === ExamMode.PART ? attempt.partId : null,
-          }),
+          studentAssignmentId: null,
+          testId: attempt.testId,
+          mode: attempt.mode,
+          partId: attempt.mode === ExamMode.PART ? attempt.partId : null,
+        }),
     };
 
     const rawQuery = this.examAttemptModel.find(historyFilter);
@@ -1893,11 +2085,48 @@ export class ExamAttemptsService {
       scorePercent = attempt.scorePercent ?? Math.round(rawScore * 100) / 100;
     }
 
+    // Universal answersUnlockAt fence for MockExamSession-linked attempts (Review Focus #5)
+    const mockSession = await this.resolveLinkedMockSession(attempt);
+    const mockExamSessionId = mockSession
+      ? extractObjectId(mockSession._id)
+      : attempt.mockExamSessionId
+        ? extractObjectId(attempt.mockExamSessionId)
+        : null;
+    const mockAnswersUnlockAtDate = mockSession?.answersUnlockAt
+      ? new Date(mockSession.answersUnlockAt)
+      : null;
+    const isMockBeforeUnlock = Boolean(
+      mockSession &&
+        mockAnswersUnlockAtDate &&
+        Date.now() < mockAnswersUnlockAtDate.getTime(),
+    );
+
+    let answerReviewAvailable: boolean;
+    let answerReviewLockedReason: string | null = null;
+    if (actorRole !== UserRole.STUDENT) {
+      answerReviewAvailable = true;
+    } else if (mockSession) {
+      // For mock exams, ONLY answersUnlockAt governs answer visibility (ignores passed/band!)
+      answerReviewAvailable = !isMockBeforeUnlock;
+      if (!answerReviewAvailable && mockAnswersUnlockAtDate) {
+        answerReviewLockedReason = `Đáp án và giải thích của kỳ thi thử sẽ mở khóa vào lúc ${formatVnDateTime(mockAnswersUnlockAtDate)}.`;
+      }
+    } else {
+      answerReviewAvailable = Boolean(isPassed);
+      if (!answerReviewAvailable) {
+        answerReviewLockedReason =
+          'Bạn cần đạt điểm chuẩn của bài thi để mở khóa đáp án chi tiết và transcript.';
+      }
+    }
+
     // Translation unlock rules
     let unlockedPassageIds: string[] = [];
     const isReading = attempt.skill === ExamSkill.READING;
+    const translationEligible =
+      isReading &&
+      (mockSession ? !isMockBeforeUnlock && Boolean(isPassed) : Boolean(isPassed));
 
-    if (isReading && isPassed) {
+    if (translationEligible) {
       if (attempt.mode === ExamMode.PART && attempt.partId) {
         unlockedPassageIds = [attempt.partId];
       } else if (attempt.mode === ExamMode.FULL) {
@@ -2039,8 +2268,8 @@ export class ExamAttemptsService {
       const allowRetake = Boolean(linkedAsn.allowRetake);
       const maxAttempts =
         typeof linkedAsn.maxAttempts === 'number' &&
-        Number.isFinite(linkedAsn.maxAttempts) &&
-        linkedAsn.maxAttempts >= 1
+          Number.isFinite(linkedAsn.maxAttempts) &&
+          linkedAsn.maxAttempts >= 1
           ? Math.floor(linkedAsn.maxAttempts)
           : null;
       const attemptsCount =
@@ -2099,6 +2328,8 @@ export class ExamAttemptsService {
       testTitle: versionedTest?.title || test.title || 'IELTS Exam Test',
       submissionId: submissionId || null,
       studentAssignmentId: attempt.studentAssignmentId ? extractObjectId(attempt.studentAssignmentId) : null,
+      mockExamSessionId,
+      mockAnswersUnlockAt: mockAnswersUnlockAtDate ? mockAnswersUnlockAtDate.toISOString() : null,
       strictExamMode: Boolean(linkedAsn?.strictExamMode),
       status: attempt.status === AttemptStatus.AUTO_SUBMITTED ? 'SUBMITTED' : attempt.status,
       skill: attempt.skill,
@@ -2114,15 +2345,13 @@ export class ExamAttemptsService {
       questionCount: attempt.scopeQuestionIds.length,
       totalQuestions: attempt.scopeQuestionIds.length,
       ieltsBandEstimate,
-      answerReviewAvailable: actorRole === UserRole.STUDENT ? Boolean(isPassed) : true,
-      answerReviewLockedReason:
-        actorRole === UserRole.STUDENT && !isPassed
-          ? 'Bạn cần đạt điểm chuẩn của bài thi để mở khóa đáp án chi tiết và transcript.'
-          : null,
-      translationEligible: isReading && Boolean(isPassed),
-      translationEligibilityHint: isReading && isPassed ? 'Đã mở khóa dịch bài đọc tiếng Việt' : null,
+      answerReviewAvailable,
+      canViewAnswers: answerReviewAvailable,
+      answerReviewLockedReason,
+      translationEligible,
+      translationEligibilityHint: translationEligible ? 'Đã mở khóa dịch bài đọc tiếng Việt' : null,
       translation: {
-        available: isReading && Boolean(isPassed),
+        available: translationEligible,
         unlockedPassageIds,
       },
       partBreakdown,
@@ -2177,6 +2406,7 @@ export class ExamAttemptsService {
         partId: att.partId ? extractObjectId(att.partId) : null,
         partTitle: null,
         status: att.status,
+        mockExamSessionId: att.mockExamSessionId ? extractObjectId(att.mockExamSessionId) : null,
         scorePercent: att.scorePercent ?? null,
         passed: att.passed ?? null,
         startedAt: att.startedAt ? att.startedAt.toISOString() : null,
@@ -2262,20 +2492,20 @@ export class ExamAttemptsService {
       contentHtml: part.contentHtml || null,
       audioAsset: (part.audioAssetId || part.audioPlaybackUrl)
         ? {
-            assetId: part.audioAssetId ? extractObjectId(part.audioAssetId) : `audio-part-${part.ordinal}`,
-            playbackUrl: part.audioPlaybackUrl || undefined,
-            durationSeconds: part.durationSeconds || undefined,
-            allowPause: part.audioAllowPause ?? true,
-            allowSeek: part.audioAllowSeek ?? true,
-            maxPlayCount: part.audioMaxPlayCount ?? null,
-            mimeType: 'audio/wav',
-          }
+          assetId: part.audioAssetId ? extractObjectId(part.audioAssetId) : `audio-part-${part.ordinal}`,
+          playbackUrl: part.audioPlaybackUrl || undefined,
+          durationSeconds: part.durationSeconds || undefined,
+          allowPause: part.audioAllowPause ?? true,
+          allowSeek: part.audioAllowSeek ?? true,
+          maxPlayCount: part.audioMaxPlayCount ?? null,
+          mimeType: 'audio/wav',
+        }
         : undefined,
       audio: (part.audioAssetId || part.audioPlaybackUrl)
         ? {
-            assetId: part.audioAssetId ? extractObjectId(part.audioAssetId) : `audio-part-${part.ordinal}`,
-            playbackUrl: part.audioPlaybackUrl,
-          }
+          assetId: part.audioAssetId ? extractObjectId(part.audioAssetId) : `audio-part-${part.ordinal}`,
+          playbackUrl: part.audioPlaybackUrl,
+        }
         : null,
       durationSeconds: part.durationSeconds || undefined,
       questionCount: totalPartQuestions,
@@ -2370,6 +2600,7 @@ export class ExamAttemptsService {
       mode: raw.mode,
       partId: raw.partId ? extractObjectId(raw.partId) : null,
       studentAssignmentId: raw.studentAssignmentId ? extractObjectId(raw.studentAssignmentId) : null,
+      mockExamSessionId: raw.mockExamSessionId ? extractObjectId(raw.mockExamSessionId) : null,
       strictExamMode: Boolean(linkedAssignment?.strictExamMode),
       status: raw.status,
       startedAt: raw.startedAt instanceof Date ? raw.startedAt.toISOString() : new Date(raw.startedAt).toISOString(),

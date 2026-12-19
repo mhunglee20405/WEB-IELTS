@@ -11,6 +11,10 @@ import {
   StudentStudyDaily,
   StudentStudyDailySchema,
 } from 'src/database/schemas/student-study-daily.schema';
+import {
+  MockExamParticipation,
+  MockExamParticipationSchema,
+} from 'src/database/schemas/mock-exam-participation.schema';
 import { StudySessionsController } from './study-sessions.controller';
 import { StudySessionsService } from './study-sessions.service';
 
@@ -22,6 +26,7 @@ import { StudySessionsService } from './study-sessions.service';
       { name: Course.name, schema: CourseSchema },
       { name: Enrollment.name, schema: EnrollmentSchema },
       { name: Lesson.name, schema: LessonSchema },
+      { name: MockExamParticipation.name, schema: MockExamParticipationSchema },
     ]),
   ],
   controllers: [StudySessionsController],
