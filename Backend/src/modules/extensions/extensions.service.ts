@@ -360,6 +360,23 @@ export class ExtensionsService {
             );
           }
 
+          if (typeof this.extensionModel.findOne === 'function') {
+            const pendingQ = this.extensionModel.findOne({
+              studentAssignmentId: txSa._id,
+              status: ExtensionRequestStatus.PENDING,
+            });
+            const boundPendingQ =
+              pendingQ && typeof (pendingQ as any).session === 'function'
+                ? (pendingQ as any).session(session)
+                : pendingQ;
+            const existingPending = await this.execOptional<any>(boundPendingQ);
+            if (existingPending) {
+              throw new ConflictException(
+                'Bài tập này đã có yêu cầu gia hạn đang chờ giảng viên xét duyệt.',
+              );
+            }
+          }
+
           const requestDoc = new this.extensionModel({
             studentAssignmentId: txSa._id,
             studentId: student._id,
@@ -370,7 +387,16 @@ export class ExtensionsService {
             status: ExtensionRequestStatus.PENDING,
           });
 
-          createdRequest = await requestDoc.save({ session });
+          try {
+            createdRequest = await requestDoc.save({ session });
+          } catch (err: any) {
+            if (err?.code === 11000) {
+              throw new ConflictException(
+                'Bài tập này đã có yêu cầu gia hạn đang chờ giảng viên xét duyệt.',
+              );
+            }
+            throw err;
+          }
           return;
         }
 
@@ -424,6 +450,13 @@ export class ExtensionsService {
           await txSa.save({ session });
         }
       });
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        throw new ConflictException(
+          'Bài tập này đã có yêu cầu gia hạn đang chờ giảng viên xét duyệt.',
+        );
+      }
+      throw err;
     } finally {
       await session.endSession();
     }

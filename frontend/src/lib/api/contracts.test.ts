@@ -181,6 +181,18 @@ describe("API contracts, error normalization & security invariants", () => {
     expect(reqOverdue.status).toBe("pending");
     expect(reqOverdue.grantedDueAt).toBeUndefined();
 
+    // Duplicate overdue request while PENDING -> 409 EXTENSION_ALREADY_PENDING
+    await expect(
+      dispatchMockRequest({
+        method: "POST",
+        path: "/student-assignments/sa-04/extensions",
+        body: createPayload,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: "EXTENSION_ALREADY_PENDING",
+    });
+
     // 3rd pre-deadline request in same VN month (sa-05) -> 3/3 auto-approved
     const req3 = await dispatchMockRequest<ExtensionRequestItem>({
       method: "POST",

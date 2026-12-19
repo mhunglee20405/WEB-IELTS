@@ -416,6 +416,48 @@ describe('ExtensionsService', () => {
         expect.objectContaining({ action: 'EXTENSION_MANUAL_REQUESTED' }),
       );
 
+      // Duplicate overdue request while PENDING -> 409 ConflictException (both findOne pre-check and Mongo 11000 fallback)
+      extensionModel.findOne.mockReturnValueOnce({
+        session: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({ _id: requestId, status: ExtensionRequestStatus.PENDING }),
+        }),
+      });
+      await expect(
+        manualService.create(
+          {
+            studentAssignmentId: studentAssignmentId.toHexString(),
+            requestedDeadlineAt: nextDue.toISOString(),
+            reason: 'Gửi trùng lần 2 khi yêu cầu đầu đang chờ duyệt.',
+          },
+          studentActor,
+        ),
+      ).rejects.toThrow(ConflictException);
+
+      // Race fallback: findOne returns null, save throws Mongo duplicate key 11000 -> translated to 409 ConflictException
+      extensionModel.findOne.mockReturnValueOnce({
+        session: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }),
+      });
+      const origExtModel = (manualService as any).extensionModel;
+      const dupSaveErr: any = Object.assign(new Error('E11000 duplicate key error'), { code: 11000 });
+      (manualService as any).extensionModel = Object.assign(
+        function (this: any, dto: any) {
+          Object.assign(this, dto);
+          this.save = jest.fn().mockRejectedValue(dupSaveErr);
+        },
+        { findOne: origExtModel.findOne, findById: origExtModel.findById, findOneAndUpdate: origExtModel.findOneAndUpdate },
+      );
+      await expect(
+        manualService.create(
+          {
+            studentAssignmentId: studentAssignmentId.toHexString(),
+            requestedDeadlineAt: nextDue.toISOString(),
+            reason: 'Race condition gặp Mongo 11000 phải trả 409.',
+          },
+          studentActor,
+        ),
+      ).rejects.toThrow(ConflictException);
+      (manualService as any).extensionModel = origExtModel;
+
       // Now teacher explicitly approves the pending manual request -> shifts deadline, reverses +1 penalty, clears penaltyAppliedAt
       const pendingDoc: any = {
         _id: requestId,

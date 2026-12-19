@@ -2537,6 +2537,19 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
           });
         }
 
+        const alreadyPending = mockState.extensions.some(
+          (ext) => ext.studentAssignmentId === saId && ext.status === "pending",
+        );
+        if (alreadyPending) {
+          throw new ApiError({
+            statusCode: 409,
+            code: "EXTENSION_ALREADY_PENDING",
+            message: "Bài tập này đã có yêu cầu gia hạn đang chờ giảng viên xét duyệt.",
+            requestId: `mock-ext-dup-${Date.now()}`,
+            timestamp: nowIso,
+          });
+        }
+
         const manualExtId = `ext-${Date.now()}-${++mockExtensionSeq}`;
         const createdManual: ExtensionRequestItem = {
           id: manualExtId,
