@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Patch,
   Delete,
   Param,
@@ -17,6 +18,11 @@ import { LessonsService } from './lessons.service';
 import { CreateLessonDto } from './dto/create-lesson.dto';
 import { UpdateLessonDto } from './dto/update-lesson.dto';
 import { LessonQueryDto } from './dto/lesson-query.dto';
+import {
+  CalendarFeedQueryDto,
+  CancelLessonDto,
+  UpdateLessonAttendanceDto,
+} from './dto/lesson-attendance.dto';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
@@ -91,6 +97,59 @@ export class LessonsController {
     return this.lessonsService.findMine(actor, query);
   }
 
+  // ── GET /lessons/calendar-feed (MUST precede GET /lessons/:id) ─────────
+  @Get('lessons/calendar-feed')
+  @ApiOperation({
+    summary: 'Unified calendar feed merging lessons, assignment deadlines, and mock exams',
+  })
+  getCalendarFeed(
+    @CurrentUser() actor: UserDocument,
+    @Query() query: CalendarFeedQueryDto,
+  ) {
+    return this.lessonsService.getCalendarFeed(actor, query);
+  }
+
+  // ── GET /lessons/:id/attendance ───────────────────────────────────────
+  @Get('lessons/:id/attendance')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Get lesson attendance roster (Admin or course Teacher)' })
+  @ApiParam({ name: 'id', description: 'Lesson ObjectId' })
+  getAttendance(@Param('id') id: string, @CurrentUser() actor: UserDocument) {
+    return this.lessonsService.getAttendance(id, actor);
+  }
+
+  // ── PUT /lessons/:id/attendance ───────────────────────────────────────
+  @Put('lessons/:id/attendance')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Update 1-click lesson attendance (never creates PenaltyTransaction)',
+  })
+  @ApiParam({ name: 'id', description: 'Lesson ObjectId' })
+  updateAttendance(
+    @Param('id') id: string,
+    @Body() dto: UpdateLessonAttendanceDto,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.lessonsService.updateAttendance(id, dto, actor);
+  }
+
+  // ── POST /lessons/:id/cancel ──────────────────────────────────────────
+  @Post('lessons/:id/cancel')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Cancel a lesson with optional reason and linked makeup lesson (Admin or course Teacher)',
+  })
+  @ApiParam({ name: 'id', description: 'Lesson ObjectId' })
+  cancelLesson(
+    @Param('id') id: string,
+    @Body() dto: CancelLessonDto,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.lessonsService.cancelLesson(id, dto, actor);
+  }
+
   // ── GET /lessons/:id ──────────────────────────────────────────────────
   @Get('lessons/:id')
   @ApiOperation({ summary: 'Get lesson by ID (scoped by role)' })
@@ -118,8 +177,12 @@ export class LessonsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cancel a lesson (soft-cancel, preserves history)' })
   @ApiParam({ name: 'id', description: 'Lesson ObjectId' })
-  cancel(@Param('id') id: string, @CurrentUser() actor: UserDocument) {
-    return this.lessonsService.cancel(id, actor);
+  cancel(
+    @Param('id') id: string,
+    @CurrentUser() actor: UserDocument,
+    @Body() dto?: CancelLessonDto,
+  ) {
+    return this.lessonsService.cancelLesson(id, dto, actor);
   }
 
   // ── DELETE /lessons/:id ───────────────────────────────────────────────

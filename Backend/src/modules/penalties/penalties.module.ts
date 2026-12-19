@@ -17,6 +17,7 @@ import {
 import { Assignment, AssignmentSchema } from 'src/database/schemas/assignment.schema';
 import { Course, CourseSchema } from 'src/database/schemas/course.schema';
 import { Enrollment, EnrollmentSchema } from 'src/database/schemas/enrollment.schema';
+import { Lesson, LessonSchema } from 'src/database/schemas/lesson.schema';
 import { User, UserSchema } from 'src/database/schemas/user.schema';
 import { AuditModule } from 'src/modules/audit/audit.module';
 
@@ -29,6 +30,7 @@ import { AuditModule } from 'src/modules/audit/audit.module';
       { name: Assignment.name, schema: AssignmentSchema },
       { name: Course.name, schema: CourseSchema },
       { name: Enrollment.name, schema: EnrollmentSchema },
+      { name: Lesson.name, schema: LessonSchema },
       { name: User.name, schema: UserSchema },
     ]),
     AuditModule,

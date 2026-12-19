@@ -24,13 +24,41 @@ import {
 import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.schema';
 import { Course, CourseDocument } from 'src/database/schemas/course.schema';
 import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
+import { Lesson, LessonDocument } from 'src/database/schemas/lesson.schema';
 import { User, UserDocument } from 'src/database/schemas/user.schema';
-import { EnrollmentStatus, UserRole } from 'src/database/schemas/enums';
+import { CourseStatus, EnrollmentStatus, LessonStatus, UserRole } from 'src/database/schemas/enums';
 import { ReversePenaltyDto } from './dto/reverse-penalty.dto';
 import { PenaltyQueryDto } from './dto/penalty-query.dto';
-import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { createVnMonthBounds, formatVnDateTime } from 'src/common/utils/timezone.util';
 import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { AuditService } from 'src/modules/audit/audit.service';
+
+export interface CourseAttendanceSession {
+  lessonId: string;
+  title: string;
+  dateVn: string;
+  state: 'PRESENT' | 'ABSENT' | 'CANCELLED';
+}
+
+export interface CourseAttendanceSummary {
+  courseId: string;
+  courseTitle: string;
+  attendedCount: number;
+  completedLessonsCount: number;
+  absentCount: number;
+  cancelledCount: number;
+  recentSessions: CourseAttendanceSession[];
+}
+
+export interface StudentPenaltyAndAttendanceSummary {
+  month: string;
+  activeMonthPoints: number;
+  monthlyRecordedCount: number;
+  monthlyReversedCount: number;
+  nextResetDateVn: string;
+  transactions: ReturnType<PenaltiesService['formatTransaction']>[];
+  courseAttendance: CourseAttendanceSummary[];
+}
 
 export function extractObjectId(ref: unknown): string {
   if (ref instanceof Types.ObjectId) {
@@ -62,6 +90,9 @@ export class PenaltiesService {
     @Optional()
     @InjectModel(Assignment.name)
     private assignmentModel?: Model<AssignmentDocument>,
+    @Optional()
+    @InjectModel(Lesson.name)
+    private lessonModel?: Model<LessonDocument>,
   ) {}
 
   private async execOptionalQuery<T>(query: any): Promise<T> {
@@ -142,6 +173,214 @@ export class PenaltiesService {
       page,
       limit,
       totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async getStudentMonthlySummary(
+    student: UserDocument,
+    monthParam?: string,
+  ): Promise<StudentPenaltyAndAttendanceSummary> {
+    if (!hasRole(student, UserRole.STUDENT)) {
+      throw new ForbiddenException('Only students can view their monthly penalty summary');
+    }
+
+    const now = new Date();
+    const month = monthParam?.trim() || formatVnDateTime(now).slice(0, 7);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      throw new BadRequestException('month must be formatted as YYYY-MM');
+    }
+
+    const [yearNum, monthNum] = month.split('-').map(Number);
+    const { startOfMonth, endOfMonth } = createVnMonthBounds(`${month}-01T00:00:00+07:00`);
+    const nextYear = monthNum === 12 ? yearNum + 1 : yearNum;
+    const nextMonth = monthNum === 12 ? 1 : monthNum + 1;
+    const nextResetDateVn = `01/${String(nextMonth).padStart(2, '0')}/${nextYear}`;
+
+    const rawPenaltyQuery = this.penaltyModel
+      .find({
+        studentId: student._id,
+        deltaPoints: { $gt: 0 },
+        createdAt: { $gte: startOfMonth, $lte: endOfMonth },
+      })
+      .populate([
+        {
+          path: 'studentAssignmentId',
+          select: 'effectiveDeadlineAt assignmentId',
+          populate: {
+            path: 'assignmentId',
+            select: 'title courseId',
+            populate: { path: 'courseId', select: 'title code' },
+          },
+        },
+        { path: 'actorId', select: 'fullName email' },
+        { path: 'reversedBy', select: 'fullName email' },
+      ]);
+    const sortedPenaltyQuery =
+      typeof (rawPenaltyQuery as any)?.sort === 'function'
+        ? (rawPenaltyQuery as any).sort({ createdAt: -1 })
+        : rawPenaltyQuery;
+    const rawDocs: PenaltyTransactionDocument[] =
+      (await this.execOptionalQuery(sortedPenaltyQuery)) || [];
+
+    const startMs = startOfMonth.getTime();
+    const endMs = endOfMonth.getTime();
+    const primaryDocs = rawDocs.filter((doc: any) => {
+      const pts = Number(doc?.deltaPoints ?? 0);
+      if (pts <= 0) return false;
+      const createdAtVal = doc?.createdAt;
+      if (!createdAtVal) return false;
+      const createdMs =
+        createdAtVal instanceof Date ? createdAtVal.getTime() : Date.parse(String(createdAtVal));
+      return Number.isFinite(createdMs) && createdMs >= startMs && createdMs <= endMs;
+    });
+
+    const transactions = primaryDocs.map((doc) => this.formatTransaction(doc));
+    const monthlyRecordedCount = transactions.length;
+    const monthlyReversedCount = transactions.filter((t) => t.reversed).length;
+    const activeMonthPoints = transactions
+      .filter((t) => !t.reversed)
+      .reduce((sum, t) => sum + Math.max(0, Number(t.deltaPoints ?? t.points ?? 0)), 0);
+
+    const studentIdStr = extractObjectId(student._id);
+    const courseAttendance: CourseAttendanceSummary[] = [];
+
+    const enrollmentQuery = this.enrollmentModel.find({
+      studentId: student._id,
+      status: { $in: [EnrollmentStatus.ACTIVE, EnrollmentStatus.COMPLETED] },
+    });
+    const enrollmentSelected =
+      typeof (enrollmentQuery as any)?.select === 'function'
+        ? (enrollmentQuery as any).select('courseId status')
+        : enrollmentQuery;
+    const enrollments: any[] = (await this.execOptionalQuery(enrollmentSelected)) || [];
+
+    const courseIdMap = new Map<string, Types.ObjectId>();
+    for (const enr of enrollments) {
+      const cid = enr?.courseId ? extractObjectId(enr.courseId) : '';
+      if (cid && Types.ObjectId.isValid(cid)) {
+        courseIdMap.set(cid, new Types.ObjectId(cid));
+      }
+    }
+    const courseIds = Array.from(courseIdMap.values());
+
+    if (courseIds.length > 0) {
+      const courseQuery = this.courseModel.find({
+        _id: { $in: courseIds },
+        status: { $ne: CourseStatus.DRAFT },
+      });
+      const courseSelected =
+        typeof (courseQuery as any)?.select === 'function'
+          ? (courseQuery as any).select('_id title code status')
+          : courseQuery;
+      const courseDocs: any[] = (await this.execOptionalQuery(courseSelected)) || [];
+
+      const lessonsByCourse = new Map<string, any[]>();
+      if (this.lessonModel && typeof this.lessonModel.find === 'function') {
+        const lessonQuery = this.lessonModel.find({
+          courseId: { $in: courseDocs.map((c) => c._id) },
+          deletedAt: null,
+        });
+        const lessonSelected =
+          typeof (lessonQuery as any)?.select === 'function'
+            ? (lessonQuery as any).select('_id courseId title startAt endAt status absentStudentIds deletedAt')
+            : lessonQuery;
+        const lessonSorted =
+          typeof (lessonSelected as any)?.sort === 'function'
+            ? (lessonSelected as any).sort({ startAt: -1 })
+            : lessonSelected;
+        const lessonDocs: any[] = (await this.execOptionalQuery(lessonSorted)) || [];
+
+        const nowMs = now.getTime();
+        for (const lesson of lessonDocs) {
+          if (lesson?.deletedAt) continue;
+          const cid = lesson?.courseId ? extractObjectId(lesson.courseId) : '';
+          if (!cid) continue;
+          const endMsVal =
+            lesson?.endAt instanceof Date
+              ? lesson.endAt.getTime()
+              : lesson?.endAt
+                ? Date.parse(String(lesson.endAt))
+                : NaN;
+          const isEligible =
+            lesson?.status === LessonStatus.CANCELLED ||
+            lesson?.status === LessonStatus.COMPLETED ||
+            (Number.isFinite(endMsVal) && endMsVal <= nowMs);
+          if (!isEligible) continue;
+          const list = lessonsByCourse.get(cid) ?? [];
+          list.push(lesson);
+          lessonsByCourse.set(cid, list);
+        }
+      }
+
+      for (const course of courseDocs) {
+        const cid = extractObjectId(course._id);
+        const courseTitle = String(course.title || course.code || '');
+        const lessons = (lessonsByCourse.get(cid) ?? []).sort((a, b) => {
+          const aMs = a?.startAt instanceof Date ? a.startAt.getTime() : Date.parse(String(a?.startAt ?? ''));
+          const bMs = b?.startAt instanceof Date ? b.startAt.getTime() : Date.parse(String(b?.startAt ?? ''));
+          return (Number.isFinite(bMs) ? bMs : 0) - (Number.isFinite(aMs) ? aMs : 0);
+        });
+
+        let attendedCount = 0;
+        let completedLessonsCount = 0;
+        let absentCount = 0;
+        let cancelledCount = 0;
+        const recentSessions: CourseAttendanceSession[] = [];
+
+        for (const lesson of lessons) {
+          const lid = extractObjectId(lesson._id);
+          const dateVn = lesson?.startAt ? formatVnDateTime(lesson.startAt).slice(0, 10) : '';
+          let state: CourseAttendanceSession['state'];
+
+          if (lesson?.status === LessonStatus.CANCELLED) {
+            cancelledCount += 1;
+            state = 'CANCELLED';
+          } else {
+            completedLessonsCount += 1;
+            const absentIds = new Set<string>(
+              ((lesson as { absentStudentIds?: unknown[] }).absentStudentIds ?? [])
+                .filter(Boolean)
+                .map(extractObjectId),
+            );
+            if (absentIds.has(studentIdStr)) {
+              absentCount += 1;
+              state = 'ABSENT';
+            } else {
+              attendedCount += 1;
+              state = 'PRESENT';
+            }
+          }
+
+          if (recentSessions.length < 10) {
+            recentSessions.push({
+              lessonId: lid,
+              title: String(lesson?.title ?? 'Buổi học'),
+              dateVn,
+              state,
+            });
+          }
+        }
+
+        courseAttendance.push({
+          courseId: cid,
+          courseTitle,
+          attendedCount,
+          completedLessonsCount,
+          absentCount,
+          cancelledCount,
+          recentSessions,
+        });
+      }
+    }
+
+    return {
+      month,
+      activeMonthPoints,
+      monthlyRecordedCount,
+      monthlyReversedCount,
+      nextResetDateVn,
+      transactions,
+      courseAttendance,
     };
   }
 
@@ -541,9 +780,13 @@ export class PenaltiesService {
       studentId: extractObjectId(raw.studentId),
       studentName,
       student: studentObj || undefined,
-      studentAssignmentId: extractObjectId(raw.studentAssignmentId),
+      studentAssignmentId: raw.studentAssignmentId ? extractObjectId(raw.studentAssignmentId) : '',
       studentAssignment: studentAssignmentObj || undefined,
-      assignmentId: assignmentObj ? extractObjectId(assignmentObj._id) : extractObjectId(raw.studentAssignmentId),
+      assignmentId: assignmentObj
+        ? extractObjectId(assignmentObj._id)
+        : raw.studentAssignmentId
+          ? extractObjectId(raw.studentAssignmentId)
+          : '',
       assignmentTitle,
       courseTitle,
       deltaPoints: raw.deltaPoints,
@@ -559,6 +802,7 @@ export class PenaltiesService {
       isReversed,
       reversedAt,
       reversedBy: isReversed ? reversedByName : undefined,
+      reversedByName: isReversed ? reversedByName : undefined,
       reversalReason,
       idempotencyKey: raw.idempotencyKey,
       actorId: raw.actorId ? extractObjectId(raw.actorId) : undefined,

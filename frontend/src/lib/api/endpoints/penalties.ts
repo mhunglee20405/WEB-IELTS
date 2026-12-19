@@ -1,10 +1,12 @@
 import { apiRequest, buildQueryString } from "../client";
+import { StudentPenaltyAndAttendanceSummarySchema } from "../schemas";
 import type {
   PaginatedResponse,
   PenaltyQuery,
   PenaltyRecord,
   PenaltySummary,
   ReversePenaltyRequest,
+  StudentPenaltyAndAttendanceSummary,
 } from "../types";
 
 export const penaltiesApi = {
@@ -21,6 +23,15 @@ export const penaltiesApi = {
       method: "GET",
       path: "/penalties/mine",
     });
+  },
+
+  async getMySummary(month?: string): Promise<StudentPenaltyAndAttendanceSummary> {
+    const qs = buildQueryString(month ? { month } : {});
+    const res = await apiRequest<unknown>({
+      method: "GET",
+      path: `/penalties/my-summary${qs}`,
+    });
+    return StudentPenaltyAndAttendanceSummarySchema.parse(res);
   },
 
   getByStudent(studentId: string): Promise<PenaltySummary> {

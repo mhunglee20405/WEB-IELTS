@@ -83,4 +83,11 @@ export class UpdateLessonDto {
   @IsOptional()
   @IsString()
   timezone?: string;
+
+  @ApiPropertyOptional({ example: 'Giáo viên bận công tác' })
+  @Transform(emptyToUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  cancelReason?: string;
 }

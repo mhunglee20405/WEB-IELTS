@@ -236,6 +236,77 @@ export interface Lesson {
   endAtVn?: string;
   timezone: string;
   meetUrl?: string;
+  absentStudentIds?: string[];
+  attendanceUpdatedAt?: string | null;
+  attendanceUpdatedBy?: string | null;
+  cancelReason?: string;
+  makeupForLessonId?: string;
+  isMakeup?: boolean;
+}
+
+export interface LessonAttendanceStudent {
+  studentId: string;
+  fullName: string;
+  isAbsent: boolean;
+}
+
+export interface LessonAttendanceSummary {
+  lessonId: string;
+  courseId: string;
+  title: string;
+  status: LessonStatus;
+  presentCount: number;
+  absentCount: number;
+  attendanceUpdatedAt?: string | null;
+  attendanceUpdatedBy?: string | null;
+  students: LessonAttendanceStudent[];
+}
+
+export interface UpdateLessonAttendanceRequest {
+  absentStudentIds: string[];
+}
+
+export interface CancelLessonRequest {
+  reason?: string;
+  makeupStartAt?: string;
+  makeupEndAt?: string;
+  makeupTitle?: string;
+}
+
+export interface CancelLessonResponse extends Lesson {
+  makeupLesson?: Lesson | null;
+}
+
+export type CalendarEventKind = "LESSON" | "ASSIGNMENT_DEADLINE" | "MOCK_EXAM";
+export type CalendarEventAttendanceState = "PRESENT" | "ABSENT" | "CANCELLED" | "UPCOMING";
+
+export interface UnifiedCalendarEvent {
+  id: string;
+  kind: CalendarEventKind;
+  startAt: string;
+  endAt?: string;
+  courseId?: string;
+  courseTitle?: string;
+  title: string;
+  status: string;
+  meetUrl?: string | null;
+  meetUnlocked?: boolean;
+  isMakeup?: boolean;
+  attendanceState?: CalendarEventAttendanceState;
+  ctaHref?: string;
+  ctaLabel?: string;
+}
+
+export interface UnifiedCalendarFeedResponse {
+  from: string;
+  to: string;
+  events: UnifiedCalendarEvent[];
+}
+
+export interface CalendarFeedQuery {
+  from?: string;
+  to?: string;
+  courseId?: string;
 }
 
 export interface CreateLessonRequest {
@@ -265,6 +336,7 @@ export interface UpdateLessonRequest {
   endTime?: string;
   timezone?: string;
   meetUrl?: string;
+  cancelReason?: string;
 }
 
 export type ExerciseType = "reading" | "listening" | "vocabulary" | "grammar";
@@ -639,15 +711,51 @@ export interface PenaltyRecord {
   studentId: string;
   studentName?: string;
   studentAssignmentId: string;
+  assignmentId?: string;
   assignmentTitle: string;
   courseTitle?: string;
+  deltaPoints?: number;
   points: number;
   reason: string;
   occurredAt: string;
   reversed: boolean;
+  isReversed?: boolean;
   reversedAt?: string;
   reversedBy?: string;
+  reversedByName?: string;
   reversalReason?: string;
+  createdAtVn?: string;
+}
+
+export type PenaltyHistoryItem = PenaltyRecord;
+
+export type CourseAttendanceSessionState = "PRESENT" | "ABSENT" | "CANCELLED";
+
+export interface CourseAttendanceSession {
+  lessonId: string;
+  title: string;
+  dateVn: string;
+  state: CourseAttendanceSessionState;
+}
+
+export interface CourseAttendanceSummary {
+  courseId: string;
+  courseTitle: string;
+  attendedCount: number;
+  completedLessonsCount: number;
+  absentCount: number;
+  cancelledCount: number;
+  recentSessions: CourseAttendanceSession[];
+}
+
+export interface StudentPenaltyAndAttendanceSummary {
+  month: string;
+  activeMonthPoints: number;
+  monthlyRecordedCount: number;
+  monthlyReversedCount: number;
+  nextResetDateVn: string;
+  transactions: PenaltyHistoryItem[];
+  courseAttendance: CourseAttendanceSummary[];
 }
 
 export interface PenaltySummary {

@@ -47,6 +47,21 @@ export class Lesson {
   @Prop({ trim: true })
   scheduleSlotKey?: string;
 
+  @Prop({ type: [Types.ObjectId], ref: 'User', default: [] })
+  absentStudentIds: Types.ObjectId[];
+
+  @Prop()
+  attendanceUpdatedAt?: Date;
+
+  @Prop({ type: Types.ObjectId, ref: 'User' })
+  attendanceUpdatedBy?: Types.ObjectId;
+
+  @Prop({ trim: true })
+  cancelReason?: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'Lesson' })
+  makeupForLessonId?: Types.ObjectId;
+
   @Prop()
   deletedAt?: Date;
 

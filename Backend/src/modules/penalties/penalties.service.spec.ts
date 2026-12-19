@@ -696,5 +696,230 @@ describe('PenaltiesService', () => {
       );
     });
   });
+
+  describe('getStudentMonthlySummary (Task 5)', () => {
+    it('counts only transactions inside createVnMonthBounds(month), excludes reversed from activeMonthPoints, computes nextResetDateVn=01/01/2027 for 2026-12, and distinguishes ABSENT from CANCELLED per course', async () => {
+      const { Lesson } = await import('src/database/schemas/lesson.schema');
+      const { EnrollmentStatus, LessonStatus } = await import('src/database/schemas/enums');
+
+      const courseId = new Types.ObjectId();
+      const decActiveTxId = new Types.ObjectId();
+      const decReversedTxId = new Types.ObjectId();
+      const decReversalCompId = new Types.ObjectId();
+      const novTxId = new Types.ObjectId();
+      const sa1Id = new Types.ObjectId();
+      const sa2Id = new Types.ObjectId();
+
+      const presentLessonId = new Types.ObjectId();
+      const absentLessonId = new Types.ObjectId();
+      const cancelledLessonId = new Types.ObjectId();
+      const futureLessonId = new Types.ObjectId();
+
+      const penaltyDocs = [
+        {
+          _id: decActiveTxId,
+          studentId,
+          studentAssignmentId: {
+            _id: sa1Id,
+            assignmentId: {
+              _id: new Types.ObjectId(),
+              title: 'Reading Passage 2',
+              courseId: { _id: courseId, code: 'I65', title: 'IELTS 6.5' },
+            },
+          },
+          deltaPoints: 1,
+          reason: 'Assignment overdue beyond effective deadline',
+          isReversed: false,
+          createdAt: new Date('2026-12-01T00:00:00.000Z'), // 07:00 VN on 2026-12-01
+          toObject: function () {
+            return this;
+          },
+        },
+        {
+          _id: decReversedTxId,
+          studentId,
+          studentAssignmentId: {
+            _id: sa2Id,
+            assignmentId: {
+              _id: new Types.ObjectId(),
+              title: 'Listening Section 1',
+              courseId: { _id: courseId, code: 'I65', title: 'IELTS 6.5' },
+            },
+          },
+          deltaPoints: 1,
+          reason: 'Overdue deadline',
+          isReversed: true,
+          reversedAt: new Date('2026-12-10T05:00:00.000Z'),
+          reversedBy: { _id: teacherId, fullName: 'Cô Lan', email: 'lan@test.com' },
+          reversalReason: 'Học viên có giấy phép ốm',
+          createdAt: new Date('2026-12-09T10:00:00.000Z'),
+          toObject: function () {
+            return this;
+          },
+        },
+        {
+          _id: decReversalCompId,
+          studentId,
+          studentAssignmentId: sa2Id,
+          deltaPoints: -1,
+          reason: '[REVERSAL] Học viên có giấy phép ốm',
+          reversedTransactionId: decReversedTxId,
+          createdAt: new Date('2026-12-10T05:00:00.000Z'),
+          toObject: function () {
+            return this;
+          },
+        },
+        {
+          _id: novTxId,
+          studentId,
+          studentAssignmentId: sa1Id,
+          deltaPoints: 1,
+          reason: 'November penalty',
+          isReversed: false,
+          // 2026-11-30T16:59:59.999Z === 2026-11-30T23:59:59.999+07:00 (still November in VN!)
+          createdAt: new Date('2026-11-30T16:59:59.999Z'),
+          toObject: function () {
+            return this;
+          },
+        },
+      ];
+
+      penaltyModel.find.mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue(penaltyDocs),
+          }),
+        }),
+      });
+
+      enrollmentModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            { courseId, status: EnrollmentStatus.ACTIVE },
+          ]),
+        }),
+      });
+
+      courseModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            { _id: courseId, code: 'I65', title: 'IELTS 6.5' },
+          ]),
+        }),
+      });
+
+      const nowMs = Date.now();
+      const lessonModelMock = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            sort: jest.fn().mockReturnValue({
+              exec: jest.fn().mockResolvedValue([
+                {
+                  _id: presentLessonId,
+                  courseId,
+                  title: 'Buổi 1',
+                  startAt: new Date(nowMs - 10 * 86400_000),
+                  endAt: new Date(nowMs - 10 * 86400_000 + 5400_000),
+                  status: LessonStatus.COMPLETED,
+                  absentStudentIds: [],
+                  deletedAt: null,
+                },
+                {
+                  _id: absentLessonId,
+                  courseId,
+                  title: 'Buổi 2',
+                  startAt: new Date(nowMs - 7 * 86400_000),
+                  endAt: new Date(nowMs - 7 * 86400_000 + 5400_000),
+                  status: LessonStatus.SCHEDULED, // past endAt counts as completed
+                  absentStudentIds: [studentId],
+                  deletedAt: null,
+                },
+                {
+                  _id: cancelledLessonId,
+                  courseId,
+                  title: 'Buổi 3',
+                  startAt: new Date(nowMs - 5 * 86400_000),
+                  endAt: new Date(nowMs - 5 * 86400_000 + 5400_000),
+                  status: LessonStatus.CANCELLED,
+                  absentStudentIds: [studentId], // must NEVER count as absence
+                  deletedAt: null,
+                },
+                {
+                  _id: futureLessonId,
+                  courseId,
+                  title: 'Buổi 4 (tương lai)',
+                  startAt: new Date(nowMs + 2 * 86400_000),
+                  endAt: new Date(nowMs + 2 * 86400_000 + 5400_000),
+                  status: LessonStatus.SCHEDULED,
+                  absentStudentIds: [],
+                  deletedAt: null,
+                },
+              ]),
+            }),
+          }),
+        }),
+      };
+
+      const summaryModule: TestingModule = await Test.createTestingModule({
+        providers: [
+          PenaltiesService,
+          { provide: getModelToken(PenaltyTransaction.name), useValue: penaltyModel },
+          { provide: getModelToken(StudentProfile.name), useValue: studentProfileModel },
+          { provide: getModelToken(StudentAssignment.name), useValue: studentAssignmentModel },
+          { provide: getModelToken(Course.name), useValue: courseModel },
+          { provide: getModelToken(Enrollment.name), useValue: enrollmentModel },
+          { provide: getModelToken(Lesson.name), useValue: lessonModelMock },
+          { provide: getConnectionToken(), useValue: connection },
+        ],
+      }).compile();
+      const summaryService = summaryModule.get<PenaltiesService>(PenaltiesService);
+
+      const summary = await (summaryService as any).getStudentMonthlySummary(
+        studentActor,
+        '2026-12',
+      );
+
+      expect(summary.month).toBe('2026-12');
+      expect(summary.nextResetDateVn).toBe('01/01/2027');
+      expect(summary.activeMonthPoints).toBe(1);
+      expect(summary.monthlyRecordedCount).toBe(2);
+      expect(summary.monthlyReversedCount).toBe(1);
+      expect(summary.transactions).toHaveLength(2);
+      expect(summary.transactions.find((t: any) => t.id === decReversedTxId.toHexString())).toMatchObject({
+        reversed: true,
+        reversedByName: 'Cô Lan',
+        reversalReason: 'Học viên có giấy phép ốm',
+        studentAssignmentId: sa2Id.toHexString(),
+        assignmentTitle: 'Listening Section 1',
+      });
+
+      expect(summary.courseAttendance).toHaveLength(1);
+      expect(summary.courseAttendance[0]).toMatchObject({
+        courseId: courseId.toHexString(),
+        courseTitle: 'IELTS 6.5',
+        completedLessonsCount: 2,
+        attendedCount: 1,
+        absentCount: 1,
+        cancelledCount: 1,
+      });
+      const states = summary.courseAttendance[0].recentSessions.map((s: any) => ({
+        lessonId: s.lessonId,
+        state: s.state,
+      }));
+      expect(states).toContainEqual({ lessonId: presentLessonId.toHexString(), state: 'PRESENT' });
+      expect(states).toContainEqual({ lessonId: absentLessonId.toHexString(), state: 'ABSENT' });
+      expect(states).toContainEqual({ lessonId: cancelledLessonId.toHexString(), state: 'CANCELLED' });
+      expect(states.find((s: any) => s.lessonId === futureLessonId.toHexString())).toBeUndefined();
+    });
+
+    it('rejects invalid month format with BadRequestException and non-student with ForbiddenException', async () => {
+      await expect(
+        (service as any).getStudentMonthlySummary(studentActor, '2026-13'),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        (service as any).getStudentMonthlySummary(teacherActor, '2026-12'),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
 });
 

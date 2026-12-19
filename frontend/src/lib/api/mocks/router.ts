@@ -12,6 +12,9 @@ import type { BootstrapAdminPayload } from "../endpoints/system";
 import {
   PASS_SCORE_THRESHOLD,
   type AdminResetPasswordRequest,
+  type CancelLessonRequest,
+  type CourseAttendanceSession,
+  type CourseAttendanceSummary,
   type CourseStatus,
   type CreateAssignmentRequest,
   type CreateCourseRequest,
@@ -43,11 +46,13 @@ import {
   type TeacherUnscheduledCourse,
   type TranslationQueueItem,
   type TranslationWorkspace,
+  type UnifiedCalendarEvent,
   type UpdateAcademicPolicyRequest,
   type UpdateAssignmentRequest,
   type UpdateCourseRequest,
   type UpdateExerciseRequest,
   type UpdateFeedbackStatusRequest,
+  type UpdateLessonAttendanceRequest,
   type UpdateLessonRequest,
   type UpdateProfileRequest,
   type UpdateUserRequest,
@@ -1388,6 +1393,324 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime));
     return paginate(items, sp) as T;
   }
+  if (method === "GET" && pathname === "/lessons/calendar-feed") {
+    const user = getCurrentUser();
+    const isAdmin = user.roles.includes("admin");
+    const isTeacher = user.roles.includes("teacher");
+    const isStudent = user.roles.includes("student");
+    const nowMs = Date.now();
+    const nowParts = getZonedDateParts(new Date(nowMs));
+    const defaultFrom = new Date(Date.UTC(nowParts.year, nowParts.month - 1, 1) - 7 * 3600_000);
+    const defaultTo = new Date(Date.UTC(nowParts.year, nowParts.month, 0, 23, 59, 59, 999) - 7 * 3600_000);
+    const fromParam = sp.get("from");
+    const toParam = sp.get("to");
+    const courseIdParam = sp.get("courseId");
+    const fromDate = fromParam ? new Date(fromParam) : defaultFrom;
+    const toDate = toParam ? new Date(toParam) : defaultTo;
+    if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime()) || fromDate > toDate) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "INVALID_DATE_RANGE",
+        message: "Khoảng thời gian from/to không hợp lệ.",
+        requestId: `mock-${Date.now()}`,
+      });
+    }
+
+    const allowedCourses = mockState.courses.filter((c) => {
+      if (c.status === "archived") return false;
+      if (isAdmin) return true;
+      if (isTeacher && c.teacherId === user.id) return true;
+      if (isStudent) {
+        const roster = mockState.courseStudents[c.id] ?? [];
+        const enrolled = roster.some((s) => s.studentId === user.id && s.status !== "inactive");
+        return enrolled && (c.status === "active" || c.status === "upcoming" || c.status === "completed");
+      }
+      return false;
+    });
+
+    if (courseIdParam && !isAdmin && !allowedCourses.some((c) => c.id === courseIdParam)) {
+      throw new ApiError({
+        statusCode: 403,
+        code: "FORBIDDEN",
+        message: "Bạn không có quyền xem lịch của khóa học này.",
+        requestId: `mock-${Date.now()}`,
+      });
+    }
+
+    const targetCourses = courseIdParam
+      ? allowedCourses.filter((c) => c.id === courseIdParam)
+      : allowedCourses;
+    const targetCourseIds = new Set(targetCourses.map((c) => c.id));
+    const courseTitleMap = new Map(targetCourses.map((c) => [c.id, c.title]));
+    const teacherCourseIds = new Set(
+      targetCourses.filter((c) => c.teacherId === user.id).map((c) => c.id),
+    );
+
+    const events: UnifiedCalendarEvent[] = [];
+    const fromMs = fromDate.getTime();
+    const toMs = toDate.getTime();
+
+    for (const lesson of mockState.lessons) {
+      if (!targetCourseIds.has(lesson.courseId)) continue;
+      const startStr = lesson.startAt || lesson.startTime;
+      const endStr = lesson.endAt || lesson.endTime;
+      const startMs = Date.parse(startStr);
+      const endMs = Date.parse(endStr);
+      if (Number.isNaN(startMs) || Number.isNaN(endMs)) continue;
+      if (startMs > toMs || endMs < fromMs) continue;
+
+      const effectiveStatus =
+        lesson.status === "cancelled" || lesson.status === "completed"
+          ? lesson.status
+          : nowMs >= endMs
+            ? "completed"
+            : nowMs >= startMs
+              ? "live"
+              : "scheduled";
+      const meetUnlocked =
+        effectiveStatus !== "cancelled" &&
+        Boolean(lesson.meetUrl) &&
+        nowMs >= startMs - 15 * 60_000 &&
+        nowMs <= endMs + 30 * 60_000;
+      const managesCourse = isAdmin || teacherCourseIds.has(lesson.courseId);
+      const absentSet = new Set(lesson.absentStudentIds ?? []);
+      const attendanceState =
+        effectiveStatus === "cancelled"
+          ? "CANCELLED"
+          : effectiveStatus === "completed"
+            ? isStudent && !managesCourse
+              ? absentSet.has(user.id)
+                ? "ABSENT"
+                : "PRESENT"
+              : undefined
+            : "UPCOMING";
+
+      events.push({
+        id: `lesson:${lesson.id}`,
+        kind: "LESSON",
+        startAt: new Date(startMs).toISOString(),
+        endAt: new Date(endMs).toISOString(),
+        courseId: lesson.courseId,
+        courseTitle: courseTitleMap.get(lesson.courseId) ?? lesson.courseTitle,
+        title: lesson.title,
+        status: effectiveStatus,
+        meetUrl: lesson.meetUrl ?? null,
+        meetUnlocked,
+        isMakeup: Boolean(lesson.isMakeup || lesson.makeupForLessonId),
+        ...(attendanceState ? { attendanceState } : {}),
+        ctaHref:
+          meetUnlocked && lesson.meetUrl ? lesson.meetUrl : `/courses/${lesson.courseId}`,
+        ctaLabel:
+          meetUnlocked && lesson.meetUrl
+            ? "Vào lớp"
+            : managesCourse && effectiveStatus !== "cancelled"
+              ? effectiveStatus === "completed"
+                ? "Điểm danh"
+                : "Quản lý buổi"
+              : "Xem lớp",
+      });
+    }
+
+    for (const asg of mockState.assignments) {
+      if (!targetCourseIds.has(asg.courseId)) continue;
+      if (
+        asg.status !== "scheduled" &&
+        asg.status !== "published" &&
+        asg.status !== "available" &&
+        asg.status !== "active"
+      ) {
+        continue;
+      }
+      const managesCourse = isAdmin || teacherCourseIds.has(asg.courseId);
+      const sa = !managesCourse
+        ? mockState.studentAssignments.find(
+          (item) => item.assignmentId === asg.id && (!item.studentId || item.studentId === user.id),
+        )
+        : undefined;
+      if (sa?.status === "excused") continue;
+      const dueStr = sa?.effectiveDueAt ?? asg.dueAt;
+      const dueMs = Date.parse(dueStr);
+      if (Number.isNaN(dueMs) || dueMs < fromMs || dueMs > toMs) continue;
+
+      events.push({
+        id: `assignment:${asg.id}`,
+        kind: "ASSIGNMENT_DEADLINE",
+        startAt: new Date(dueMs).toISOString(),
+        courseId: asg.courseId,
+        courseTitle: courseTitleMap.get(asg.courseId) ?? asg.courseTitle,
+        title: asg.title,
+        status: sa?.status ?? asg.status,
+        ctaHref: managesCourse
+          ? `/teacher/assignments/${asg.id}`
+          : sa
+            ? `/assignments/${sa.studentAssignmentId}`
+            : `/courses/${asg.courseId}`,
+        ctaLabel: managesCourse
+          ? "Xem bài giao"
+          : sa
+            ? sa.status === "passed" || sa.status === "completed"
+              ? "Xem kết quả"
+              : "Làm bài"
+            : "Xem lớp",
+      });
+    }
+
+    events.sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt));
+    return {
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+      events,
+    } as T;
+  }
+  const lessonAttendanceMatch = /^\/lessons\/([^/]+)\/attendance$/.exec(pathname);
+  if (lessonAttendanceMatch && (method === "GET" || method === "PUT")) {
+    const user = getCurrentUser();
+    const isAdmin = user.roles.includes("admin");
+    const isTeacher = user.roles.includes("teacher");
+    const lesson = mockState.lessons.find((l) => l.id === lessonAttendanceMatch[1]);
+    if (!lesson) notFound("Không tìm thấy buổi học.");
+    const course = mockState.courses.find((c) => c.id === lesson.courseId);
+    if (!isAdmin && (!isTeacher || !course || course.teacherId !== user.id)) {
+      throw new ApiError({
+        statusCode: 403,
+        code: "FORBIDDEN",
+        message: "Chỉ giáo viên phụ trách hoặc quản trị viên mới có thể điểm danh.",
+        requestId: `mock-${Date.now()}`,
+      });
+    }
+    const roster = mockState.courseStudents[lesson.courseId] ?? [];
+    if (method === "PUT") {
+      if (lesson.status === "cancelled") {
+        throw new ApiError({
+          statusCode: 422,
+          code: "LESSON_CANCELLED",
+          message: "Không thể điểm danh cho buổi học đã hủy.",
+          requestId: `mock-${Date.now()}`,
+        });
+      }
+      const payload = (options.body ?? { absentStudentIds: [] }) as UpdateLessonAttendanceRequest;
+      const enrolledIds = new Set(roster.map((s) => s.studentId));
+      const uniqueAbsent: string[] = [];
+      const seen = new Set<string>();
+      for (const sid of payload.absentStudentIds ?? []) {
+        if (!enrolledIds.has(sid)) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "STUDENT_NOT_ENROLLED",
+            message: "Một hoặc nhiều học viên không thuộc khóa học này.",
+            requestId: `mock-${Date.now()}`,
+          });
+        }
+        if (!seen.has(sid)) {
+          seen.add(sid);
+          uniqueAbsent.push(sid);
+        }
+      }
+      lesson.absentStudentIds = uniqueAbsent;
+      lesson.attendanceUpdatedAt = new Date().toISOString();
+      lesson.attendanceUpdatedBy = user.id;
+    }
+
+    const absentSet = new Set(lesson.status === "cancelled" ? [] : (lesson.absentStudentIds ?? []));
+    const students = roster.map((s) => ({
+      studentId: s.studentId,
+      fullName: s.fullName,
+      isAbsent: absentSet.has(s.studentId),
+    }));
+    const absentCount = students.filter((s) => s.isAbsent).length;
+    return {
+      lessonId: lesson.id,
+      courseId: lesson.courseId,
+      title: lesson.title,
+      status: lesson.status ?? "scheduled",
+      presentCount: students.length - absentCount,
+      absentCount,
+      attendanceUpdatedAt: lesson.attendanceUpdatedAt ?? null,
+      attendanceUpdatedBy: lesson.attendanceUpdatedBy ?? null,
+      students,
+    } as T;
+  }
+  const lessonCancelMatch = /^\/lessons\/([^/]+)\/cancel$/.exec(pathname);
+  if (lessonCancelMatch && (method === "POST" || method === "PATCH")) {
+    const user = getCurrentUser();
+    const isAdmin = user.roles.includes("admin");
+    const isTeacher = user.roles.includes("teacher");
+    const lesson = mockState.lessons.find((l) => l.id === lessonCancelMatch[1]);
+    if (!lesson) notFound("Không tìm thấy buổi học.");
+    const course = mockState.courses.find((c) => c.id === lesson.courseId);
+    if (!isAdmin && (!isTeacher || !course || course.teacherId !== user.id)) {
+      throw new ApiError({
+        statusCode: 403,
+        code: "FORBIDDEN",
+        message: "Chỉ giáo viên phụ trách hoặc quản trị viên mới có thể hủy buổi học.",
+        requestId: `mock-${Date.now()}`,
+      });
+    }
+    const endMs = Date.parse(lesson.endAt || lesson.endTime);
+    if (lesson.status === "completed" || (!Number.isNaN(endMs) && Date.now() >= endMs)) {
+      throw new ApiError({
+        statusCode: 422,
+        code: "CANNOT_CANCEL_COMPLETED",
+        message: "Không thể hủy buổi học đã kết thúc.",
+        requestId: `mock-${Date.now()}`,
+      });
+    }
+    const body = (options.body ?? {}) as CancelLessonRequest;
+    const hasMakeupStart = Boolean(body.makeupStartAt);
+    const hasMakeupEnd = Boolean(body.makeupEndAt);
+    if (hasMakeupStart !== hasMakeupEnd) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "INVALID_MAKEUP_TIME",
+        message: "Cần cung cấp đầy đủ giờ bắt đầu và kết thúc buổi học bù.",
+        requestId: `mock-${Date.now()}`,
+      });
+    }
+    if (hasMakeupStart && hasMakeupEnd && Date.parse(body.makeupStartAt!) >= Date.parse(body.makeupEndAt!)) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "INVALID_MAKEUP_TIME",
+        message: "Giờ kết thúc buổi học bù phải sau giờ bắt đầu.",
+        requestId: `mock-${Date.now()}`,
+      });
+    }
+
+    lesson.status = "cancelled";
+    lesson.absentStudentIds = [];
+    if (body.reason?.trim()) {
+      lesson.cancelReason = body.reason.trim();
+    }
+
+    let makeupLesson = null;
+    if (hasMakeupStart && hasMakeupEnd) {
+      makeupLesson = {
+        id: `les-makeup-${Date.now()}`,
+        courseId: lesson.courseId,
+        courseTitle: lesson.courseTitle,
+        teacherName: lesson.teacherName,
+        title: body.makeupTitle?.trim() || `Học bù: ${lesson.title}`,
+        description: lesson.description,
+        content: lesson.content,
+        type: lesson.type,
+        status: "scheduled" as const,
+        startAt: body.makeupStartAt!,
+        endAt: body.makeupEndAt!,
+        startTime: body.makeupStartAt!,
+        endTime: body.makeupEndAt!,
+        timezone: lesson.timezone || "Asia/Ho_Chi_Minh",
+        meetUrl: lesson.meetUrl,
+        absentStudentIds: [],
+        makeupForLessonId: lesson.id,
+        isMakeup: true,
+      };
+      mockState.lessons.push(makeupLesson);
+    }
+
+    return {
+      ...lesson,
+      makeupLesson,
+    } as T;
+  }
   if (method === "POST" && pathname === "/lessons") {
     const body = options.body as CreateLessonRequest;
     const startStr = body.startTime || body.startAt || "";
@@ -2234,6 +2557,122 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         .filter((r) => !r.reversed)
         .reduce((sum, r) => sum + r.points, 0),
       records,
+    } as T;
+  }
+  if (method === "GET" && pathname === "/penalties/my-summary") {
+    const user = getCurrentUser();
+    const userId = user.id;
+    const monthParam = sp.get("month")?.trim();
+    const month = monthParam || getMonthKeyInTimezone(new Date());
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "INVALID_MONTH",
+        message: "Tham số month phải có định dạng YYYY-MM.",
+        requestId: `mock-${Date.now()}`,
+      });
+    }
+    const [yearRaw = "0", monthRaw = "0"] = month.split("-");
+    const yearNum = Number(yearRaw);
+    const monthNum = Number(monthRaw);
+    const nextYear = monthNum === 12 ? yearNum + 1 : yearNum;
+    const nextMonth = monthNum === 12 ? 1 : monthNum + 1;
+    const nextResetDateVn = `01/${String(nextMonth).padStart(2, "0")}/${nextYear}`;
+
+    const transactions = mockState.penalties
+      .filter((p) => p.studentId === userId)
+      .filter((p) => {
+        try {
+          return getMonthKeyInTimezone(p.occurredAt) === month;
+        } catch {
+          return false;
+        }
+      })
+      .sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))
+      .map((p) => ({
+        ...p,
+        isReversed: p.reversed,
+        reversedByName: p.reversed ? (p.reversedByName ?? p.reversedBy) : undefined,
+      }));
+
+    const monthlyRecordedCount = transactions.length;
+    const monthlyReversedCount = transactions.filter((t) => t.reversed).length;
+    const activeMonthPoints = transactions
+      .filter((t) => !t.reversed)
+      .reduce((sum, t) => sum + Math.max(0, t.points), 0);
+
+    const nowMs = Date.now();
+    const courseAttendance: CourseAttendanceSummary[] = [];
+    for (const course of mockState.courses) {
+      const roster = mockState.courseStudents[course.id] ?? [];
+      if (!roster.some((s) => s.studentId === userId)) continue;
+      const lessons = mockState.lessons
+        .filter((l) => l.courseId === course.id)
+        .filter((l) => {
+          const endMs = Date.parse(l.endAt || l.endTime);
+          return (
+            l.status === "cancelled" ||
+            l.status === "completed" ||
+            (!Number.isNaN(endMs) && endMs <= nowMs)
+          );
+        })
+        .sort(
+          (a, b) =>
+            Date.parse(b.startAt || b.startTime) - Date.parse(a.startAt || a.startTime),
+        );
+
+      let attendedCount = 0;
+      let completedLessonsCount = 0;
+      let absentCount = 0;
+      let cancelledCount = 0;
+      const recentSessions: CourseAttendanceSession[] = [];
+
+      for (const l of lessons) {
+        const startStr = l.startAt || l.startTime;
+        const dateVn = getZonedDateParts(startStr).dateKey;
+        let state: CourseAttendanceSession["state"];
+        if (l.status === "cancelled") {
+          cancelledCount += 1;
+          state = "CANCELLED";
+        } else {
+          completedLessonsCount += 1;
+          if ((l.absentStudentIds ?? []).includes(userId)) {
+            absentCount += 1;
+            state = "ABSENT";
+          } else {
+            attendedCount += 1;
+            state = "PRESENT";
+          }
+        }
+        if (recentSessions.length < 10) {
+          recentSessions.push({
+            lessonId: l.id,
+            title: l.title,
+            dateVn,
+            state,
+          });
+        }
+      }
+
+      courseAttendance.push({
+        courseId: course.id,
+        courseTitle: course.title,
+        attendedCount,
+        completedLessonsCount,
+        absentCount,
+        cancelledCount,
+        recentSessions,
+      });
+    }
+
+    return {
+      month,
+      activeMonthPoints,
+      monthlyRecordedCount,
+      monthlyReversedCount,
+      nextResetDateVn,
+      transactions,
+      courseAttendance,
     } as T;
   }
   const studentPenaltiesMatch = /^\/students\/([^/]+)\/penalties$/.exec(pathname);

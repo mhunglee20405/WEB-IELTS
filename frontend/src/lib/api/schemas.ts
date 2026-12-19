@@ -223,6 +223,26 @@ export const LessonSchema = z
       startAt: startTime || undefined,
       endAt: endTime || undefined,
       timezone: (val.timezone as string) || "Asia/Ho_Chi_Minh",
+      absentStudentIds: Array.isArray(val.absentStudentIds)
+        ? val.absentStudentIds.map((item) => String(item))
+        : undefined,
+      attendanceUpdatedAt:
+        val.attendanceUpdatedAt instanceof Date
+          ? val.attendanceUpdatedAt.toISOString()
+          : (val.attendanceUpdatedAt as string | null | undefined),
+      attendanceUpdatedBy:
+        val.attendanceUpdatedBy !== undefined && val.attendanceUpdatedBy !== null
+          ? String(val.attendanceUpdatedBy)
+          : (val.attendanceUpdatedBy as null | undefined),
+      cancelReason: typeof val.cancelReason === "string" ? val.cancelReason : undefined,
+      makeupForLessonId:
+        val.makeupForLessonId !== undefined && val.makeupForLessonId !== null
+          ? String(val.makeupForLessonId)
+          : undefined,
+      isMakeup:
+        typeof val.isMakeup === "boolean"
+          ? val.isMakeup
+          : Boolean(val.makeupForLessonId),
     };
   }, z.object({
     id: z.string().min(1),
@@ -246,11 +266,77 @@ export const LessonSchema = z
     endAtVn: z.string().optional(),
     timezone: z.string().default("Asia/Ho_Chi_Minh"),
     meetUrl: z.string().optional(),
+    absentStudentIds: z.array(z.string()).optional(),
+    attendanceUpdatedAt: z.string().nullable().optional(),
+    attendanceUpdatedBy: z.string().nullable().optional(),
+    cancelReason: z.string().optional(),
+    makeupForLessonId: z.string().optional(),
+    isMakeup: z.boolean().optional(),
   }))
   .refine((data) => Date.parse(data.startTime) < Date.parse(data.endTime), {
     path: ["endTime"],
     message: "endTime must be strictly after startTime",
   });
+
+export const LessonAttendanceStudentSchema = z.object({
+  studentId: z.string(),
+  fullName: z.string(),
+  isAbsent: z.boolean(),
+});
+
+export const LessonAttendanceSummarySchema = z.object({
+  lessonId: z.string(),
+  courseId: z.string(),
+  title: z.string(),
+  status: LessonStatusSchema,
+  presentCount: z.number().int().min(0),
+  absentCount: z.number().int().min(0),
+  attendanceUpdatedAt: z.string().nullable().optional(),
+  attendanceUpdatedBy: z.string().nullable().optional(),
+  students: z.array(LessonAttendanceStudentSchema),
+});
+
+export const CancelLessonResponseSchema = LessonSchema.and(
+  z.object({
+    makeupLesson: LessonSchema.nullable().optional(),
+  }),
+);
+
+export const CalendarEventKindSchema = z.enum([
+  "LESSON",
+  "ASSIGNMENT_DEADLINE",
+  "MOCK_EXAM",
+]);
+
+export const CalendarEventAttendanceStateSchema = z.enum([
+  "PRESENT",
+  "ABSENT",
+  "CANCELLED",
+  "UPCOMING",
+]);
+
+export const UnifiedCalendarEventSchema = z.object({
+  id: z.string(),
+  kind: CalendarEventKindSchema,
+  startAt: z.string(),
+  endAt: z.string().optional(),
+  courseId: z.string().optional(),
+  courseTitle: z.string().optional(),
+  title: z.string(),
+  status: z.string(),
+  meetUrl: z.string().nullable().optional(),
+  meetUnlocked: z.boolean().optional(),
+  isMakeup: z.boolean().optional(),
+  attendanceState: CalendarEventAttendanceStateSchema.optional(),
+  ctaHref: z.string().optional(),
+  ctaLabel: z.string().optional(),
+});
+
+export const UnifiedCalendarFeedResponseSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  events: z.array(UnifiedCalendarEventSchema),
+});
 
 export const ExerciseTypeSchema = z.enum(["reading", "listening", "vocabulary", "grammar"]);
 export const ExerciseStatusSchema = z.enum(["draft", "published", "archived"]);
@@ -1465,6 +1551,54 @@ export const TeacherStudentRosterItemSchema = z.object({
 export const TeacherStudentRosterResponseSchema = createPaginatedSchema(
   TeacherStudentRosterItemSchema,
 );
+
+export const PenaltyHistoryItemSchema = z.object({
+  id: z.string(),
+  studentId: z.string(),
+  studentName: z.string().optional(),
+  studentAssignmentId: z.string(),
+  assignmentId: z.string().optional(),
+  assignmentTitle: z.string(),
+  courseTitle: z.string().optional(),
+  deltaPoints: z.number().optional(),
+  points: z.number().min(0),
+  reason: z.string(),
+  occurredAt: z.string(),
+  reversed: z.boolean(),
+  isReversed: z.boolean().optional(),
+  reversedAt: z.string().optional(),
+  reversedBy: z.string().optional(),
+  reversedByName: z.string().optional(),
+  reversalReason: z.string().optional(),
+  createdAtVn: z.string().optional(),
+});
+
+export const CourseAttendanceSessionSchema = z.object({
+  lessonId: z.string(),
+  title: z.string(),
+  dateVn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  state: z.enum(["PRESENT", "ABSENT", "CANCELLED"]),
+});
+
+export const CourseAttendanceSummarySchema = z.object({
+  courseId: z.string(),
+  courseTitle: z.string(),
+  attendedCount: z.number().int().min(0),
+  completedLessonsCount: z.number().int().min(0),
+  absentCount: z.number().int().min(0),
+  cancelledCount: z.number().int().min(0),
+  recentSessions: z.array(CourseAttendanceSessionSchema),
+});
+
+export const StudentPenaltyAndAttendanceSummarySchema = z.object({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  activeMonthPoints: z.number().min(0),
+  monthlyRecordedCount: z.number().int().min(0),
+  monthlyReversedCount: z.number().int().min(0),
+  nextResetDateVn: z.string(),
+  transactions: z.array(PenaltyHistoryItemSchema),
+  courseAttendance: z.array(CourseAttendanceSummarySchema),
+});
 
 export const AdminResetPasswordResponseSchema = z.object({
   userId: z.string(),

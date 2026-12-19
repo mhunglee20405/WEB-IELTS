@@ -436,5 +436,393 @@ describe('LessonsService', () => {
       expect(ensureRollingSpy).not.toHaveBeenCalled();
     });
   });
+
+  describe('1-click attendance, cancel/makeup & unified calendar feed (Task 5)', () => {
+    const enrolledStudentA = new Types.ObjectId();
+    const enrolledStudentB = new Types.ObjectId();
+    const outsiderStudent = new Types.ObjectId();
+
+    const makeRosterEnrollmentMock = () => ({
+      find: jest.fn().mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            { studentId: { _id: enrolledStudentA, fullName: 'Nguyen Van A', email: 'a@test.com' } },
+            { studentId: { _id: enrolledStudentB, fullName: 'Tran Thi B', email: 'b@test.com' } },
+          ]),
+        }),
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([{ courseId }]),
+        }),
+        exec: jest.fn().mockResolvedValue([
+          { studentId: enrolledStudentA, courseId },
+          { studentId: enrolledStudentB, courseId },
+        ]),
+      }),
+    });
+
+    it('defaults all active enrolled students to PRESENT for a completed/past lesson', async () => {
+      const pastLesson = {
+        ...sampleLessonDoc,
+        startAt: new Date(Date.now() - 7200_000),
+        endAt: new Date(Date.now() - 3600_000),
+        status: LessonStatus.COMPLETED,
+        absentStudentIds: [],
+        toObject: function () {
+          return { ...this };
+        },
+      };
+      lessonModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(pastLesson) });
+      enrollmentModel.find.mockImplementation(makeRosterEnrollmentMock().find);
+
+      const summary = await (service as any).getAttendance(lessonId.toHexString(), teacherAActor);
+
+      expect(summary.presentCount).toBe(2);
+      expect(summary.absentCount).toBe(0);
+      expect(summary.students).toEqual([
+        { studentId: enrolledStudentA.toHexString(), fullName: 'Nguyen Van A', isAbsent: false },
+        { studentId: enrolledStudentB.toHexString(), fullName: 'Tran Thi B', isAbsent: false },
+      ]);
+    });
+
+    it('marks selected enrolled students ABSENT, deduplicates IDs, rejects non-enrolled IDs with 400, and forbids unauthorized actors', async () => {
+      const pastLesson = {
+        ...sampleLessonDoc,
+        startAt: new Date(Date.now() - 7200_000),
+        endAt: new Date(Date.now() - 3600_000),
+        status: LessonStatus.COMPLETED,
+        absentStudentIds: [],
+        toObject: function () {
+          return { ...this };
+        },
+      };
+      lessonModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(pastLesson) });
+      enrollmentModel.find.mockImplementation(makeRosterEnrollmentMock().find);
+
+      // Non-enrolled student -> 400
+      await expect(
+        (service as any).updateAttendance(
+          lessonId.toHexString(),
+          { absentStudentIds: [outsiderStudent.toHexString()] },
+          teacherAActor,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Invalid ObjectId -> 400
+      await expect(
+        (service as any).updateAttendance(
+          lessonId.toHexString(),
+          { absentStudentIds: ['not-an-object-id'] },
+          teacherAActor,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Student role -> 403
+      await expect(
+        (service as any).updateAttendance(
+          lessonId.toHexString(),
+          { absentStudentIds: [enrolledStudentA.toHexString()] },
+          studentActor,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Non-owning Teacher B -> 403
+      await expect(
+        (service as any).updateAttendance(
+          lessonId.toHexString(),
+          { absentStudentIds: [enrolledStudentA.toHexString()] },
+          teacherBActor,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Valid update with duplicate ID -> deduplicated, updates lesson only
+      lessonModel.findByIdAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...pastLesson,
+          absentStudentIds: [enrolledStudentA],
+          attendanceUpdatedAt: new Date(),
+          attendanceUpdatedBy: teacherAId,
+        }),
+      });
+
+      const updated = await (service as any).updateAttendance(
+        lessonId.toHexString(),
+        { absentStudentIds: [enrolledStudentA.toHexString(), enrolledStudentA.toHexString()] },
+        teacherAActor,
+      );
+
+      expect(updated.presentCount).toBe(1);
+      expect(updated.absentCount).toBe(1);
+      expect(updated.students).toEqual([
+        { studentId: enrolledStudentA.toHexString(), fullName: 'Nguyen Van A', isAbsent: true },
+        { studentId: enrolledStudentB.toHexString(), fullName: 'Tran Thi B', isAbsent: false },
+      ]);
+      expect(lessonModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        lessonId.toHexString(),
+        {
+          $set: expect.objectContaining({
+            absentStudentIds: [enrolledStudentA],
+            attendanceUpdatedBy: teacherAId,
+            attendanceUpdatedAt: expect.any(Date),
+            isManuallyEdited: true,
+          }),
+        },
+        { new: true },
+      );
+      // Never creates PenaltyTransaction (LessonsService does not even depend on PenaltyTransaction)
+      expect((service as any).penaltyModel).toBeUndefined();
+    });
+
+    it('cancels a scheduled lesson, clears absentStudentIds, records cancelReason, and creates a linked makeup lesson', async () => {
+      const futureStart = new Date(Date.now() + 24 * 3600_000);
+      const futureEnd = new Date(Date.now() + 26 * 3600_000);
+      const makeupStart = new Date(Date.now() + 48 * 3600_000);
+      const makeupEnd = new Date(Date.now() + 50 * 3600_000);
+      const makeupLessonId = new Types.ObjectId();
+
+      const scheduledWithAbsences = {
+        ...sampleLessonDoc,
+        startAt: futureStart,
+        endAt: futureEnd,
+        status: LessonStatus.SCHEDULED,
+        absentStudentIds: [enrolledStudentA],
+        toObject: function () {
+          return { ...this };
+        },
+      };
+
+      lessonModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(scheduledWithAbsences),
+      });
+      lessonModel.findByIdAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...scheduledWithAbsences,
+          status: LessonStatus.CANCELLED,
+          absentStudentIds: [],
+          cancelReason: 'Giáo viên bận công tác',
+          isManuallyEdited: true,
+        }),
+      });
+      lessonModel.mockImplementationOnce((data: any) => ({
+        ...data,
+        _id: makeupLessonId,
+        save: jest.fn().mockResolvedValue({
+          ...data,
+          _id: makeupLessonId,
+          toObject: () => ({ ...data, _id: makeupLessonId }),
+        }),
+      }));
+
+      const res = await (service as any).cancelLesson(
+        lessonId.toHexString(),
+        {
+          reason: 'Giáo viên bận công tác',
+          makeupStartAt: makeupStart.toISOString(),
+          makeupEndAt: makeupEnd.toISOString(),
+          makeupTitle: 'Học bù Reading Lesson 1',
+        },
+        teacherAActor,
+      );
+
+      expect(lessonModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        lessonId.toHexString(),
+        {
+          $set: expect.objectContaining({
+            status: LessonStatus.CANCELLED,
+            absentStudentIds: [],
+            cancelReason: 'Giáo viên bận công tác',
+            isManuallyEdited: true,
+          }),
+        },
+        { new: true },
+      );
+      expect(res.status).toBe(LessonStatus.CANCELLED);
+      expect(res.absentStudentIds).toEqual([]);
+      expect(res.cancelReason).toBe('Giáo viên bận công tác');
+      expect(res.makeupLesson).toBeDefined();
+      expect(res.makeupLesson.id).toBe(makeupLessonId.toHexString());
+      expect(res.makeupLesson.makeupForLessonId).toBe(lessonId.toHexString());
+      expect(res.makeupLesson.isMakeup).toBe(true);
+      expect(lessonModel).toHaveBeenCalledWith(
+        expect.objectContaining({
+          courseId,
+          title: 'Học bù Reading Lesson 1',
+          makeupForLessonId: lessonId,
+          isAutoGenerated: false,
+          isManuallyEdited: true,
+        }),
+      );
+    });
+
+    it('rejects partial makeup timestamps or makeupStartAt >= makeupEndAt', async () => {
+      const futureStart = new Date(Date.now() + 24 * 3600_000);
+      const futureEnd = new Date(Date.now() + 26 * 3600_000);
+      lessonModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          ...sampleLessonDoc,
+          startAt: futureStart,
+          endAt: futureEnd,
+          status: LessonStatus.SCHEDULED,
+        }),
+      });
+
+      await expect(
+        (service as any).cancelLesson(
+          lessonId.toHexString(),
+          { makeupStartAt: new Date(Date.now() + 48 * 3600_000).toISOString() },
+          teacherAActor,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        (service as any).cancelLesson(
+          lessonId.toHexString(),
+          {
+            makeupStartAt: new Date(Date.now() + 50 * 3600_000).toISOString(),
+            makeupEndAt: new Date(Date.now() + 48 * 3600_000).toISOString(),
+          },
+          teacherAActor,
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(lessonModel.findByIdAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('builds unified calendar feed merging lessons (with meetUnlocked, isMakeup, attendanceState), student assignment deadlines, and empty mock exams', async () => {
+      const { Assignment } = await import('src/database/schemas/assignment.schema');
+      const { StudentAssignment } = await import('src/database/schemas/student-assignment.schema');
+
+      const now = Date.now();
+      const liveLessonId = new Types.ObjectId();
+      const makeupId = new Types.ObjectId();
+      const asgId = new Types.ObjectId();
+      const saId = new Types.ObjectId();
+      const extendedDue = new Date(now + 3 * 3600_000);
+
+      const lessonDocs = [
+        {
+          _id: liveLessonId,
+          courseId,
+          title: 'Live Meet Now',
+          startAt: new Date(now + 5 * 60_000), // within [startAt - 15m, endAt + 30m]
+          endAt: new Date(now + 65 * 60_000),
+          meetUrl: 'https://meet.google.com/live-now',
+          status: LessonStatus.SCHEDULED,
+          absentStudentIds: [],
+        },
+        {
+          _id: makeupId,
+          courseId,
+          title: 'Makeup Past Absent',
+          startAt: new Date(now - 3 * 3600_000),
+          endAt: new Date(now - 2 * 3600_000),
+          meetUrl: 'https://meet.google.com/past',
+          status: LessonStatus.COMPLETED,
+          makeupForLessonId: lessonId,
+          absentStudentIds: [studentId],
+        },
+      ];
+
+      const assignmentModelMock = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([
+              {
+                _id: asgId,
+                courseId,
+                title: 'Reading Daily #12',
+                status: 'published',
+                deadlineAt: new Date(now - 24 * 3600_000), // extended into window by SA!
+              },
+            ]),
+          }),
+        }),
+      };
+
+      const studentAssignmentModelMock = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([
+              {
+                _id: saId,
+                assignmentId: asgId,
+                studentId,
+                status: 'in_progress',
+                effectiveDeadlineAt: extendedDue,
+              },
+            ]),
+          }),
+        }),
+      };
+
+      const lessonFeedModel = {
+        find: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue(lessonDocs),
+          }),
+        }),
+      };
+
+      const courseFeedModel = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([
+              { _id: courseId, title: 'IELTS Target 6.5', status: CourseStatus.ACTIVE },
+            ]),
+          }),
+        }),
+      };
+
+      const enrollmentFeedModel = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([{ courseId }]),
+          }),
+        }),
+      };
+
+      const feedModule: TestingModule = await Test.createTestingModule({
+        providers: [
+          LessonsService,
+          { provide: getModelToken(Lesson.name), useValue: lessonFeedModel },
+          { provide: getModelToken(Course.name), useValue: courseFeedModel },
+          { provide: getModelToken(Enrollment.name), useValue: enrollmentFeedModel },
+          { provide: CoursesService, useValue: coursesService },
+          { provide: getModelToken(Assignment.name), useValue: assignmentModelMock },
+          { provide: getModelToken(StudentAssignment.name), useValue: studentAssignmentModelMock },
+        ],
+      }).compile();
+
+      const feedService = feedModule.get<LessonsService>(LessonsService);
+      const feed = await (feedService as any).getCalendarFeed(studentActor, {
+        from: new Date(now - 6 * 3600_000).toISOString(),
+        to: new Date(now + 6 * 3600_000).toISOString(),
+      });
+
+      expect(feed.events).toHaveLength(3);
+      const liveEv = feed.events.find((e: any) => e.id === `lesson:${liveLessonId.toHexString()}`);
+      expect(liveEv).toMatchObject({
+        kind: 'LESSON',
+        meetUnlocked: true,
+        isMakeup: false,
+        attendanceState: 'UPCOMING',
+        courseTitle: 'IELTS Target 6.5',
+      });
+
+      const makeupEv = feed.events.find((e: any) => e.id === `lesson:${makeupId.toHexString()}`);
+      expect(makeupEv).toMatchObject({
+        kind: 'LESSON',
+        meetUnlocked: false,
+        isMakeup: true,
+        attendanceState: 'ABSENT',
+      });
+
+      const asgEv = feed.events.find((e: any) => e.id === `assignment:${asgId.toHexString()}`);
+      expect(asgEv).toMatchObject({
+        kind: 'ASSIGNMENT_DEADLINE',
+        startAt: extendedDue.toISOString(),
+        title: 'Reading Daily #12',
+        courseTitle: 'IELTS Target 6.5',
+      });
+    });
+  });
 });
 

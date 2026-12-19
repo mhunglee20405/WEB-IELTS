@@ -44,6 +44,18 @@ export class PenaltiesController {
     return this.penaltiesService.getMine(student, query);
   }
 
+  @Get('my-summary')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({
+    summary: 'View monthly penalty summary and per-course attendance breakdown (Student)',
+  })
+  getMySummary(
+    @CurrentUser() student: UserDocument,
+    @Query('month') month?: string,
+  ) {
+    return this.penaltiesService.getStudentMonthlySummary(student, month);
+  }
+
   @Get()
   @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @ApiOperation({

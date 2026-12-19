@@ -1,9 +1,20 @@
 import { apiRequest, buildQueryString } from "../client";
-import { LessonSchema } from "../schemas";
+import {
+  CancelLessonResponseSchema,
+  LessonAttendanceSummarySchema,
+  LessonSchema,
+  UnifiedCalendarFeedResponseSchema,
+} from "../schemas";
 import type {
+  CalendarFeedQuery,
+  CancelLessonRequest,
+  CancelLessonResponse,
   CreateLessonRequest,
   Lesson,
+  LessonAttendanceSummary,
   PaginatedResponse,
+  UnifiedCalendarFeedResponse,
+  UpdateLessonAttendanceRequest,
   UpdateLessonRequest,
 } from "../types";
 
@@ -118,6 +129,49 @@ export const lessonsApi = {
       body,
     });
     return LessonSchema.parse(res);
+  },
+
+  async getAttendance(id: string): Promise<LessonAttendanceSummary> {
+    const res = await apiRequest<unknown>({
+      method: "GET",
+      path: `/lessons/${encodeURIComponent(id)}/attendance`,
+    });
+    return LessonAttendanceSummarySchema.parse(res);
+  },
+
+  async updateAttendance(
+    id: string,
+    payload: UpdateLessonAttendanceRequest,
+  ): Promise<LessonAttendanceSummary> {
+    const res = await apiRequest<unknown, UpdateLessonAttendanceRequest>({
+      method: "PUT",
+      path: `/lessons/${encodeURIComponent(id)}/attendance`,
+      body: payload,
+    });
+    return LessonAttendanceSummarySchema.parse(res);
+  },
+
+  async cancelLesson(
+    id: string,
+    payload: CancelLessonRequest = {},
+  ): Promise<CancelLessonResponse> {
+    const res = await apiRequest<unknown, CancelLessonRequest>({
+      method: "POST",
+      path: `/lessons/${encodeURIComponent(id)}/cancel`,
+      body: payload,
+    });
+    return CancelLessonResponseSchema.parse(res);
+  },
+
+  async getCalendarFeed(
+    query: CalendarFeedQuery = {},
+  ): Promise<UnifiedCalendarFeedResponse> {
+    const qs = buildQueryString({ ...query });
+    const res = await apiRequest<unknown>({
+      method: "GET",
+      path: `/lessons/calendar-feed${qs}`,
+    });
+    return UnifiedCalendarFeedResponseSchema.parse(res);
   },
 
   remove(id: string): Promise<{ deleted?: boolean; id?: string }> {
