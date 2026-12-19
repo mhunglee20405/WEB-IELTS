@@ -15,7 +15,7 @@ export function extractObjectId(ref: unknown): string {
 export class ExamTestMapper {
   static toStudentSafeTest(test: ExamTestDocument) {
     const raw = typeof test.toObject === 'function' ? test.toObject() : test;
-    
+
     let totalQuestions = 0;
     const partsSummary = (raw.parts || []).map((p: any) => {
       let partQCount = 0;
@@ -91,7 +91,7 @@ export class ExamTestMapper {
 
   static toStudentSafeFullTest(test: ExamTestDocument) {
     const raw = typeof test.toObject === 'function' ? test.toObject() : test;
-    
+
     let totalQuestions = 0;
     const parts = (raw.parts || []).map((p: any) => {
       const safePart = ExamTestMapper.toStudentSafePart(p);
@@ -212,20 +212,20 @@ export class ExamTestMapper {
       contentHtml: part.contentHtml || null,
       audioAsset: (part.audioAssetId || part.audioPlaybackUrl)
         ? {
-            assetId: part.audioAssetId ? extractObjectId(part.audioAssetId) : `audio-part-${part.ordinal}`,
-            playbackUrl: part.audioPlaybackUrl || undefined,
-            durationSeconds: part.durationSeconds || undefined,
-            allowPause: part.audioAllowPause ?? true,
-            allowSeek: part.audioAllowSeek ?? true,
-            maxPlayCount: part.audioMaxPlayCount ?? null,
-            mimeType: 'audio/wav',
-          }
+          assetId: part.audioAssetId ? extractObjectId(part.audioAssetId) : `audio-part-${part.ordinal}`,
+          playbackUrl: part.audioPlaybackUrl || undefined,
+          durationSeconds: part.durationSeconds || undefined,
+          allowPause: part.audioAllowPause ?? true,
+          allowSeek: part.audioAllowSeek ?? true,
+          maxPlayCount: part.audioMaxPlayCount ?? null,
+          mimeType: 'audio/wav',
+        }
         : undefined,
       audio: (part.audioAssetId || part.audioPlaybackUrl)
         ? {
-            assetId: part.audioAssetId ? extractObjectId(part.audioAssetId) : `audio-part-${part.ordinal}`,
-            playbackUrl: part.audioPlaybackUrl,
-          }
+          assetId: part.audioAssetId ? extractObjectId(part.audioAssetId) : `audio-part-${part.ordinal}`,
+          playbackUrl: part.audioPlaybackUrl,
+        }
         : null,
       durationSeconds: part.durationSeconds || undefined,
       questionCount: totalPartQuestions,
@@ -317,14 +317,14 @@ export class ExamTestMapper {
         audioMaxPlayCount: p.audioMaxPlayCount ?? null,
         audioAsset: (p.audioAssetId || p.audioPlaybackUrl)
           ? {
-              assetId: p.audioAssetId ? extractObjectId(p.audioAssetId) : `audio-part-${p.ordinal}`,
-              playbackUrl: p.audioPlaybackUrl || undefined,
-              durationSeconds: p.durationSeconds,
-              allowPause: p.audioAllowPause ?? true,
-              allowSeek: p.audioAllowSeek ?? true,
-              maxPlayCount: p.audioMaxPlayCount ?? null,
-              mimeType: 'audio/wav',
-            }
+            assetId: p.audioAssetId ? extractObjectId(p.audioAssetId) : `audio-part-${p.ordinal}`,
+            playbackUrl: p.audioPlaybackUrl || undefined,
+            durationSeconds: p.durationSeconds,
+            allowPause: p.audioAllowPause ?? true,
+            allowSeek: p.audioAllowSeek ?? true,
+            maxPlayCount: p.audioMaxPlayCount ?? null,
+            mimeType: 'audio/wav',
+          }
           : undefined,
         durationSeconds: p.durationSeconds,
         questionCount: partQCount,
