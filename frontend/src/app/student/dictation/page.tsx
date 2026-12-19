@@ -131,10 +131,10 @@ function StudentDictationLibraryInner() {
         <section
           aria-label="Mục tiêu hôm nay"
           data-testid="dictation-today-goal-card"
-          className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 border border-[var(--brand-iris)]/35 bg-[var(--surface-card)] px-5 py-4"
+          className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 border border-[var(--brand-primary)]/35 bg-[var(--surface-card)] px-5 py-4"
         >
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-[0.06em] text-[var(--brand-iris-deep)] uppercase">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-[0.06em] text-[var(--semantic-info)] uppercase">
               <Target className="h-3.5 w-3.5" aria-hidden="true" />
               Mục tiêu hôm nay
             </div>
@@ -170,8 +170,8 @@ function StudentDictationLibraryInner() {
               className={cn(
                 "rounded-none border px-3.5 py-2 text-xs font-semibold transition-colors",
                 active
-                  ? "border-[var(--brand-iris)] bg-[var(--brand-iris)] text-white"
-                  : "border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]",
+                  ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]",
               )}
             >
               {opt.label}
@@ -181,7 +181,7 @@ function StudentDictationLibraryInner() {
         {sourceTestId && (
           <Link
             href="/student/dictation"
-            className="ml-auto text-xs font-semibold text-[var(--brand-iris-deep)] hover:underline"
+            className="ml-auto text-xs font-semibold text-[var(--semantic-info)] hover:underline"
           >
             Bỏ lọc theo đề Listening
           </Link>
@@ -224,10 +224,10 @@ function StudentDictationLibraryInner() {
         emptyDescription="Thử bỏ bộ lọc tìm kiếm hoặc quay lại sau khi Giảng viên xuất bản bài luyện mới."
         onRetry={() => void listQuery.refetch()}
       >
-        <div className="overflow-x-auto border border-[var(--border-default)] bg-[var(--surface-card)]">
+        <div className="overflow-x-auto border border-[var(--border-subtle)] bg-[var(--surface-card)]">
           <table className="w-full min-w-[720px] border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-[var(--border-default)] bg-[var(--surface-sunken)] text-xs font-semibold tracking-[0.04em] text-[var(--text-secondary)] uppercase">
+              <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-xs font-semibold tracking-[0.04em] text-[var(--text-secondary)] uppercase">
                 <th className="px-4 py-3">Bài</th>
                 <th className="px-4 py-3 text-right">Số câu</th>
                 <th className="px-4 py-3 text-right">Đã chép đúng</th>
@@ -235,7 +235,7 @@ function StudentDictationLibraryInner() {
                 <th className="px-4 py-3 text-right">Hành động</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--border-default)]">
+            <tbody className="divide-y divide-[var(--border-subtle)]">
               {items.map((item) => {
                 const prog = item.progress;
                 const completedCount = prog?.completedCount ?? 0;
@@ -250,12 +250,12 @@ function StudentDictationLibraryInner() {
                 return (
                   <tr
                     key={item.id}
-                    className="transition-colors hover:bg-[var(--surface-sunken)]/60"
+                    className="transition-colors hover:bg-[var(--surface-subtle)]/60"
                   >
                     <td className="px-4 py-3.5 align-middle">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1 rounded-none bg-[var(--brand-iris-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--brand-iris-deep)]">
+                          <span className="inline-flex items-center gap-1 rounded-none bg-[var(--semantic-info-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--semantic-info)]">
                             <Headphones className="h-3 w-3" aria-hidden="true" />
                             {KIND_LABELS[kind]}
                           </span>
@@ -265,7 +265,7 @@ function StudentDictationLibraryInner() {
                         </div>
                         <Link
                           href={href}
-                          className="block font-semibold text-[var(--text-primary)] hover:text-[var(--brand-iris-deep)] hover:underline"
+                          className="block font-semibold text-[var(--text-primary)] hover:text-[var(--semantic-info)] hover:underline"
                         >
                           {item.title}
                         </Link>
@@ -327,7 +327,7 @@ function StudentDictationLibraryInner() {
           </table>
 
           {data && data.totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+            <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-3 text-xs text-[var(--text-secondary)]">
               <span>
                 Trang {data.page} / {data.totalPages} ({data.total} bài)
               </span>

@@ -1758,5 +1758,102 @@ describe('DictationService', () => {
       expect((res7 as any).skippedCount).toBe(3);
       expect(res7.isCompleted).toBe(false);
     });
+
+    it('clamps out-of-range [mm:ss] timestamps to AudioAsset.durationSeconds, preserves editorial colon prefixes, excludes SHORT_DRILL via excludeKind, and intersects sourceExamTestId with fromCompletedTests', async () => {
+      const testId = new Types.ObjectId();
+      const otherTestId = new Types.ObjectId();
+      const partId = new Types.ObjectId();
+      const assetId = new Types.ObjectId();
+      const examTestDoc = {
+        _id: testId,
+        title: 'Overflow Timing & Colon Test',
+        difficulty: ExamDifficulty.INTERMEDIATE,
+        skill: 'LISTENING',
+        createdBy: teacher._id,
+        parts: [
+          {
+            _id: partId,
+            ordinal: 1,
+            title: 'Section 1',
+            audioAssetId: assetId,
+            transcript: [
+              '[00:10] Receptionist: Please bring your passport.',
+              '[01:20] Note: Do not forget your student card.',
+              '[01:35] For example: a library card or national ID is acceptable.',
+              '[01:45] Tour guide: Meet outside the south entrance.',
+            ].join('\n'),
+          },
+        ],
+      };
+
+      audioAssetModel.find.mockReturnValue(
+        mockExecQuery([
+          {
+            _id: assetId,
+            status: AudioAssetStatus.READY,
+            uploadedBy: teacher._id,
+            durationSeconds: 60,
+          },
+        ]),
+      );
+      exerciseModel.create.mockImplementation(async (payload: any) => ({
+        _id: new Types.ObjectId(),
+        ...payload,
+      }));
+      (service as any).examTestModel = {
+        findById: jest.fn().mockReturnValue(mockExecQuery(examTestDoc)),
+      };
+
+      const imported = await service.importFromListeningTest(
+        { examTestId: testId.toHexString(), partId: partId.toHexString() },
+        teacher,
+      );
+      expect(imported.sentences).toHaveLength(4);
+      expect(imported.sentences[0]!.text).toBe('Please bring your passport.');
+      expect(imported.sentences[1]!.text).toBe('Note: Do not forget your student card.');
+      expect(imported.sentences[2]!.text).toBe(
+        'For example: a library card or national ID is acceptable.',
+      );
+      expect(imported.sentences[3]!.text).toBe('Meet outside the south entrance.');
+      for (const s of imported.sentences) {
+        expect(s.startTime).toBeGreaterThanOrEqual(0);
+        expect(s.endTime).toBeGreaterThan(s.startTime!);
+        expect(s.endTime).toBeLessThanOrEqual(60);
+      }
+
+      // listForTeacher excludeKind=SHORT_DRILL creates draft-aware exclusion filter covering legacy untyped docs
+      exerciseModel.find.mockReturnValue(mockExecQuery([]));
+      exerciseModel.countDocuments.mockReturnValue(mockExecQuery(0));
+      await service.listForTeacher(teacher, { excludeKind: 'SHORT_DRILL' as any });
+      const teacherFilter =
+        exerciseModel.find.mock.calls[exerciseModel.find.mock.calls.length - 1][0];
+      const serializedTeacherFilter = JSON.stringify(teacherFilter);
+      expect(serializedTeacherFilter).toContain('draft.kind');
+      expect(serializedTeacherFilter).toContain('"$ne":"SHORT_DRILL"');
+      expect(serializedTeacherFilter).toContain('"$exists":false');
+
+      // listForStudent intersects sourceExamTestId & fromCompletedTests=true
+      (service as any).examAttemptModel = {
+        find: jest.fn().mockReturnValue(mockExecQuery([{ testId }])),
+      };
+      // Non-matching sourceExamTestId returns empty immediately without querying exercises
+      const findCallsBefore = exerciseModel.find.mock.calls.length;
+      const disjoint = await service.listForStudent(student, {
+        sourceExamTestId: otherTestId.toHexString(),
+        fromCompletedTests: true,
+      });
+      expect(disjoint.items).toEqual([]);
+      expect(disjoint.total).toBe(0);
+      expect(exerciseModel.find.mock.calls.length).toBe(findCallsBefore);
+
+      // Matching sourceExamTestId filters specifically to testId (not $in of unrelated tests)
+      await service.listForStudent(student, {
+        sourceExamTestId: testId.toHexString(),
+        fromCompletedTests: true,
+      });
+      const studentFilter =
+        exerciseModel.find.mock.calls[exerciseModel.find.mock.calls.length - 1][0];
+      expect(studentFilter.sourceExamTestId.toHexString()).toBe(testId.toHexString());
+    });
   });
 });

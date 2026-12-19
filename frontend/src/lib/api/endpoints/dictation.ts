@@ -16,6 +16,7 @@ import type {
 export interface DictationListQuery {
   status?: ExamTestStatus;
   kind?: DictationKind;
+  excludeKind?: DictationKind;
   sourceExamTestId?: string;
   fromCompletedTests?: boolean;
   difficulty?: ExamDifficulty;
@@ -94,6 +95,7 @@ export const dictationApi = {
     const qs = buildQueryString({
       status: query.status || undefined,
       kind: query.kind || undefined,
+      excludeKind: query.excludeKind || undefined,
       difficulty: query.difficulty || undefined,
       search: query.search?.trim() || undefined,
       page: query.page,

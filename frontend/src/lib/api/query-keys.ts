@@ -169,6 +169,7 @@ export const dictationKeys = {
     search?: string,
     page = 1,
     kind?: string,
+    excludeKind?: string,
   ) =>
     [
       "dictation",
@@ -179,6 +180,7 @@ export const dictationKeys = {
       search ?? "",
       page,
       kind ?? "ALL",
+      excludeKind ?? "NONE",
     ] as const,
   teacherDetail: (id: string) => ["dictation", "teacher", "detail", id] as const,
 };

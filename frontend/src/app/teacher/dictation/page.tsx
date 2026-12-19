@@ -82,11 +82,13 @@ export default function TeacherDictationListPage() {
       search.trim() || undefined,
       page,
       sourceTab === "SHORT_DRILL" ? "SHORT_DRILL" : undefined,
+      sourceTab === "LISTENING" ? "SHORT_DRILL" : undefined,
     ),
     queryFn: () =>
       dictationApi.teacherList({
         status: statusTab === "ALL" ? undefined : statusTab,
         kind: sourceTab === "SHORT_DRILL" ? "SHORT_DRILL" : undefined,
+        excludeKind: sourceTab === "LISTENING" ? "SHORT_DRILL" : undefined,
         search: search.trim() || undefined,
         page,
         limit,
@@ -240,7 +242,7 @@ export default function TeacherDictationListPage() {
           role={banner.type === "error" ? "alert" : "status"}
           className={
             banner.type === "success"
-              ? "flex items-center justify-between gap-2 rounded-none border border-[var(--semantic-success)] bg-[var(--semantic-success-bg)] px-4 py-2.5 text-sm font-medium text-[var(--semantic-success)]"
+              ? "flex items-center justify-between gap-2 rounded-none border border-[var(--semantic-pass)] bg-[var(--semantic-pass-bg)] px-4 py-2.5 text-sm font-medium text-[var(--semantic-pass)]"
               : "flex items-center justify-between gap-2 rounded-none border border-[var(--semantic-error)] bg-[var(--semantic-error-bg)] px-4 py-2.5 text-sm font-medium text-[var(--semantic-error)]"
           }
         >
@@ -260,7 +262,7 @@ export default function TeacherDictationListPage() {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-2">
         <Tabs<SourceTab>
           ariaLabel="Phân loại nguồn bài nghe chép"
           hasPanels={false}
@@ -275,13 +277,15 @@ export default function TeacherDictationListPage() {
             { id: "SHORT_DRILL", label: "Bài câu ngắn" },
           ]}
         />
-        <Link
-          href="/teacher/dictation/new?kind=SHORT_DRILL"
-          className={buttonVariants({ variant: "soft", size: "sm" })}
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          Tạo bài câu ngắn
-        </Link>
+        {sourceTab !== "SHORT_DRILL" && (
+          <Link
+            href="/teacher/dictation/new?kind=SHORT_DRILL"
+            className={buttonVariants({ variant: "soft", size: "sm" })}
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Tạo bài câu ngắn
+          </Link>
+        )}
       </div>
 
       <FilterToolbar
@@ -323,7 +327,7 @@ export default function TeacherDictationListPage() {
         emptyDescription="Bấm 'Nhập từ đề Listening' hoặc 'Tạo bài câu ngắn' để thêm bài mới cho học viên."
         onRetry={() => void listQuery.refetch()}
       >
-        <div className="divide-y divide-[var(--border-default)] border border-[var(--border-default)] bg-[var(--surface-card)]">
+        <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] bg-[var(--surface-card)]">
           {items.map((item) => {
             const isExpanded = expandedId === item.id;
             const expandedDetail =
@@ -457,7 +461,7 @@ export default function TeacherDictationListPage() {
                 </div>
 
                 {isExpanded && (
-                  <div className="border border-[var(--border-default)] bg-[var(--surface-sunken)] p-3.5">
+                  <div className="border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3.5">
                     {expandedDetailQuery.isLoading ? (
                       <p className="text-xs text-[var(--text-secondary)]">
                         Đang tải danh sách câu...
@@ -471,7 +475,7 @@ export default function TeacherDictationListPage() {
                           return (
                             <div
                               key={s.id}
-                              className="flex flex-col gap-2 border border-[var(--border-default)] bg-[var(--surface-card)] px-3 py-2.5 sm:flex-row sm:items-start sm:justify-between"
+                              className="flex flex-col gap-2 border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-2.5 sm:flex-row sm:items-start sm:justify-between"
                             >
                               <div className="min-w-0 flex-1 space-y-1">
                                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">

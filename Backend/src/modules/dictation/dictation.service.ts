@@ -70,6 +70,44 @@ export function countDictationWords(text: string): number {
     .filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
 }
 
+const NON_SPEAKER_COLON_PREFIXES = new Set([
+  'for example',
+  'for instance',
+  'note',
+  'important',
+  'remember',
+  'warning',
+  'tip',
+  'example',
+  'summary',
+  'conclusion',
+  'question',
+  'answer',
+  'reason',
+  'result',
+  'option',
+  'step',
+  'part',
+  'section',
+  'task',
+  'however',
+  'therefore',
+  'moreover',
+  'finally',
+  'first',
+  'second',
+  'third',
+  'hint',
+  'caution',
+  'notice',
+  'overview',
+  'background',
+  'context',
+  'definition',
+  'meaning',
+  'usage',
+]);
+
 export function stripTranscriptDecorations(raw: string): string {
   let cleaned = String(raw || '')
     .replace(/\[\/?\s*Q\s*\d+(?:\s*[-–—]\s*\d+)?\s*\]/gi, ' ')
@@ -78,13 +116,18 @@ export function stripTranscriptDecorations(raw: string): string {
     .replace(/[ \t]+/g, ' ')
     .trim();
 
-  // Strip leading speaker prefix such as "Receptionist:", "Sara:", "Speaker 1:", "Tour guide:", "Dr. Smith:"
-  cleaned = cleaned.replace(
-    /^(?:[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z0-9.'-]+){0,3})\s*:\s+(?=\S)/,
-    '',
+  // Strip genuine leading speaker prefix such as "Receptionist:", "Sara:", "Speaker 1:", "Tour guide:", "Dr. Smith:"
+  // Must start with an uppercase letter and NOT match common prose/editorial colon labels ("Note:", "For example:", etc.).
+  const speakerMatch = /^([A-Z][A-Za-z.'-]*(?:\s+[A-Za-z0-9.'-]+){0,2})\s*:\s+(?=\S)/.exec(
+    cleaned,
   );
+  if (speakerMatch) {
+    const label = speakerMatch[1]!.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!NON_SPEAKER_COLON_PREFIXES.has(label)) {
+      cleaned = cleaned.slice(speakerMatch[0].length);
+    }
+  }
 
-  // Strip inline speaker prefix only when clearly not a clock time (e.g. "10:30") or URL ("http:")
   cleaned = cleaned.replace(/\s+/g, ' ').trim();
   return cleaned;
 }
@@ -203,23 +246,45 @@ export function parseListeningTranscriptToSentences(
     }
 
     const result: ParsedListeningSentence[] = [];
+    let exceededDurationCap = false;
     for (let i = 0; i < rawSegments.length; i++) {
       const seg = rawSegments[i]!;
       const nextSegStart = rawSegments[i + 1]?.startTime;
       const startTime = seg.startTime;
       const totalSegWords = seg.texts.reduce((sum, s) => sum + countDictationWords(s), 0);
+      if (durationCap !== undefined && startTime >= durationCap) {
+        exceededDurationCap = true;
+        break;
+      }
       const fallbackEnd =
         durationCap !== undefined && durationCap > startTime
           ? durationCap
           : startTime + Math.max(3, totalSegWords * 0.45);
       let endTime = seg.rawEndTime ?? nextSegStart ?? fallbackEnd;
-      if (durationCap !== undefined && endTime > durationCap && durationCap > startTime) {
+      if (durationCap !== undefined && endTime > durationCap) {
         endTime = durationCap;
       }
       if (endTime <= startTime) {
+        if (durationCap !== undefined) {
+          exceededDurationCap = true;
+          break;
+        }
         endTime = startTime + Math.max(1, seg.texts.length);
       }
       result.push(...allocateProportionalTimings(seg.texts, startTime, endTime));
+    }
+
+    // If any [mm:ss] timestamp fell at/past known AudioAsset.durationSeconds,
+    // proportionally refit all parsed sentences across [0, durationCap] so R9 always holds.
+    if (exceededDurationCap && durationCap !== undefined) {
+      const allTexts = rawSegments.flatMap((seg) => seg.texts);
+      return allocateProportionalTimings(allTexts, 0, durationCap);
+    }
+
+    // Final safety clamp in case rounding pushed the last endTime slightly past durationCap
+    if (durationCap !== undefined && result.some((s) => (s.endTime ?? 0) > durationCap)) {
+      const allTexts = rawSegments.flatMap((seg) => seg.texts);
+      return allocateProportionalTimings(allTexts, 0, durationCap);
     }
     return result;
   }
@@ -1135,6 +1200,24 @@ export class DictationService {
         ],
       });
     }
+    if (query.excludeKind) {
+      andClauses.push({
+        $or: [
+          {
+            draft: { $exists: true, $ne: null },
+            'draft.kind': { $ne: query.excludeKind },
+          },
+          {
+            $and: [
+              { $or: [{ draft: { $exists: false } }, { draft: null }] },
+              query.excludeKind === DictationKind.LISTENING_SECTION
+                ? { kind: { $exists: true, $ne: query.excludeKind } }
+                : { $or: [{ kind: { $exists: false } }, { kind: { $ne: query.excludeKind } }] },
+            ],
+          },
+        ],
+      });
+    }
     if (query.difficulty) {
       // FR-M5: Match effective teacher view (`doc.draft` when present, otherwise live `doc`)
       andClauses.push({
@@ -1432,6 +1515,28 @@ export class DictationService {
       new Set(),
       hasSharedAudio,
     );
+
+    // Explicitly validate per-part imported timings against each AudioAsset's durationSeconds (R9)
+    if (!isSinglePart) {
+      for (const part of targetParts) {
+        const partAssetIdStr = part?.audioAssetId ? extractObjectId(part.audioAssetId) : '';
+        const assetMeta = partAssetIdStr ? assetMap.get(partAssetIdStr) : undefined;
+        const partSentences = importedSentences.filter(
+          (s) => s.sectionOrdinal === (Number(part?.ordinal) || 1),
+        );
+        if (partSentences.length > 0 && partAssetIdStr) {
+          assertValidSentenceTimings(
+            partSentences.map((s) => ({
+              ...s,
+              audioAssetId: undefined,
+              audioPlaybackUrl: undefined,
+            })),
+            true,
+            assetMeta?.durationSeconds,
+          );
+        }
+      }
+    }
 
     const validDifficulties = Object.values(ExamDifficulty) as string[];
     const difficulty = validDifficulties.includes(String(examTest.difficulty))
@@ -2079,17 +2184,27 @@ export class DictationService {
           status: { $in: [AttemptStatus.SUBMITTED, AttemptStatus.AUTO_SUBMITTED] },
         }),
       )) ?? [];
-      const testIds = Array.from(
+      const testIdHexes = Array.from(
         new Set(
           attempts
             .map((a) => (a?.testId ? extractObjectId(a.testId) : ''))
             .filter((id) => id && Types.ObjectId.isValid(id)),
         ),
-      ).map((id) => new Types.ObjectId(id));
-      if (testIds.length === 0) {
+      );
+      if (testIdHexes.length === 0) {
         return { items: [], total: 0, page, limit, totalPages: 1 };
       }
-      filter.sourceExamTestId = { $in: testIds };
+      if (query.sourceExamTestId && Types.ObjectId.isValid(query.sourceExamTestId)) {
+        // Intersect requested sourceExamTestId with student's completed Listening tests
+        if (!testIdHexes.includes(query.sourceExamTestId)) {
+          return { items: [], total: 0, page, limit, totalPages: 1 };
+        }
+        filter.sourceExamTestId = new Types.ObjectId(query.sourceExamTestId);
+      } else {
+        filter.sourceExamTestId = {
+          $in: testIdHexes.map((id) => new Types.ObjectId(id)),
+        };
+      }
     }
     if (query.search?.trim()) {
       const regex = new RegExp(escapeRegex(query.search.trim()), 'i');

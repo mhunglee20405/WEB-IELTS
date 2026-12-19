@@ -581,8 +581,18 @@ export function dispatchDictationMockRequest<T>({
       .filter((ex) => ex.status === "PUBLISHED")
       .filter((ex) => !difficulty || ex.difficulty === difficulty)
       .filter((ex) => !kind || (ex.kind ?? "LISTENING_SECTION") === kind)
-      .filter((ex) => !sourceExamTestId || ex.sourceExamTestId === sourceExamTestId)
-      .filter((ex) => !fromCompletedTests || Boolean(ex.sourceExamTestId))
+      .filter((ex) => {
+        if (sourceExamTestId && fromCompletedTests) {
+          return ex.sourceExamTestId === sourceExamTestId;
+        }
+        if (sourceExamTestId) {
+          return ex.sourceExamTestId === sourceExamTestId;
+        }
+        if (fromCompletedTests) {
+          return Boolean(ex.sourceExamTestId);
+        }
+        return true;
+      })
       .filter(
         (ex) =>
           !search ||
@@ -979,11 +989,15 @@ export function dispatchDictationMockRequest<T>({
   if (pathname === "/teacher/dictation" && method === "GET") {
     const status = searchParams.get("status");
     const kind = searchParams.get("kind");
+    const excludeKind = searchParams.get("excludeKind");
     const difficulty = searchParams.get("difficulty");
     const search = (searchParams.get("search") ?? "").trim().toLowerCase();
     const list = mockDictationState.exercises
       .filter((ex) => !status || ex.status === status)
-      .filter((ex) => !kind || ((ex.draft?.kind ?? ex.kind ?? "LISTENING_SECTION") === kind))
+      .filter((ex) => !kind || (ex.draft?.kind ?? ex.kind ?? "LISTENING_SECTION") === kind)
+      .filter(
+        (ex) => !excludeKind || (ex.draft?.kind ?? ex.kind ?? "LISTENING_SECTION") !== excludeKind,
+      )
       .filter((ex) => !difficulty || ex.difficulty === difficulty)
       .filter(
         (ex) =>

@@ -388,6 +388,12 @@ function buildServerOnlySession(exercise: DictationExerciseDetail): SessionSnaps
         const idx = idToIndex.get(sid);
         if (idx !== undefined) incompleteSet.add(idx);
       }
+      for (const sid of serverProgress.skippedSentenceIds ?? []) {
+        const idx = idToIndex.get(sid);
+        if (idx !== undefined && !completedSet.has(idx)) {
+          incompleteSet.add(idx);
+        }
+      }
     } else if (canFallbackIndex) {
       for (const idx of serverProgress.completedSentenceIndices ?? []) {
         if (idx >= 0 && idx < totalSentences) completedSet.add(idx);
@@ -451,13 +457,27 @@ function buildServerOnlySession(exercise: DictationExerciseDetail): SessionSnaps
 
   const completedIndices = Array.from(completedSet).sort((a, b) => a - b);
   const candidateIdx = serverProgress?.currentSentenceIndex ?? 0;
+  const serverSkippedIds = new Set(serverProgress?.skippedSentenceIds ?? []);
   for (const st of Object.values(statsByIndex)) {
-    if (st?.incomplete && !completedSet.has(st.sentenceIndex) && st.sentenceIndex !== candidateIdx) {
+    const isSkipped = Boolean(
+      st?.skipped || (st?.sentenceId && serverSkippedIds.has(st.sentenceId)),
+    );
+    if (
+      st?.incomplete &&
+      !completedSet.has(st.sentenceIndex) &&
+      (st.sentenceIndex !== candidateIdx || isSkipped)
+    ) {
       incompleteSet.add(st.sentenceIndex);
     }
   }
   const incompleteIndices = Array.from(incompleteSet)
-    .filter((idx) => !completedSet.has(idx) && idx !== candidateIdx)
+    .filter((idx) => {
+      if (completedSet.has(idx)) return false;
+      if (idx !== candidateIdx) return true;
+      const st = statsByIndex[idx];
+      const sid = sentences[idx]?.id;
+      return Boolean(st?.skipped || (sid && serverSkippedIds.has(sid)));
+    })
     .sort((a, b) => a - b);
   const resolvedSet = new Set<number>([...completedIndices, ...incompleteIndices]);
   const isFinished = totalSentences > 0 && resolvedSet.size >= totalSentences;
@@ -567,12 +587,14 @@ function buildInitialSession(exercise: DictationExerciseDetail): SessionSnapshot
         !wasCompletedBefore50 &&
         (Boolean(prev?.incomplete) ||
           Boolean(st.incomplete) ||
+          Boolean(st.skipped) ||
           incompleteSet.has(idx) ||
           listenCount >= MAX_DICTATION_LISTENS);
       const completed = forcedIncomplete
         ? false
         : Boolean(st.completed || prev?.completed || completedSet.has(idx));
       const incomplete = completed ? false : forcedIncomplete;
+      const skipped = completed ? false : Boolean(prev?.skipped || st.skipped);
       if (completed) {
         completedSet.add(idx);
         incompleteSet.delete(idx);
@@ -591,6 +613,7 @@ function buildInitialSession(exercise: DictationExerciseDetail): SessionSnapshot
         hintsUsed: Math.min(5, Math.max(prev?.hintsUsed ?? 0, st.hintsUsed ?? 0)),
         completed,
         incomplete,
+        ...(skipped ? { skipped: true } : {}),
         userText: resolvedUserText,
       };
     }
@@ -632,19 +655,21 @@ function buildInitialSession(exercise: DictationExerciseDetail): SessionSnapshot
       ? local.incompleteIndices.includes(candidateIdx)
       : false;
   for (const st of Object.values(statsByIndex)) {
+    const isSkipped = Boolean(st?.skipped);
     if (
       st?.incomplete &&
       !completedSet.has(st.sentenceIndex) &&
-      (st.sentenceIndex !== candidateIdx || localDismissedIncomplete)
+      (st.sentenceIndex !== candidateIdx || localDismissedIncomplete || isSkipped)
     ) {
       incompleteSet.add(st.sentenceIndex);
     }
   }
   const incompleteIndices = Array.from(incompleteSet)
-    .filter(
-      (idx) =>
-        !completedSet.has(idx) && (idx !== candidateIdx || localDismissedIncomplete),
-    )
+    .filter((idx) => {
+      if (completedSet.has(idx)) return false;
+      if (idx !== candidateIdx || localDismissedIncomplete) return true;
+      return Boolean(statsByIndex[idx]?.skipped);
+    })
     .sort((a, b) => a - b);
   const resolvedSet = new Set<number>([...completedIndices, ...incompleteIndices]);
   const isFinished = totalSentences > 0 && resolvedSet.size >= totalSentences;
@@ -783,6 +808,7 @@ function remapLocalSnapshotAcrossContentVersion(
       ? false
       : Boolean(st.completed || prev?.completed || completedSet.has(newIdx));
     const incomplete = completed ? false : forcedIncomplete;
+    const skipped = completed ? false : Boolean(prev?.skipped || st.skipped);
     if (completed) {
       completedSet.add(newIdx);
       incompleteSet.delete(newIdx);
@@ -798,6 +824,7 @@ function remapLocalSnapshotAcrossContentVersion(
       hintsUsed: Math.min(5, Math.max(prev?.hintsUsed ?? 0, st.hintsUsed ?? 0)),
       completed,
       incomplete,
+      ...(skipped ? { skipped: true } : {}),
       userText:
         prev?.completed && !st.completed
           ? prev.userText || st.userText
@@ -2530,11 +2557,11 @@ export function DictationWorkspace({
       />
 
       {/* Compact Top Header Bar */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-2.5 sm:px-6">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-2.5 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <Link
             href="/student/dictation"
-            className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-default)] bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Danh sách bài
@@ -2574,8 +2601,8 @@ export function DictationWorkspace({
             className={cn(
               "inline-flex h-9 items-center gap-1.5 rounded-none border px-2.5 text-xs font-semibold transition-colors",
               showTranslations
-                ? "border-[var(--brand-iris)] bg-[var(--brand-iris-soft)] text-[var(--brand-iris-deep)]"
-                : "border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-secondary)]",
+                ? "border-[var(--brand-primary)] bg-[var(--semantic-info-bg)] text-[var(--semantic-info)]"
+                : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)]",
             )}
           >
             <Languages className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2589,7 +2616,7 @@ export function DictationWorkspace({
               focusInput();
             }}
             title="Đổi tốc độ phát (Shift+Tab)"
-            className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-default)] bg-[var(--surface-card)] px-2.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
           >
             <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="tabular-nums">{playbackRate}x</span>
@@ -2609,9 +2636,9 @@ export function DictationWorkspace({
       </header>
 
       {/* Thin Progress Bar */}
-      <div className="h-1 w-full shrink-0 bg-[var(--border-default)]">
+      <div className="h-1 w-full shrink-0 bg-[var(--border-subtle)]">
         <div
-          className="h-full bg-[var(--brand-iris)] transition-all duration-300"
+          className="h-full bg-[var(--brand-primary)] transition-all duration-300"
           style={{ width: `${progressPercent}%` }}
         />
       </div>
@@ -2620,7 +2647,7 @@ export function DictationWorkspace({
       {dailyGoal && (
         <div
           data-testid="dictation-daily-goal-strip"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--brand-iris-soft)] px-4 py-2 text-xs text-[var(--brand-iris-deep)] sm:px-6"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--semantic-info-bg)] px-4 py-2 text-xs text-[var(--semantic-info)] sm:px-6"
         >
           <span className="inline-flex items-center gap-1.5 font-semibold">
             <Target className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -2637,7 +2664,7 @@ export function DictationWorkspace({
         <div
           role="tablist"
           aria-label="Chọn Section nghe chép"
-          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-2 sm:px-6"
+          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-2 sm:px-6"
         >
           {sections.map((sec) => {
             const isActive = sec.indices.includes(currentIndex);
@@ -2651,8 +2678,8 @@ export function DictationWorkspace({
                 className={cn(
                   "rounded-none border px-3 py-1.5 text-xs font-semibold transition-colors",
                   isActive
-                    ? "border-[var(--brand-iris)] bg-[var(--brand-iris)] text-white"
-                    : "border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]",
+                    ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]",
                 )}
               >
                 Section {sec.ordinal}{" "}
@@ -2668,7 +2695,7 @@ export function DictationWorkspace({
       {saveError && (
         <div
           role="alert"
-          className="mx-auto mt-2 flex w-full max-w-5xl items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-medium text-rose-800"
+          className="mx-auto mt-2 flex w-full max-w-5xl items-center justify-between gap-2 rounded-none border border-[var(--semantic-error)] bg-[var(--semantic-error-bg)] px-4 py-2 text-xs font-medium text-[var(--semantic-error)]"
         >
           <span className="flex items-center gap-1.5">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -2700,12 +2727,12 @@ export function DictationWorkspace({
         <section
           aria-label="Đoạn đã chép"
           data-testid="dictation-transcript-pane"
-          className="rise-chamfer-16 flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border border-[var(--border-default)] bg-[var(--surface-card)]"
+          className="rise-chamfer-16 flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)]"
         >
-          <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 dark:border-[#2B2936] dark:bg-[#1E1C26]">
+          <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/70 px-4 py-2.5">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-              <h2 className="text-xs font-bold tracking-wider text-slate-700 uppercase dark:text-slate-200">
+              <CheckCircle2 className="h-4 w-4 text-[var(--semantic-pass)]" aria-hidden="true" />
+              <h2 className="text-xs font-bold tracking-wider text-[var(--text-primary)] uppercase">
                 Đoạn đã chép ({completedIndices.length}/{totalSentences} câu hoàn thành
                 {incompleteIndices.length > 0
                   ? ` · ${incompleteIndices.length} câu chưa hoàn thành`
@@ -2713,7 +2740,7 @@ export function DictationWorkspace({
                 )
               </h2>
             </div>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="text-[11px] text-[var(--text-secondary)]">
               Các câu chép chính xác sẽ ghép thành đoạn hoàn chỉnh tại đây
             </span>
           </div>
@@ -2722,23 +2749,23 @@ export function DictationWorkspace({
             {completedSentences.length === 0 ? (
               <div className="flex h-full min-h-[110px] flex-col items-center justify-center text-center">
                 <Headphones
-                  className="mb-2 h-7 w-7 text-slate-300 dark:text-slate-600"
+                  className="mb-2 h-7 w-7 text-[var(--text-muted)]"
                   aria-hidden="true"
                 />
-                <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                <p className="text-sm font-medium text-[var(--text-secondary)]">
                   Chưa có câu nào được chép xong.
                 </p>
-                <p className="mt-0.5 text-xs text-slate-400 dark:text-slate-500">
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                   Nhấn{" "}
-                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                  <kbd className="rounded-none border border-[var(--border-input)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
                     Tab
                   </kbd>{" "}
                   hoặc{" "}
-                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                  <kbd className="rounded-none border border-[var(--border-input)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
                     F2
                   </kbd>{" "}
                   để nghe câu đầu tiên, gõ vào khung dưới rồi nhấn{" "}
-                  <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                  <kbd className="rounded-none border border-[var(--border-input)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
                     Enter
                   </kbd>
                   .
@@ -2748,24 +2775,24 @@ export function DictationWorkspace({
               <div className="space-y-3">
                 <p
                   data-testid="dictation-completed-paragraph"
-                  className="font-reading text-[16px] leading-relaxed text-slate-900 dark:text-slate-100"
+                  className="font-reading text-[16px] leading-relaxed text-[var(--text-primary)]"
                 >
                   {completedSentences.map(({ index, sentence, isIncomplete }, idx) => (
                     <span
                       key={sentence.id}
                       className={cn(
                         isIncomplete
-                          ? "rounded-xs bg-rose-50 px-1 py-0.5 text-rose-950 dark:bg-rose-950/40 dark:text-rose-200"
+                          ? "rounded-none bg-[var(--semantic-error-bg)] px-1 py-0.5 text-[var(--semantic-error)]"
                           : idx === completedSentences.length - 1
-                            ? "rounded-xs bg-emerald-50 px-1 py-0.5 text-emerald-950 dark:bg-emerald-900/30 dark:text-emerald-100"
+                            ? "rounded-none bg-[var(--semantic-pass-bg)] px-1 py-0.5 text-[var(--semantic-pass)]"
                             : "",
                       )}
                     >
-                      <span className="mr-1 font-mono text-[11px] font-bold text-slate-400">
+                      <span className="mr-1 font-mono text-[11px] font-bold text-[var(--text-muted)]">
                         [{index + 1}]
                       </span>
                       {isIncomplete ? (
-                        <span className="mr-1 inline-flex items-center rounded bg-rose-200/80 px-1.5 py-0.5 text-[10px] font-bold text-rose-900 dark:bg-rose-900/70 dark:text-rose-100">
+                        <span className="mr-1 inline-flex items-center rounded-none border border-[var(--semantic-error)] bg-[var(--semantic-error-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--semantic-error)]">
                           Chưa hoàn thành
                         </span>
                       ) : null}
@@ -2776,17 +2803,17 @@ export function DictationWorkspace({
 
                 {showTranslations &&
                   completedSentences.some((s) => s.sentence.translationVi) && (
-                    <div className="space-y-1.5 border-t border-slate-100 pt-3 dark:border-[#2B2936]">
-                      <p className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+                    <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
+                      <p className="text-[11px] font-bold tracking-wider text-[var(--text-muted)] uppercase">
                         Bản dịch tham khảo
                       </p>
                       {completedSentences.map(({ index, sentence }) =>
                         sentence.translationVi ? (
                           <p
                             key={`${sentence.id}-vi`}
-                            className="text-xs leading-relaxed text-slate-600 dark:text-slate-300"
+                            className="text-xs leading-relaxed text-[var(--text-secondary)]"
                           >
-                            <span className="mr-1.5 font-mono font-semibold text-slate-400">
+                            <span className="mr-1.5 font-mono font-semibold text-[var(--text-muted)]">
                               [{index + 1}]
                             </span>
                             {sentence.translationVi}
@@ -2806,11 +2833,11 @@ export function DictationWorkspace({
         <section
           aria-label="Câu đang gõ"
           data-testid="dictation-typing-pane"
-          className="rise-chamfer-16 flex shrink-0 flex-col gap-3 rounded-none border-2 border-[var(--brand-iris)]/35 bg-[var(--surface-card)] p-4 sm:p-5"
+          className="rise-chamfer-16 flex shrink-0 flex-col gap-3 rounded-none border-2 border-[var(--brand-primary)]/35 bg-[var(--surface-card)] p-4 sm:p-5"
         >
           {phase === "finished" ? (
             !isExercisePassed ? (
-              <Card className="rounded-none border-[var(--semantic-warning)] bg-[var(--semantic-warning-bg)] text-center">
+              <Card className="rounded-none border-[var(--semantic-warn)] bg-[var(--semantic-warn-bg)] text-center">
                 <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-2">
                   <AlertCircle className="h-8 w-8 text-[var(--semantic-error)]" aria-hidden="true" />
                   <h2 className="text-lg font-bold text-[var(--text-primary)]">
@@ -2836,7 +2863,7 @@ export function DictationWorkspace({
                     </Button>
                     <Link
                       href="/student/dictation"
-                      className="inline-flex h-9 items-center rounded-none border border-[var(--border-default)] bg-[var(--surface-card)] px-3.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]"
+                      className="inline-flex h-9 items-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
                     >
                       Chọn bài khác
                     </Link>
@@ -2844,9 +2871,9 @@ export function DictationWorkspace({
                 </div>
               </Card>
             ) : (
-              <Card className="rounded-none border-[var(--semantic-success)] bg-[var(--semantic-success-bg)] text-center">
+              <Card className="rounded-none border-[var(--semantic-pass)] bg-[var(--semantic-pass-bg)] text-center">
                 <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-2">
-                  <Sparkles className="h-8 w-8 text-[var(--semantic-success)]" aria-hidden="true" />
+                  <Sparkles className="h-8 w-8 text-[var(--semantic-pass)]" aria-hidden="true" />
                   <h2 className="text-lg font-bold text-[var(--text-primary)]">
                     {totalIncompleteCount === 0
                       ? `Chúc mừng! Bạn đã hoàn thành toàn bộ ${totalSentences} câu!`
@@ -2870,7 +2897,7 @@ export function DictationWorkspace({
                     </Button>
                     <Link
                       href="/student/dictation"
-                      className="inline-flex h-9 items-center rounded-none border border-[var(--border-default)] bg-[var(--surface-card)] px-3.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]"
+                      className="inline-flex h-9 items-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
                     >
                       Chọn bài khác
                     </Link>
@@ -2882,7 +2909,7 @@ export function DictationWorkspace({
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="inline-flex items-center rounded-md bg-slate-900 px-2.5 py-1 font-mono text-xs font-bold text-white dark:bg-white dark:text-black">
+                  <span className="inline-flex items-center rounded-none bg-[var(--text-primary)] px-2.5 py-1 font-mono text-xs font-bold text-[var(--surface-card)]">
                     Câu {currentIndex + 1} / {totalSentences}
                   </span>
 
@@ -2899,10 +2926,10 @@ export function DictationWorkspace({
                     }}
                     disabled={hint.isMaxListensReached && !isPlayingAudio}
                     className={cn(
-                      "inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold text-white shadow-xs transition-colors disabled:cursor-not-allowed disabled:bg-slate-400",
+                      "inline-flex h-9 items-center gap-1.5 rounded-none px-3.5 text-xs font-bold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                       isPlayingAudio
-                        ? "bg-rose-600 hover:bg-rose-700"
-                        : "bg-[#5538EE] hover:bg-[#462CD0]",
+                        ? "bg-[var(--semantic-error)] hover:opacity-90"
+                        : "bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)]",
                     )}
                   >
                     {isPlayingAudio ? (
@@ -2919,7 +2946,7 @@ export function DictationWorkspace({
                   </button>
 
                   {!exercise.hasAudio && (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                    <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
                       <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                       Giọng đọc chuẩn (TTS)
                     </span>
@@ -2947,8 +2974,8 @@ export function DictationWorkspace({
                           className={cn(
                             "h-7 rounded-none border px-2 text-[11px] font-semibold transition-colors",
                             active
-                              ? "border-[var(--brand-iris)] bg-[var(--brand-iris)] text-white"
-                              : "border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:bg-[var(--surface-sunken)]",
+                              ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                              : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]",
                           )}
                         >
                           {opt.label}
@@ -2962,10 +2989,10 @@ export function DictationWorkspace({
                   <span
                     data-testid="dictation-listen-count"
                     className={cn(
-                      "inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-mono text-xs font-bold tabular-nums",
+                      "inline-flex items-center gap-1 rounded-none border px-2.5 py-1 font-mono text-xs font-bold tabular-nums",
                       hint.isMaxListensReached
-                        ? "border-amber-300 bg-amber-50 text-amber-900"
-                        : "border-slate-200 bg-slate-50 text-slate-700 dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-slate-200",
+                        ? "border-[var(--semantic-warn)] bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[var(--text-primary)]",
                     )}
                   >
                     <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2983,10 +3010,10 @@ export function DictationWorkspace({
                           key={milestone}
                           title={`Mốc ${milestone} lần nghe: Gợi ý cấp ${milestone / 10}/5`}
                           className={cn(
-                            "rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums transition-colors",
+                            "rounded-none px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums transition-colors",
                             unlocked
-                              ? "bg-amber-500 text-white"
-                              : "bg-slate-100 text-slate-400 dark:bg-[#2B2936] dark:text-slate-500",
+                              ? "bg-[var(--semantic-warn)] text-[var(--surface-card)]"
+                              : "bg-[var(--surface-subtle)] text-[var(--text-muted)]",
                           )}
                         >
                           {milestone}
@@ -3000,40 +3027,35 @@ export function DictationWorkspace({
               {hint.hintText ? (
                 <div
                   data-testid="dictation-hint-box"
-                  className={cn(
-                    "rounded-lg border px-3.5 py-2.5 text-xs",
-                    hint.isFullReveal
-                      ? "border-amber-400 bg-amber-50 text-amber-950"
-                      : "border-amber-200 bg-amber-50/70 text-amber-950",
-                  )}
+                  className="rounded-none border border-[var(--semantic-warn)] bg-[var(--semantic-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-amber-900">
-                      <Lightbulb className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[var(--semantic-warn)]">
+                      <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
                       {hint.label}
                     </span>
                     {hint.nextMilestone !== null ? (
-                      <span className="text-[11px] text-amber-800">
+                      <span className="text-[11px] text-[var(--semantic-warn)]">
                         Còn <strong>{hint.listensUntilNextHint}</strong> lần nghe để mở mốc{" "}
                         {hint.nextMilestone}
                       </span>
                     ) : (
-                      <span className="text-[11px] font-semibold text-rose-800">
+                      <span className="text-[11px] font-semibold text-[var(--semantic-error)]">
                         Chạm mốc 50 lần nghe — Câu này được đánh dấu Chưa hoàn thành
                       </span>
                     )}
                   </div>
                   <p
                     data-testid="dictation-hint-text"
-                    className="mt-1.5 font-mono text-sm font-semibold tracking-wide text-slate-900"
+                    className="mt-1.5 font-mono text-sm font-semibold tracking-wide text-[var(--text-primary)]"
                   >
                     {hint.hintText}
                   </p>
                 </div>
               ) : (
-                <div className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-1.5 text-[11px] text-slate-500 dark:border-[#2B2936] dark:bg-[#1E1C26] dark:text-slate-400">
+                <div className="flex items-center justify-between rounded-none border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/70 px-3 py-1.5 text-[11px] text-[var(--text-secondary)]">
                   <span className="inline-flex items-center gap-1.5">
-                    <Lightbulb className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                    <Lightbulb className="h-3.5 w-3.5 text-[var(--semantic-warn)]" aria-hidden="true" />
                     Gợi ý tự động mở sau mỗi <strong>10 lần nghe</strong> (tối đa 50 lần)
                   </span>
                   <span className="tabular-nums">
@@ -3043,7 +3065,7 @@ export function DictationWorkspace({
               )}
 
               {audioNotice && (
-                <p role="status" className="text-xs font-medium text-amber-800">
+                <p role="status" className="text-xs font-medium text-[var(--semantic-warn)]">
                   {audioNotice}
                 </p>
               )}
@@ -3052,23 +3074,23 @@ export function DictationWorkspace({
                 <div
                   role="status"
                   data-testid="dictation-incomplete-banner"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-rose-950"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-none border border-[var(--semantic-error)] bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-[var(--text-primary)]"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-rose-800">
-                      <XCircle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--semantic-error)]">
+                      <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                       Chưa hoàn thành câu này (đã chạm mốc 50/50 lần nghe)
                     </div>
-                    <p className="text-sm font-semibold text-rose-950">
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">
                       {currentSentence.text}
                     </p>
                     {showTranslations && currentSentence.translationVi && (
-                      <p className="text-xs italic text-rose-800">
+                      <p className="text-xs italic text-[var(--text-secondary)]">
                         {currentSentence.translationVi}
                       </p>
                     )}
                   </div>
-                  <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs">
+                  <div className="inline-flex shrink-0 items-center gap-1.5 rounded-none bg-[var(--semantic-error)] px-3 py-1.5 text-xs font-bold text-[var(--surface-card)]">
                     <CornerDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
                     Nhấn Enter để qua câu mới &amp; tự phát audio
                   </div>
@@ -3079,23 +3101,23 @@ export function DictationWorkspace({
                 <div
                   role="status"
                   data-testid="dictation-feedback-correct"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-emerald-950"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-none border border-[var(--semantic-pass)] bg-[var(--semantic-pass-bg)] px-3.5 py-2.5 text-[var(--text-primary)]"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--semantic-pass)]">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                       Chính xác 100%!
                     </div>
-                    <p className="text-sm font-semibold text-emerald-950">
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">
                       {currentSentence.text}
                     </p>
                     {showTranslations && currentSentence.translationVi && (
-                      <p className="text-xs italic text-emerald-800">
+                      <p className="text-xs italic text-[var(--text-secondary)]">
                         {currentSentence.translationVi}
                       </p>
                     )}
                   </div>
-                  <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs">
+                  <div className="inline-flex shrink-0 items-center gap-1.5 rounded-none bg-[var(--semantic-pass)] px-3 py-1.5 text-xs font-bold text-[var(--surface-card)]">
                     <CornerDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
                     Nhấn Enter lần 2 để qua câu mới &amp; tự phát audio
                   </div>
@@ -3106,14 +3128,14 @@ export function DictationWorkspace({
                 <div
                   role="status"
                   data-testid="dictation-feedback-wrong"
-                  className="space-y-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3.5 py-2.5"
+                  className="space-y-2 rounded-none border border-[var(--semantic-error)] bg-[var(--semantic-error-bg)] px-3.5 py-2.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-rose-800">
-                      <XCircle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[var(--semantic-error)]">
+                      <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                       Chưa chính xác ({comparison.matchedCount}/{comparison.totalTargetWords} từ đúng · {comparison.accuracyPercent}%)
                     </span>
-                    <span className="text-[11px] text-rose-700">
+                    <span className="text-[11px] text-[var(--text-secondary)]">
                       Sửa trực tiếp rồi nhấn <strong>Enter</strong> để kiểm tra lại, hoặc{" "}
                       <strong>Tab / F2</strong> để nghe lại
                     </span>
@@ -3123,15 +3145,15 @@ export function DictationWorkspace({
                       <span
                         key={idx}
                         className={cn(
-                          "rounded px-1.5 py-0.5 font-semibold",
+                          "rounded-none px-1.5 py-0.5 font-semibold",
                           tok.status === "correct" &&
-                            "bg-emerald-100 text-emerald-900",
+                            "bg-[var(--semantic-pass-bg)] text-[var(--semantic-pass)]",
                           tok.status === "wrong" &&
-                            "bg-rose-200/80 text-rose-900 line-through",
+                            "border border-[var(--semantic-error)] bg-[var(--semantic-error-bg)] text-[var(--semantic-error)] line-through",
                           tok.status === "extra" &&
-                            "bg-rose-100 text-rose-800 underline decoration-wavy",
+                            "bg-[var(--semantic-error-bg)] text-[var(--semantic-error)] underline decoration-wavy",
                           tok.status === "missing" &&
-                            "border border-dashed border-amber-400 bg-amber-50 text-amber-900",
+                            "border border-dashed border-[var(--semantic-warn)] bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)]",
                         )}
                       >
                         {tok.display}
@@ -3141,7 +3163,7 @@ export function DictationWorkspace({
                 </div>
               )}
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <label htmlFor="dictation-typing-input" className="sr-only">
                   Nhập câu bạn nghe được
                 </label>
@@ -3173,14 +3195,14 @@ export function DictationWorkspace({
                       : "Gõ chính xác câu bạn nghe được rồi nhấn Enter để kiểm tra..."
                   }
                   className={cn(
-                    "h-12 w-full flex-1 rounded-xl border-2 px-4 text-base font-medium transition-colors focus:outline-hidden",
+                    "h-12 w-full min-w-[240px] flex-1 rounded-none border-2 px-4 text-base font-medium text-[var(--text-primary)] transition-colors focus:outline-hidden",
                     phase === "checked_correct"
-                      ? "border-emerald-500 bg-emerald-50/50 text-emerald-950"
+                      ? "border-[var(--semantic-pass)] bg-[var(--semantic-pass-bg)]"
                       : phase === "checked_incomplete"
-                        ? "border-rose-400 bg-rose-50/60 text-rose-950"
+                        ? "border-[var(--semantic-error)] bg-[var(--semantic-error-bg)]"
                         : phase === "checked_wrong"
-                          ? "border-rose-400 bg-white text-slate-900 focus:border-rose-500"
-                          : "border-slate-300 bg-white text-slate-900 focus:border-[#5538EE] dark:border-[#3E3B4D] dark:bg-[#1E1C26] dark:text-white",
+                          ? "border-[var(--semantic-error)] bg-[var(--surface-card)]"
+                          : "border-[var(--border-input)] bg-[var(--surface-card)] focus:border-[var(--brand-primary)]",
                   )}
                 />
                 <Button
@@ -3222,31 +3244,31 @@ export function DictationWorkspace({
                   Phím tắt:
                 </span>
                 <span>
-                  <kbd className="rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
+                  <kbd className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
                     Enter
                   </kbd>{" "}
                   Kiểm tra
                 </span>
                 <span>
-                  <kbd className="rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
+                  <kbd className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
                     Enter
                   </kbd>{" "}
                   lần 2 · Sang câu mới, tự phát audio
                 </span>
                 <span>
-                  <kbd className="rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
+                  <kbd className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
                     Tab
                   </kbd>{" "}
                   Nghe lại
                 </span>
                 <span>
-                  <kbd className="rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
+                  <kbd className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
                     Alt + Shift
                   </kbd>{" "}
                   Bỏ qua câu
                 </span>
                 <span>
-                  <kbd className="rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
+                  <kbd className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--text-primary)]">
                     Shift+Tab
                   </kbd>{" "}
                   Đổi tốc độ

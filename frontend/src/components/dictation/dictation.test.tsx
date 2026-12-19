@@ -1326,4 +1326,72 @@ describe("Dictation Engine & Keyboard-First 2-Pane Workspace", () => {
       });
     }
   });
+
+  it("restores finished state after Alt+Shift skipping the final sentence (both local draft and server-only reload) and keeps SHORT_DRILL out of Từ bài Listening tab", async () => {
+    resetMockStore();
+    window.localStorage.clear();
+
+    // Create a 5-sentence exercise so 4/5 completed + 1 skipped = 80% PASS!
+    const fiveEx = await dictationApi.teacherCreate({
+      title: "Five Sentence Skip Reload",
+      sentences: [
+        { text: "Sentence one." },
+        { text: "Sentence two." },
+        { text: "Sentence three." },
+        { text: "Sentence four." },
+        { text: "Sentence five." },
+      ],
+    });
+    const published = await dictationApi.teacherPublish(fiveEx.id);
+
+    const view1 = renderWithQuery(<DictationWorkspace exercise={published} />);
+    const input = screen.getByTestId("dictation-input");
+    for (let i = 0; i < 4; i++) {
+      fireEvent.change(input, { target: { value: published.sentences[i]!.text } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      fireEvent.keyDown(input, { key: "Enter" });
+    }
+    expect(await screen.findByText("Câu 5 / 5")).toBeInTheDocument();
+
+    // Skip final (5th) sentence via Alt+Shift -> finishes exercise (4/5 = 80%)
+    fireEvent.keyDown(input, { key: "Shift", altKey: true, shiftKey: true });
+    expect(await screen.findByText(/Hoàn thành bài! Đúng 4\/5 câu \(80%\)/i)).toBeInTheDocument();
+
+    await waitFor(async () => {
+      const synced = await dictationApi.getById(published.id);
+      expect(synced.progress?.skippedCount).toBe(1);
+      expect(synced.progress?.isCompleted).toBe(true);
+    });
+    view1.unmount();
+
+    // Reload WITH local draft intact -> must stay finished!
+    const serverAfterSkip = await dictationApi.getById(published.id);
+    const view2 = renderWithQuery(<DictationWorkspace exercise={serverAfterSkip} />);
+    expect(await screen.findByText(/Hoàn thành bài! Đúng 4\/5 câu \(80%\)/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("dictation-incomplete-banner")).not.toBeInTheDocument();
+    view2.unmount();
+
+    // Reload WITH cleared localStorage (server-only reload on another device) -> MUST still stay finished!
+    window.localStorage.clear();
+    const view3 = renderWithQuery(<DictationWorkspace exercise={serverAfterSkip} />);
+    expect(await screen.findByText(/Hoàn thành bài! Đúng 4\/5 câu \(80%\)/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("dictation-incomplete-banner")).not.toBeInTheDocument();
+    view3.unmount();
+
+    // Screen 21: SHORT_DRILL appears only on 'Bài câu ngắn' tab, never in 'Từ bài Listening' tab; no duplicate button on SHORT_DRILL tab
+    await dictationApi.teacherCreate({
+      title: "Short Drill Only Exercise",
+      kind: "SHORT_DRILL",
+      sentences: [{ text: "Quick drill line." }],
+    });
+    const teacherView = renderWithQuery(<TeacherDictationListPage />);
+    expect(await screen.findByText("Five Sentence Skip Reload")).toBeInTheDocument();
+    expect(screen.queryByText("Short Drill Only Exercise")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Bài câu ngắn" }));
+    expect(await screen.findByText("Short Drill Only Exercise")).toBeInTheDocument();
+    expect(screen.queryByText("Five Sentence Skip Reload")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: /Tạo bài câu ngắn/i })).toHaveLength(1);
+    teacherView.unmount();
+  });
 });

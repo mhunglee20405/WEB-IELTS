@@ -51,7 +51,7 @@ export default function StudentDictationExercisePage() {
     <div className="mx-auto max-w-3xl space-y-4 p-6">
       <Link
         href="/student/dictation"
-        className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-default)] bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sunken)]"
+        className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
       >
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
         Quay lại danh sách bài Dictation

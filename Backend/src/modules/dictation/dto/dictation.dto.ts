@@ -254,6 +254,11 @@ export class DictationQueryDto {
   @IsEnum(DictationKind)
   kind?: DictationKind;
 
+  @ApiPropertyOptional({ enum: DictationKind, description: 'Exclude a specific dictation kind (legacy untyped docs treated as LISTENING_SECTION)' })
+  @IsOptional()
+  @IsEnum(DictationKind)
+  excludeKind?: DictationKind;
+
   @ApiPropertyOptional({ description: 'Filter exercises imported from a specific Listening ExamTest' })
   @IsOptional()
   @IsMongoId({ message: 'sourceExamTestId không đúng định dạng ObjectId.' })

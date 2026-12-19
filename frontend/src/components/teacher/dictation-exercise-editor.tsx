@@ -461,7 +461,7 @@ export function DictationExerciseEditor({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           href="/teacher/dictation"
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           Danh sách bài Dictation
@@ -485,8 +485,8 @@ export function DictationExerciseEditor({
           role={banner.type === "error" ? "alert" : "status"}
           className={
             banner.type === "success"
-              ? "flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800"
-              : "rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-medium text-rose-800"
+              ? "flex items-center gap-2 rounded-none border border-[var(--semantic-pass)] bg-[var(--semantic-pass-bg)] px-4 py-2.5 text-sm font-medium text-[var(--semantic-pass)]"
+              : "rounded-none border border-[var(--semantic-error)] bg-[var(--semantic-error-bg)] px-4 py-2.5 text-sm font-medium text-[var(--semantic-error)]"
           }
         >
           {banner.type === "success" && (
@@ -497,10 +497,10 @@ export function DictationExerciseEditor({
       )}
 
       <Card className="space-y-4">
-        <h2 className="text-base font-bold text-slate-900">Thông tin bài nghe chép</h2>
+        <h2 className="text-base font-bold text-[var(--text-primary)]">Thông tin bài nghe chép</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
+            <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
               Tiêu đề bài luyện *
             </label>
             <input
@@ -515,7 +515,7 @@ export function DictationExerciseEditor({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
+            <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
               Mô tả ngắn
             </label>
             <input
@@ -530,7 +530,7 @@ export function DictationExerciseEditor({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
+            <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
               Loại bài nghe chép
             </label>
             <select
@@ -548,7 +548,7 @@ export function DictationExerciseEditor({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
+            <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
               Trình độ
             </label>
             <select
@@ -567,7 +567,7 @@ export function DictationExerciseEditor({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
+            <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
               Thẻ chủ đề (phân cách bởi dấu phẩy)
             </label>
             <input
@@ -582,11 +582,11 @@ export function DictationExerciseEditor({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
+            <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
               Tệp Audio (tuỳ chọn — nếu bỏ trống hệ thống tự phát giọng đọc chuẩn)
             </label>
             <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              <label className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]">
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                 {isUploadingAudio ? "Đang tải lên..." : "Tải file MP3/WAV"}
                 <input
@@ -608,7 +608,7 @@ export function DictationExerciseEditor({
                     type="button"
                     aria-label="Gỡ tệp audio"
                     onClick={handleClearAudio}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-rose-600 hover:bg-rose-50"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-none border border-[var(--border-subtle)] text-[var(--semantic-error)] hover:bg-[var(--semantic-error-bg)]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -618,7 +618,7 @@ export function DictationExerciseEditor({
           </div>
 
           <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
+            <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
               Ghi chú / Hướng dẫn thêm
             </label>
             <textarea
@@ -634,14 +634,14 @@ export function DictationExerciseEditor({
         </div>
       </Card>
 
-      <Card className="space-y-3 border-indigo-200 bg-indigo-50/30">
+      <Card className="space-y-3 border-[var(--brand-primary)]/30 bg-[var(--semantic-info-bg)]/40">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
-              <Sparkles className="h-4 w-4 text-[#5538EE]" aria-hidden="true" />
+            <h2 className="flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
+              <Sparkles className="h-4 w-4 text-[var(--semantic-info)]" aria-hidden="true" />
               Tách nhanh đoạn văn (Transcript) thành từng câu
             </h2>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-[var(--text-secondary)]">
               Dán toàn bộ đoạn tiếng Anh vào ô bên dưới rồi bấm &ldquo;Tách câu tự động&rdquo;.
             </p>
           </div>
@@ -660,13 +660,13 @@ export function DictationExerciseEditor({
           value={bulkTranscript}
           onChange={(e) => setBulkTranscript(e.target.value)}
           placeholder="Dán đoạn hội thoại hoặc bài giảng tiếng Anh vào đây..."
-          className="lms-input w-full bg-white text-sm"
+          className="lms-input w-full bg-[var(--surface-card)] text-sm"
         />
       </Card>
 
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-slate-900">
+          <h2 className="text-base font-bold text-[var(--text-primary)]">
             Danh sách câu nghe chép ({sentences.length} câu)
           </h2>
           <Button
@@ -694,13 +694,13 @@ export function DictationExerciseEditor({
               key={row.id ?? `new-${idx}`}
               className={
                 isLong
-                  ? "space-y-2.5 rounded-none border border-[var(--semantic-warning)] bg-[var(--semantic-warning-bg)]/50 p-3.5"
-                  : "space-y-2.5 rounded-none border border-[var(--border-default)] bg-[var(--surface-sunken)]/50 p-3.5"
+                  ? "space-y-2.5 rounded-none border border-[var(--semantic-warn)] bg-[var(--semantic-warn-bg)]/50 p-3.5"
+                  : "space-y-2.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/50 p-3.5"
               }
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex h-6 items-center rounded-none bg-black px-2 font-mono text-xs font-bold text-white dark:bg-white dark:text-black">
+                  <span className="inline-flex h-6 items-center rounded-none bg-[var(--text-primary)] px-2 font-mono text-xs font-bold text-[var(--surface-card)]">
                     Câu {idx + 1}
                   </span>
                   <span className="font-mono text-[11px] font-semibold text-[var(--text-secondary)]">
@@ -750,7 +750,7 @@ export function DictationExerciseEditor({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                   Nội dung câu tiếng Anh chuẩn *
                 </label>
                 <input
@@ -764,13 +764,13 @@ export function DictationExerciseEditor({
                     );
                   }}
                   placeholder="VD: Welcome to the university library orientation desk."
-                  className="lms-input w-full bg-white text-sm"
+                  className="lms-input w-full bg-[var(--surface-card)] text-sm"
                 />
               </div>
 
               <div className="grid gap-3 sm:grid-cols-4">
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                     Bản dịch tiếng Việt (hiện sau khi chép đúng)
                   </label>
                   <input
@@ -784,11 +784,11 @@ export function DictationExerciseEditor({
                       );
                     }}
                     placeholder="Tuỳ chọn..."
-                    className="lms-input w-full bg-white text-xs"
+                    className="lms-input w-full bg-[var(--surface-card)] text-xs"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                     Bắt đầu (giây)
                   </label>
                   <input
@@ -805,11 +805,11 @@ export function DictationExerciseEditor({
                       );
                     }}
                     placeholder="VD: 0"
-                    className="lms-input w-full bg-white text-xs"
+                    className="lms-input w-full bg-[var(--surface-card)] text-xs"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                     Kết thúc (giây)
                   </label>
                   <input
@@ -826,7 +826,7 @@ export function DictationExerciseEditor({
                       );
                     }}
                     placeholder="VD: 4.5"
-                    className="lms-input w-full bg-white text-xs"
+                    className="lms-input w-full bg-[var(--surface-card)] text-xs"
                   />
                 </div>
               </div>
@@ -838,7 +838,7 @@ export function DictationExerciseEditor({
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         {(currentStatus ?? initialExercise?.status) === "PUBLISHED" ? (
-          <p className="text-xs text-slate-600">
+          <p className="text-xs text-[var(--text-secondary)]">
             <strong>Lưu bản nháp</strong> sẽ giữ thay đổi ở chế độ nháp riêng, không ảnh hưởng bản học viên đang làm cho đến khi bấm <strong>Lưu &amp; Xuất bản</strong>.
           </p>
         ) : (
