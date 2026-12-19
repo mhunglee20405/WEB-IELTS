@@ -909,11 +909,16 @@ export class ReadingTranslationsService {
         sub.segments = mergedSegments;
         sub.markModified?.('segments');
       } else if (Array.isArray(sub.segments) && sub.segments.length > 0) {
-        sub.segments = syncSegmentsFromTranslatedText({
+        const hadSubmitted = sub.segments.some((s) => s?.status === 'SUBMITTED');
+        const synced = syncSegmentsFromTranslatedText({
           segments: sub.segments,
           translatedText: resolvedTextVi,
         });
+        sub.segments = synced;
         sub.markModified?.('segments');
+        if (hadSubmitted) {
+          sub.translatedText = joinSegmentsText(synced);
+        }
       }
       sub.status = TranslationSubmissionStatus.DRAFT;
       sub.testId = test._id as Types.ObjectId;
@@ -1197,7 +1202,6 @@ export class ReadingTranslationsService {
       : dto.textVi !== undefined
         ? dto.textVi
         : sub?.translatedText || '';
-    const wordCount = this.countWords(finalText);
 
     const finalizedSegments = hasIncomingSegments
       ? mergedSegments.map((s) => {
@@ -1244,6 +1248,14 @@ export class ReadingTranslationsService {
             return nextSeg;
           });
 
+    const hasSubmittedExisting =
+      Array.isArray(sub?.segments) && sub.segments.some((s) => s?.status === 'SUBMITTED');
+    const resolvedFullText =
+      !hasIncomingSegments && hasSubmittedExisting
+        ? joinSegmentsText(finalizedSegments)
+        : finalText;
+    const wordCount = this.countWords(resolvedFullText);
+
     if (sub) {
       this.assertTranslationEditable(sub);
       if (wordCount < minTranslationWords) {
@@ -1251,7 +1263,7 @@ export class ReadingTranslationsService {
           `Bài dịch cần tối thiểu ${minTranslationWords} từ để hoàn thành và mở bài dịch mẫu (hiện có ${wordCount} từ).`,
         );
       }
-      sub.translatedText = finalText;
+      sub.translatedText = resolvedFullText;
       sub.segments = finalizedSegments;
       sub.markModified?.('segments');
       sub.status = TranslationSubmissionStatus.SUBMITTED;

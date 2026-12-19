@@ -862,5 +862,71 @@ describe('StudentAssignmentsController', () => {
       expect(submitted.sampleTranslationHtml).toContain('Đoạn mẫu 1.');
       expect(submitted.segments.map((s: any) => s.key)).toEqual(['A', 'B']);
     });
+
+    it('Fix Round 3 (Important): PUT /student-assignments/:id/translation/draft preserves already-SUBMITTED segment A and syncs top-level draftText', async () => {
+      const multiParaAsg = {
+        ...sampleAssignment,
+        exerciseSnapshot: {
+          ...sampleAssignment.exerciseSnapshot,
+          passage: '<p>First paragraph.</p><p>Second paragraph.</p>',
+          minTranslationWords: 5,
+        },
+      };
+      const existingTr: any = {
+        _id: new Types.ObjectId(),
+        studentAssignmentId: saId,
+        assignmentId,
+        studentId: studentAId,
+        translatedText: '[A] Bản gốc đoạn A đã nộp.\n\n[B] Nháp B cũ.',
+        status: TranslationSubmissionStatus.DRAFT,
+        segments: [
+          {
+            key: 'A',
+            sourceHtml: '<p>First paragraph.</p>',
+            translatedText: 'Bản gốc đoạn A đã nộp.',
+            status: 'SUBMITTED',
+            submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-18'],
+          },
+          {
+            key: 'B',
+            sourceHtml: '<p>Second paragraph.</p>',
+            translatedText: 'Nháp B cũ.',
+            status: 'DRAFT',
+            submittedDatesVn: [],
+          },
+        ],
+        markModified: jest.fn(),
+        save: jest.fn().mockImplementation(function (this: any) {
+          return Promise.resolve(this);
+        }),
+      };
+
+      studentAssignmentModel.findById.mockReturnValue(
+        createChainableQuery({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId: multiParaAsg,
+          status: StudentAssignmentStatus.PASSED,
+          isTargetAchieved: true,
+          bestScore: 90,
+        }),
+      );
+      assignmentModel.findById.mockReturnValue(createChainableQuery(multiParaAsg));
+      translationModel.findOne.mockReturnValue(createChainableQuery(existingTr));
+
+      const saved: any = await controller.saveTranslationDraft(
+        saId.toHexString(),
+        { translatedText: '[A] Tampered A\n\n[B] Updated B' },
+        studentA,
+      );
+      expect(saved.segments.find((s: any) => s.key === 'A').translatedText).toBe(
+        'Bản gốc đoạn A đã nộp.',
+      );
+      expect(saved.segments.find((s: any) => s.key === 'B').translatedText).toBe('Updated B');
+      expect(saved.draftText).toContain('Bản gốc đoạn A đã nộp.');
+      expect(saved.draftText).not.toContain('Tampered A');
+      expect(existingTr.markModified).toHaveBeenCalledWith('segments');
+    });
   });
 });

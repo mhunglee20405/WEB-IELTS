@@ -37,6 +37,7 @@ import {
 } from 'src/database/schemas/enums';
 import {
   buildTranslationSegments,
+  joinSegmentsText,
   syncSegmentsFromTranslatedText,
 } from 'src/common/utils/translation-segments.util';
 import {
@@ -900,11 +901,16 @@ export class StudentAssignmentsController {
       existing.translatedText = translatedText;
       existing.status = TranslationSubmissionStatus.DRAFT;
       if (Array.isArray(existing.segments) && existing.segments.length > 0) {
-        existing.segments = syncSegmentsFromTranslatedText({
+        const hadSubmitted = existing.segments.some((s) => s?.status === 'SUBMITTED');
+        const synced = syncSegmentsFromTranslatedText({
           segments: existing.segments,
           translatedText,
         });
+        existing.segments = synced;
         existing.markModified?.('segments');
+        if (hadSubmitted) {
+          existing.translatedText = joinSegmentsText(synced);
+        }
       }
       await existing.save();
     } else {

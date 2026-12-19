@@ -34,6 +34,7 @@ import { formatVnDateTime } from 'src/common/utils/timezone.util';
 import {
   appendSubmittedDateVn,
   buildTranslationSegments,
+  joinSegmentsText,
   syncSegmentsFromTranslatedText,
   toPlainSegmentRecord,
 } from 'src/common/utils/translation-segments.util';
@@ -707,14 +708,19 @@ export class TranslationsService {
       const submittedAt = isSubmitted ? new Date() : undefined;
       const submittedDateVn = submittedAt ? formatVnDateTime(submittedAt).slice(0, 10) : undefined;
       if (Array.isArray(existing.segments) && existing.segments.length > 0) {
-        existing.segments = syncSegmentsFromTranslatedText({
+        const hadSubmitted = existing.segments.some((s) => s?.status === 'SUBMITTED');
+        const synced = syncSegmentsFromTranslatedText({
           segments: existing.segments,
           translatedText: dto.translatedText,
           markSubmitted: isSubmitted,
           submittedAt,
           submittedDateVn,
         });
+        existing.segments = synced;
         existing.markModified?.('segments');
+        if (hadSubmitted) {
+          existing.translatedText = joinSegmentsText(synced);
+        }
       }
       if (isSubmitted && submittedAt && submittedDateVn) {
         appendSubmittedDateVn(existing, submittedDateVn);

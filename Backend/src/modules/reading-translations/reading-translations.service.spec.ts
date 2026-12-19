@@ -1509,6 +1509,103 @@ describe('ReadingTranslationsService', () => {
       expect(openedAfterRev.sampleTranslationHtml).toContain('Đoạn A về cồn cát ven biển.');
       expect((openedAfterRev as any).segments[0].sampleHtml).toContain('Đoạn A về cồn cát ven biển.');
     });
+
+    it('Fix Round 3 (Important): syncSegmentsFromTranslatedText preserves already-SUBMITTED segment A across saveDraft and full-passage submit', async () => {
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(multiParagraphTest),
+      });
+      examAttemptModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: new Types.ObjectId(),
+              studentId: studentAId,
+              testId: multiParagraphTestId,
+              mode: ExamMode.PART,
+              partId: multiParagraphPassageId.toHexString(),
+              status: AttemptStatus.SUBMITTED,
+              scopeQuestionIds: ['1'],
+              savedAnswers: new Map([['1', 'TRUE']]),
+            },
+          ]),
+        }),
+      });
+
+      const subDoc: any = {
+        _id: new Types.ObjectId(),
+        studentId: studentAId,
+        testId: multiParagraphTestId,
+        passageId: multiParagraphPassageId.toHexString(),
+        translatedText: '[A] Bản gốc đoạn A bất biến.',
+        status: TranslationSubmissionStatus.DRAFT,
+        submittedDatesVn: ['2026-12-18'],
+        segments: [
+          {
+            key: 'A',
+            sourceHtml: '<p>Paragraph alpha about coastal dunes.</p>',
+            translatedText: 'Bản gốc đoạn A bất biến.',
+            status: 'SUBMITTED',
+            submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-18'],
+          },
+          {
+            key: 'B',
+            sourceHtml: '<p>Paragraph beta about mangrove roots.</p>',
+            translatedText: 'Nháp B cũ',
+            status: 'DRAFT',
+            submittedDatesVn: [],
+          },
+          {
+            key: 'C',
+            sourceHtml: '<p>Paragraph gamma about tidal lagoons.</p>',
+            translatedText: 'Nháp C cũ',
+            status: 'DRAFT',
+            submittedDatesVn: [],
+          },
+        ],
+        markModified: jest.fn(),
+        save: jest.fn().mockImplementation(function (this: any) {
+          return Promise.resolve(this);
+        }),
+      };
+      translationModel.findOne.mockReturnValue({ exec: jest.fn().mockResolvedValue(subDoc) });
+
+      // 1. saveDraft with labelled tampered A & updated B preserves A and updates B (and top-level translatedText)
+      const draftRes = await service.saveDraft(
+        multiParagraphPassageId.toHexString(),
+        {
+          testId: multiParagraphTestId.toHexString(),
+          textVi: '[A] Tampered A\n\n[B] Updated draft B\n\n[C] Updated draft C',
+        },
+        studentA,
+      );
+      expect(subDoc.segments.find((s: any) => s.key === 'A').translatedText).toBe(
+        'Bản gốc đoạn A bất biến.',
+      );
+      expect(subDoc.segments.find((s: any) => s.key === 'B').translatedText).toBe(
+        'Updated draft B',
+      );
+      expect(draftRes.textVi).toContain('Bản gốc đoạn A bất biến.');
+      expect(draftRes.textVi).not.toContain('Tampered A');
+
+      // 2. Full-passage submit without dto.segments with tampered [A] preserves A & commits B/C
+      const submitRes = await service.submitTranslation(
+        multiParagraphPassageId.toHexString(),
+        {
+          testId: multiParagraphTestId.toHexString(),
+          textVi: '[A] Tampered A\n\n[B] Final B with enough words.\n\n[C] Final C complete.',
+        },
+        studentA,
+      );
+      expect(subDoc.segments.find((s: any) => s.key === 'A').translatedText).toBe(
+        'Bản gốc đoạn A bất biến.',
+      );
+      expect(subDoc.segments.find((s: any) => s.key === 'B').translatedText).toBe(
+        'Final B with enough words.',
+      );
+      expect(submitRes.textVi).toContain('Bản gốc đoạn A bất biến.');
+      expect(submitRes.textVi).not.toContain('Tampered A');
+    });
   });
 });
 

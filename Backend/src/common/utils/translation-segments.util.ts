@@ -245,25 +245,70 @@ export function syncSegmentsFromTranslatedText(params: {
 }): TranslationSegmentRecord[] {
   const plain = params.segments.map(toPlainSegmentRecord);
   const keys = plain.map((s) => s.key);
-  const parsedMap = parseTranslatedTextToMap(params.translatedText, keys);
+  const hasSubmitted = plain.some((s) => s.status === 'SUBMITTED');
+  const raw = typeof params.translatedText === 'string' ? params.translatedText.trim() : '';
+
+  const hasExplicitLabels = /^\[([A-Z]{1,3})\]\s*/m.test(raw);
+  const doubleLineParts = raw
+    ? raw
+        .split(/\r?\n\s*\r?\n+/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : [];
+  const singleLineParts = raw
+    ? raw
+        .split(/\r?\n+/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : [];
+  const matchesSegmentCount =
+    doubleLineParts.length === keys.length || singleLineParts.length === keys.length;
+
+  let parsedMap: Map<string, string>;
+  let partialUnlabelledUpdate = false;
+  if (hasSubmitted && !hasExplicitLabels && !matchesSegmentCount) {
+    parsedMap = new Map<string, string>();
+    const firstDraft = plain.find((s) => s.status !== 'SUBMITTED');
+    if (firstDraft && raw) {
+      parsedMap.set(firstDraft.key, raw);
+      partialUnlabelledUpdate = true;
+    }
+  } else {
+    parsedMap = parseTranslatedTextToMap(params.translatedText, keys);
+  }
+
   return plain.map((seg) => {
+    // Fix Round 3: Already-SUBMITTED segments are strictly immutable!
+    if (seg.status === 'SUBMITTED') {
+      return {
+        key: seg.key,
+        sourceHtml: seg.sourceHtml,
+        translatedText: seg.translatedText,
+        ...(seg.sampleHtml !== undefined ? { sampleHtml: seg.sampleHtml } : {}),
+        status: 'SUBMITTED' as const,
+        ...(seg.submittedAt ? { submittedAt: seg.submittedAt } : {}),
+        submittedDatesVn: [...(seg.submittedDatesVn ?? [])],
+      };
+    }
+
+    const nextText = partialUnlabelledUpdate
+      ? (parsedMap.has(seg.key) ? parsedMap.get(seg.key)! : seg.translatedText)
+      : (parsedMap.get(seg.key) ?? '');
+
     const nextSeg: TranslationSegmentRecord = {
       key: seg.key,
       sourceHtml: seg.sourceHtml,
-      translatedText: parsedMap.get(seg.key) ?? '',
+      translatedText: nextText,
       ...(seg.sampleHtml !== undefined ? { sampleHtml: seg.sampleHtml } : {}),
       status: seg.status,
       ...(seg.submittedAt ? { submittedAt: seg.submittedAt } : {}),
       submittedDatesVn: [...(seg.submittedDatesVn ?? [])],
     };
     if (params.markSubmitted) {
-      const wasSubmitted = seg.status === 'SUBMITTED';
       nextSeg.status = 'SUBMITTED';
-      if (!wasSubmitted) {
-        nextSeg.submittedAt = params.submittedAt ?? seg.submittedAt;
-        if (params.submittedDateVn) {
-          appendSegmentSubmittedDateVn(nextSeg, params.submittedDateVn);
-        }
+      nextSeg.submittedAt = params.submittedAt ?? seg.submittedAt;
+      if (params.submittedDateVn) {
+        appendSegmentSubmittedDateVn(nextSeg, params.submittedDateVn);
       }
     }
     return nextSeg;
