@@ -26,7 +26,7 @@ import {
 import { Button, QueryState, RiseLogo } from "@/components/ui";
 import { createIdempotencyKey } from "@/lib/api/client";
 import { examAttemptsApi } from "@/lib/api/endpoints/exam-attempts";
-import { getFriendlyErrorMessage, normalizeApiError } from "@/lib/api/error";
+import { ApiError, getFriendlyErrorMessage, normalizeApiError } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
 import type {
   ExamAnswerValue,
@@ -190,18 +190,24 @@ export default function StudentExamAttemptPage() {
   });
 
   if (isReviewMode) {
+    const reviewError = reviewQuery.error;
+    const isForbiddenReviewError =
+      reviewQuery.isError &&
+      ((reviewError instanceof ApiError && reviewError.statusCode === 403) ||
+        normalizeApiError(reviewError).statusCode === 403 ||
+        normalizeApiError(reviewError).code === "ANSWER_LOCKED");
+
     const isLockedReview =
       (resultQuery.data !== undefined && !resultQuery.data.answerReviewAvailable) ||
-      reviewQuery.isError;
+      isForbiddenReviewError;
+
+    const isNon403ReviewError = reviewQuery.isError && !isLockedReview;
 
     const isLoadingReview =
       (resultQuery.isLoading && !reviewQuery.data) ||
-      (reviewQuery.isLoading && !isLockedReview);
+      (reviewQuery.isLoading && !isLockedReview && !isNon403ReviewError);
 
     if (isLockedReview) {
-      const errorStatus = reviewQuery.error
-        ? normalizeApiError(reviewQuery.error).statusCode
-        : null;
       return (
         <ExamShell backHref={`/student/exam/${encodeURIComponent(attemptId)}/result`}>
           <div className="flex min-h-dvh items-center justify-center p-6">
@@ -214,11 +220,7 @@ export default function StudentExamAttemptPage() {
               </h1>
               <p className="mt-2 text-sm text-[var(--text-secondary)]">
                 {resultQuery.data?.answerReviewLockedReason ||
-                  (errorStatus === 403
-                    ? "Đáp án và giải thích chỉ mở khóa sau khi bạn đạt ngưỡng yêu cầu của bài tập."
-                    : reviewQuery.error
-                      ? getFriendlyErrorMessage(reviewQuery.error)
-                      : "Bạn chưa được cấp quyền xem lại đáp án chi tiết cho lượt thi này.")}
+                  "Đáp án và giải thích chỉ mở khóa sau khi bạn đạt ngưỡng yêu cầu của bài tập."}
               </p>
               <div className="mt-6 flex justify-center">
                 <Link
@@ -246,14 +248,18 @@ export default function StudentExamAttemptPage() {
       <ExamShell backHref={`/student/exam/${encodeURIComponent(attemptId)}/result`}>
         <QueryState
           isLoading={isLoadingReview}
-          isError={resultQuery.isError && !reviewData}
-          error={resultQuery.error}
+          isError={isNon403ReviewError || (resultQuery.isError && !reviewData)}
+          error={isNon403ReviewError ? reviewError : resultQuery.error}
           isEmpty={!resolvedAttempt || !reviewData}
           emptyTitle="Không tìm thấy dữ liệu xem lại bài làm"
           emptyDescription="Vui lòng quay lại trang kết quả và thử lại."
           onRetry={() => {
-            void resultQuery.refetch();
-            void reviewQuery.refetch();
+            if (isNon403ReviewError) {
+              void reviewQuery.refetch();
+            } else {
+              void resultQuery.refetch();
+              void reviewQuery.refetch();
+            }
           }}
         >
           {resolvedAttempt && reviewData && (

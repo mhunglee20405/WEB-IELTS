@@ -163,10 +163,10 @@ export function ListeningExamView({
 
   return (
     <div className="flex h-full max-h-full w-full max-w-none min-h-0 flex-1 flex-col overflow-hidden px-3 pt-2.5 pb-2 sm:px-5 lg:px-6">
-      {/* Main Large White Card Container — hugs content naturally when short, shrinks + scrolls when tall */}
-      <div className="flex min-h-0 max-h-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+      {/* Main Large Card Container — hugs content naturally when short, shrinks + scrolls when tall */}
+      <div className="flex min-h-0 max-h-full flex-col overflow-hidden rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]">
         {/* Top Control Zone (2 Stacked Rows + Full-Width Audio Player Bar) */}
-        <div className="shrink-0 space-y-2.5 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+        <div className="shrink-0 space-y-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-3 sm:px-6">
           {/* Row 1: Highlight Content Toggle + Info (i) */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="relative flex items-center gap-2.5">
@@ -177,13 +177,13 @@ export function ListeningExamView({
                 aria-checked={highlightEnabled}
                 onClick={() => setHighlightEnabled((v) => !v)}
                 className={cn(
-                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500",
-                  highlightEnabled ? "bg-blue-600" : "bg-slate-300",
+                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
+                  highlightEnabled ? "bg-[var(--brand-primary)]" : "bg-[var(--border-input)]",
                 )}
               >
                 <span
                   className={cn(
-                    "inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform",
+                    "inline-block h-3.5 w-3.5 transform rounded-full bg-[var(--surface-card)] shadow-xs transition-transform",
                     highlightEnabled ? "translate-x-4.5" : "translate-x-1",
                   )}
                 />
@@ -191,12 +191,12 @@ export function ListeningExamView({
 
               <span
                 onClick={() => setHighlightEnabled((v) => !v)}
-                className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-700 select-none"
+                className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] select-none"
               >
                 <Highlighter
                   className={cn(
                     "h-3.5 w-3.5",
-                    highlightEnabled ? "text-amber-600" : "text-slate-500",
+                    highlightEnabled ? "text-[var(--semantic-warn)]" : "text-[var(--text-muted)]",
                   )}
                 />
                 Highlight nội dung
@@ -208,7 +208,7 @@ export function ListeningExamView({
                 onClick={() => setHighlightInfoOpen((v) => !v)}
                 onMouseEnter={() => setHighlightInfoOpen(true)}
                 onMouseLeave={() => setHighlightInfoOpen(false)}
-                className="inline-flex h-5 w-5 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="inline-flex h-5 w-5 items-center justify-center rounded-none text-[var(--text-muted)] hover:bg-[var(--surface-page)] hover:text-[var(--text-primary)]"
               >
                 <Info className="h-3.5 w-3.5" />
               </button>
@@ -216,7 +216,7 @@ export function ListeningExamView({
               {highlightInfoOpen && (
                 <div
                   role="tooltip"
-                  className="absolute left-0 top-7 z-40 w-72 rounded-xl border border-slate-200 bg-slate-900 px-3 py-2 text-[11px] leading-relaxed text-white shadow-lg"
+                  className="absolute left-0 top-7 z-40 w-72 rounded-none border border-[var(--border-strong)] bg-[#17161C] px-3 py-2 text-[11px] leading-relaxed text-white shadow-lg"
                 >
                   Khi bật, hãy kéo chọn từ khóa hoặc đoạn văn bản ở đề bài bên trái để tô sáng màu vàng. Bấm vào phần đã tô để gỡ bỏ.
                 </div>
@@ -226,7 +226,7 @@ export function ListeningExamView({
                 <button
                   type="button"
                   onClick={() => setHighlightResetCounter((c) => c + 1)}
-                  className="ml-1 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                  className="ml-1 inline-flex items-center gap-1 rounded-none border border-[var(--border-input)] bg-[var(--surface-page)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
                 >
                   <RotateCcw className="h-3 w-3" />
                   Xóa hết highlight
@@ -261,19 +261,19 @@ export function ListeningExamView({
                   aria-selected={isSelected}
                   onClick={() => onSelectPart(part.id)}
                   className={cn(
-                    "inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs transition-all",
+                    "rise-chamfer-6 inline-flex items-center gap-2 rounded-none border px-3.5 py-1.5 text-xs transition-all",
                     isSelected
-                      ? "bg-blue-50 font-bold text-blue-700 ring-1 ring-blue-300 shadow-2xs"
-                      : "bg-slate-100 font-medium text-slate-600 hover:bg-slate-200 hover:text-slate-900",
+                      ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] font-bold text-[var(--text-primary)]"
+                      : "border-[var(--border-subtle)] bg-[var(--surface-page)] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]",
                   )}
                 >
                   <span>Recording {part.partNumber}</span>
                   <span
                     className={cn(
-                      "rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
+                      "rounded-none px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums",
                       isSelected
-                        ? "bg-blue-600 text-white"
-                        : "bg-white text-slate-600",
+                        ? "bg-[var(--brand-primary)] text-white"
+                        : "border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]",
                     )}
                   >
                     {answeredInPart}/{totalInPart}
@@ -456,13 +456,13 @@ function ListeningSplitGroupBlock({
             }
           }}
           className={cn(
-            "min-w-0 rounded-xl border border-slate-200/80 bg-slate-50/80 p-5 space-y-4",
+            "min-w-0 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] p-5 space-y-4 text-[var(--text-primary)]",
             highlightEnabled ? "select-text cursor-text" : "",
           )}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
                 {group.title ||
                   (group.questionNumberStart === group.questionNumberEnd
                     ? `Question ${group.questionNumberStart}`
@@ -471,23 +471,23 @@ function ListeningSplitGroupBlock({
               <SafeHtml
                 html={group.instructionHtml}
                 preset="richText"
-                className="mt-1 text-xs leading-relaxed text-slate-600 [&_p]:mb-1"
+                className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)] [&_p]:mb-1"
               />
             </div>
-            <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200">
+            <span className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
               {EXAM_QUESTION_TYPE_LABELS[group.questionType]}
             </span>
           </div>
 
           {group.sharedOptions && group.sharedOptions.length > 0 && (
-            <div className="rounded-lg border border-blue-100 bg-white p-3.5">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-blue-800">
+            <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-3.5">
+              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-[var(--semantic-info)]">
                 Lựa chọn chung
               </p>
               <ul className="grid gap-1.5 sm:grid-cols-2">
                 {group.sharedOptions.map((opt) => (
-                  <li key={opt.key} className="flex items-start gap-2 text-xs text-slate-800">
-                    <span className="inline-flex min-w-5 shrink-0 items-center justify-center rounded bg-blue-50 px-1.5 py-0.5 font-mono font-bold text-blue-700 ring-1 ring-blue-200">
+                  <li key={opt.key} className="flex items-start gap-2 text-xs text-[var(--text-primary)]">
+                    <span className="inline-flex min-w-5 shrink-0 items-center justify-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] px-1.5 py-0.5 font-mono font-bold text-[var(--semantic-info)]">
                       {opt.label ?? opt.key}
                     </span>
                     <span>{opt.text}</span>
@@ -499,12 +499,12 @@ function ListeningSplitGroupBlock({
 
           {group.diagramImageUrl &&
             isSafeMediaOrDiagramUrl(resolveBackendMediaUrl(group.diagramImageUrl)) && (
-            <figure className="rounded-lg border border-slate-200 bg-white p-3">
+            <figure className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={resolveBackendMediaUrl(group.diagramImageUrl)}
                 alt={group.title ?? "Sơ đồ bài nghe"}
-                className="max-h-72 w-full rounded object-contain"
+                className="max-h-72 w-full rounded-none object-contain"
               />
             </figure>
           )}
@@ -514,21 +514,21 @@ function ListeningSplitGroupBlock({
             {group.questions.map((q) => (
               <div
                 key={q.id}
-                className="rounded-lg border border-slate-200/80 bg-white p-3.5 text-sm text-slate-800"
+                className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-3.5 text-sm text-[var(--text-primary)]"
               >
                 <div className="flex items-start gap-2.5">
-                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-50 text-xs font-bold text-blue-700 ring-1 ring-blue-200 tabular-nums">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] text-xs font-bold text-[var(--semantic-info)] tabular-nums">
                     {q.questionNumber}
                   </span>
                   <div className="flex-1 space-y-1.5">
-                    <p className="font-medium leading-relaxed text-slate-900 whitespace-pre-line">
+                    <p className="font-medium leading-relaxed text-[var(--text-primary)] whitespace-pre-line">
                       {q.prompt}
                     </p>
                     {q.options && q.options.length > 0 && (
-                      <ul className="space-y-1 text-xs text-slate-600">
+                      <ul className="space-y-1 text-xs text-[var(--text-secondary)]">
                         {q.options.map((o) => (
                           <li key={o.key}>
-                            <strong className="text-slate-800">{o.label ?? o.key}.</strong> {o.text}
+                            <strong className="text-[var(--text-primary)]">{o.label ?? o.key}.</strong> {o.text}
                           </li>
                         ))}
                       </ul>
@@ -540,9 +540,9 @@ function ListeningSplitGroupBlock({
           </div>
         </div>
 
-        {/* Right 40%: Clean White Panel with Answer Rows */}
-        <div className="min-w-0 space-y-2.5 bg-white">
-          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+        {/* Right 40%: Semantic Surface Panel with Answer Rows */}
+        <div className="min-w-0 space-y-2.5 bg-[var(--surface-card)] text-[var(--text-primary)]">
+          <p className="text-xs font-bold uppercase tracking-wide text-[var(--text-muted)]">
             Câu trả lời của bạn ({group.questions.length} câu)
           </p>
           {group.questions.map((q) => {
@@ -623,20 +623,20 @@ function ListeningSplitGroupBlock({
           }
         }}
         className={cn(
-          "min-w-0 rounded-xl border border-slate-200/80 bg-slate-50/80 p-5 space-y-4",
+          "min-w-0 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] p-5 space-y-4 text-[var(--text-primary)]",
           highlightEnabled ? "select-text cursor-text" : "",
         )}
       >
         {/* Group Header & Instructions */}
-        <div className="border-b border-slate-200/70 pb-3">
+        <div className="border-b border-[var(--border-subtle)] pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
               {group.title ||
                 (group.questionNumberStart === group.questionNumberEnd
                   ? `Question ${group.questionNumberStart}`
                   : `Questions ${group.questionNumberStart}–${group.questionNumberEnd}`)}
             </h3>
-            <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200">
+            <span className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
               {EXAM_QUESTION_TYPE_LABELS[group.questionType]}
             </span>
           </div>
@@ -644,7 +644,7 @@ function ListeningSplitGroupBlock({
             <SafeHtml
               html={group.instructionHtml}
               preset="richText"
-              className="mt-1.5 text-sm font-medium italic text-slate-700 [&_p]:mb-1"
+              className="mt-1.5 text-sm font-medium italic text-[var(--text-primary)] [&_p]:mb-1"
             />
           )}
         </div>
@@ -655,7 +655,7 @@ function ListeningSplitGroupBlock({
             <SafeHtml
               html={group.summaryTemplateHtml!}
               preset="richText"
-              className="flow-root text-sm leading-relaxed text-slate-800 [&_img]:my-2 [&_img]:h-auto [&_img]:max-w-full [&_img]:cursor-zoom-in [&_img]:rounded-lg [&_img]:border [&_img]:border-slate-200 [&_img]:transition-opacity [&_img:hover]:opacity-95 [&_p]:mb-2.5 [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_ol]:pl-5 [&_strong]:font-bold [&_strong]:text-slate-900 [&_table]:w-full [&_table]:border-collapse [&_table]:bg-white [&_td]:border [&_td]:border-slate-300 [&_td]:p-2.5 [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-100 [&_th]:p-2.5 [&_th]:font-bold [&_.ielts-blank]:mx-0.5 [&_.ielts-blank]:inline-block [&_.ielts-blank]:cursor-pointer [&_.ielts-blank]:rounded-md [&_.ielts-blank]:border [&_.ielts-blank]:border-blue-300 [&_.ielts-blank]:bg-blue-50 [&_.ielts-blank]:px-2 [&_.ielts-blank]:py-0.5 [&_.ielts-blank]:font-bold [&_.ielts-blank]:text-blue-700"
+              className="flow-root text-sm leading-relaxed text-[var(--text-primary)] [&_img]:my-2 [&_img]:h-auto [&_img]:max-w-full [&_img]:cursor-zoom-in [&_img]:rounded-none [&_img]:border [&_img]:border-[var(--border-subtle)] [&_img]:transition-opacity [&_img:hover]:opacity-95 [&_p]:mb-2.5 [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_ol]:pl-5 [&_strong]:font-bold [&_strong]:text-[var(--text-primary)] [&_table]:w-full [&_table]:border-collapse [&_table]:bg-[var(--surface-card)] [&_td]:border [&_td]:border-[var(--border-input)] [&_td]:p-2.5 [&_th]:border [&_th]:border-[var(--border-input)] [&_th]:bg-[var(--surface-page)] [&_th]:p-2.5 [&_th]:font-bold [&_.ielts-blank]:mx-0.5 [&_.ielts-blank]:inline-block [&_.ielts-blank]:cursor-pointer [&_.ielts-blank]:rounded-none [&_.ielts-blank]:border [&_.ielts-blank]:border-[var(--brand-primary)] [&_.ielts-blank]:bg-[var(--surface-muted)] [&_.ielts-blank]:px-2 [&_.ielts-blank]:py-0.5 [&_.ielts-blank]:font-bold [&_.ielts-blank]:text-[var(--semantic-info)]"
             />
           </div>
         ) : (
@@ -664,9 +664,9 @@ function ListeningSplitGroupBlock({
             {group.questions.map((q) => (
               <div
                 key={q.id}
-                className="flex items-start gap-2.5 rounded-lg bg-white/80 px-3.5 py-2.5 text-sm text-slate-800 ring-1 ring-slate-200/70"
+                className="flex items-start gap-2.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3.5 py-2.5 text-sm text-[var(--text-primary)]"
               >
-                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-50 text-xs font-bold text-blue-700 ring-1 ring-blue-200 tabular-nums">
+                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] text-xs font-bold text-[var(--semantic-info)] tabular-nums">
                   {q.questionNumber}
                 </span>
                 <p className="flex-1 whitespace-pre-line leading-relaxed">{q.prompt}</p>
@@ -676,14 +676,14 @@ function ListeningSplitGroupBlock({
         )}
 
         {group.sharedOptions && group.sharedOptions.length > 0 && (
-          <div className="rounded-lg border border-blue-100 bg-white p-3.5">
-            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-blue-800">
+          <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-3.5">
+            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-[var(--semantic-info)]">
               Lựa chọn chung
             </p>
             <ul className="grid gap-1.5 sm:grid-cols-2">
               {group.sharedOptions.map((opt) => (
-                <li key={opt.key} className="flex items-start gap-2 text-xs text-slate-800">
-                  <span className="inline-flex min-w-5 shrink-0 items-center justify-center rounded bg-blue-50 px-1.5 py-0.5 font-mono font-bold text-blue-700 ring-1 ring-blue-200">
+                <li key={opt.key} className="flex items-start gap-2 text-xs text-[var(--text-primary)]">
+                  <span className="inline-flex min-w-5 shrink-0 items-center justify-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] px-1.5 py-0.5 font-mono font-bold text-[var(--semantic-info)]">
                     {opt.label ?? opt.key}
                   </span>
                   <span>{opt.text}</span>
@@ -695,25 +695,25 @@ function ListeningSplitGroupBlock({
 
         {group.diagramImageUrl &&
           isSafeMediaOrDiagramUrl(resolveBackendMediaUrl(group.diagramImageUrl)) && (
-          <figure className="rounded-lg border border-slate-200 bg-white p-3">
+          <figure className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={resolveBackendMediaUrl(group.diagramImageUrl)}
               alt={group.title ?? "Sơ đồ bài nghe"}
-              className="max-h-72 w-full rounded object-contain"
+              className="max-h-72 w-full rounded-none object-contain"
             />
           </figure>
         )}
       </div>
 
-      {/* Right Column (~40%): White Background Synchronized Answer Inputs */}
-      <div className="min-w-0 space-y-3 bg-white">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-          <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
+      {/* Right Column (~40%): Semantic Surface Synchronized Answer Inputs */}
+      <div className="min-w-0 space-y-3 bg-[var(--surface-card)] text-[var(--text-primary)]">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+          <span className="text-xs font-bold uppercase tracking-wide text-[var(--text-muted)]">
             Nhập đáp án ({group.questionNumberStart}–{group.questionNumberEnd})
           </span>
           {group.maxWords && (
-            <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+            <span className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
               Tối đa {group.maxWords} từ
             </span>
           )}
@@ -798,16 +798,16 @@ function ListeningRightAnswerRow({
       tabIndex={-1}
       data-testid={`exam-question-${question.questionNumber}`}
       className={cn(
-        "rounded-xl border p-2.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-blue-400",
+        "rounded-none border p-2.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
         isHighlighted
-          ? "border-blue-400 bg-blue-50/40 ring-2 ring-blue-100"
-          : "border-slate-200/80 bg-white hover:border-slate-300",
+          ? "border-[var(--brand-primary)] bg-[var(--surface-muted)]"
+          : "border-[var(--border-subtle)] bg-[var(--surface-card)] hover:border-[var(--border-strong)]",
       )}
     >
       <div className="flex items-center gap-3">
-        {/* Light-blue circular number badge */}
+        {/* Square number badge */}
         <span
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-blue-200 bg-blue-50 text-xs font-bold text-blue-700 tabular-nums"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] font-mono text-xs font-bold text-[var(--semantic-info)] tabular-nums"
           aria-label={`Câu số ${question.questionNumber}`}
         >
           {question.questionNumber}
@@ -823,10 +823,10 @@ function ListeningRightAnswerRow({
                   <label
                     key={opt.key}
                     className={cn(
-                      "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                      "rise-chamfer-6 inline-flex cursor-pointer items-center gap-1.5 rounded-none border px-2.5 py-1.5 text-xs font-semibold transition-colors",
                       selected
-                        ? "border-blue-600 bg-blue-50 text-blue-800"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
+                        ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] text-[var(--semantic-info)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]",
                       locked && "cursor-not-allowed opacity-70",
                     )}
                   >
@@ -856,10 +856,10 @@ function ListeningRightAnswerRow({
                   <label
                     key={opt.key}
                     className={cn(
-                      "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                      "rise-chamfer-6 inline-flex cursor-pointer items-center gap-1.5 rounded-none border px-2.5 py-1.5 text-xs font-semibold transition-colors",
                       checked
-                        ? "border-blue-600 bg-blue-50 text-blue-800"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
+                        ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] text-[var(--semantic-info)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]",
                       (locked || disableAdd) && "cursor-not-allowed opacity-60",
                     )}
                   >
@@ -873,7 +873,7 @@ function ListeningRightAnswerRow({
                           : currentArr.filter((k) => k !== opt.key);
                         onChange(next);
                       }}
-                      className="h-3.5 w-3.5 rounded text-blue-600"
+                      className="h-3.5 w-3.5 rounded-none accent-[var(--brand-primary)]"
                     />
                     <span>{opt.label ?? opt.key}</span>
                   </label>
@@ -894,10 +894,10 @@ function ListeningRightAnswerRow({
                       disabled={locked}
                       onClick={() => onChange(opt.key)}
                       className={cn(
-                        "rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors",
+                        "rise-chamfer-6 rounded-none border px-2.5 py-1.5 text-[11px] font-semibold transition-colors",
                         selected
-                          ? "border-blue-600 bg-blue-50 text-blue-800"
-                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
+                          ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] text-[var(--semantic-info)]"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]",
                       )}
                     >
                       {opt.text}
@@ -917,7 +917,7 @@ function ListeningRightAnswerRow({
               disabled={locked}
               value={typeof value === "string" ? value : ""}
               onChange={(e) => onChange(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-hidden focus:ring-2 focus:ring-blue-100"
+              className="w-full rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] px-3 py-1.5 text-sm text-[var(--text-primary)] focus:border-[var(--focus-ring)] focus:outline-hidden"
             >
               <option value="">-- Chọn đáp án --</option>
               {matchingOptions.map((opt) => (
@@ -939,11 +939,11 @@ function ListeningRightAnswerRow({
               autoComplete="off"
               spellCheck={false}
               className={cn(
-                "w-full rounded-lg border px-3 py-1.5 text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:outline-hidden focus:ring-2",
+                "w-full rounded-none border px-3 py-1.5 text-sm text-[var(--text-primary)] transition-colors placeholder:text-[var(--text-muted)] focus:outline-hidden",
                 exceedsWordLimit
-                  ? "border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-rose-100"
-                  : "border-slate-300 bg-white focus:border-blue-500 focus:ring-blue-100",
-                locked && "bg-slate-100 text-slate-600",
+                  ? "border-[var(--semantic-error)] bg-[var(--semantic-error-bg)] focus:border-[var(--semantic-error)]"
+                  : "border-[var(--border-input)] bg-[var(--surface-card)] focus:border-[var(--focus-ring)]",
+                locked && "bg-[var(--surface-page)] text-[var(--text-secondary)]",
               )}
             />
           )}
@@ -960,10 +960,10 @@ function ListeningRightAnswerRow({
                 : `Đánh dấu câu ${question.questionNumber}`
             }
             className={cn(
-              "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors",
+              "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-none transition-colors",
               isFlagged
-                ? "bg-amber-100 text-amber-700"
-                : "text-slate-400 hover:bg-slate-100 hover:text-slate-600",
+                ? "bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)]"
+                : "text-[var(--text-muted)] hover:bg-[var(--surface-page)] hover:text-[var(--text-primary)]",
             )}
           >
             {isFlagged ? (

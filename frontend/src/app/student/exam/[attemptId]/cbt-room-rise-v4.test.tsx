@@ -472,7 +472,7 @@ describe("RISE 4.0 CBT Room 2.0 (PhongThi) & Screen 20 (GVKhoDe)", () => {
     firstRender.unmount();
 
     // Test 3-way locked review when server returns 403 ANSWER_LOCKED
-    vi.spyOn(examAttemptsApi, "getReview").mockRejectedValue(
+    vi.spyOn(examAttemptsApi, "getReview").mockRejectedValueOnce(
       new ApiError({
         statusCode: 403,
         code: "ANSWER_LOCKED",
@@ -480,12 +480,35 @@ describe("RISE 4.0 CBT Room 2.0 (PhongThi) & Screen 20 (GVKhoDe)", () => {
       }),
     );
     mockParams = { attemptId: "att-review-locked" };
-    renderWithQuery(<StudentExamAttemptPage />);
+    const lockedRender = renderWithQuery(<StudentExamAttemptPage />);
     expect(await screen.findByText(/Chưa mở khóa xem lại bài làm/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Về trang kết quả/i })).toHaveAttribute(
       "href",
       "/student/exam/att-review-locked/result",
     );
+    lockedRender.unmount();
+
+    // Non-403 review error (e.g. 500) must render retry state instead of locked card
+    const retryReviewSpy = vi.spyOn(examAttemptsApi, "getReview");
+    retryReviewSpy.mockClear();
+    retryReviewSpy
+      .mockRejectedValueOnce(
+        new ApiError({
+          statusCode: 500,
+          code: "INTERNAL_ERROR",
+          message: "Lỗi máy chủ tạm thời.",
+        }),
+      )
+      .mockResolvedValueOnce(review);
+    mockParams = { attemptId: "att-review-500" };
+    renderWithQuery(<StudentExamAttemptPage />);
+    expect(await screen.findByText(/Lỗi máy chủ tạm thời/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Chưa mở khóa xem lại bài làm/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Thử lại/i }));
+    await waitFor(() => {
+      expect(retryReviewSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(await screen.findByText("Xem lại bài đã đạt")).toBeInTheDocument();
   });
 
   it("3. Ghi chú [N] toggle opens <CbtNotesDrawer /> listing passage notes with jump-to-quote, inline edit, and delete", async () => {
@@ -563,14 +586,34 @@ describe("RISE 4.0 CBT Room 2.0 (PhongThi) & Screen 20 (GVKhoDe)", () => {
     renderWithQuery(<StudentExamAttemptPage />);
     expect(await screen.findByTestId("matching-headings-passage")).toBeInTheDocument();
 
-    // Click-to-assign on Paragraph A dropzone
+    // Click-to-assign on Paragraph A dropzone (non-interactive wrapper with sibling buttons — no nested button!)
     const dropzoneA = screen.getByTestId("heading-dropzone-A");
+    expect(dropzoneA.getAttribute("role")).toBeNull();
     expect(dropzoneA).toHaveTextContent(/Kéo hoặc chọn tiêu đề vào đây/i);
-    fireEvent.click(dropzoneA);
+    fireEvent.click(
+      within(dropzoneA).getByRole("button", {
+        name: /Chọn hoặc thả tiêu đề cho đoạn A/i,
+      }),
+    );
     fireEvent.click(
       await screen.findByTestId("heading-picker-option-A-i"),
     );
 
+    expect(dropzoneA).toHaveTextContent(/i\s*—\s*Ancient canal construction/i);
+    // Clear button is a sibling inside dropzoneA, never nested inside another button
+    expect(dropzoneA.querySelector("button button")).toBeNull();
+    const clearBtnA = within(dropzoneA).getByRole("button", {
+      name: /Bỏ tiêu đề câu 1/i,
+    });
+    expect(clearBtnA).toBeInTheDocument();
+    fireEvent.click(clearBtnA);
+    expect(dropzoneA).toHaveTextContent(/Kéo hoặc chọn tiêu đề vào đây/i);
+    fireEvent.click(
+      within(dropzoneA).getByRole("button", {
+        name: /Chọn hoặc thả tiêu đề cho đoạn A/i,
+      }),
+    );
+    fireEvent.click(await screen.findByTestId("heading-picker-option-A-i"));
     expect(dropzoneA).toHaveTextContent(/i\s*—\s*Ancient canal construction/i);
 
     // Synced to right-pane select for Question 1
@@ -631,6 +674,15 @@ describe("RISE 4.0 CBT Room 2.0 (PhongThi) & Screen 20 (GVKhoDe)", () => {
     expect(await screen.findByTestId("exam-listening-player")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Lùi 5 giây" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Tới 5 giây" })).toBeInTheDocument();
+    // Switch to Tối theme and verify Listening surfaces use semantic CSS variables & rounded-none
+    const themeGroup = screen.getByTestId("exam-theme-switcher");
+    fireEvent.click(within(themeGroup).getByRole("button", { name: "Tối" }));
+    const darkRoom = document.querySelector(".exam-dark-room")!;
+    expect(darkRoom).not.toBeNull();
+    expect(darkRoom.querySelector("main .bg-white")).toBeNull();
+    expect(darkRoom.querySelector("main .rounded-xl")).toBeNull();
+    expect(darkRoom.querySelector("main .rounded-2xl")).toBeNull();
+
     const scrubber = screen.getByRole("slider", { name: /Tiến độ phát Section 1/i });
     expect(scrubber).not.toBeDisabled();
   });

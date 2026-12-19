@@ -45,11 +45,11 @@ export function QuizExamView({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
       <div className="mx-auto w-full max-w-3xl space-y-5 pb-10">
-        <div className="rounded-xl border border-slate-200 bg-white px-5 py-3.5 shadow-2xs">
-          <p className="text-xs font-bold uppercase tracking-wide text-indigo-700">
+        <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-5 py-3.5 text-[var(--text-primary)]">
+          <p className="text-xs font-bold uppercase tracking-wide text-[var(--semantic-info)]">
             {skill === "VOCABULARY" ? "IELTS Vocabulary Practice" : "IELTS Grammar Practice"}
           </p>
-          <p className="mt-0.5 text-sm text-slate-600">
+          <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
             Chọn một đáp án đúng nhất cho mỗi câu hỏi trắc nghiệm bên dưới ({flatQuestions.length} câu).
           </p>
         </div>
@@ -76,17 +76,17 @@ export function QuizExamView({
               data-testid={`exam-question-${q.questionNumber}`}
               tabIndex={-1}
               className={cn(
-                "scroll-mt-24 rounded-2xl border bg-white p-5 shadow-2xs transition-colors focus:outline-hidden",
-                isActive ? "border-blue-500 ring-2 ring-blue-100" : "border-slate-200",
+                "scroll-mt-24 rounded-none border bg-[var(--surface-card)] p-5 text-[var(--text-primary)] transition-colors focus:outline-hidden",
+                isActive ? "border-[var(--brand-primary)] ring-1 ring-[var(--brand-primary)]" : "border-[var(--border-subtle)]",
               )}
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <span className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 px-2 text-xs font-bold text-white tabular-nums">
+                  <span className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-none bg-[var(--text-primary)] px-2 font-mono text-xs font-bold text-[var(--surface-card)] tabular-nums">
                     {q.questionNumber}
                   </span>
                   <div className="space-y-1">
-                    <p className="whitespace-pre-line text-sm sm:text-[15px] font-semibold leading-relaxed text-slate-900">
+                    <p className="whitespace-pre-line text-sm sm:text-[15px] font-semibold leading-relaxed text-[var(--text-primary)]">
                       {q.prompt}
                     </p>
                     {isLockedCorrect && (
@@ -107,10 +107,10 @@ export function QuizExamView({
                     aria-label={`Gắn cờ câu ${q.questionNumber}`}
                     onClick={() => onToggleFlag(q.id)}
                     className={cn(
-                      "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors",
+                      "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-none border transition-colors",
                       isFlagged
-                        ? "border-amber-300 bg-amber-50 text-amber-700"
-                        : "border-slate-200 bg-white text-slate-400 hover:bg-slate-50 hover:text-slate-600",
+                        ? "border-[#D97706] bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]",
                     )}
                   >
                     <Flag className={cn("h-3.5 w-3.5", isFlagged && "fill-current")} />
@@ -125,11 +125,11 @@ export function QuizExamView({
                     <label
                       key={opt.key}
                       className={cn(
-                        "flex cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition-colors",
+                        "flex cursor-pointer items-start gap-3 rounded-none border px-3.5 py-2.5 text-sm transition-colors",
                         qLocked && "cursor-not-allowed opacity-75",
                         isChecked
-                          ? "border-blue-600 bg-blue-50/70 text-slate-950 ring-1 ring-blue-500/30"
-                          : "border-slate-200 bg-slate-50/40 text-slate-800 hover:border-slate-300 hover:bg-slate-50",
+                          ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] text-[var(--text-primary)]"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-page)] text-[var(--text-primary)] hover:border-[var(--border-strong)]",
                       )}
                     >
                       <input
@@ -139,14 +139,14 @@ export function QuizExamView({
                         disabled={qLocked}
                         checked={isChecked}
                         onChange={() => onAnswerChange(q.id, opt.key)}
-                        className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand-primary)]"
                       />
                       <span
                         className={cn(
-                          "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-xs font-bold",
+                          "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-none font-mono text-xs font-bold",
                           isChecked
-                            ? "bg-blue-600 text-white"
-                            : "bg-white text-slate-700 ring-1 ring-slate-200",
+                            ? "bg-[var(--brand-primary)] text-white"
+                            : "border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]",
                         )}
                       >
                         {opt.key}

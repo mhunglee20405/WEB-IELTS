@@ -323,7 +323,7 @@ export function ExamListeningPlayer({
 
   if (!assetId) {
     return (
-      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+      <div className="rounded-none border border-[var(--semantic-warn)]/30 bg-[var(--semantic-warn-bg)] px-4 py-3 text-xs font-medium text-[var(--semantic-warn)]">
         Phần nghe này chưa được gắn tệp âm thanh.
       </div>
     );
@@ -336,7 +336,7 @@ export function ExamListeningPlayer({
         "w-full",
         compact
           ? "space-y-2"
-          : "rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 space-y-2",
+          : "rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-4 py-3 space-y-2",
       )}
     >
       {/* Hidden native audio element driving playback cleanly */}
@@ -425,13 +425,13 @@ export function ExamListeningPlayer({
 
       {/* Status & Error Alerts */}
       {playbackQuery.isLoading && (
-        <div className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">
+        <div className="rounded-none bg-[var(--surface-page)] px-3 py-2 text-xs text-[var(--text-secondary)]">
           Đang cấp đường dẫn phát âm thanh an toàn...
         </div>
       )}
 
       {(playbackQuery.isError || hasStreamElementError) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] px-3 py-2 text-xs text-[var(--semantic-error)]">
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span>
@@ -450,7 +450,7 @@ export function ExamListeningPlayer({
       {hasUnsafeUrl && (
         <div
           role="alert"
-          className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+          className="flex items-center gap-2 rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] px-3 py-2 text-xs text-[var(--semantic-error)]"
         >
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>Liên kết âm thanh không hợp lệ hoặc không an toàn để phát.</span>
@@ -458,7 +458,7 @@ export function ExamListeningPlayer({
       )}
 
       {isPlayingSoundCheck && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs text-blue-900">
+        <div className="flex items-center justify-between gap-2 rounded-none border border-[var(--brand-primary)]/30 bg-[var(--semantic-info-bg)] px-3 py-1.5 text-xs text-[var(--semantic-info)]">
           <div className="flex items-center gap-2">
             <span className="relative flex h-2 w-2">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
@@ -478,12 +478,12 @@ export function ExamListeningPlayer({
 
       {/* Main 100% Width CBT Audio Bar */}
       {isPlayLimitReached ? (
-        <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900">
+        <div className="flex items-center gap-2 rounded-none border border-[var(--semantic-warn)]/30 bg-[var(--semantic-warn-bg)] px-3 py-2.5 text-xs font-medium text-[var(--semantic-warn)]">
           <Lock className="h-4 w-4 shrink-0" />
           Đã sử dụng hết tối đa {maxPlayCount} lượt phát cho phần thi này.
         </div>
       ) : (
-        <div className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-2xs">
+        <div className="flex w-full items-center gap-3 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-2 text-[var(--text-primary)]">
           {/* -5s Skip Back (2nd+ attempt / practice / review only) */}
           {showSkipControls && (
             <button
@@ -568,19 +568,19 @@ export function ExamListeningPlayer({
           </div>
 
           {/* Volume Control Cluster */}
-          <div className="hidden items-center gap-1.5 border-l border-slate-200 pl-3 sm:flex">
+          <div className="hidden items-center gap-1.5 border-l border-[var(--border-subtle)] pl-3 sm:flex">
             <button
               type="button"
               onClick={toggleMute}
-              className="rounded p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus:outline-hidden"
+              className="rounded-none p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-page)] hover:text-[var(--text-primary)] focus:outline-hidden"
               aria-label={isMuted ? "Bật âm thanh" : "Tắt tiếng"}
             >
               {isMuted || volume === 0 ? (
-                <VolumeX className="h-4 w-4 text-rose-500" />
+                <VolumeX className="h-4 w-4 text-[var(--semantic-error)]" />
               ) : volume < 0.5 ? (
-                <Volume1 className="h-4 w-4 text-slate-700" />
+                <Volume1 className="h-4 w-4 text-[var(--text-primary)]" />
               ) : (
-                <Volume2 className="h-4 w-4 text-slate-700" />
+                <Volume2 className="h-4 w-4 text-[var(--text-primary)]" />
               )}
             </button>
             <input
@@ -591,18 +591,18 @@ export function ExamListeningPlayer({
               value={isMuted ? 0 : volume}
               onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
               aria-label="Điều chỉnh âm lượng"
-              className="h-1.5 w-16 cursor-pointer accent-blue-600"
+              className="h-1.5 w-16 cursor-pointer accent-[var(--brand-primary)]"
             />
           </div>
 
           {/* Speed & Audio Settings Popover */}
-          <div className="relative shrink-0 border-l border-slate-200 pl-2">
+          <div className="relative shrink-0 border-l border-[var(--border-subtle)] pl-2">
             <button
               type="button"
               onClick={() => setSettingsOpen((v) => !v)}
               aria-label="Cài đặt tốc độ phát và kiểm tra tai nghe"
               aria-expanded={settingsOpen}
-              className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+              className="inline-flex h-8 items-center gap-1 rounded-none px-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-page)] hover:text-[var(--text-primary)]"
             >
               <Settings className="h-4 w-4" />
               {playbackRate !== 1 && <span className="tabular-nums">{playbackRate}x</span>}
@@ -612,10 +612,10 @@ export function ExamListeningPlayer({
               <div
                 role="dialog"
                 aria-label="Cài đặt phát âm thanh"
-                className="absolute right-0 top-10 z-40 w-56 rounded-xl border border-slate-200 bg-white p-3 shadow-lg space-y-3"
+                className="rise-chamfer-8 absolute right-0 top-10 z-40 w-56 rounded-none border border-[var(--border-strong)] bg-[var(--surface-card)] p-3 text-[var(--text-primary)] shadow-lg space-y-3"
               >
                 <div>
-                  <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                  <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
                     Tốc độ phát
                   </p>
                   <div className="grid grid-cols-4 gap-1">
@@ -626,10 +626,10 @@ export function ExamListeningPlayer({
                         disabled={!allowSeek && spd !== 1}
                         onClick={() => handleSpeedChange(spd)}
                         className={cn(
-                          "rounded-md py-1 text-xs font-semibold transition-colors",
+                          "rounded-none py-1 text-xs font-semibold transition-colors",
                           playbackRate === spd
-                            ? "bg-blue-600 text-white"
-                            : "bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-40",
+                            ? "bg-[var(--brand-primary)] text-white"
+                            : "bg-[var(--surface-page)] text-[var(--text-primary)] hover:bg-[var(--surface-muted)] disabled:opacity-40",
                         )}
                       >
                         {spd}x
@@ -638,23 +638,23 @@ export function ExamListeningPlayer({
                   </div>
                 </div>
 
-                <div className="border-t border-slate-100 pt-2">
+                <div className="border-t border-[var(--border-subtle)] pt-2">
                   <button
                     type="button"
                     onClick={() => {
                       handleSoundCheck();
                       setSettingsOpen(false);
                     }}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    className="flex w-full items-center justify-center gap-1.5 rounded-none border border-[var(--border-input)] bg-[var(--surface-page)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)]"
                   >
                     {isPlayingSoundCheck ? (
                       <>
-                        <Square className="h-3.5 w-3.5 fill-current text-rose-600" />
+                        <Square className="h-3.5 w-3.5 fill-current text-[var(--semantic-error)]" />
                         <span>Dừng kiểm tra tai nghe</span>
                       </>
                     ) : (
                       <>
-                        <Headphones className="h-3.5 w-3.5 text-blue-600" />
+                        <Headphones className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
                         <span>Kiểm tra tai nghe</span>
                       </>
                     )}
@@ -667,9 +667,9 @@ export function ExamListeningPlayer({
       )}
 
       {/* Subtle CBT Rules Metadata Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-500">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-[var(--text-muted)]">
         <span>
-          <strong className="font-semibold text-slate-700">{sectionTitle}</strong> ·{" "}
+          <strong className="font-semibold text-[var(--text-primary)]">{sectionTitle}</strong> ·{" "}
           {allowSeek ? "Cho phép tua" : "Không cho phép tua"} ·{" "}
           {allowPause ? "Cho phép tạm dừng" : "Chạy liên tục không tạm dừng"}
           {maxPlayCount !== null && ` · Lượt nghe: ${playCount}/${maxPlayCount}`}

@@ -130,25 +130,6 @@ export function MatchingHeadingsPassage({
       >
         <div
           data-testid={`heading-dropzone-${paraLabel}`}
-          role="button"
-          tabIndex={isQuestionLocked ? -1 : 0}
-          aria-disabled={isQuestionLocked}
-          aria-label={`Chọn hoặc thả tiêu đề cho đoạn ${paraLabel} (Câu ${question.questionNumber})`}
-          aria-expanded={isPickerOpen}
-          onClick={() => {
-            if (isQuestionLocked) return;
-            setOpenPickerKey((prev) => (prev === paraLabel ? null : paraLabel));
-          }}
-          onKeyDown={(e) => {
-            if (isQuestionLocked) return;
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setOpenPickerKey((prev) => (prev === paraLabel ? null : paraLabel));
-            }
-            if (e.key === "Escape") {
-              setOpenPickerKey(null);
-            }
-          }}
           onDragOver={(e) => {
             if (isQuestionLocked) return;
             e.preventDefault();
@@ -175,8 +156,8 @@ export function MatchingHeadingsPassage({
           className={cn(
             "rise-chamfer-6 flex min-h-10 w-full items-center justify-between gap-2 border px-3 py-1.5 text-xs transition-colors",
             isQuestionLocked
-              ? "cursor-not-allowed border-[var(--border-subtle)] bg-[var(--surface-page)] text-[var(--text-secondary)] opacity-85"
-              : "cursor-pointer",
+              ? "border-[var(--border-subtle)] bg-[var(--surface-page)] text-[var(--text-secondary)] opacity-85"
+              : "",
             isOver
               ? "border-2 border-[var(--brand-primary)] bg-[var(--surface-muted)]"
               : currentVal
@@ -184,7 +165,25 @@ export function MatchingHeadingsPassage({
                 : "border-dashed border-[var(--border-input)] bg-[var(--surface-page)] text-[var(--text-secondary)] hover:border-[var(--brand-primary)]",
           )}
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={isQuestionLocked}
+            aria-label={`Chọn hoặc thả tiêu đề cho đoạn ${paraLabel} (Câu ${question.questionNumber})`}
+            aria-expanded={isPickerOpen}
+            onClick={() => {
+              if (isQuestionLocked) return;
+              setOpenPickerKey((prev) => (prev === paraLabel ? null : paraLabel));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setOpenPickerKey(null);
+              }
+            }}
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent p-0 text-left text-xs text-inherit focus-visible:outline-none",
+              isQuestionLocked ? "cursor-not-allowed" : "cursor-pointer",
+            )}
+          >
             <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center bg-[var(--text-primary)] px-1.5 font-mono text-[11px] font-bold text-[var(--surface-card)] tabular-nums">
               {question.questionNumber}
             </span>
@@ -196,16 +195,13 @@ export function MatchingHeadingsPassage({
             ) : (
               <span className="truncate">Kéo hoặc chọn tiêu đề vào đây</span>
             )}
-          </div>
+          </button>
 
           {currentVal && !isQuestionLocked && (
             <button
               type="button"
               aria-label={`Bỏ tiêu đề câu ${question.questionNumber}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                assignHeading(question.id, "");
-              }}
+              onClick={() => assignHeading(question.id, "")}
               className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-[var(--text-secondary)] hover:text-[var(--semantic-error)]"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />

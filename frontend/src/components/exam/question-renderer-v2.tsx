@@ -180,7 +180,7 @@ export function ExamQuestionGroupRenderer({
   return (
     <section
       aria-label={group.title ?? rangeLabel}
-      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 text-[var(--text-primary)]"
+      className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 text-[var(--text-primary)]"
     >
       <header className="mb-4 border-b border-[var(--border-subtle)] pb-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -194,7 +194,7 @@ export function ExamQuestionGroupRenderer({
               </span>
             )}
           </div>
-          <span className="shrink-0 rounded-sm border border-[var(--border-subtle)] bg-[var(--surface-page)] px-2 py-0.5 text-[11px] font-semibold tracking-[0.12em] text-[var(--text-primary)] uppercase">
+          <span className="shrink-0 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-2 py-0.5 text-[11px] font-semibold tracking-[0.12em] text-[var(--text-primary)] uppercase">
             {EXAM_QUESTION_TYPE_LABELS[group.questionType]}
           </span>
         </div>
@@ -206,17 +206,17 @@ export function ExamQuestionGroupRenderer({
         />
 
         {group.sharedOptions && group.sharedOptions.length > 0 && (
-          <div className="mt-3 rounded-lg border border-blue-100 bg-blue-50/50 p-3">
-            <p className="mb-2 text-xs font-semibold tracking-wide text-blue-900 uppercase">
+          <div className="mt-3 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3">
+            <p className="mb-2 text-xs font-semibold tracking-wide text-[var(--semantic-info)] uppercase">
               Danh sách lựa chọn chung
             </p>
             <ul className="grid gap-1.5 sm:grid-cols-2">
               {group.sharedOptions.map((opt) => (
                 <li
                   key={opt.key}
-                  className="flex items-start gap-2 text-sm text-slate-800"
+                  className="flex items-start gap-2 text-sm text-[var(--text-primary)]"
                 >
-                  <span className="inline-flex min-w-6 shrink-0 items-center justify-center rounded bg-white px-1.5 py-0.5 font-mono text-xs font-bold text-blue-700 ring-1 ring-blue-200">
+                  <span className="inline-flex min-w-6 shrink-0 items-center justify-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-1.5 py-0.5 font-mono text-xs font-bold text-[var(--semantic-info)]">
                     {opt.label ?? opt.key}
                   </span>
                   <span>{opt.text}</span>
@@ -227,18 +227,18 @@ export function ExamQuestionGroupRenderer({
         )}
 
         {group.summaryTemplateHtml && (
-          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800">
+          <div className="mt-3 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] p-3 text-sm text-[var(--text-primary)]">
             <SafeHtml html={group.summaryTemplateHtml} preset="richText" />
           </div>
         )}
 
         {resolvedDiagramUrl && isSafeMediaOrDiagramUrl(resolvedDiagramUrl) && (
-          <figure className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <figure className="mt-3 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] p-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={resolvedDiagramUrl}
               alt={group.title ? `Sơ đồ ${group.title}` : `Sơ đồ ${rangeLabel}`}
-              className="max-h-72 w-full rounded object-contain"
+              className="max-h-72 w-full rounded-none object-contain"
             />
           </figure>
         )}
@@ -311,7 +311,7 @@ function ExamSingleQuestionItem({
       tabIndex={-1}
       data-testid={`exam-question-${question.questionNumber}`}
       className={cn(
-        "rounded-md border p-4 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
+        "rounded-none border p-4 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
         isHighlighted
           ? "border-2 border-[var(--border-strong)] bg-[var(--surface-card)]"
           : "border-[var(--border-subtle)] bg-[var(--surface-card)]",
@@ -320,7 +320,7 @@ function ExamSingleQuestionItem({
       <div className="mb-3 flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
           <span
-            className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-xs bg-[var(--text-primary)] px-2 font-mono text-xs font-bold text-[var(--surface-card)]"
+            className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-none bg-[var(--text-primary)] px-2 font-mono text-xs font-bold text-[var(--surface-card)]"
             aria-label={`Câu số ${question.questionNumber}`}
           >
             {question.questionNumber}
@@ -340,14 +340,14 @@ function ExamSingleQuestionItem({
               )}
             </div>
             {(question.blankLabel || effectiveMaxWords) && (
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
                 {question.blankLabel && (
-                  <span className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-200">
+                  <span className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-2 py-0.5">
                     {getChoiceKindLabel(question)}: <strong>{question.blankLabel}</strong>
                   </span>
                 )}
                 {effectiveMaxWords && COMPLETION_QUESTION_TYPES.has(qType) && (
-                  <span className="rounded bg-amber-50 px-2 py-0.5 font-medium text-amber-800 ring-1 ring-amber-200">
+                  <span className="rounded-none border border-[var(--semantic-warn)]/30 bg-[var(--semantic-warn-bg)] px-2 py-0.5 font-medium text-[var(--semantic-warn)]">
                     Tối đa {effectiveMaxWords} từ
                   </span>
                 )}
@@ -363,7 +363,7 @@ function ExamSingleQuestionItem({
             aria-pressed={isFlagged}
             onClick={onToggleFlag}
             className={cn(
-              "inline-flex min-h-9 min-w-9 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]",
+              "inline-flex min-h-9 min-w-9 shrink-0 items-center gap-1.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]",
               isFlagged && "shadow-[inset_3px_0_0_0_#D97706]",
             )}
             title={isFlagged ? "Bỏ đánh dấu xem lại" : "Đánh dấu xem lại"}
@@ -422,7 +422,7 @@ function ExamSingleQuestionItem({
       {/* 2. Multiple Choice Multiple (Checkboxes with array answer) */}
       {qType === "MULTIPLE_CHOICE_MULTIPLE" && (
         <fieldset className="space-y-2" disabled={locked}>
-          <legend className="mb-1 text-xs font-medium text-slate-600">
+          <legend className="mb-1 text-xs font-medium text-[var(--text-secondary)]">
             Chọn {effectiveMaxSelections} đáp án đúng (đã chọn{" "}
             {Array.isArray(value) ? value.length : 0}/{effectiveMaxSelections})
           </legend>
@@ -434,10 +434,10 @@ function ExamSingleQuestionItem({
               <label
                 key={opt.key}
                 className={cn(
-                  "lms-choice-label flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3.5 py-2.5 text-sm transition-colors",
+                  "lms-choice-label flex min-h-11 cursor-pointer items-center gap-3 rounded-none border px-3.5 py-2.5 text-sm transition-colors",
                   isChecked
-                    ? "border-blue-600 bg-blue-50 text-blue-950"
-                    : "border-slate-200 bg-white text-slate-800 hover:border-slate-300",
+                    ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] text-[var(--text-primary)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]",
                   (locked || atLimit) && "cursor-not-allowed opacity-75",
                 )}
               >
@@ -452,9 +452,9 @@ function ExamSingleQuestionItem({
                       : [...selectedArr, opt.key].slice(0, effectiveMaxSelections);
                     onChange(next);
                   }}
-                  className="h-4 w-4 rounded accent-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  className="h-4 w-4 rounded-none accent-[var(--brand-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                 />
-                <span className="font-mono text-xs font-bold text-slate-600">
+                <span className="font-mono text-xs font-bold text-[var(--text-secondary)]">
                   {opt.label ?? opt.key}
                 </span>
                 <span className="leading-snug">{opt.text}</span>
@@ -489,7 +489,7 @@ function ExamSingleQuestionItem({
       )}
 
       {question.note && (
-        <p className="mt-2 text-xs text-slate-500">Gợi ý: {question.note}</p>
+        <p className="mt-2 text-xs text-[var(--text-muted)]">Gợi ý: {question.note}</p>
       )}
       {reviewItem && <InlineQuestionReviewBar reviewItem={reviewItem} />}
     </div>
@@ -521,10 +521,10 @@ function MatchingField({
             <label
               key={opt.key}
               className={cn(
-                "lms-choice-label flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3.5 py-2.5 text-sm transition-colors",
+                "lms-choice-label flex min-h-11 cursor-pointer items-center gap-3 rounded-none border px-3.5 py-2.5 text-sm transition-colors",
                 isChecked
-                  ? "border-blue-600 bg-blue-50 text-blue-950"
-                  : "border-slate-200 bg-white text-slate-800 hover:border-slate-300",
+                  ? "border-[var(--brand-primary)] bg-[var(--surface-muted)] text-[var(--text-primary)]"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]",
               )}
             >
               <input
@@ -534,9 +534,9 @@ function MatchingField({
                 checked={isChecked}
                 disabled={locked}
                 onChange={() => onChange(opt.key)}
-                className="h-4 w-4 accent-blue-600"
+                className="h-4 w-4 accent-[var(--brand-primary)]"
               />
-              <span className="font-mono text-xs font-bold text-slate-600">
+              <span className="font-mono text-xs font-bold text-[var(--text-secondary)]">
                 {opt.label ?? opt.key}
               </span>
               <span>{opt.text}</span>
@@ -551,7 +551,7 @@ function MatchingField({
     <div className="space-y-1.5">
       <label
         htmlFor={inputId}
-        className="block text-xs font-semibold text-slate-700"
+        className="block text-xs font-semibold text-[var(--text-primary)]"
       >
         Chọn đáp án tương ứng (Câu {question.questionNumber})
       </label>
@@ -560,7 +560,7 @@ function MatchingField({
         value={value}
         disabled={locked}
         onChange={(e) => onChange(e.target.value)}
-        className="lms-input min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+        className="lms-input min-h-11 w-full rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--text-primary)]"
       >
         <option value="">-- Chọn đáp án --</option>
         {options.map((opt) => (
@@ -595,7 +595,7 @@ function CompletionField({
     <div className="space-y-1.5">
       <label
         htmlFor={inputId}
-        className="block text-xs font-semibold text-slate-700"
+        className="block text-xs font-semibold text-[var(--text-primary)]"
       >
         Đáp án câu {question.questionNumber}
       </label>
@@ -613,11 +613,11 @@ function CompletionField({
         }
         onChange={(e) => onChange(e.target.value)}
         className={cn(
-          "lms-input min-h-11 w-full rounded-lg border bg-white px-3.5 py-2 text-sm text-slate-900",
-          exceedsLimit ? "border-amber-500 ring-1 ring-amber-400" : "border-slate-300",
+          "lms-input min-h-11 w-full rounded-none border bg-[var(--surface-card)] px-3.5 py-2 text-sm text-[var(--text-primary)]",
+          exceedsLimit ? "border-[var(--semantic-warn)] ring-1 ring-[var(--semantic-warn)]" : "border-[var(--border-input)]",
         )}
       />
-      <div className="flex items-center justify-between text-xs text-slate-500">
+      <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
         <span>Số từ hiện tại: {wordsEntered}</span>
         {exceedsLimit && (
           <span role="status" aria-live="polite" className="font-medium text-amber-700">

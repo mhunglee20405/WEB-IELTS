@@ -1722,10 +1722,35 @@ progress.lms-progress::-moz-progress-bar {
     background-color: var(--surface-card);
   }
 
+  /* Context-aware Exam Room surface & form control remaps (independent of global html theme) */
+  :is(.exam-dark-room, .exam-eye-room) .bg-white:not([class*="dark:bg-"]):not([class*="eye:bg-"]) {
+    background-color: var(--surface-card);
+  }
+
+  :is(.exam-dark-room, .exam-eye-room) :is(.bg-white\/80, .bg-white\/90, .bg-white\/95) {
+    background-color: var(--surface-card);
+  }
+
+  .exam-light-room .bg-white {
+    background-color: #ffffff;
+  }
+
   :where(html.dark, html.eye) :where(:not(.exam-light-room, .exam-light-room *)) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) {
     background-color: var(--surface-card);
     color: var(--text-primary);
     border-color: var(--border-input);
+  }
+
+  :is(.exam-dark-room, .exam-eye-room) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) {
+    background-color: var(--surface-card);
+    color: var(--text-primary);
+    border-color: var(--border-input);
+  }
+
+  .exam-light-room :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) {
+    background-color: #ffffff;
+    color: #000000;
+    border-color: #c9c7d1;
   }
 
   /* Remap legacy Blue / Indigo primary fills into Rise Iris (#5538EE) */
