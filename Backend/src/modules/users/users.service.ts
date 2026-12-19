@@ -570,20 +570,24 @@ export class UsersService {
     ) {
       const resolvedUserId =
         user._id instanceof Types.ObjectId ? user._id : new Types.ObjectId(id);
-      const profileUpdate = this.studentProfileModel.updateOne(
-        { userId: resolvedUserId },
-        requestedEntryBand === null
-          ? {
-              $unset: { entryBand: '' },
-              $setOnInsert: { userId: resolvedUserId },
-            }
-          : {
-              $set: { entryBand: requestedEntryBand },
-              $setOnInsert: { userId: resolvedUserId },
-            },
-        { upsert: true },
-      );
-      await this.execOptionalQuery(profileUpdate);
+      if (requestedEntryBand === null) {
+        const profileUpdate = this.studentProfileModel.updateOne(
+          { userId: resolvedUserId },
+          { $unset: { entryBand: '' } },
+          { upsert: false },
+        );
+        await this.execOptionalQuery(profileUpdate);
+      } else if (getEffectiveRoles(user).includes(UserRole.STUDENT)) {
+        const profileUpdate = this.studentProfileModel.updateOne(
+          { userId: resolvedUserId },
+          {
+            $set: { entryBand: requestedEntryBand },
+            $setOnInsert: { userId: resolvedUserId },
+          },
+          { upsert: true },
+        );
+        await this.execOptionalQuery(profileUpdate);
+      }
     }
 
     if (shouldRevokeSessions) {
@@ -882,6 +886,7 @@ export class UsersService {
       courseFilter['_id'] = new Types.ObjectId(query.courseId);
     } else if (!isAdmin) {
       courseFilter['teacherId'] = actor._id;
+      courseFilter['status'] = { $ne: CourseStatus.ARCHIVED };
     } else {
       courseFilter['status'] = { $ne: CourseStatus.ARCHIVED };
     }

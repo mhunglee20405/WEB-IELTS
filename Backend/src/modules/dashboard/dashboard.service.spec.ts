@@ -427,8 +427,8 @@ describe('DashboardService & DashboardController', () => {
             _id: new Types.ObjectId(),
             courseId,
             title: 'Buổi chữa đề Reading Passage 2',
-            startAt: new Date('2026-12-07T12:30:00.000Z'),
-            endAt: new Date('2026-12-07T14:00:00.000Z'),
+            startAt: new Date(Date.now() + 3_600_000),
+            endAt: new Date(Date.now() + 9_000_000),
             meetUrl: 'https://meet.google.com/abc-defg-hij',
             status: 'scheduled',
           },
@@ -606,15 +606,23 @@ describe('DashboardService & DashboardController', () => {
         const atStartWindow: any = await service.getStudentDashboard(studentActor);
         expect(atStartWindow.nextLesson.meetUnlocked).toBe(true);
 
-        // Exactly 30 minutes after endAt -> meetUnlocked = true
-        jest.setSystemTime(new Date(lessonEnd.getTime() + 30 * 60_000));
+        // Exactly 30 minutes after endAt -> lessonModel.find cutoff includes it and meetUnlocked = true
+        const endPlus30 = new Date(lessonEnd.getTime() + 30 * 60_000);
+        jest.setSystemTime(endPlus30);
         const atEndWindow: any = await service.getStudentDashboard(studentActor);
+        const lessonFilter = lessonModel.find.mock.calls[lessonModel.find.mock.calls.length - 1][0];
+        expect(lessonFilter.endAt).toEqual({ $gte: new Date(endPlus30.getTime() - 30 * 60_000) });
+        expect(atEndWindow.nextLesson.id).toBe(nextLessonId.toHexString());
         expect(atEndWindow.nextLesson.meetUnlocked).toBe(true);
+        expect(atEndWindow.upcomingLessons.map((l: any) => l.id)).toEqual([laterLessonId.toHexString()]);
+        expect(atEndWindow.nextLesson.upcomingAfter.map((l: any) => l.id)).toEqual([laterLessonId.toHexString()]);
 
-        // 31 minutes after endAt -> meetUnlocked = false
+        // 31 minutes after endAt -> ended lesson leaves post-end window, advancing to laterLesson
         jest.setSystemTime(new Date(lessonEnd.getTime() + 31 * 60_000));
         const afterEndWindow: any = await service.getStudentDashboard(studentActor);
+        expect(afterEndWindow.nextLesson.id).toBe(laterLessonId.toHexString());
         expect(afterEndWindow.nextLesson.meetUnlocked).toBe(false);
+        expect(afterEndWindow.nextLesson.upcomingAfter).toEqual([]);
       } finally {
         jest.useRealTimers();
       }
@@ -990,6 +998,15 @@ describe('DashboardService & DashboardController', () => {
 
         const dash: any = await service.getTeacherDashboard(teacherActor);
 
+        expect(examAttemptModel.find).toHaveBeenCalledWith(
+          expect.objectContaining({
+            $or: [
+              { assignmentId: { $in: [dueSoonAsgId, nextWeekAsgId] } },
+              { studentAssignmentId: { $in: [dueSoonSaId] } },
+            ],
+          }),
+        );
+
         expect(dash.atRiskStudents).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
@@ -1041,6 +1058,114 @@ describe('DashboardService & DashboardController', () => {
             }),
           ]),
         );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('excludes draft/archived assignments and prevents cross-teacher or standalone failed attempts from triggering REPEATED_FAIL or DUE_SOON', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-19T08:00:00.000Z'));
+      try {
+        const studentA = new Types.ObjectId();
+        const publishedAsgId = new Types.ObjectId();
+        const draftAsgId = new Types.ObjectId();
+        const archivedAsgId = new Types.ObjectId();
+        const otherTeacherAsgId = new Types.ObjectId();
+        const publishedSaId = new Types.ObjectId();
+
+        courseModel.find.mockReturnValue(
+          chain([{ _id: courseId, title: 'Class A', status: 'active', startBand: 5.0, targetBand: 6.5 }]),
+        );
+        enrollmentModel.find.mockReturnValue(
+          chain([
+            {
+              courseId,
+              studentId: { _id: studentA, fullName: 'Nguyen Van A', email: 'a@test.com' },
+              status: 'active',
+            },
+          ]),
+        );
+        assignmentModel.find.mockReturnValue(
+          chain([
+            {
+              _id: publishedAsgId,
+              courseId,
+              title: 'Published Future Assignment',
+              assignedDate: '2026-12-22',
+              openAt: new Date('2026-12-21T23:00:00.000Z'),
+              deadlineAt: new Date('2026-12-22T23:00:00.000Z'),
+              status: 'published',
+            },
+            {
+              _id: draftAsgId,
+              courseId,
+              title: 'Draft Due Soon',
+              assignedDate: '2026-12-19',
+              openAt: new Date('2026-12-18T23:00:00.000Z'),
+              deadlineAt: new Date('2026-12-19T20:00:00.000Z'),
+              status: 'draft',
+            },
+            {
+              _id: archivedAsgId,
+              courseId,
+              title: 'Archived Due Soon',
+              assignedDate: '2026-12-19',
+              openAt: new Date('2026-12-18T23:00:00.000Z'),
+              deadlineAt: new Date('2026-12-19T20:00:00.000Z'),
+              status: 'archived',
+            },
+          ]),
+        );
+        studentAssignmentModel.find.mockReturnValue(
+          chain([
+            {
+              _id: publishedSaId,
+              assignmentId: publishedAsgId,
+              studentId: studentA,
+              status: StudentAssignmentStatus.NOT_STARTED,
+              effectiveDeadlineAt: new Date('2026-12-22T23:00:00.000Z'),
+            },
+            {
+              _id: new Types.ObjectId(),
+              assignmentId: draftAsgId,
+              studentId: studentA,
+              status: StudentAssignmentStatus.NOT_STARTED,
+              effectiveDeadlineAt: new Date('2026-12-19T20:00:00.000Z'),
+            },
+            {
+              _id: new Types.ObjectId(),
+              assignmentId: archivedAsgId,
+              studentId: studentA,
+              status: StudentAssignmentStatus.NOT_STARTED,
+              effectiveDeadlineAt: new Date('2026-12-19T20:00:00.000Z'),
+            },
+          ]),
+        );
+        // Simulate DB returning unrelated failed attempts (standalone, other teacher, draft, archived)
+        examAttemptModel.find.mockReturnValue(
+          chain([
+            { studentId: studentA, status: AttemptStatus.SUBMITTED, passed: false }, // standalone
+            { studentId: studentA, assignmentId: otherTeacherAsgId, status: AttemptStatus.SUBMITTED, passed: false },
+            { studentId: studentA, assignmentId: draftAsgId, status: AttemptStatus.SUBMITTED, passed: false },
+            { studentId: studentA, assignmentId: archivedAsgId, status: AttemptStatus.SUBMITTED, passed: false },
+          ]),
+        );
+
+        const dash: any = await service.getTeacherDashboard(teacherActor);
+
+        expect(studentAssignmentModel.find).toHaveBeenCalledWith({
+          assignmentId: { $in: [publishedAsgId] },
+          studentId: { $in: [studentA] },
+        });
+        expect(examAttemptModel.find).toHaveBeenCalledWith(
+          expect.objectContaining({
+            $or: [
+              { assignmentId: { $in: [publishedAsgId] } },
+              { studentAssignmentId: { $in: [publishedSaId] } },
+            ],
+          }),
+        );
+        expect(dash.atRiskStudents).toEqual([]);
       } finally {
         jest.useRealTimers();
       }

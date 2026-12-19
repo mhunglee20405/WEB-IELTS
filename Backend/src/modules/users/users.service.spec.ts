@@ -1291,12 +1291,23 @@ describe('UsersService', () => {
       await entryBandService.update(targetId, { entryBand: null } as any);
       expect(studentUpsertSpy).toHaveBeenLastCalledWith(
         { userId: new Types.ObjectId(targetId) },
-        {
-          $unset: { entryBand: '' },
-          $setOnInsert: { userId: new Types.ObjectId(targetId) },
-        },
-        { upsert: true },
+        { $unset: { entryBand: '' } },
+        { upsert: false },
       );
+
+      // Non-student user should NOT get a phantom StudentProfile upserted when numeric entryBand is sent
+      studentUpsertSpy.mockClear();
+      localUserModel.findByIdAndUpdate.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            ...mockUser,
+            role: UserRole.TEACHER,
+            roles: [UserRole.TEACHER],
+          }),
+        }),
+      });
+      await entryBandService.update(targetId, { entryBand: 6.5 } as any);
+      expect(studentUpsertSpy).not.toHaveBeenCalled();
     });
 
     it('returns 7-column TeacherStudentRosterItem metrics scoped to teacher courses', async () => {
@@ -1310,9 +1321,8 @@ describe('UsersService', () => {
         const { PenaltyTransaction } = await import('src/database/schemas/penalty-transaction.schema');
         const { StudentAssignment } = await import('src/database/schemas/student-assignment.schema');
         const { Assignment } = await import('src/database/schemas/assignment.schema');
-        const { EnrollmentStatus, LessonStatus, StudentAssignmentStatus } = await import(
-          'src/database/schemas/enums'
-        );
+        const { CourseStatus, EnrollmentStatus, LessonStatus, StudentAssignmentStatus } =
+          await import('src/database/schemas/enums');
 
         const teacherId = new Types.ObjectId();
         const studentId = new Types.ObjectId();
@@ -1329,6 +1339,10 @@ describe('UsersService', () => {
           };
           return q;
         };
+
+        const courseFindSpy = jest.fn().mockReturnValue(
+          queryChain([{ _id: courseId, code: 'IELTS-65', title: 'IELTS 6.5', teacherId }]),
+        );
 
         const mod = await Test.createTestingModule({
           providers: [
@@ -1368,9 +1382,7 @@ describe('UsersService', () => {
             {
               provide: getModelToken(Course.name),
               useValue: {
-                find: jest.fn().mockReturnValue(
-                  queryChain([{ _id: courseId, code: 'IELTS-65', title: 'IELTS 6.5', teacherId }]),
-                ),
+                find: courseFindSpy,
               },
             },
             {
@@ -1460,6 +1472,10 @@ describe('UsersService', () => {
         };
 
         const res = await (rosterService as any).getTeacherStudentRoster(teacherActor, {});
+        expect(courseFindSpy).toHaveBeenCalledWith({
+          teacherId,
+          status: { $ne: CourseStatus.ARCHIVED },
+        });
         expect(res.items).toHaveLength(1);
         expect(res.items[0]).toMatchObject({
           studentId: studentId.toHexString(),

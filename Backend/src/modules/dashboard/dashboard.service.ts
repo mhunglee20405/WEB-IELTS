@@ -428,6 +428,7 @@ export class DashboardService {
           ? (coursePopulated as any).select('title startBand targetBand teacherId status startAt')
           : coursePopulated;
 
+      const lessonCutoff = new Date(nowMs - 30 * 60_000);
       const [lessonDocs, enrolledCourses] = await Promise.all([
         leanIfAvailable(
           this.lessonModel
@@ -435,7 +436,7 @@ export class DashboardService {
               courseId: { $in: enrolledCourseIds },
               deletedAt: null,
               status: { $ne: LessonStatus.CANCELLED },
-              endAt: { $gte: now },
+              endAt: { $gte: lessonCutoff },
             })
             .sort({ startAt: 1 })
             .limit(10),
@@ -617,9 +618,13 @@ export class DashboardService {
     const upcomingDeadlines = formattedAssignments.filter(
       (a) => !a.passed && Date.parse(a.openAt) <= nowMs && nowMs < Date.parse(a.effectiveDueAt),
     );
-    const upcomingLessons = lessonDocs.map((l: any) =>
+    const mappedLessons = lessonDocs.map((l: any) =>
       this.mapLessonSummary(l, courseMetaMap.get(extractObjectId(l.courseId))),
     );
+    const upcomingLessons = mappedLessons.filter((l: any) => {
+      const endMs = l.endAt ? Date.parse(l.endAt) : NaN;
+      return !Number.isFinite(endMs) || endMs >= nowMs;
+    });
 
     const gradedAssignments = formattedAssignments.filter((a) => a.bestScore !== null);
 
@@ -779,7 +784,11 @@ export class DashboardService {
       }, 0),
     );
 
-    const firstLesson = upcomingLessons[0];
+    const firstLesson =
+      mappedLessons.find((l: any) => {
+        const endMs = l.endAt ? Date.parse(l.endAt) : NaN;
+        return !Number.isFinite(endMs) || nowMs <= endMs + 30 * 60_000;
+      }) ?? null;
     const nextLesson = firstLesson
       ? (() => {
           const startMs = firstLesson.startAt ? Date.parse(firstLesson.startAt) : NaN;
@@ -792,7 +801,7 @@ export class DashboardService {
           return {
             ...firstLesson,
             meetUnlocked,
-            upcomingAfter: upcomingLessons.slice(1),
+            upcomingAfter: upcomingLessons.filter((l: any) => l.id !== firstLesson.id),
           };
         })()
       : null;
@@ -1057,6 +1066,7 @@ export class DashboardService {
     const assignmentToCourseMap = new Map<string, string>();
     const assignmentIds: Types.ObjectId[] = [];
     for (const asg of courseAssignments || []) {
+      if (asg?.status === 'archived' || asg?.status === 'draft') continue;
       const asgId = extractObjectId(asg?._id);
       const cid = extractObjectId(asg?.courseId);
       if (asgId && cid) {
@@ -1065,7 +1075,6 @@ export class DashboardService {
       if (asg?._id) {
         assignmentIds.push(asg._id as Types.ObjectId);
       }
-      if (asg?.status === 'archived' || asg?.status === 'draft') continue;
       const dateKey =
         typeof asg?.assignedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asg.assignedDate)
           ? asg.assignedDate
@@ -1136,11 +1145,10 @@ export class DashboardService {
       profiles,
       monthExtensions,
       studentAssignmentDocs,
-      failedAttempts,
       fetchedUsers,
     ] =
       studentObjectIds.length === 0
-        ? [[], [], [], [], []]
+        ? [[], [], [], []]
         : await Promise.all([
             typeof this.studentProfileModel?.find === 'function'
               ? this.execQuery<any[]>(
@@ -1169,23 +1177,6 @@ export class DashboardService {
                   ),
                 )
               : Promise.resolve([]),
-            this.examAttemptModel && typeof this.examAttemptModel.find === 'function'
-              ? this.execQuery<any[]>(
-                  leanIfAvailable(
-                    this.examAttemptModel.find({
-                      studentId: { $in: studentObjectIds },
-                      status: {
-                        $in: [
-                          AttemptStatus.SUBMITTED,
-                          AttemptStatus.AUTO_SUBMITTED,
-                          AttemptStatus.EXPIRED,
-                        ],
-                      },
-                      passed: false,
-                    }),
-                  ),
-                )
-              : Promise.resolve([]),
             missingNameIds.length > 0 &&
             this.userModel &&
             typeof this.userModel.find === 'function'
@@ -1199,6 +1190,66 @@ export class DashboardService {
                 })()
               : Promise.resolve([]),
           ]);
+
+    const saToCourseMap = new Map<string, string>();
+    const dueSoonCountMap = new Map<string, number>();
+    const studentAssignmentIds: Types.ObjectId[] = [];
+    for (const sa of studentAssignmentDocs || []) {
+      const sid = extractObjectId(sa?.studentId);
+      const asgId = extractObjectId(sa?.assignmentId);
+      const saId = extractObjectId(sa?._id);
+      const cid = asgId ? assignmentToCourseMap.get(asgId) : undefined;
+      if (saId && cid) {
+        saToCourseMap.set(saId, cid);
+        if (Types.ObjectId.isValid(saId)) {
+          studentAssignmentIds.push(new Types.ObjectId(saId));
+        }
+      }
+      if (!sid || !cid) continue;
+      if (
+        sa?.status === StudentAssignmentStatus.EXCUSED ||
+        sa?.status === StudentAssignmentStatus.PASSED ||
+        sa?.isTargetAchieved
+      ) {
+        continue;
+      }
+      const dueMs = sa?.effectiveDeadlineAt ? new Date(sa.effectiveDeadlineAt).getTime() : NaN;
+      if (Number.isFinite(dueMs) && dueMs >= nowMs && dueMs <= nowMs + 24 * 3600_000) {
+        const key = `${cid}:${sid}`;
+        dueSoonCountMap.set(key, (dueSoonCountMap.get(key) ?? 0) + 1);
+      }
+    }
+
+    const attemptScopeClauses: Record<string, unknown>[] = [];
+    if (assignmentIds.length > 0) {
+      attemptScopeClauses.push({ assignmentId: { $in: assignmentIds } });
+    }
+    if (studentAssignmentIds.length > 0) {
+      attemptScopeClauses.push({ studentAssignmentId: { $in: studentAssignmentIds } });
+    }
+
+    const failedAttempts =
+      studentObjectIds.length > 0 &&
+      attemptScopeClauses.length > 0 &&
+      this.examAttemptModel &&
+      typeof this.examAttemptModel.find === 'function'
+        ? await this.execQuery<any[]>(
+            leanIfAvailable(
+              this.examAttemptModel.find({
+                studentId: { $in: studentObjectIds },
+                status: {
+                  $in: [
+                    AttemptStatus.SUBMITTED,
+                    AttemptStatus.AUTO_SUBMITTED,
+                    AttemptStatus.EXPIRED,
+                  ],
+                },
+                passed: false,
+                $or: attemptScopeClauses,
+              }),
+            ),
+          )
+        : [];
 
     for (const u of fetchedUsers || []) {
       const uid = extractObjectId(u?._id);
@@ -1219,31 +1270,7 @@ export class DashboardService {
       if (sid) extensionsUsedMap.set(sid, (extensionsUsedMap.get(sid) ?? 0) + 1);
     }
 
-    const saToCourseMap = new Map<string, string>();
-    const dueSoonCountMap = new Map<string, number>();
-    for (const sa of studentAssignmentDocs || []) {
-      const sid = extractObjectId(sa?.studentId);
-      const asgId = extractObjectId(sa?.assignmentId);
-      const saId = extractObjectId(sa?._id);
-      const cid = asgId ? assignmentToCourseMap.get(asgId) : undefined;
-      if (saId && cid) saToCourseMap.set(saId, cid);
-      if (!sid || !cid) continue;
-      if (
-        sa?.status === StudentAssignmentStatus.EXCUSED ||
-        sa?.status === StudentAssignmentStatus.PASSED ||
-        sa?.isTargetAchieved
-      ) {
-        continue;
-      }
-      const dueMs = sa?.effectiveDeadlineAt ? new Date(sa.effectiveDeadlineAt).getTime() : NaN;
-      if (Number.isFinite(dueMs) && dueMs >= nowMs && dueMs <= nowMs + 24 * 3600_000) {
-        const key = `${cid}:${sid}`;
-        dueSoonCountMap.set(key, (dueSoonCountMap.get(key) ?? 0) + 1);
-      }
-    }
-
     const repeatedFailMap = new Map<string, number>();
-    const unscopedFailMap = new Map<string, number>();
     for (const att of failedAttempts || []) {
       if (att?.passed !== false) continue;
       const sid = extractObjectId(att?.studentId);
@@ -1253,12 +1280,9 @@ export class DashboardService {
       const cid =
         (asgId ? assignmentToCourseMap.get(asgId) : undefined) ||
         (saId ? saToCourseMap.get(saId) : undefined);
-      if (cid) {
-        const key = `${cid}:${sid}`;
-        repeatedFailMap.set(key, (repeatedFailMap.get(key) ?? 0) + 1);
-      } else {
-        unscopedFailMap.set(sid, (unscopedFailMap.get(sid) ?? 0) + 1);
-      }
+      if (!cid) continue;
+      const key = `${cid}:${sid}`;
+      repeatedFailMap.set(key, (repeatedFailMap.get(key) ?? 0) + 1);
     }
 
     const absenceCountMap = new Map<string, number>();
@@ -1310,8 +1334,7 @@ export class DashboardService {
         });
       }
 
-      const failCount =
-        (repeatedFailMap.get(pairKey) ?? 0) + (unscopedFailMap.get(studentId) ?? 0);
+      const failCount = repeatedFailMap.get(pairKey) ?? 0;
       if (failCount >= 3) {
         atRiskStudents.push({
           studentId,
