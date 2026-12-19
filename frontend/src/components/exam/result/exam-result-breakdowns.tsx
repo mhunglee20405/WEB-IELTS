@@ -55,26 +55,6 @@ function deriveCells(
       };
     });
   }
-  if (result.partBreakdown.length > 0) {
-    const fallbackCells: ExamResultQuestionCell[] = [];
-    let runningQuestion = 1;
-    for (const part of result.partBreakdown) {
-      const start = part.questionNumberRange?.start ?? runningQuestion;
-      for (let i = 0; i < part.totalCount; i++) {
-        const qNo = start + i;
-        fallbackCells.push({
-          questionId: String(qNo),
-          questionNumber: qNo,
-          partId: part.partId,
-          partNumber: part.partNumber,
-          questionType: "MULTIPLE_CHOICE_SINGLE",
-          status: i < part.correctCount ? "correct" : "wrong",
-        });
-      }
-      runningQuestion = start + part.totalCount;
-    }
-    return fallbackCells;
-  }
   return [];
 }
 

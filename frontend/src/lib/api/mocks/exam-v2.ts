@@ -1153,6 +1153,7 @@ export function createInitialExamV2MockState(): ExamV2MockState {
     ],
     attemptNumber: 1,
     previousCorrectCount: null,
+    assignmentInfo: null,
     timeSpentSeconds: 615,
     submittedAt: "2026-11-10T10:15:00.000Z",
   };
@@ -1637,6 +1638,7 @@ function finalizeMockAttemptSubmission(
   state: ExamV2MockState,
   attempt: StoredMockExamAttempt,
   nextStatus: "SUBMITTED" | "EXPIRED",
+  ctx?: ExamV2DispatchContext,
 ): ExamResultResponse {
   const allQuestions: Array<{
     part: ExamPartAuthoring;
@@ -1733,12 +1735,37 @@ function finalizeMockAttemptSubmission(
     });
   }
 
+  const linkedSa = attempt.studentAssignmentId
+    ? ctx?.studentAssignments?.find(
+        (sa) => sa.studentAssignmentId === attempt.studentAssignmentId,
+      )
+    : undefined;
+  const linkedAsg = linkedSa
+    ? ctx?.assignments?.find((a) => a.id === linkedSa.assignmentId)
+    : undefined;
+  const passThreshold = linkedAsg?.passThreshold ?? PASS_SCORE_THRESHOLD;
+
   const totalQuestions = Math.max(1, allQuestions.length);
   const scorePercent = Math.round((totalCorrect / totalQuestions) * 100);
-  const passed = scorePercent >= PASS_SCORE_THRESHOLD;
+  const passed = scorePercent >= passThreshold;
   const submittedAt = attempt.submittedAt ?? new Date().toISOString();
 
-  // Unlock translation passages strictly on backend threshold rule (>= 70% Reading)
+  const isTeacherOrAdmin = Boolean(
+    ctx?.currentUser?.roles?.some((r) => r === "teacher" || r === "admin"),
+  );
+  const isHomeworkOrStrict = Boolean(
+    attempt.studentAssignmentId || attempt.strictExamMode,
+  );
+  const answerReviewAvailable = isTeacherOrAdmin
+    ? true
+    : isHomeworkOrStrict
+      ? passed
+      : true;
+  const answerReviewLockedReason = !answerReviewAvailable
+    ? "Bạn cần đạt điểm chuẩn của bài thi để mở khóa đáp án chi tiết và transcript."
+    : null;
+
+  // Unlock translation passages strictly on backend threshold rule (>= passThreshold Reading)
   if (attempt.skill === "READING" && passed) {
     const unlockedMap = (state.unlockedPassagesByStudent[attempt.studentId] ??= {});
     if (attempt.mode === "PART" && attempt.partId) {
@@ -1758,6 +1785,75 @@ function finalizeMockAttemptSubmission(
     ),
   );
 
+  const priorSubmitted = Object.values(state.attempts)
+    .filter(
+      (a) =>
+        a.attemptId !== attempt.attemptId &&
+        a.studentId === attempt.studentId &&
+        (a.status === "SUBMITTED" || a.status === "EXPIRED") &&
+        (attempt.studentAssignmentId
+          ? a.studentAssignmentId === attempt.studentAssignmentId
+          : !a.studentAssignmentId &&
+            a.testId === attempt.testId &&
+            a.mode === attempt.mode &&
+            (a.partId ?? null) === (attempt.partId ?? null)),
+    )
+    .sort(
+      (a, b) =>
+        Date.parse(a.submittedAt ?? a.startedAt) -
+        Date.parse(b.submittedAt ?? b.startedAt),
+    );
+  const lastPrior = priorSubmitted[priorSubmitted.length - 1];
+  const attemptNumber = priorSubmitted.length + 1;
+  const previousCorrectCount = lastPrior?.result?.correctCount ?? null;
+
+  let assignmentInfo: ExamResultResponse["assignmentInfo"] = null;
+  if (attempt.studentAssignmentId && linkedSa) {
+    const nowMs = Date.now();
+    const rawDeadline = linkedSa.effectiveDueAt ?? linkedAsg?.dueAt ?? null;
+    const deadlineMs = rawDeadline ? Date.parse(rawDeadline) : Number.NaN;
+    const effectiveDeadlineAt =
+      rawDeadline && Number.isFinite(deadlineMs)
+        ? new Date(deadlineMs).toISOString()
+        : null;
+    const allowRetake = Boolean(
+      linkedAsg?.allowRetake ?? linkedSa.allowRetake ?? true,
+    );
+    const rawMaxAttempts = linkedAsg?.maxAttempts ?? linkedSa.maxAttempts;
+    const maxAttempts =
+      typeof rawMaxAttempts === "number" &&
+      Number.isFinite(rawMaxAttempts) &&
+      rawMaxAttempts >= 1
+        ? Math.floor(rawMaxAttempts)
+        : null;
+    const attemptsCount = Math.max(linkedSa.attemptsCount ?? 0, attemptNumber);
+    const isOpenStatus = linkedAsg
+      ? ["active", "published"].includes(
+          String(linkedAsg.status || "").toLowerCase(),
+        )
+      : true;
+    const isOpened = !linkedAsg?.openAt || nowMs >= Date.parse(linkedAsg.openAt);
+    const notExpired = !Number.isFinite(deadlineMs) || nowMs < deadlineMs;
+    const notBlockedSa =
+      linkedSa.status !== "excused" &&
+      linkedSa.status !== "completed" &&
+      linkedSa.status !== "overdue";
+    const hasQuota =
+      allowRetake && (maxAttempts === null || attemptsCount < maxAttempts);
+
+    assignmentInfo = {
+      assignmentId: linkedAsg?.id ?? linkedSa.assignmentId,
+      studentAssignmentId: attempt.studentAssignmentId,
+      effectiveDeadlineAt,
+      allowRetake,
+      maxAttempts,
+      attemptsCount,
+      canRetake: Boolean(
+        isOpenStatus && isOpened && notExpired && notBlockedSa && hasQuota,
+      ),
+    };
+  }
+
   const result: ExamResultResponse = {
     attemptId: attempt.attemptId,
     testId: attempt.testId,
@@ -1772,10 +1868,10 @@ function finalizeMockAttemptSubmission(
     correctCount: totalCorrect,
     scorePercent,
     passed,
-    passThresholdPercent: PASS_SCORE_THRESHOLD,
+    passThresholdPercent: passThreshold,
     ieltsBandEstimate: estimateBand(scorePercent),
-    answerReviewAvailable: true,
-    answerReviewLockedReason: null,
+    answerReviewAvailable,
+    answerReviewLockedReason,
     translationEligible: attempt.skill === "READING" && passed,
     translationEligibilityHint:
       attempt.skill === "READING"
@@ -1804,31 +1900,9 @@ function finalizeMockAttemptSubmission(
     })(),
     questionTypeBreakdown: Array.from(typeMap.values()),
     questionCells,
-    ...(() => {
-      const priorSubmitted = Object.values(state.attempts)
-        .filter(
-          (a) =>
-            a.attemptId !== attempt.attemptId &&
-            a.studentId === attempt.studentId &&
-            (a.status === "SUBMITTED" || a.status === "EXPIRED") &&
-            (attempt.studentAssignmentId
-              ? a.studentAssignmentId === attempt.studentAssignmentId
-              : !a.studentAssignmentId &&
-                a.testId === attempt.testId &&
-                a.mode === attempt.mode &&
-                (a.partId ?? null) === (attempt.partId ?? null)),
-        )
-        .sort(
-          (a, b) =>
-            Date.parse(a.submittedAt ?? a.startedAt) -
-            Date.parse(b.submittedAt ?? b.startedAt),
-        );
-      const lastPrior = priorSubmitted[priorSubmitted.length - 1];
-      return {
-        attemptNumber: priorSubmitted.length + 1,
-        previousCorrectCount: lastPrior?.result?.correctCount ?? null,
-      };
-    })(),
+    attemptNumber,
+    previousCorrectCount,
+    assignmentInfo,
     timeSpentSeconds,
     submittedAt,
   };
@@ -1879,7 +1953,7 @@ export interface ExamV2DispatchContext {
   sp: URLSearchParams;
   body: unknown;
   headers?: Record<string, string>;
-  currentUser: { id: string; fullName: string; email: string };
+  currentUser: { id: string; fullName: string; email: string; roles?: string[] };
   strictExamModeByStudentAssignmentId?: Record<string, boolean>;
   legacyExercises?: Array<{
     id: string;
@@ -1894,6 +1968,9 @@ export interface ExamV2DispatchContext {
     examTestId?: string;
     status: string;
     openAt: string;
+    dueAt?: string;
+    allowRetake?: boolean;
+    maxAttempts?: number | null;
     strictExamMode?: boolean;
     passThreshold?: number;
   }>;
@@ -1902,6 +1979,10 @@ export interface ExamV2DispatchContext {
     assignmentId: string;
     studentId: string;
     status: string;
+    effectiveDueAt?: string;
+    attemptsCount?: number;
+    allowRetake?: boolean;
+    maxAttempts?: number | null;
     passed?: boolean;
     bestScore?: number | null;
     strictExamMode?: boolean;
@@ -2378,7 +2459,7 @@ export function dispatchExamV2MockRequest<T>(
     if (!attempt) mockNotFound("Không tìm thấy lượt làm bài.");
 
     if (attempt.status === "IN_PROGRESS" && attempt.expiresAt && Date.parse(attempt.expiresAt) <= Date.now()) {
-      finalizeMockAttemptSubmission(state, attempt, "EXPIRED");
+      finalizeMockAttemptSubmission(state, attempt, "EXPIRED", ctx);
     }
 
     if (subRoute === "answers" && method === "PUT") {
@@ -2441,7 +2522,7 @@ export function dispatchExamV2MockRequest<T>(
         attempt.flaggedQuestionIds = [...req.flaggedQuestionIds];
       }
       const nextStatus = attempt.expiresAt && Date.parse(attempt.expiresAt) <= Date.now() ? "EXPIRED" : "SUBMITTED";
-      const result = finalizeMockAttemptSubmission(state, attempt, nextStatus);
+      const result = finalizeMockAttemptSubmission(state, attempt, nextStatus, ctx);
       if (idemKey) {
         attempt.submitIdempotencyKeys[idemKey] = result;
       }
@@ -2454,6 +2535,7 @@ export function dispatchExamV2MockRequest<T>(
           state,
           attempt,
           attempt.status === "EXPIRED" ? "EXPIRED" : "SUBMITTED",
+          ctx,
         );
       }
       return { handled: true, data: attempt.result as T };
@@ -2461,6 +2543,18 @@ export function dispatchExamV2MockRequest<T>(
 
     if (subRoute === "review" && method === "GET") {
       if (!attempt.result) mockNotFound("Chưa có kết quả cho lượt làm bài này.");
+      const isTeacherOrAdmin = Boolean(
+        currentUser.roles?.some((r) => r === "teacher" || r === "admin"),
+      );
+      if (!isTeacherOrAdmin && !attempt.result.answerReviewAvailable) {
+        throw new ApiError({
+          statusCode: 403,
+          code: "ANSWER_LOCKED",
+          message:
+            attempt.result.answerReviewLockedReason ??
+            "Bạn cần đạt điểm chuẩn của bài thi để mở khóa đáp án chi tiết và transcript.",
+        });
+      }
       const test = state.tests.find((t) => t.id === attempt.testId);
       return {
         handled: true,
@@ -2492,7 +2586,7 @@ export function dispatchExamV2MockRequest<T>(
     const attempt = state.attempts[attemptDetailMatch[1]!];
     if (!attempt) mockNotFound("Không tìm thấy lượt làm bài.");
     if (attempt.status === "IN_PROGRESS" && attempt.expiresAt && Date.parse(attempt.expiresAt) <= Date.now()) {
-      finalizeMockAttemptSubmission(state, attempt, "EXPIRED");
+      finalizeMockAttemptSubmission(state, attempt, "EXPIRED", ctx);
     }
     return { handled: true, data: toAttemptDetail(attempt) as T };
   }

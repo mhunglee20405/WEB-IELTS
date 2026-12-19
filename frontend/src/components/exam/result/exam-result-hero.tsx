@@ -1,8 +1,9 @@
 "use client";
 
+import { useContext } from "react";
 import Link from "next/link";
 import { ArrowLeft, RotateCcw } from "lucide-react";
-import { useAuth } from "@/components/auth/auth-provider";
+import { AuthContext } from "@/components/auth/auth-provider";
 import { RiseLogo } from "@/components/ui/rise-logo";
 import type { ExamResultResponse } from "@/lib/api/types";
 import { formatExamDurationSeconds } from "@/lib/exam/question-meta";
@@ -70,15 +71,6 @@ function skillDisplayName(skill: ExamResultResponse["skill"]): string {
   }
 }
 
-function useSafeAuthFullName(): string | null {
-  try {
-    const auth = useAuth();
-    return auth?.user?.fullName?.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
 export function ExamResultHero({
   result,
   studentName,
@@ -90,7 +82,8 @@ export function ExamResultHero({
   extensionHref,
   nowMs,
 }: ExamResultHeroProps) {
-  const authFullName = useSafeAuthFullName();
+  const auth = useContext(AuthContext);
+  const authFullName = auth?.user?.fullName?.trim() || null;
   const resolvedStudentName =
     studentName?.trim() || authFullName || "Học viên RISE";
 

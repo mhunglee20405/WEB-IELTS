@@ -45,19 +45,23 @@ vi.mock("@/lib/env", async (importOriginal) => {
 
 let mockUserRole: "student" | "teacher" = "student";
 
-vi.mock("@/components/auth/auth-provider", () => ({
-  useAuth: () => ({
-    status: "authenticated" as const,
-    user: {
-      id: mockUserRole === "student" ? "stu-01" : "tch-01",
-      email: mockUserRole === "student" ? "student@ielts.vn" : "teacher@ielts.vn",
-      fullName: mockUserRole === "student" ? "Nguyễn Minh Anh" : "Giảng viên Trần Lan Hương",
-      roles: [mockUserRole],
-      status: "active" as const,
-      timezone: "Asia/Ho_Chi_Minh",
-    },
-  }),
-}));
+vi.mock("@/components/auth/auth-provider", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/auth/auth-provider")>();
+  return {
+    ...actual,
+    useAuth: () => ({
+      status: "authenticated" as const,
+      user: {
+        id: mockUserRole === "student" ? "stu-01" : "tch-01",
+        email: mockUserRole === "student" ? "student@ielts.vn" : "teacher@ielts.vn",
+        fullName: mockUserRole === "student" ? "Nguyễn Minh Anh" : "Giảng viên Trần Lan Hương",
+        roles: [mockUserRole],
+        status: "active" as const,
+        timezone: "Asia/Ho_Chi_Minh",
+      },
+    }),
+  };
+});
 
 function renderWithQuery(ui: ReactNode) {
   const queryClient = new QueryClient({

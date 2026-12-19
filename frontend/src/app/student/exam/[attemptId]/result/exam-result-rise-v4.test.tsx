@@ -6,7 +6,13 @@ import StudentExamResultPage from "./page";
 import { ExamResultHero } from "@/components/exam/result/exam-result-hero";
 import { ExamResultBreakdowns } from "@/components/exam/result/exam-result-breakdowns";
 import { examAttemptsApi, mediaApi, readingTranslationsApi } from "@/lib/api/endpoints";
-import type { ExamResultQuestionCell, ExamResultResponse } from "@/lib/api/types";
+import { dispatchMockRequest, resetMockStore } from "@/lib/api/mocks/router";
+import type {
+  ExamAttemptDetail,
+  ExamResultQuestionCell,
+  ExamResultResponse,
+  ExamReviewResponse,
+} from "@/lib/api/types";
 
 let mockAttemptId = "att-1";
 
@@ -252,6 +258,134 @@ describe("RISE 4.0 ExamResultHero & ExamResultBreakdowns", () => {
     const q1Link = screen.getByRole("link", { name: "Câu 1 đúng" });
     expect(q1Link).toHaveAttribute("href", "#q-1");
     expect(screen.queryByTestId("answer-review-locked-box")).not.toBeInTheDocument();
+  });
+
+  it("renders zero fabricated matrix cells when both questionCells and reviewItems are omitted, showing only the locked notice", () => {
+    const lockedWithoutCells: ExamResultResponse = {
+      attemptId: "att-no-cells",
+      testId: "exam-read-no-cells",
+      testTitle: "Reading Without Cells",
+      skill: "READING",
+      mode: "FULL",
+      status: "SUBMITTED",
+      totalQuestions: 13,
+      correctCount: 5,
+      scorePercent: 38,
+      passed: false,
+      passThresholdPercent: 70,
+      ieltsBandEstimate: 4.5,
+      answerReviewAvailable: false,
+      translationEligible: false,
+      partBreakdown: [
+        {
+          partId: "p-1",
+          partNumber: 1,
+          title: "Passage 1",
+          correctCount: 5,
+          totalCount: 13,
+          percentage: 38,
+          questionNumberRange: { start: 1, end: 13 },
+        },
+      ],
+      timeSpentSeconds: 900,
+      submittedAt: "2026-12-18T11:14:00.000Z",
+    };
+
+    render(<ExamResultBreakdowns result={lockedWithoutCells} />);
+
+    expect(screen.queryByLabelText("Ma trận kết quả từng câu")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Câu \d+ (đúng|sai|bỏ trống)/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("answer-review-locked-box")).toBeInTheDocument();
+  });
+});
+
+describe("Mock ExamResultResponse assignmentInfo & homework review lock parity", () => {
+  beforeEach(() => {
+    resetMockStore();
+  });
+
+  it("populates assignmentInfo and locks answerReviewAvailable + /review (403 ANSWER_LOCKED) on failed homework attempts, unlocking on pass", async () => {
+    const failedAttempt = await dispatchMockRequest<ExamAttemptDetail>({
+      method: "POST",
+      path: "/exam-attempts",
+      body: {
+        testId: "exam-read-full-01",
+        mode: "PART",
+        partId: "part-r1-p1",
+        studentAssignmentId: "sa-01",
+      },
+    });
+
+    const failResult = await dispatchMockRequest<ExamResultResponse>({
+      method: "POST",
+      path: `/exam-attempts/${failedAttempt.attemptId}/submit`,
+      body: {
+        expectedRevision: 1,
+        answers: { "q-r1-1": "WRONG" },
+      },
+    });
+
+    expect(failResult.passed).toBe(false);
+    expect(failResult.answerReviewAvailable).toBe(false);
+    expect(failResult.answerReviewLockedReason).toBeTruthy();
+    expect(failResult.assignmentInfo).toMatchObject({
+      assignmentId: "asg-01",
+      studentAssignmentId: "sa-01",
+      allowRetake: true,
+      maxAttempts: null,
+      attemptsCount: 1,
+      canRetake: true,
+    });
+    expect(failResult.assignmentInfo?.effectiveDeadlineAt).toBeTruthy();
+
+    await expect(
+      dispatchMockRequest({
+        method: "GET",
+        path: `/exam-attempts/${failedAttempt.attemptId}/review`,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: "ANSWER_LOCKED",
+    });
+
+    const passedAttempt = await dispatchMockRequest<ExamAttemptDetail>({
+      method: "POST",
+      path: "/exam-attempts",
+      body: {
+        testId: "exam-read-full-01",
+        mode: "PART",
+        partId: "part-r1-p1",
+        studentAssignmentId: "sa-01",
+      },
+    });
+
+    const passResult = await dispatchMockRequest<ExamResultResponse>({
+      method: "POST",
+      path: `/exam-attempts/${passedAttempt.attemptId}/submit`,
+      body: {
+        expectedRevision: 1,
+        answers: {
+          "q-r1-1": "TRUE",
+          "q-r1-2": "FALSE",
+          "q-r1-3": "NOT_GIVEN",
+          "q-r1-4": "B",
+          "q-r1-5": ["A", "C"],
+        },
+      },
+    });
+
+    expect(passResult.passed).toBe(true);
+    expect(passResult.answerReviewAvailable).toBe(true);
+    expect(passResult.attemptNumber).toBe(2);
+    expect(passResult.previousCorrectCount).toBe(0);
+    expect(passResult.assignmentInfo?.attemptsCount).toBe(2);
+
+    const review = await dispatchMockRequest<ExamReviewResponse>({
+      method: "GET",
+      path: `/exam-attempts/${passedAttempt.attemptId}/review`,
+    });
+    expect(review.answerReviewAvailable).toBe(true);
+    expect(review.items.length).toBeGreaterThan(0);
   });
 });
 
@@ -735,4 +869,3 @@ describe("StudentExamResultPage RISE 4.0 Full Integration (Listening Split & Rea
     expect(screen.getByText("01:05 / 06:40")).toBeInTheDocument();
   });
 });
-
