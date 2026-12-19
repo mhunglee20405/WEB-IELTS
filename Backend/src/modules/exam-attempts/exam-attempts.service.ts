@@ -1325,6 +1325,7 @@ export class ExamAttemptsService {
     const rawScore = totalPoints > 0 ? (earnedPoints / totalPoints) * 100 : 0;
     const passScore =
       linkedAsn?.targetScorePercent ??
+      gradingTest?.passScore ??
       test.passScore ??
       getRuntimeAcademicSettings().passScorePercent;
     const isPassed = rawScore >= passScore;
@@ -1849,14 +1850,15 @@ export class ExamAttemptsService {
         this.assignmentModel.findById(linkedSa.assignmentId),
       );
     }
+    const versionedTest = this.resolveVersionedTest(test, attempt.exerciseVersion);
     if (passScore === undefined) {
       passScore =
         linkedAsn?.targetScorePercent ??
+        versionedTest?.passScore ??
         test.passScore ??
         getRuntimeAcademicSettings().passScorePercent;
     }
 
-    const versionedTest = this.resolveVersionedTest(test, attempt.exerciseVersion);
     const { questionMap, partOrdinalMap, playableParts } = this.collectTargetQuestions(
       versionedTest,
       attempt.mode,
@@ -2094,7 +2096,7 @@ export class ExamAttemptsService {
       attemptId,
       id: attemptId,
       testId,
-      testTitle: test.title || 'IELTS Exam Test',
+      testTitle: versionedTest?.title || test.title || 'IELTS Exam Test',
       submissionId: submissionId || null,
       studentAssignmentId: attempt.studentAssignmentId ? extractObjectId(attempt.studentAssignmentId) : null,
       strictExamMode: Boolean(linkedAsn?.strictExamMode),

@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { canAttemptAssignment } from "@/lib/student/assignment-access";
 import { ApiError, extractApiErrorDetails, getFriendlyErrorMessage } from "./error";
 import { dispatchMockRequest, resetMockStore } from "./mocks/router";
 import {
@@ -304,6 +305,12 @@ describe("Phase 9 Exam Modes v2 Contracts, Security & State Machine", () => {
     expect(studentBefore.version).toBe(1);
     expect(studentBefore.title).not.toBe("Draft v2 Title");
 
+    const draftPreview = await dispatchMockRequest<{ title: string }>({
+      method: "GET",
+      path: "/teacher/exam-tests/exam-read-full-01/preview",
+    });
+    expect(draftPreview.title).toBe("Draft v2 Title");
+
     const published = await dispatchMockRequest<ExamTestDetailAuthoring>({
       method: "POST",
       path: "/teacher/exam-tests/exam-read-full-01/publish",
@@ -314,20 +321,31 @@ describe("Phase 9 Exam Modes v2 Contracts, Security & State Machine", () => {
     expect(published.draftVersion).toBeNull();
     expect(published.title).toBe("Draft v2 Title");
 
-    // 2. Untimed standalone attempt + attemptOrdinal + retryWrongOnly tamper protection
-    const first = await dispatchMockRequest<ExamAttemptDetail>({
-      method: "POST",
-      path: "/exam-attempts",
-      body: { testId: "exam-read-full-01", mode: "PART", partId: "part-r1-p2", untimed: true },
-    });
-    expect(first.durationSeconds).toBe(0);
-    expect(first.expiresAt).toBeNull();
-    expect(first.attemptOrdinal).toBe(1);
-    await dispatchMockRequest<ExamResultResponse>({
-      method: "POST",
-      path: `/exam-attempts/${first.attemptId}/submit`,
-      body: { expectedRevision: 1, answers: { "q-r1-6": "i", "q-r1-7": "wrong" } },
-    });
+    // 2. Untimed standalone attempt + elapsed time (> 1s, never clamped to 0/1) + attemptOrdinal + retryWrongOnly tamper protection
+    const realNow = Date.now();
+    vi.useFakeTimers();
+    let first: ExamAttemptDetail;
+    let untimedResult: ExamResultResponse;
+    try {
+      vi.setSystemTime(realNow);
+      first = await dispatchMockRequest<ExamAttemptDetail>({
+        method: "POST",
+        path: "/exam-attempts",
+        body: { testId: "exam-read-full-01", mode: "PART", partId: "part-r1-p2", untimed: true },
+      });
+      expect(first.durationSeconds).toBe(0);
+      expect(first.expiresAt).toBeNull();
+      expect(first.attemptOrdinal).toBe(1);
+      vi.setSystemTime(realNow + 95_000);
+      untimedResult = await dispatchMockRequest<ExamResultResponse>({
+        method: "POST",
+        path: `/exam-attempts/${first.attemptId}/submit`,
+        body: { expectedRevision: 1, answers: { "q-r1-6": "i", "q-r1-7": "wrong" } },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(untimedResult.timeSpentSeconds).toBe(95);
 
     const retry = await dispatchMockRequest<ExamAttemptDetail>({
       method: "POST",
@@ -357,7 +375,8 @@ describe("Phase 9 Exam Modes v2 Contracts, Security & State Machine", () => {
     expect(afterPut.answers["q-r1-6"]).toBe("i");
     expect(afterPut.answers["q-r1-7"]).toBe("iii");
 
-    // 3. MOCK_EXAM excluded from student catalog and blocked for standalone attempts
+    // 3. MOCK_EXAM excluded from student catalog and blocked on detail/part/standalone attempt
+    //    (test on exam-list-full-01 which has no active attempt or assignment, while exam-read-full-01 stays readable during active attempt)
     await dispatchMockRequest({
       method: "PATCH",
       path: "/teacher/exam-tests/exam-read-full-01",
@@ -367,21 +386,85 @@ describe("Phase 9 Exam Modes v2 Contracts, Security & State Machine", () => {
       method: "POST",
       path: "/teacher/exam-tests/exam-read-full-01/publish",
     });
+    const allowedWhileActive = await dispatchMockRequest<{ id: string }>({
+      method: "GET",
+      path: "/exam-tests/exam-read-full-01",
+    });
+    expect(allowedWhileActive.id).toBe("exam-read-full-01");
+
+    await dispatchMockRequest({
+      method: "PATCH",
+      path: "/teacher/exam-tests/exam-list-full-01",
+      body: { purpose: "MOCK_EXAM" },
+    });
+    await dispatchMockRequest({
+      method: "POST",
+      path: "/teacher/exam-tests/exam-list-full-01/publish",
+    });
     const catalog = await dispatchMockRequest<{ items: Array<{ id: string }> }>({
       method: "GET",
       path: "/exam-tests?purpose=MOCK_EXAM",
     });
-    expect(catalog.items.some((t) => t.id === "exam-read-full-01")).toBe(false);
+    expect(catalog.items.some((t) => t.id === "exam-list-full-01")).toBe(false);
     await expect(
       dispatchMockRequest({
-        method: "POST",
-        path: "/exam-attempts",
-        body: { testId: "exam-read-full-01", mode: "PART", partId: "part-r1-p2" },
+        method: "GET",
+        path: "/exam-tests/exam-list-full-01",
       }),
     ).rejects.toMatchObject({
       statusCode: 403,
       code: "MOCK_EXAM_REQUIRES_ASSIGNMENT",
     });
+    await expect(
+      dispatchMockRequest({
+        method: "GET",
+        path: "/exam-tests/exam-list-full-01/parts/part-l1-s1",
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: "MOCK_EXAM_REQUIRES_ASSIGNMENT",
+    });
+    await expect(
+      dispatchMockRequest({
+        method: "POST",
+        path: "/exam-attempts",
+        body: { testId: "exam-list-full-01", mode: "PART", partId: "part-l1-s1" },
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: "MOCK_EXAM_REQUIRES_ASSIGNMENT",
+    });
+
+    // 4. Cách A: frontend assignment-access permits overdue / past-deadline open homework with attempts remaining
+    const nowMs = Date.now();
+    expect(
+      canAttemptAssignment(
+        {
+          studentAssignmentId: "sa-overdue-1",
+          assignmentId: "asg-overdue-1",
+          courseId: "crs-1",
+          courseTitle: "IELTS",
+          title: "Overdue Homework",
+          exerciseType: "reading",
+          assignedDate: "2026-12-10",
+          openAt: new Date(nowMs - 86_400_000).toISOString(),
+          dueAt: new Date(nowMs - 3_600_000).toISOString(),
+          effectiveDueAt: new Date(nowMs - 3_600_000).toISOString(),
+          timezone: "Asia/Ho_Chi_Minh",
+          status: "overdue",
+          attemptsCount: 1,
+          maxAttempts: 3,
+          allowRetake: true,
+          bestScore: 45,
+          passed: false,
+          answerReviewUnlocked: false,
+          translationAvailable: false,
+          translationStatus: "not_started",
+          penaltyApplied: true,
+        },
+        nowMs,
+      ),
+    ).toBe(true);
   });
 });
 

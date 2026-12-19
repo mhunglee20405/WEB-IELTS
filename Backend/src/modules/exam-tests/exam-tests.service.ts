@@ -83,6 +83,80 @@ export class ExamTestsService {
     return typeof query.exec === 'function' ? await query.exec() : await query;
   }
 
+  private async assertStudentCanViewMockExam(
+    test: ExamTestDocument,
+    actor: UserDocument,
+  ): Promise<void> {
+    if (test.purpose !== ExamTestPurpose.MOCK_EXAM) {
+      return;
+    }
+    if (isAdminActor(actor) || hasRole(actor, UserRole.TEACHER)) {
+      return;
+    }
+    if (
+      actor?._id &&
+      this.examAttemptModel &&
+      typeof this.examAttemptModel.findOne === 'function'
+    ) {
+      const activeAttempt = await this.execOptionalQuery<any>(
+        this.examAttemptModel.findOne({
+          studentId: actor._id,
+          testId: test._id,
+          status: 'IN_PROGRESS',
+        }),
+      );
+      if (activeAttempt) {
+        return;
+      }
+    }
+    if (
+      actor?._id &&
+      this.assignmentModel &&
+      this.studentAssignmentModel &&
+      typeof this.assignmentModel.find === 'function' &&
+      typeof this.studentAssignmentModel.find === 'function'
+    ) {
+      const asgDocs: any[] =
+        (await this.execOptionalQuery(
+          this.assignmentModel.find({
+            $or: [{ examTestId: test._id }, { exerciseId: test._id }],
+          }),
+        )) || [];
+      const nowMs = Date.now();
+      const openAsgIds: Types.ObjectId[] = [];
+      for (const a of asgDocs) {
+        if (!a) continue;
+        const st = String(a.status || '').toLowerCase();
+        if (!OPENABLE_STATUSES.includes(st as AssignmentStatus) || isBeforeOpening(a, nowMs)) {
+          continue;
+        }
+        const aid = extractObjectId(a._id);
+        if (Types.ObjectId.isValid(aid)) {
+          openAsgIds.push(new Types.ObjectId(aid));
+        }
+      }
+      if (openAsgIds.length > 0) {
+        const saDocs: any[] =
+          (await this.execOptionalQuery(
+            this.studentAssignmentModel.find({
+              studentId: actor._id,
+              assignmentId: { $in: openAsgIds },
+              status: { $ne: StudentAssignmentStatus.EXCUSED },
+            }),
+          )) || [];
+        if (saDocs.some((sa) => sa && sa.status !== StudentAssignmentStatus.EXCUSED)) {
+          return;
+        }
+      }
+    }
+    throw new ForbiddenException({
+      statusCode: 403,
+      error: 'Forbidden',
+      code: 'MOCK_EXAM_REQUIRES_ASSIGNMENT',
+      message: 'Đề thi thử (MOCK_EXAM) chỉ có thể xem khi được giáo viên giao bài.',
+    });
+  }
+
   private async assertStudentPracticeNotLocked(
     test: ExamTestDocument,
     actor: UserDocument,
@@ -399,6 +473,7 @@ export class ExamTestsService {
         throw new ForbiddenException('You do not have permission to view this draft exam test');
       }
     }
+    await this.assertStudentCanViewMockExam(test, actor);
     await this.assertStudentPracticeNotLocked(test, actor);
     return ExamTestMapper.toStudentSafeTest(test);
   }
@@ -420,6 +495,7 @@ export class ExamTestsService {
       }
     }
 
+    await this.assertStudentCanViewMockExam(test, actor);
     await this.assertStudentPracticeNotLocked(test, actor);
 
     const part = test.parts.find((p: any) => extractObjectId(p._id) === partId);
@@ -935,10 +1011,12 @@ export class ExamTestsService {
     }
     const existingPartIds = new Set<string>();
     const existingGroupIds = new Set<string>();
-    for (const p of test.parts || []) {
-      existingPartIds.add(extractObjectId((p as any)._id));
-      for (const g of p.questionGroups || []) {
-        existingGroupIds.add(extractObjectId((g as any)._id));
+    for (const sourceParts of [test.parts || [], test.draft?.parts || []]) {
+      for (const p of sourceParts) {
+        existingPartIds.add(extractObjectId((p as any)._id));
+        for (const g of p.questionGroups || []) {
+          existingGroupIds.add(extractObjectId((g as any)._id));
+        }
       }
     }
 
@@ -1041,16 +1119,18 @@ export class ExamTestsService {
           'Published exam structure must retain at least one part and one question.',
         );
       }
-      const snapshot = this.buildVersionSnapshot(test);
-      const existingSnapshots = Array.isArray(test.versionSnapshots) ? test.versionSnapshots : [];
-      test.versionSnapshots = [
-        ...existingSnapshots.filter((s: any) => s?.version !== snapshot.version),
-        snapshot,
-      ];
+      const existingDraft: ExamTestDraftSnapshot =
+        test.draft && typeof test.draft === 'object' ? { ...test.draft } : {};
+      existingDraft.parts = nextParts as any;
+      existingDraft.draftVersion = (test.version || 1) + 1;
+      existingDraft.updatedAt = new Date();
+      test.draft = existingDraft;
+      test.editRevision = (test.editRevision || 1) + 1;
       if (typeof (test as any).markModified === 'function') {
-        (test as any).markModified('versionSnapshots');
+        (test as any).markModified('draft');
       }
-      test.version = (test.version || 1) + 1;
+      const savedDraft = await test.save();
+      return ExamTestMapper.toTeacherDetailedTest(savedDraft);
     }
 
     test.parts = nextParts as any;
@@ -1249,15 +1329,17 @@ export class ExamTestsService {
     }
     this.checkTeacherOwnership(test, actor);
 
+    const effectiveTest = this.mergeDraftView(test);
+
     if (mode === ExamMode.PART && partId) {
-      const part = test.parts.find((p: any) => extractObjectId(p._id) === partId);
+      const part = (effectiveTest.parts || []).find((p: any) => extractObjectId(p._id) === partId);
       if (!part) {
         throw new NotFoundException('Part not found');
       }
       return ExamTestMapper.toStudentSafePart(part);
     }
 
-    return ExamTestMapper.toStudentSafeFullTest(test);
+    return ExamTestMapper.toStudentSafeFullTest(effectiveTest);
   }
 
   async publish(testId: string, actor: UserDocument) {
@@ -1312,6 +1394,9 @@ export class ExamTestsService {
         test.version = (test.version || 1) + 1;
         test.editRevision = (test.editRevision || 1) + 1;
         test.draft = undefined;
+        if (typeof (test as any).set === 'function') {
+          (test as any).set('draft', undefined);
+        }
         if (typeof (test as any).markModified === 'function') {
           (test as any).markModified('versionSnapshots');
           (test as any).markModified('draft');
@@ -1326,6 +1411,12 @@ export class ExamTestsService {
 
     test.status = ExamTestStatus.PUBLISHED;
     test.draft = undefined;
+    if (typeof (test as any).set === 'function') {
+      (test as any).set('draft', undefined);
+    }
+    if (typeof (test as any).markModified === 'function') {
+      (test as any).markModified('draft');
+    }
     if (!test.publishedAt) {
       test.publishedAt = new Date();
     }

@@ -1784,20 +1784,21 @@ function finalizeMockAttemptSubmission(
     }
   }
 
-  const timeSpentSeconds = Math.max(
+  const elapsedSeconds = Math.max(
     1,
-    Math.min(
-      attempt.durationSeconds,
-      Math.round((Date.parse(submittedAt) - Date.parse(attempt.startedAt)) / 1000),
-    ),
+    Math.round((Date.parse(submittedAt) - Date.parse(attempt.startedAt)) / 1000),
   );
+  const timeSpentSeconds =
+    attempt.durationSeconds > 0
+      ? Math.min(attempt.durationSeconds, elapsedSeconds)
+      : elapsedSeconds;
 
   const priorSubmitted = Object.values(state.attempts)
     .filter(
       (a) =>
         a.attemptId !== attempt.attemptId &&
         a.studentId === attempt.studentId &&
-        (a.status === "SUBMITTED" || a.status === "EXPIRED") &&
+        (a.status === "SUBMITTED" || a.status === "AUTO_SUBMITTED" || a.status === "EXPIRED") &&
         (attempt.studentAssignmentId
           ? a.studentAssignmentId === attempt.studentAssignmentId
           : !a.studentAssignmentId &&
@@ -2271,6 +2272,51 @@ function resolveAndValidateMockStudentPassageSource(
   };
 }
 
+function assertStudentCanAccessMockExam(
+  state: ExamV2MockState,
+  test: ExamTestDetailAuthoring,
+  ctx: ExamV2DispatchContext,
+): void {
+  if (test.purpose !== "MOCK_EXAM") {
+    return;
+  }
+  const isTeacherOrAdmin = Boolean(
+    ctx.currentUser.roles?.some((r) => r === "teacher" || r === "admin"),
+  );
+  if (isTeacherOrAdmin) {
+    return;
+  }
+  const hasActiveAttempt = Object.values(state.attempts).some(
+    (a) =>
+      a.studentId === ctx.currentUser.id &&
+      a.testId === test.id &&
+      a.status === "IN_PROGRESS",
+  );
+  if (hasActiveAttempt) {
+    return;
+  }
+  const nowMs = Date.now();
+  const hasEligibleAssignment = (ctx.studentAssignments ?? []).some((sa) => {
+    if (sa.studentId !== ctx.currentUser.id || sa.status === "excused") return false;
+    const asg = (ctx.assignments ?? []).find((a) => a.id === sa.assignmentId);
+    if (!asg) return false;
+    const matchesTest = asg.examTestId === test.id || asg.exerciseId === test.id;
+    const isOpen = ["active", "published", "available", "scheduled"].includes(
+      String(asg.status || "").toLowerCase(),
+    );
+    const isOpened = !asg.openAt || nowMs >= Date.parse(asg.openAt);
+    return matchesTest && isOpen && isOpened;
+  });
+  if (hasEligibleAssignment) {
+    return;
+  }
+  throw new ApiError({
+    statusCode: 403,
+    code: "MOCK_EXAM_REQUIRES_ASSIGNMENT",
+    message: "Đề thi thử (MOCK_EXAM) chỉ có thể xem khi được giáo viên giao bài.",
+  });
+}
+
 export function dispatchExamV2MockRequest<T>(
   state: ExamV2MockState,
   ctx: ExamV2DispatchContext,
@@ -2324,6 +2370,7 @@ export function dispatchExamV2MockRequest<T>(
       (t) => t.id === testPartMatch[1] && t.status === "PUBLISHED",
     );
     if (!test) mockNotFound("Không tìm thấy đề thi đã xuất bản.");
+    assertStudentCanAccessMockExam(state, test, ctx);
     const part = test.parts.find((p) => p.id === testPartMatch[2]);
     if (!part) mockNotFound("Không tìm thấy phần thi.");
     return { handled: true, data: stripPartForStudent(part) as T };
@@ -2335,6 +2382,7 @@ export function dispatchExamV2MockRequest<T>(
       (t) => t.id === testDetailMatch[1] && t.status === "PUBLISHED",
     );
     if (!test) mockNotFound("Không tìm thấy đề thi.");
+    assertStudentCanAccessMockExam(state, test, ctx);
     const active = Object.values(state.attempts).find(
       (a) =>
         a.studentId === currentUser.id &&
@@ -2457,7 +2505,7 @@ export function dispatchExamV2MockRequest<T>(
       .filter(
         (a) =>
           a.studentId === currentUser.id &&
-          (a.status === "SUBMITTED" || a.status === "EXPIRED") &&
+          (a.status === "SUBMITTED" || a.status === "AUTO_SUBMITTED" || a.status === "EXPIRED") &&
           (req.studentAssignmentId
             ? a.studentAssignmentId === req.studentAssignmentId
             : !a.studentAssignmentId &&
@@ -3396,6 +3444,38 @@ export function dispatchExamV2MockRequest<T>(
       };
     });
 
+    if (test.status === "PUBLISHED") {
+      const nowIso = new Date().toISOString();
+      state.drafts ??= {};
+      const draftWorking: ExamTestDetailAuthoring = {
+        ...test,
+        ...(state.drafts[test.id] ?? {}),
+        parts: nextParts,
+      };
+      recomputeTestMetrics(draftWorking);
+      const nextDraft = {
+        ...(state.drafts[test.id] ?? {}),
+        parts: draftWorking.parts,
+        partCount: draftWorking.partCount,
+        totalQuestions: draftWorking.totalQuestions,
+        updatedAt: nowIso,
+      };
+      state.drafts[test.id] = nextDraft;
+      test.editRevision = (test.editRevision ?? 1) + 1;
+      return {
+        handled: true,
+        data: {
+          ...test,
+          ...nextDraft,
+          version: test.version,
+          activeVersion: test.version,
+          hasDraft: true,
+          draftVersion: test.version + 1,
+          editRevision: test.editRevision,
+        } as T,
+      };
+    }
+
     test.parts = nextParts;
     recomputeTestMetrics(test);
     return { handled: true, data: test as T };
@@ -3481,13 +3561,17 @@ export function dispatchExamV2MockRequest<T>(
       };
     }
     if (action === "validate" && method === "POST") {
-      return { handled: true, data: validateAuthoringTest(test) as T };
+      const draft = state.drafts?.[test.id];
+      const working: ExamTestDetailAuthoring = draft ? { ...test, ...draft } : test;
+      return { handled: true, data: validateAuthoringTest(working) as T };
     }
     if (action === "preview" && method === "GET") {
+      const draft = state.drafts?.[test.id];
+      const working: ExamTestDetailAuthoring = draft ? { ...test, ...draft } : test;
       const preview: ExamTestDetailStudent = {
-        ...summarizeTest(test),
-        instructions: test.instructions,
-        parts: test.parts.map(stripPartForStudent),
+        ...summarizeTest(working),
+        instructions: working.instructions,
+        parts: working.parts.map(stripPartForStudent),
         activeAttempt: null,
       };
       return { handled: true, data: preview as T };

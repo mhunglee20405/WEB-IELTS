@@ -2693,15 +2693,20 @@ describe('ExamAttemptsService', () => {
         ),
       ).rejects.toThrow(ForbiddenException);
 
-      // 4. Grades in-flight exerciseVersion === 3 attempt against v3 versionSnapshots after publish bumped live to v4
+      // 4. Grades in-flight exerciseVersion === 3 attempt against v3 versionSnapshots (including passScore & title) after publish bumped live to v4
       const snapV3 = build40QTest(3, { 1: 'TRUE' });
+      snapV3.passScore = 50;
+      snapV3.title = 'Legacy v3 Snapshot Title';
       const liveV4: any = {
         ...build40QTest(4, { 1: 'FALSE' }),
         _id: snapV3._id,
+        passScore: 90,
+        title: 'Live v4 Title',
         versionSnapshots: [
           {
             version: 3,
             title: snapV3.title,
+            passScore: snapV3.passScore,
             parts: snapV3.parts,
           },
         ],
@@ -2718,27 +2723,29 @@ describe('ExamAttemptsService', () => {
         mode: ExamMode.FULL,
         partId: null,
         status: AttemptStatus.IN_PROGRESS,
-        scopeQuestionIds: ['1'],
-        savedAnswers: new Map([['1', 'TRUE']]), // TRUE matches v3, FALSE matches v4
+        scopeQuestionIds: ['1', '2'],
+        savedAnswers: new Map([['1', 'TRUE'], ['2', 'TRUE']]), // Q1 TRUE matches v3 (1/2 = 50% -> passes v3 passScore 50, fails v4 passScore 90)
       };
       examAttemptModel.findById.mockReturnValueOnce({
         exec: jest.fn().mockResolvedValue(inFlightV3),
       });
-      examAttemptModel.findOneAndUpdate.mockReturnValueOnce({
+      examAttemptModel.findOneAndUpdate.mockImplementationOnce((_f: any, update: any) => ({
         exec: jest.fn().mockResolvedValue({
           ...inFlightV3,
+          ...update.$set,
           status: AttemptStatus.SUBMITTED,
-          scorePercent: 100,
-          passed: true,
         }),
-      });
+      }));
       const v3Res: any = await service.submitAttempt(
         inFlightV3._id.toHexString(),
         {},
         student,
       );
       expect(v3Res.correctCount).toBe(1);
-      expect(v3Res.scorePercent).toBe(100);
+      expect(v3Res.scorePercent).toBe(50);
+      expect(v3Res.passScore).toBe(50);
+      expect(v3Res.passed).toBe(true);
+      expect(v3Res.testTitle).toBe('Legacy v3 Snapshot Title');
     });
   });
 });

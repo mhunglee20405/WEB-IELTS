@@ -127,7 +127,7 @@ describe('ExamTestsService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
-    it('allows atomic metadata update and replaceStructure on PUBLISHED tests while bumping version and preserving part/group IDs', async () => {
+    it('routes metadata update and replaceStructure on PUBLISHED tests into draft, preserving part/group IDs until publish bumps version', async () => {
       const existingPartId = new Types.ObjectId();
       const existingGroupId = new Types.ObjectId();
       const testDoc: any = {
@@ -137,6 +137,10 @@ describe('ExamTestsService', () => {
         version: 1,
         createdBy: teacherAId,
         status: ExamTestStatus.PUBLISHED,
+        set: jest.fn(function (this: any, key: string, val: any) {
+          this[key] = val;
+        }),
+        markModified: jest.fn(),
         parts: [
           {
             _id: existingPartId,
@@ -167,14 +171,17 @@ describe('ExamTestsService', () => {
         exec: jest.fn().mockResolvedValue(testDoc),
       });
 
-      const updatedMeta = await service.update(
+      const updatedMeta: any = await service.update(
         testDoc._id.toHexString(),
         { title: 'Updated Published Title' },
         teacherA,
       );
       expect(updatedMeta.title).toBe('Updated Published Title');
+      expect(updatedMeta.activeVersion).toBe(1);
+      expect(updatedMeta.hasDraft).toBe(true);
+      expect(testDoc.title).toBe('Published Test');
 
-      const updatedStruct = await service.replaceStructure(
+      const updatedStruct: any = await service.replaceStructure(
         testDoc._id.toHexString(),
         {
           parts: [
@@ -199,9 +206,26 @@ describe('ExamTestsService', () => {
         },
         teacherA,
       );
-      expect(updatedStruct.version).toBe(2);
+      expect(updatedStruct.version).toBe(1);
+      expect(updatedStruct.activeVersion).toBe(1);
+      expect(updatedStruct.hasDraft).toBe(true);
+      expect(updatedStruct.draftVersion).toBe(2);
+      expect(updatedStruct.parts[0].id).toBe(existingPartId.toHexString());
+      expect(updatedStruct.parts[0].questionGroups[0].id).toBe(existingGroupId.toHexString());
+      expect(testDoc.parts[0].title).toBe('Passage 1');
+
+      const previewWorking: any = await service.preview(testDoc._id.toHexString(), teacherA);
+      expect(previewWorking.title).toBe('Updated Published Title');
+      expect(previewWorking.parts[0].title).toBe('Passage 1 Updated');
+
+      const publishedV2: any = await service.publish(testDoc._id.toHexString(), teacherA);
+      expect(publishedV2.version).toBe(2);
+      expect(publishedV2.hasDraft).toBe(false);
+      expect(testDoc.set).toHaveBeenCalledWith('draft', undefined);
       expect(String(testDoc.parts[0]._id)).toBe(existingPartId.toHexString());
       expect(String(testDoc.parts[0].questionGroups[0]._id)).toBe(existingGroupId.toHexString());
+      expect(testDoc.parts[0].title).toBe('Passage 1 Updated');
+      expect(testDoc.versionSnapshots[0].version).toBe(1);
     });
 
     it('rejects addPart, updatePart, deletePart, addQuestionGroup, and updateQuestionGroup on PUBLISHED test', async () => {
@@ -534,6 +558,10 @@ describe('ExamTestsService', () => {
 
       expect(res.items).toHaveLength(1);
       expect(res.items[0].difficulty).toBe('TARGET_65');
+      expect(res.items[0].passScore).toBe(70);
+      expect(res.items[0].fullDurationSeconds).toBe(3600);
+      expect(res.items[0].totalDurationSeconds).toBe(3600);
+      expect(res.items[0].partCount).toBe(0);
       expect(examTestModel.find).toHaveBeenCalledWith(
         expect.objectContaining({
           $and: expect.arrayContaining([
@@ -1204,6 +1232,102 @@ describe('ExamTestsService', () => {
           ]),
         }),
       );
+    });
+
+    it('fences MOCK_EXAM detail and part reads for unlinked students while allowing teacher or assigned/active-attempt students', async () => {
+      const partId = new Types.ObjectId();
+      const mockTestDoc: any = {
+        _id: new Types.ObjectId(),
+        title: 'Assigned Mock Exam',
+        skill: ExamSkill.READING,
+        status: ExamTestStatus.PUBLISHED,
+        purpose: 'MOCK_EXAM',
+        passScore: 70,
+        fullDurationSeconds: 3600,
+        version: 1,
+        createdBy: teacherAId,
+        parts: [
+          { _id: partId, ordinal: 1, type: PartType.PASSAGE, title: 'P1', questionGroups: [] },
+        ],
+        toObject() {
+          return this;
+        },
+      };
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(mockTestDoc),
+      });
+
+      await expect(
+        service.findByIdStudent(mockTestDoc._id.toHexString(), student),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'MOCK_EXAM_REQUIRES_ASSIGNMENT' }),
+      });
+      await expect(
+        service.findPartStudent(mockTestDoc._id.toHexString(), partId.toHexString(), student),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'MOCK_EXAM_REQUIRES_ASSIGNMENT' }),
+      });
+
+      // Teacher can still inspect
+      const teacherView: any = await service.findByIdStudent(
+        mockTestDoc._id.toHexString(),
+        teacherA,
+      );
+      expect(teacherView.passScore).toBe(70);
+      expect(teacherView.fullDurationSeconds).toBe(3600);
+      expect(teacherView.totalDurationSeconds).toBe(3600);
+      expect(teacherView.partCount).toBe(1);
+
+      // Student with active IN_PROGRESS attempt is allowed
+      (service as any).examAttemptModel = {
+        findOne: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({ _id: new Types.ObjectId(), status: 'IN_PROGRESS' }),
+        }),
+      };
+      const attemptStudentView: any = await service.findByIdStudent(
+        mockTestDoc._id.toHexString(),
+        student,
+      );
+      expect(attemptStudentView.id).toBe(mockTestDoc._id.toHexString());
+      expect(attemptStudentView.purpose).toBe('MOCK_EXAM');
+
+      // Student with eligible open assignment (and no active attempt) is allowed
+      (service as any).examAttemptModel = {
+        findOne: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(null),
+        }),
+      };
+      const asgId = new Types.ObjectId();
+      (service as any).assignmentModel = {
+        find: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: asgId,
+              examTestId: mockTestDoc._id,
+              status: 'published',
+              openAt: new Date(Date.now() - 3600_000),
+            },
+          ]),
+        }),
+      };
+      (service as any).studentAssignmentModel = {
+        find: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: new Types.ObjectId(),
+              studentId,
+              assignmentId: asgId,
+              status: 'not_started',
+            },
+          ]),
+        }),
+      };
+      const assignedPartView: any = await service.findPartStudent(
+        mockTestDoc._id.toHexString(),
+        partId.toHexString(),
+        student,
+      );
+      expect(assignedPartView.id).toBe(partId.toHexString());
     });
   });
 });
