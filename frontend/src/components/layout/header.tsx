@@ -83,6 +83,7 @@ export function Header({
   const [activeIndex, setActiveIndex] = useState(0);
   const [prevPath, setPrevPath] = useState(pathname);
   const searchContainerRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const optionRefs = useRef<Array<HTMLAnchorElement | null>>([]);
   const listboxId = useId();
 
@@ -223,7 +224,9 @@ export function Header({
                 aria-hidden={true}
               />
               <input
-                type="search"
+                ref={searchInputRef}
+                type="text"
+                inputMode="search"
                 role="combobox"
                 aria-expanded={searchOpen}
                 aria-controls={searchOpen ? listboxId : undefined}
@@ -255,6 +258,7 @@ export function Header({
                   onClick={() => {
                     setSearchQuery("");
                     setActiveIndex(0);
+                    searchInputRef.current?.focus();
                   }}
                   aria-label="Xóa từ khóa tìm kiếm"
                   className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-none text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"

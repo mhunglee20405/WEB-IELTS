@@ -346,6 +346,8 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
 
     const searchInput = screen.getByRole("combobox");
     expect(searchInput.className).toContain("rounded-none");
+    expect(searchInput).toHaveAttribute("type", "text");
+    expect(searchInput).toHaveAttribute("inputMode", "search");
 
     fireEvent.change(searchInput, { target: { value: "thi thu" } });
     const listbox = screen.getByRole("listbox", { name: /Kết quả tìm kiếm/i });
@@ -353,6 +355,11 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
       "href",
       "/teacher/mock-exams",
     );
+
+    const clearBtn = screen.getByRole("button", { name: "Xóa từ khóa tìm kiếm" });
+    fireEvent.click(clearBtn);
+    expect(searchInput).toHaveValue("");
+    expect(searchInput).toHaveFocus();
 
     fireEvent.change(searchInput, { target: { value: "khong-ton-tai-xyz" } });
     expect(screen.getByText("Không tìm thấy kết quả phù hợp")).toBeInTheDocument();

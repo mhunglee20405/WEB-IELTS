@@ -143,9 +143,12 @@ describe("RoleGuard & PortalShell", () => {
 
     expect(screen.getByRole("heading", { name: "Quản lý tài khoản" })).toBeInTheDocument();
     const switchNav = screen.getByRole("navigation", { name: "Chuyển cổng vai trò" });
+    expect(switchNav.className).toContain("xl:flex");
     expect(switchNav).toHaveTextContent("Quản trị viên");
     expect(switchNav).toHaveTextContent("Giảng viên");
     expect(switchNav).not.toHaveTextContent("Học viên");
+    const compactSwitchNav = screen.getByRole("navigation", { name: "Chuyển cổng vai trò di động" });
+    expect(compactSwitchNav.className).toContain("xl:hidden");
   });
 
   it("skips ?next= login redirect while an explicit logout transition is active", () => {

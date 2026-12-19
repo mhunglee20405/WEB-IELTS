@@ -137,7 +137,7 @@ export function PortalShell({
         }
         headerActions={
           userRoles.length > 1 ? (
-            <nav aria-label="Chuyển cổng vai trò" className="hidden items-center gap-1 sm:flex">
+            <nav aria-label="Chuyển cổng vai trò" className="hidden items-center gap-1 xl:flex">
               {userRoles.map((role) => {
                 const isCurrent = role === portal;
                 return (
@@ -163,7 +163,7 @@ export function PortalShell({
         {userRoles.length > 1 ? (
           <nav
             aria-label="Chuyển cổng vai trò di động"
-            className="mb-4 flex flex-wrap items-center gap-2 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-2.5 sm:hidden"
+            className="mb-4 flex flex-wrap items-center gap-2 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-2.5 xl:hidden"
           >
             <span className="text-xs font-semibold text-[var(--text-secondary)]">Chuyển vai trò:</span>
             {userRoles.map((role) => {
