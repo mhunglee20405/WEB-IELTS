@@ -1,12 +1,14 @@
 import { apiRequest, buildQueryString } from "../client";
 import {
   StudyHeartbeatResponseSchema,
+  StudyStreakHeatmapResponseSchema,
   StudySummarySchema,
   TeacherStudySummaryResponseSchema,
 } from "../schemas";
 import type {
   StudyHeartbeatRequest,
   StudyHeartbeatResponse,
+  StudyStreakHeatmapResponse,
   StudySummary,
   TeacherStudySummaryResponse,
 } from "../types";
@@ -33,6 +35,15 @@ export const studySessionsApi = {
       path: `/study-sessions/me/summary${qs}`,
     });
     return StudySummarySchema.parse(raw);
+  },
+
+  async getStreakHeatmap(month?: string): Promise<StudyStreakHeatmapResponse> {
+    const qs = buildQueryString({ month });
+    const raw = await apiRequest<unknown>({
+      method: "GET",
+      path: `/study-sessions/streak-heatmap${qs}`,
+    });
+    return StudyStreakHeatmapResponseSchema.parse(raw);
   },
 
   async getTeacherSummary(courseId?: string): Promise<TeacherStudySummaryResponse> {

@@ -11,8 +11,12 @@ import {
   FeedbackItemSchema,
   FeedbackListResponseSchema,
   NotificationTypeSchema,
+  StudentDashboardResponseSchema,
   StudyHeartbeatResponseSchema,
+  StudyStreakHeatmapResponseSchema,
   StudySummarySchema,
+  TeacherDashboardResponseSchema,
+  TeacherStudentRosterResponseSchema,
   TeacherStudySummaryResponseSchema,
 } from "./schemas";
 import type {
@@ -307,5 +311,44 @@ describe("Phase 12 API contracts, schemas, query keys & mock parity", () => {
       statusCode: 403,
       code: "ADMIN_RESET_ROLE_NOT_ALLOWED",
     });
+  });
+
+  it("validates Task 3 streak heatmap, student/teacher dashboard enrichments, and 7-column roster mock parity", async () => {
+    const heatmap = await dispatchMockRequest({
+      method: "GET",
+      path: "/study-sessions/streak-heatmap?month=2026-12",
+    });
+    const parsedHeatmap = StudyStreakHeatmapResponseSchema.parse(heatmap);
+    expect(parsedHeatmap.month).toBe("2026-12");
+    expect(parsedHeatmap.days).toHaveLength(31);
+    expect(parsedHeatmap.days.every((d) => d.hasMockExam === false)).toBe(true);
+
+    const stuDash = await dispatchMockRequest({
+      method: "GET",
+      path: "/dashboard/student",
+    });
+    const parsedStuDash = StudentDashboardResponseSchema.parse(stuDash);
+    expect(parsedStuDash.bandRoadmap).toBeDefined();
+    expect(parsedStuDash.streakSummary).toBeDefined();
+    expect(parsedStuDash.todayDailyGoals).toEqual([]);
+    expect(typeof parsedStuDash.remainingExtensionQuota).toBe("number");
+
+    const tchDash = await dispatchMockRequest({
+      method: "GET",
+      path: "/dashboard/teacher",
+    });
+    const parsedTchDash = TeacherDashboardResponseSchema.parse(tchDash);
+    expect(Array.isArray(parsedTchDash.atRiskStudents)).toBe(true);
+    expect(Array.isArray(parsedTchDash.unscheduledNextWeekCourses)).toBe(true);
+    expect(Array.isArray(parsedTchDash.classBandOverview)).toBe(true);
+
+    const roster = await dispatchMockRequest({
+      method: "GET",
+      path: "/users/students/roster",
+    });
+    const parsedRoster = TeacherStudentRosterResponseSchema.parse(roster);
+    expect(parsedRoster.items.length).toBeGreaterThan(0);
+    expect(parsedRoster.items[0]).toHaveProperty("monthExtensionsLimit");
+    expect(parsedRoster.items[0]).toHaveProperty("currentStreakDays");
   });
 });

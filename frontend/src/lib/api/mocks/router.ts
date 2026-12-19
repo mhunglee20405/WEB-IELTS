@@ -32,10 +32,15 @@ import {
   type ReversePenaltyRequest,
   type ReviewTranslationRequest,
   type StudyHeartbeatRequest,
+  type StudyHeatmapDayCell,
   type StudentAssignmentSummary,
   type SubmissionResult,
   type SubmitAnswersRequest,
   type SubmitTranslationRequest,
+  type TeacherAtRiskStudent,
+  type TeacherClassBandOverview,
+  type TeacherStudentRosterItem,
+  type TeacherUnscheduledCourse,
   type TranslationQueueItem,
   type TranslationWorkspace,
   type UpdateAcademicPolicyRequest,
@@ -476,6 +481,76 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     const currentBand = avgAll !== null ? estimateBand(avgAll) : entryBand;
     const targetBand = activeCourse?.targetBand ?? 6.5;
 
+    const studentStudyProfile = mockState.studyProfiles[user.id];
+    const studyActiveDates = Array.from(
+      new Set(
+        (studentStudyProfile?.dailyBreakdown ?? [])
+          .filter((d) => d.studySeconds > 0)
+          .map((d) => d.dateVn),
+      ),
+    ).sort();
+    const studyActiveSet = new Set(studyActiveDates);
+    let currentStreakDays = 0;
+    let streakCursor = studyActiveSet.has(todayKey)
+      ? todayKey
+      : addDaysToDateKey(todayKey, -1);
+    while (studyActiveSet.has(streakCursor) && currentStreakDays < 365) {
+      currentStreakDays += 1;
+      streakCursor = addDaysToDateKey(streakCursor, -1);
+    }
+    let recordStreakDays = studyActiveDates.length > 0 ? 1 : 0;
+    let runLen = 1;
+    for (let i = 1; i < studyActiveDates.length; i += 1) {
+      if (addDaysToDateKey(studyActiveDates[i - 1]!, 1) === studyActiveDates[i]) {
+        runLen += 1;
+        if (runLen > recordStreakDays) recordStreakDays = runLen;
+      } else {
+        runLen = 1;
+      }
+    }
+
+    const dueTodayCount = mineAssignments.filter((sa) => {
+      if (sa.passed) return false;
+      const openMs = Date.parse(sa.openAt);
+      const dueMs = Date.parse(sa.effectiveDueAt);
+      if (!Number.isFinite(dueMs) || dueMs < nowMs) return false;
+      if (Number.isFinite(openMs) && openMs > nowMs) return false;
+      return getZonedDateParts(new Date(dueMs)).dateKey === todayKey;
+    }).length;
+
+    const maxExtensionsPerMonth = mockState.academicSettings.maxExtensionsPerMonth;
+    const remainingExtensionQuota = Math.max(0, maxExtensionsPerMonth - extensionsUsedThisMonth);
+    const activeMonthPenaltyPoints = mockState.penalties
+      .filter(
+        (p) =>
+          p.studentId === user.id &&
+          !p.reversed &&
+          getMonthKeyInTimezone(p.occurredAt) === currentMonth,
+      )
+      .reduce((sum, p) => sum + p.points, 0);
+
+    const listeningBand =
+      skillAverages.find((s) => s.skill === "listening")?.estimatedBand ?? null;
+    const readingBand =
+      skillAverages.find((s) => s.skill === "reading")?.estimatedBand ?? null;
+    const firstLesson = upcomingLessons[0];
+    const nextLesson = firstLesson
+      ? (() => {
+          const startMs = Date.parse(firstLesson.startAt ?? firstLesson.startTime);
+          const endMs = Date.parse(firstLesson.endAt ?? firstLesson.endTime);
+          const meetUnlocked =
+            Number.isFinite(startMs) &&
+            Number.isFinite(endMs) &&
+            nowMs >= startMs - 15 * 60_000 &&
+            nowMs <= endMs + 30 * 60_000;
+          return {
+            ...firstLesson,
+            meetUnlocked,
+            upcomingAfter: upcomingLessons.slice(1),
+          };
+        })()
+      : null;
+
     return {
       todayExercises,
       upcomingDeadlines,
@@ -487,15 +562,144 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         targetBand,
         ...(activeCourse?.title ? { courseTitle: activeCourse.title } : {}),
       },
+      bandRoadmap: {
+        entryBand: activeCourse?.startBand ?? null,
+        currentBand,
+        targetBand: activeCourse?.targetBand ?? null,
+        listeningBand,
+        readingBand,
+      },
       skillAverages,
+      streakSummary: {
+        currentStreakDays,
+        recordStreakDays,
+        totalStudyDays: studyActiveSet.size,
+      },
+      dueTodayCount,
+      remainingExtensionQuota,
+      activeMonthPenaltyPoints,
+      nextLesson,
+      todayDailyGoals: [],
       activePenaltiesCount: mockState.penalties.filter((p) => !p.reversed).length,
       extensionsUsedThisMonth,
-      maxExtensionsPerMonth: mockState.academicSettings.maxExtensionsPerMonth,
+      maxExtensionsPerMonth,
       unreadNotificationsCount: mockState.notifications.filter((n) => !n.read).length,
     } as T;
   }
 
   if (method === "GET" && pathname === "/dashboard/teacher") {
+    const now = new Date();
+    const nowMs = now.getTime();
+    const todayKey = getZonedDateParts(now).dateKey;
+    const currentMonth = getMonthKeyInTimezone(now);
+    const maxExt = mockState.academicSettings.maxExtensionsPerMonth;
+    const [ty, tm, td] = todayKey.split("-").map(Number);
+    const todayUtcDay = new Date(Date.UTC(ty ?? 2026, (tm ?? 1) - 1, td ?? 1)).getUTCDay();
+    const daysUntilNextMonday = todayUtcDay === 0 ? 1 : 8 - todayUtcDay;
+    const nextWeekStartKey = addDaysToDateKey(todayKey, daysUntilNextMonday);
+    const nextWeekEndKey = addDaysToDateKey(nextWeekStartKey, 6);
+    const fmtShort = (key: string) => `${key.slice(8, 10)}/${key.slice(5, 7)}`;
+    const weekLabel = `${fmtShort(nextWeekStartKey)} - ${fmtShort(nextWeekEndKey)}`;
+
+    const assignableCourses = mockState.courses.filter(
+      (c) => c.status === "active" || c.status === "upcoming",
+    );
+    const unscheduledNextWeekCourses: TeacherUnscheduledCourse[] = assignableCourses
+      .filter((c) => {
+        const hasNextWeek = mockState.assignments.some(
+          (a) =>
+            a.courseId === c.id &&
+            a.status !== "archived" &&
+            a.status !== "draft" &&
+            a.assignedDate >= nextWeekStartKey &&
+            a.assignedDate <= nextWeekEndKey,
+        );
+        return !hasNextWeek;
+      })
+      .map((c) => ({
+        courseId: c.id,
+        courseTitle: c.title,
+        weekLabel,
+      }));
+
+    const atRiskStudents: TeacherAtRiskStudent[] = [];
+    const classBandOverview: TeacherClassBandOverview[] = assignableCourses.map((c) => {
+      const roster = (mockState.courseStudents[c.id] ?? []).filter((s) => s.status === "active");
+      const entryVals: number[] = [];
+      const currentVals: number[] = [];
+      const targetVals: number[] = [];
+      const buckets: Record<string, number> = {
+        "< 5.0": 0,
+        "5.0 - 5.5": 0,
+        "6.0 - 6.5": 0,
+        "7.0 - 7.5": 0,
+        "8.0+": 0,
+      };
+      for (const st of roster) {
+        const extUsed = mockState.extensions.filter(
+          (e) =>
+            e.studentId === st.studentId &&
+            getMonthKeyInTimezone(e.createdAt) === currentMonth,
+        ).length;
+        if (maxExt > 0 && extUsed >= maxExt) {
+          atRiskStudents.push({
+            studentId: st.studentId,
+            fullName: st.fullName,
+            courseId: c.id,
+            courseTitle: c.title,
+            flag: "OUT_OF_EXTENSIONS",
+            detailLabel: `${extUsed}/${maxExt} lần gia hạn tháng này`,
+          });
+        }
+        const dueSoonCount = mockState.studentAssignments.filter((sa) => {
+          if (sa.courseId !== c.id || sa.studentId !== st.studentId) return false;
+          if (sa.passed || sa.status === "excused") return false;
+          const dueMs = Date.parse(sa.effectiveDueAt);
+          return Number.isFinite(dueMs) && dueMs >= nowMs && dueMs <= nowMs + 24 * 3600_000;
+        }).length;
+        if (dueSoonCount > 0) {
+          atRiskStudents.push({
+            studentId: st.studentId,
+            fullName: st.fullName,
+            courseId: c.id,
+            courseTitle: c.title,
+            flag: "DUE_SOON",
+            detailLabel:
+              dueSoonCount === 1
+                ? "1 bài sắp đến hạn trong 24h"
+                : `${dueSoonCount} bài sắp đến hạn trong 24h`,
+          });
+        }
+
+        if (typeof st.currentBand === "number") {
+          currentVals.push(st.currentBand);
+          if (st.currentBand < 5.0) buckets["< 5.0"] = (buckets["< 5.0"] ?? 0) + 1;
+          else if (st.currentBand < 6.0) buckets["5.0 - 5.5"] = (buckets["5.0 - 5.5"] ?? 0) + 1;
+          else if (st.currentBand < 7.0) buckets["6.0 - 6.5"] = (buckets["6.0 - 6.5"] ?? 0) + 1;
+          else if (st.currentBand < 8.0) buckets["7.0 - 7.5"] = (buckets["7.0 - 7.5"] ?? 0) + 1;
+          else buckets["8.0+"] = (buckets["8.0+"] ?? 0) + 1;
+        }
+        if (typeof st.targetBand === "number") {
+          targetVals.push(st.targetBand);
+        }
+        if (typeof c.startBand === "number") {
+          entryVals.push(c.startBand);
+        }
+      }
+      const avg = (vals: number[]) =>
+        vals.length === 0
+          ? null
+          : Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10;
+      return {
+        courseId: c.id,
+        courseTitle: c.title,
+        entryAvg: avg(entryVals) ?? c.startBand ?? null,
+        currentAvg: avg(currentVals),
+        targetAvg: avg(targetVals) ?? c.targetBand ?? null,
+        buckets: Object.entries(buckets).map(([bandLabel, count]) => ({ bandLabel, count })),
+      };
+    });
+
     return {
       activeCoursesCount: mockState.courses.filter((c) => c.status === "active").length,
       pendingExtensionsCount: mockState.extensions.filter((e) => e.status === "pending").length,
@@ -507,6 +711,9 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       unreadNotificationsCount: mockState.notifications.filter((n) => !n.read).length,
       recentAssignments: mockState.assignments,
       upcomingLessons: mockState.lessons,
+      atRiskStudents,
+      unscheduledNextWeekCourses,
+      classBandOverview,
     } as T;
   }
 
@@ -526,6 +733,110 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       );
     }
     return paginate(list, sp) as T;
+  }
+  if (method === "GET" && pathname === "/users/students/roster") {
+    const courseIdFilter = sp.get("courseId")?.trim() || undefined;
+    const search = sp.get("search")?.trim().toLowerCase() || "";
+    const todayKey = getZonedDateParts(new Date()).dateKey;
+    const currentMonth = getMonthKeyInTimezone(new Date());
+    const monthExtensionsLimit = mockState.academicSettings.maxExtensionsPerMonth;
+    const scopedCourses = mockState.courses.filter((c) =>
+      courseIdFilter ? c.id === courseIdFilter : c.status !== "archived",
+    );
+
+    const coursesByStudent = new Map<
+      string,
+      Array<{ id: string; code: string; title: string }>
+    >();
+    const rosterMeta = new Map<string, { currentBand: number | null; targetBand: number | null }>();
+    for (const c of scopedCourses) {
+      for (const st of mockState.courseStudents[c.id] ?? []) {
+        if (st.status !== "active") continue;
+        const list = coursesByStudent.get(st.studentId) ?? [];
+        if (!list.some((entry) => entry.id === c.id)) {
+          list.push({ id: c.id, code: c.code, title: c.title });
+          coursesByStudent.set(st.studentId, list);
+        }
+        if (!rosterMeta.has(st.studentId)) {
+          rosterMeta.set(st.studentId, {
+            currentBand: st.currentBand ?? null,
+            targetBand: st.targetBand ?? null,
+          });
+        }
+      }
+    }
+
+    const items: TeacherStudentRosterItem[] = [];
+    for (const [sid, courses] of coursesByStudent.entries()) {
+      const user = mockState.users.find((u) => u.id === sid);
+      if (!user) continue;
+      if (
+        search &&
+        !user.fullName.toLowerCase().includes(search) &&
+        !user.email.toLowerCase().includes(search)
+      ) {
+        continue;
+      }
+      const study = mockState.studyProfiles[sid];
+      const activeDates = Array.from(
+        new Set(
+          (study?.dailyBreakdown ?? [])
+            .filter((d) => d.studySeconds > 0)
+            .map((d) => d.dateVn),
+        ),
+      ).sort();
+      const activeSet = new Set(activeDates);
+      let currentStreakDays = 0;
+      let cursor = activeSet.has(todayKey) ? todayKey : addDaysToDateKey(todayKey, -1);
+      while (activeSet.has(cursor) && currentStreakDays < 365) {
+        currentStreakDays += 1;
+        cursor = addDaysToDateKey(cursor, -1);
+      }
+
+      const monthAssignments = mockState.studentAssignments.filter(
+        (sa) =>
+          sa.studentId === sid &&
+          courses.some((c) => c.id === sa.courseId) &&
+          sa.status !== "excused" &&
+          sa.assignedDate.slice(0, 7) === currentMonth,
+      );
+      const monthPassedAssignments = monthAssignments.filter((sa) => sa.passed).length;
+      const monthActivePenalties = mockState.penalties
+        .filter(
+          (p) =>
+            p.studentId === sid &&
+            !p.reversed &&
+            getMonthKeyInTimezone(p.occurredAt) === currentMonth,
+        )
+        .reduce((sum, p) => sum + p.points, 0);
+      const monthExtensionsUsed = mockState.extensions.filter(
+        (e) =>
+          e.studentId === sid &&
+          getMonthKeyInTimezone(e.createdAt) === currentMonth,
+      ).length;
+      const meta = rosterMeta.get(sid);
+      items.push({
+        studentId: sid,
+        fullName: user.fullName,
+        email: user.email,
+        ...(user.phone ? { phone: user.phone } : {}),
+        status: user.status,
+        courses,
+        currentStreakDays,
+        entryBand:
+          mockState.courses.find((c) => c.id === courses[0]?.id)?.startBand ?? null,
+        currentBand: meta?.currentBand ?? null,
+        targetBand: meta?.targetBand ?? null,
+        monthPassedAssignments,
+        monthTotalAssignments: monthAssignments.length,
+        courseAbsencesCount: 0,
+        monthActivePenalties,
+        monthExtensionsUsed,
+        monthExtensionsLimit,
+      });
+    }
+    items.sort((a, b) => a.fullName.localeCompare(b.fullName, "vi"));
+    return paginate(items, sp) as T;
   }
   if (method === "GET" && pathname === "/users") {
     const role = sp.get("role");
@@ -2275,6 +2586,80 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       creditedSeconds,
       todayStudySeconds: summary.todayStudySeconds,
       totalStudySeconds: summary.totalStudySeconds,
+    } as T;
+  }
+
+  if (method === "GET" && pathname === "/study-sessions/streak-heatmap") {
+    const user = getCurrentUser();
+    const todayKey = getZonedDateParts(new Date()).dateKey;
+    const requestedMonth = sp.get("month")?.trim() || todayKey.slice(0, 7);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth)) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "VALIDATION_ERROR",
+        message: "month phải có định dạng YYYY-MM.",
+        requestId: `mock-hm-400-${Date.now()}`,
+      });
+    }
+    const [yearStr, monthStr] = requestedMonth.split("-");
+    const year = Number(yearStr);
+    const monthNum = Number(monthStr);
+    const daysInMonth = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
+    const summary = mockState.studyProfiles[user.id];
+    const secondsByDate = new Map<string, number>();
+    for (const d of summary?.dailyBreakdown ?? []) {
+      secondsByDate.set(d.dateVn, (secondsByDate.get(d.dateVn) ?? 0) + d.studySeconds);
+    }
+    const activeDates = Array.from(secondsByDate.entries())
+      .filter(([, secs]) => secs > 0)
+      .map(([date]) => date)
+      .sort();
+    const activeSet = new Set(activeDates);
+    let currentStreakDays = 0;
+    let cursor = activeSet.has(todayKey) ? todayKey : addDaysToDateKey(todayKey, -1);
+    while (activeSet.has(cursor) && currentStreakDays < 365) {
+      currentStreakDays += 1;
+      cursor = addDaysToDateKey(cursor, -1);
+    }
+    let recordStreakDays = activeDates.length > 0 ? 1 : 0;
+    let run = 1;
+    for (let i = 1; i < activeDates.length; i += 1) {
+      if (addDaysToDateKey(activeDates[i - 1]!, 1) === activeDates[i]) {
+        run += 1;
+        if (run > recordStreakDays) recordStreakDays = run;
+      } else {
+        run = 1;
+      }
+    }
+    const cancelledSet = new Set(
+      mockState.lessons
+        .filter((l) => l.status === "cancelled")
+        .map((l) => getZonedDateParts(new Date(l.startAt ?? l.startTime)).dateKey),
+    );
+    const days: StudyHeatmapDayCell[] = [];
+    let monthStudyDays = 0;
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const dateVn = `${requestedMonth}-${String(day).padStart(2, "0")}`;
+      const studySeconds = secondsByDate.get(dateVn) ?? 0;
+      if (studySeconds > 0) monthStudyDays += 1;
+      const intensity: 0 | 1 | 2 | 3 =
+        studySeconds >= 2700 ? 3 : studySeconds >= 900 ? 2 : studySeconds >= 1 ? 1 : 0;
+      days.push({
+        dateVn,
+        studySeconds,
+        intensity,
+        hasMockExam: false,
+        hasCancelledLesson: cancelledSet.has(dateVn),
+        isToday: dateVn === todayKey,
+      });
+    }
+    return {
+      month: requestedMonth,
+      currentStreakDays,
+      recordStreakDays,
+      totalStudyDays: activeDates.length,
+      monthStudyDays,
+      days,
     } as T;
   }
 

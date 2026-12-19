@@ -104,10 +104,13 @@ export interface UpdateUserRequest {
   roles?: UserRole[];
   status?: UserStatus;
   timezone?: string;
+  entryBand?: number | null;
 }
 
 export interface StudentProfile {
   user: AuthUser;
+  entryBand?: number | null;
+  currentBand?: number | null;
   targetBand?: number;
   enrolledCoursesCount: number;
   activePenaltiesCount: number;
@@ -730,17 +733,110 @@ export interface StudentSkillAverage {
   gradedCount: number;
 }
 
+export interface DailyGoalStudentTodayItem {
+  id: string;
+  title: string;
+  completed: boolean;
+  skill?: string;
+  targetValue?: number;
+  progressValue?: number;
+}
+
+export interface StudentStreakSummary {
+  currentStreakDays: number;
+  recordStreakDays: number;
+  totalStudyDays: number;
+}
+
+export interface StudentBandRoadmap {
+  entryBand: number | null;
+  currentBand: number | null;
+  targetBand: number | null;
+  listeningBand: number | null;
+  readingBand: number | null;
+}
+
+export interface StudentNextLesson extends Lesson {
+  meetUnlocked: boolean;
+  upcomingAfter: Lesson[];
+}
+
 export interface StudentDashboardResponse {
   todayExercises: StudentAssignmentSummary[];
   upcomingDeadlines: StudentAssignmentSummary[];
   upcomingLessons: Lesson[];
   recentScores?: StudentRecentScore[];
   bandJourney?: StudentBandJourney;
+  bandRoadmap?: StudentBandRoadmap;
   skillAverages?: StudentSkillAverage[];
+  streakSummary?: StudentStreakSummary;
+  dueTodayCount?: number;
+  remainingExtensionQuota?: number;
+  activeMonthPenaltyPoints?: number;
+  nextLesson?: StudentNextLesson | null;
+  todayDailyGoals?: DailyGoalStudentTodayItem[];
   activePenaltiesCount: number;
   extensionsUsedThisMonth: number;
   maxExtensionsPerMonth: number;
   unreadNotificationsCount: number;
+}
+
+export type TeacherAtRiskFlag =
+  | "OUT_OF_EXTENSIONS"
+  | "REPEATED_FAIL"
+  | "HIGH_ABSENCE"
+  | "DUE_SOON";
+
+export interface TeacherAtRiskStudent {
+  studentId: string;
+  fullName: string;
+  courseId: string;
+  courseTitle: string;
+  flag: TeacherAtRiskFlag;
+  detailLabel: string;
+}
+
+export interface TeacherUnscheduledCourse {
+  courseId: string;
+  courseTitle: string;
+  weekLabel: string;
+}
+
+export interface TeacherClassBandBucket {
+  bandLabel: string;
+  count: number;
+}
+
+export interface TeacherClassBandOverview {
+  courseId: string;
+  courseTitle: string;
+  entryAvg: number | null;
+  currentAvg: number | null;
+  targetAvg: number | null;
+  buckets: TeacherClassBandBucket[];
+}
+
+export interface TeacherStudentRosterItem {
+  studentId: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  status: UserStatus;
+  courses: Array<{
+    id: string;
+    code: string;
+    title: string;
+  }>;
+  currentStreakDays: number;
+  entryBand: number | null;
+  currentBand: number | null;
+  targetBand: number | null;
+  monthPassedAssignments: number;
+  monthTotalAssignments: number;
+  courseAbsencesCount: number;
+  monthActivePenalties: number;
+  monthExtensionsUsed: number;
+  monthExtensionsLimit: number;
 }
 
 export interface TeacherDashboardResponse {
@@ -751,6 +847,9 @@ export interface TeacherDashboardResponse {
   unreadNotificationsCount?: number;
   recentAssignments: Assignment[];
   upcomingLessons: Lesson[];
+  atRiskStudents?: TeacherAtRiskStudent[];
+  unscheduledNextWeekCourses?: TeacherUnscheduledCourse[];
+  classBandOverview?: TeacherClassBandOverview[];
 }
 
 export interface AudioUploadInitRequest {
@@ -1668,6 +1767,24 @@ export interface TeacherStudySummaryItem {
 
 export interface TeacherStudySummaryResponse {
   items: TeacherStudySummaryItem[];
+}
+
+export interface StudyHeatmapDayCell {
+  dateVn: string;
+  studySeconds: number;
+  intensity: 0 | 1 | 2 | 3;
+  hasMockExam: boolean;
+  hasCancelledLesson: boolean;
+  isToday: boolean;
+}
+
+export interface StudyStreakHeatmapResponse {
+  month: string;
+  currentStreakDays: number;
+  recordStreakDays: number;
+  totalStudyDays: number;
+  monthStudyDays: number;
+  days: StudyHeatmapDayCell[];
 }
 
 export interface AdminResetPasswordRequest {

@@ -16,10 +16,14 @@ import { TranslationSubmission } from 'src/database/schemas/translation-submissi
 import { StudentProfile } from 'src/database/schemas/student-profile.schema';
 import { TeacherProfile } from 'src/database/schemas/teacher-profile.schema';
 import { ExamTest } from 'src/database/schemas/exam-test.schema';
+import { ExamAttempt } from 'src/database/schemas/exam-attempt.schema';
+import { StudentStudyDaily } from 'src/database/schemas/student-study-daily.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
+  AttemptStatus,
   ExamSkill,
   ExtensionRequestStatus,
+  LessonStatus,
   StudentAssignmentStatus,
   TranslationSubmissionStatus,
   UserRole,
@@ -53,6 +57,8 @@ describe('DashboardService & DashboardController', () => {
   let studentProfileModel: any;
   let teacherProfileModel: any;
   let examTestModel: any;
+  let examAttemptModel: any;
+  let studyDailyModel: any;
 
   const studentId = new Types.ObjectId();
   const teacherId = new Types.ObjectId();
@@ -107,6 +113,7 @@ describe('DashboardService & DashboardController', () => {
     };
     extensionModel = {
       countDocuments: jest.fn().mockResolvedValue(0),
+      find: jest.fn().mockReturnValue(chain([])),
     };
     penaltyModel = {
       find: jest.fn().mockReturnValue(chain([])),
@@ -120,11 +127,18 @@ describe('DashboardService & DashboardController', () => {
     };
     studentProfileModel = {
       findOne: jest.fn().mockReturnValue(chain({ targetBand: 7.5 })),
+      find: jest.fn().mockReturnValue(chain([])),
     };
     teacherProfileModel = {
       findOne: jest.fn().mockReturnValue(chain(null)),
     };
     examTestModel = {
+      find: jest.fn().mockReturnValue(chain([])),
+    };
+    examAttemptModel = {
+      find: jest.fn().mockReturnValue(chain([])),
+    };
+    studyDailyModel = {
       find: jest.fn().mockReturnValue(chain([])),
     };
 
@@ -144,6 +158,8 @@ describe('DashboardService & DashboardController', () => {
         { provide: getModelToken(StudentProfile.name), useValue: studentProfileModel },
         { provide: getModelToken(TeacherProfile.name), useValue: teacherProfileModel },
         { provide: getModelToken(ExamTest.name), useValue: examTestModel },
+        { provide: getModelToken(ExamAttempt.name), useValue: examAttemptModel },
+        { provide: getModelToken(StudentStudyDaily.name), useValue: studyDailyModel },
       ],
     }).compile();
 
@@ -468,6 +484,141 @@ describe('DashboardService & DashboardController', () => {
       expect(res.upcomingLessons[0].courseTitle).toBe('IELTS Intensive 6.5');
       expect(res.upcomingLessons[0].teacherName).toBe('Thầy Hoàng Nam');
     });
+
+    it('returns bandRoadmap, streakSummary, dueTodayCount, remainingExtensionQuota, activeMonthPenaltyPoints, todayDailyGoals=[] and enforces meetUnlocked strictly within [startAt - 15m, endAt + 30m]', async () => {
+      const lessonStart = new Date('2026-12-19T12:00:00.000Z');
+      const lessonEnd = new Date('2026-12-19T13:30:00.000Z');
+      const nextLessonId = new Types.ObjectId();
+      const laterLessonId = new Types.ObjectId();
+
+      courseModel.find.mockReturnValue(
+        chain([
+          {
+            _id: courseId,
+            title: 'IELTS Intensive 7.0',
+            startBand: 4.5,
+            targetBand: 7.0,
+            status: 'active',
+            teacherId: { _id: teacherId, fullName: 'Cô Mai' },
+          },
+        ]),
+      );
+      studentProfileModel.findOne.mockReturnValue(
+        chain({ userId: studentId, entryBand: 5.0, currentBand: 6.0, targetBand: 7.5 }),
+      );
+      studyDailyModel.find.mockReturnValue(
+        chain([
+          { dateVn: '2026-12-18', studySeconds: 1800 },
+          { dateVn: '2026-12-19', studySeconds: 1200 },
+        ]),
+      );
+      extensionModel.countDocuments.mockResolvedValue(1);
+      penaltyModel.find.mockReturnValue(
+        chain([
+          { deltaPoints: 2, isReversed: false },
+          { deltaPoints: 1, isReversed: true },
+        ]),
+      );
+      lessonModel.find.mockReturnValue(
+        chain([
+          {
+            _id: nextLessonId,
+            courseId,
+            title: 'Live Reading Review',
+            startAt: lessonStart,
+            endAt: lessonEnd,
+            meetUrl: 'https://meet.google.com/aaa-bbbb-ccc',
+            status: LessonStatus.SCHEDULED,
+          },
+          {
+            _id: laterLessonId,
+            courseId,
+            title: 'Follow-up Workshop',
+            startAt: new Date('2026-12-21T12:00:00.000Z'),
+            endAt: new Date('2026-12-21T13:30:00.000Z'),
+            status: LessonStatus.SCHEDULED,
+          },
+        ]),
+      );
+      studentAssignmentModel.find.mockReturnValue(
+        chain([
+          {
+            _id: new Types.ObjectId(),
+            assignmentId: {
+              status: 'published',
+              _id: assignmentId,
+              title: 'Reading Due Today',
+              openAt: new Date('2026-12-18T23:00:00.000Z'),
+              deadlineAt: new Date('2026-12-19T16:00:00.000Z'), // 23:00 VN on 2026-12-19
+              courseId: { _id: courseId, code: 'C1', title: 'IELTS Intensive 7.0' },
+              exerciseId: { _id: new Types.ObjectId(), title: 'R1', type: 'reading' },
+            },
+            status: StudentAssignmentStatus.SUBMITTED,
+            bestScore: 80,
+            isTargetAchieved: true,
+          },
+          {
+            _id: new Types.ObjectId(),
+            assignmentId: {
+              status: 'published',
+              _id: new Types.ObjectId(),
+              title: 'Listening Unpassed Due Today',
+              openAt: new Date('2026-12-18T23:00:00.000Z'),
+              deadlineAt: new Date('2026-12-19T16:00:00.000Z'),
+              courseId: { _id: courseId, code: 'C1', title: 'IELTS Intensive 7.0' },
+              exerciseId: { _id: new Types.ObjectId(), title: 'L1', type: 'listening' },
+            },
+            status: StudentAssignmentStatus.SUBMITTED,
+            bestScore: 60,
+            isTargetAchieved: false,
+          },
+        ]),
+      );
+
+      jest.useFakeTimers();
+      try {
+        // 16 minutes before startAt -> meetUnlocked = false
+        jest.setSystemTime(new Date(lessonStart.getTime() - 16 * 60_000));
+        const beforeRes: any = await service.getStudentDashboard(studentActor);
+        expect(beforeRes.bandRoadmap).toEqual({
+          entryBand: 5.0,
+          currentBand: 6.0,
+          targetBand: 7.5,
+          listeningBand: 6.5,
+          readingBand: 7.5,
+        });
+        expect(beforeRes.streakSummary).toEqual({
+          currentStreakDays: 2,
+          recordStreakDays: 2,
+          totalStudyDays: 2,
+        });
+        expect(beforeRes.dueTodayCount).toBe(1);
+        expect(beforeRes.remainingExtensionQuota).toBe(2);
+        expect(beforeRes.activeMonthPenaltyPoints).toBe(2);
+        expect(beforeRes.todayDailyGoals).toEqual([]);
+        expect(beforeRes.nextLesson.id).toBe(nextLessonId.toHexString());
+        expect(beforeRes.nextLesson.meetUnlocked).toBe(false);
+        expect(beforeRes.nextLesson.upcomingAfter).toHaveLength(1);
+        expect(beforeRes.nextLesson.upcomingAfter[0].id).toBe(laterLessonId.toHexString());
+
+        // Exactly 15 minutes before startAt -> meetUnlocked = true
+        jest.setSystemTime(new Date(lessonStart.getTime() - 15 * 60_000));
+        const atStartWindow: any = await service.getStudentDashboard(studentActor);
+        expect(atStartWindow.nextLesson.meetUnlocked).toBe(true);
+
+        // Exactly 30 minutes after endAt -> meetUnlocked = true
+        jest.setSystemTime(new Date(lessonEnd.getTime() + 30 * 60_000));
+        const atEndWindow: any = await service.getStudentDashboard(studentActor);
+        expect(atEndWindow.nextLesson.meetUnlocked).toBe(true);
+
+        // 31 minutes after endAt -> meetUnlocked = false
+        jest.setSystemTime(new Date(lessonEnd.getTime() + 31 * 60_000));
+        const afterEndWindow: any = await service.getStudentDashboard(studentActor);
+        expect(afterEndWindow.nextLesson.meetUnlocked).toBe(false);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   describe('getStudentProfile', () => {
@@ -737,6 +888,162 @@ describe('DashboardService & DashboardController', () => {
       const prof = await service.getTeacherProfile(teacherActor);
       expect(prof.activeCoursesCount).toBe(1);
       expect(prof.pendingExtensionsCount).toBe(2);
+    });
+
+    it('populates atRiskStudents (OUT_OF_EXTENSIONS, REPEATED_FAIL, HIGH_ABSENCE, DUE_SOON), unscheduledNextWeekCourses, and classBandOverview', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-19T08:00:00.000Z')); // Sat 2026-12-19 15:00 VN
+      try {
+        const course2Id = new Types.ObjectId();
+        const studentA = new Types.ObjectId();
+        const studentB = new Types.ObjectId();
+        const nextWeekAsgId = new Types.ObjectId();
+        const dueSoonAsgId = new Types.ObjectId();
+        const dueSoonSaId = new Types.ObjectId();
+
+        courseModel.find.mockReturnValue(
+          chain([
+            { _id: courseId, title: 'Class A', status: 'active', startBand: 5.0, targetBand: 6.5 },
+            { _id: course2Id, title: 'Class B', status: 'active', startBand: 5.5, targetBand: 7.0 },
+          ]),
+        );
+        enrollmentModel.find.mockReturnValue(
+          chain([
+            {
+              courseId,
+              studentId: { _id: studentA, fullName: 'Nguyen Van A', email: 'a@test.com' },
+              status: 'active',
+            },
+            {
+              courseId: course2Id,
+              studentId: { _id: studentB, fullName: 'Tran Thi B', email: 'b@test.com' },
+              status: 'active',
+            },
+          ]),
+        );
+        studentProfileModel.find.mockReturnValue(
+          chain([
+            { userId: studentA, entryBand: 5.0, currentBand: 5.5, targetBand: 6.5 },
+            { userId: studentB, entryBand: 6.0, currentBand: 6.5, targetBand: 7.5 },
+          ]),
+        );
+        assignmentModel.find.mockReturnValue(
+          chain([
+            {
+              _id: dueSoonAsgId,
+              courseId,
+              title: 'Today Homework',
+              assignedDate: '2026-12-19',
+              openAt: new Date('2026-12-18T23:00:00.000Z'),
+              deadlineAt: new Date('2026-12-19T23:00:00.000Z'),
+              status: 'published',
+            },
+            {
+              // Next week Mon 2026-12-21..Sun 2026-12-27 -> scheduled for Class B ONLY
+              _id: nextWeekAsgId,
+              courseId: course2Id,
+              title: 'Next Week Homework',
+              assignedDate: '2026-12-22',
+              openAt: new Date('2026-12-21T23:00:00.000Z'),
+              deadlineAt: new Date('2026-12-22T23:00:00.000Z'),
+              status: 'scheduled',
+            },
+          ]),
+        );
+        // Student A has 3/3 extensions in Dec 2026
+        extensionModel.find.mockReturnValue(
+          chain([
+            { studentId: studentA, courseId, createdAt: new Date('2026-12-02T01:00:00.000Z') },
+            { studentId: studentA, courseId, createdAt: new Date('2026-12-05T01:00:00.000Z') },
+            { studentId: studentA, courseId, createdAt: new Date('2026-12-10T01:00:00.000Z') },
+          ]),
+        );
+        // Student A has 3 failed attempts in Class A
+        examAttemptModel.find.mockReturnValue(
+          chain([
+            { studentId: studentA, assignmentId: dueSoonAsgId, status: AttemptStatus.SUBMITTED, passed: false },
+            { studentId: studentA, assignmentId: dueSoonAsgId, status: AttemptStatus.SUBMITTED, passed: false },
+            { studentId: studentA, assignmentId: dueSoonAsgId, status: AttemptStatus.EXPIRED, passed: false },
+          ]),
+        );
+        // Student A has 3 absences in Class A (defensive absentStudentIds read)
+        lessonModel.find.mockReturnValue(
+          chain([
+            { _id: new Types.ObjectId(), courseId, status: LessonStatus.COMPLETED, deletedAt: null, absentStudentIds: [studentA] },
+            { _id: new Types.ObjectId(), courseId, status: LessonStatus.COMPLETED, deletedAt: null, absentStudentIds: [studentA] },
+            { _id: new Types.ObjectId(), courseId, status: LessonStatus.COMPLETED, deletedAt: null, absentStudentIds: [studentA] },
+            { _id: new Types.ObjectId(), courseId, status: LessonStatus.CANCELLED, deletedAt: null, absentStudentIds: [studentA] },
+          ]),
+        );
+        // Student A has 1 unpassed assignment due within next 24h
+        studentAssignmentModel.find.mockReturnValue(
+          chain([
+            {
+              _id: dueSoonSaId,
+              assignmentId: dueSoonAsgId,
+              studentId: studentA,
+              status: StudentAssignmentStatus.NOT_STARTED,
+              isTargetAchieved: false,
+              effectiveDeadlineAt: new Date('2026-12-19T20:00:00.000Z'), // 12h from now
+            },
+          ]),
+        );
+
+        const dash: any = await service.getTeacherDashboard(teacherActor);
+
+        expect(dash.atRiskStudents).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              studentId: studentA.toHexString(),
+              fullName: 'Nguyen Van A',
+              courseId: courseId.toHexString(),
+              courseTitle: 'Class A',
+              flag: 'OUT_OF_EXTENSIONS',
+            }),
+            expect.objectContaining({
+              studentId: studentA.toHexString(),
+              courseId: courseId.toHexString(),
+              flag: 'REPEATED_FAIL',
+            }),
+            expect.objectContaining({
+              studentId: studentA.toHexString(),
+              courseId: courseId.toHexString(),
+              flag: 'HIGH_ABSENCE',
+            }),
+            expect.objectContaining({
+              studentId: studentA.toHexString(),
+              courseId: courseId.toHexString(),
+              flag: 'DUE_SOON',
+            }),
+          ]),
+        );
+        expect(dash.unscheduledNextWeekCourses).toEqual([
+          {
+            courseId: courseId.toHexString(),
+            courseTitle: 'Class A',
+            weekLabel: '21/12 - 27/12',
+          },
+        ]);
+        expect(dash.classBandOverview).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              courseId: courseId.toHexString(),
+              courseTitle: 'Class A',
+              entryAvg: 5.0,
+              currentAvg: 5.5,
+              targetAvg: 6.5,
+            }),
+            expect.objectContaining({
+              courseId: course2Id.toHexString(),
+              courseTitle: 'Class B',
+              entryAvg: 6.0,
+              currentAvg: 6.5,
+              targetAvg: 7.5,
+            }),
+          ]),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 });

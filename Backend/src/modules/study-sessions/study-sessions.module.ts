@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { Course, CourseSchema } from 'src/database/schemas/course.schema';
 import { Enrollment, EnrollmentSchema } from 'src/database/schemas/enrollment.schema';
+import { Lesson, LessonSchema } from 'src/database/schemas/lesson.schema';
 import {
   StudentProfile,
   StudentProfileSchema,
@@ -20,6 +21,7 @@ import { StudySessionsService } from './study-sessions.service';
       { name: StudentProfile.name, schema: StudentProfileSchema },
       { name: Course.name, schema: CourseSchema },
       { name: Enrollment.name, schema: EnrollmentSchema },
+      { name: Lesson.name, schema: LessonSchema },
     ]),
   ],
   controllers: [StudySessionsController],

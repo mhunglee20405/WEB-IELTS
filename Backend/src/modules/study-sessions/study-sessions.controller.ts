@@ -24,6 +24,7 @@ import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   StudentStudyDetailQueryDto,
   StudyHeartbeatDto,
+  StudyStreakHeatmapQueryDto,
   TeacherStudySummaryQueryDto,
 } from './dto/study-session.dto';
 import { StudySessionsService } from './study-sessions.service';
@@ -58,6 +59,22 @@ export class StudySessionsController {
     @Query() query?: StudentStudyDetailQueryDto,
   ) {
     return this.studySessionsService.getMySummary(student, query);
+  }
+
+  @Get('streak-heatmap')
+  @Roles(UserRole.STUDENT, UserRole.ADMIN)
+  @ApiOperation({
+    summary: 'Get monthly study streak heatmap calendar (Asia/Ho_Chi_Minh)',
+  })
+  getStreakHeatmap(
+    @CurrentUser() student: UserDocument,
+    @Query() query?: StudyStreakHeatmapQueryDto,
+  ) {
+    const rawId =
+      student?._id && typeof (student._id as any).toHexString === 'function'
+        ? (student._id as any).toHexString()
+        : String(student?._id ?? (student as { id?: unknown })?.id ?? '');
+    return this.studySessionsService.getStreakHeatmap(rawId, query?.month);
   }
 
   @Get('teacher/summary')

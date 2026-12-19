@@ -18,7 +18,8 @@ import { StudentStudyDaily } from 'src/database/schemas/student-study-daily.sche
 import { StudentProfile } from 'src/database/schemas/student-profile.schema';
 import { Course } from 'src/database/schemas/course.schema';
 import { Enrollment } from 'src/database/schemas/enrollment.schema';
-import { EnrollmentStatus, UserRole } from 'src/database/schemas/enums';
+import { Lesson } from 'src/database/schemas/lesson.schema';
+import { EnrollmentStatus, LessonStatus, UserRole } from 'src/database/schemas/enums';
 
 function mockFindChain(result: any) {
   const exec = jest.fn().mockResolvedValue(result);
@@ -34,6 +35,7 @@ describe('StudySessionsService', () => {
   let studentProfileModelMock: any;
   let courseModelMock: any;
   let enrollmentModelMock: any;
+  let lessonModelMock: any;
 
   const makeUser = (role: UserRole, id?: string) =>
     ({
@@ -62,6 +64,9 @@ describe('StudySessionsService', () => {
       find: jest.fn(),
       findOne: jest.fn(),
     };
+    lessonModelMock = {
+      find: jest.fn().mockReturnValue(mockFindChain([])),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -81,6 +86,10 @@ describe('StudySessionsService', () => {
         {
           provide: getModelToken(Enrollment.name),
           useValue: enrollmentModelMock,
+        },
+        {
+          provide: getModelToken(Lesson.name),
+          useValue: lessonModelMock,
         },
       ],
     }).compile();
@@ -710,6 +719,78 @@ describe('StudySessionsService', () => {
       expect(await validate(defaultDays)).toEqual([]);
       expect(validDays.days).toBe(98);
       expect(await validate(validDays)).toEqual([]);
+    });
+  });
+
+  describe('getStreakHeatmap', () => {
+    it('computes cross-month currentStreakDays=5, recordStreakDays=9, totalStudyDays, intensity tiers 0..3, and cancelled lesson markers in Asia/Ho_Chi_Minh', async () => {
+      const studentId = new Types.ObjectId('507f1f77bcf86cd799439041');
+      const courseId = new Types.ObjectId('507f1f77bcf86cd799439051');
+      // 2026-12-03T17:30:00Z === 2026-12-04T00:30:00+07:00, wait use 2026-12-03T08:00:00Z === 2026-12-03 15:00 VN
+      const now = new Date('2026-12-03T08:00:00.000Z');
+
+      const docs = [
+        // Earlier 9-day streak (Oct 1..9)
+        ...Array.from({ length: 9 }, (_, i) => ({
+          dateVn: `2026-10-0${i + 1}`,
+          studySeconds: 1000,
+        })),
+        // Consecutive 5-day streak across Nov->Dec boundary (Nov 29, Nov 30, Dec 1, Dec 2, Dec 3)
+        { dateVn: '2026-11-29', studySeconds: 600 },
+        { dateVn: '2026-11-30', studySeconds: 900 },
+        { dateVn: '2026-12-01', studySeconds: 899 }, // intensity 1
+        { dateVn: '2026-12-02', studySeconds: 2699 }, // intensity 2
+        { dateVn: '2026-12-03', studySeconds: 2700 }, // intensity 3 (isToday)
+        { dateVn: '2026-12-10', studySeconds: 0 }, // intensity 0, does not count as study day
+      ];
+
+      studyDailyModelMock.find.mockReturnValue(mockFindChain(docs));
+      enrollmentModelMock.find.mockReturnValue(
+        mockFindChain([{ courseId, studentId, status: EnrollmentStatus.ACTIVE }]),
+      );
+      lessonModelMock.find.mockReturnValue(
+        mockFindChain([
+          {
+            courseId,
+            status: LessonStatus.CANCELLED,
+            deletedAt: null,
+            // 2026-12-14T17:30:00Z === 2026-12-15T00:30:00+07:00 (VN date 2026-12-15)
+            startAt: new Date('2026-12-14T17:30:00.000Z'),
+          },
+        ]),
+      );
+
+      const res = await (service as any).getStreakHeatmap(
+        studentId.toHexString(),
+        '2026-12',
+        now,
+      );
+
+      expect(res.month).toBe('2026-12');
+      expect(res.currentStreakDays).toBe(5);
+      expect(res.recordStreakDays).toBe(9);
+      expect(res.totalStudyDays).toBe(14);
+      expect(res.monthStudyDays).toBe(3);
+      expect(res.days).toHaveLength(31);
+
+      const day01 = res.days.find((d: any) => d.dateVn === '2026-12-01');
+      const day02 = res.days.find((d: any) => d.dateVn === '2026-12-02');
+      const day03 = res.days.find((d: any) => d.dateVn === '2026-12-03');
+      const day10 = res.days.find((d: any) => d.dateVn === '2026-12-10');
+      const day15 = res.days.find((d: any) => d.dateVn === '2026-12-15');
+
+      expect(day01).toMatchObject({ studySeconds: 899, intensity: 1, isToday: false, hasMockExam: false });
+      expect(day02).toMatchObject({ studySeconds: 2699, intensity: 2, isToday: false });
+      expect(day03).toMatchObject({ studySeconds: 2700, intensity: 3, isToday: true });
+      expect(day10).toMatchObject({ studySeconds: 0, intensity: 0, hasCancelledLesson: false });
+      expect(day15).toMatchObject({ studySeconds: 0, intensity: 0, hasCancelledLesson: true });
+    });
+
+    it('throws BadRequestException for invalid month format', async () => {
+      const studentId = new Types.ObjectId('507f1f77bcf86cd799439041');
+      await expect(
+        (service as any).getStreakHeatmap(studentId.toHexString(), '2026-13', new Date()),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

@@ -1,11 +1,15 @@
 import { apiRequest, buildQueryString } from "../client";
-import { AdminResetPasswordResponseSchema } from "../schemas";
+import {
+  AdminResetPasswordResponseSchema,
+  TeacherStudentRosterResponseSchema,
+} from "../schemas";
 import type {
   AdminResetPasswordRequest,
   AdminResetPasswordResponse,
   AuthUser,
   CreateUserRequest,
   PaginatedResponse,
+  TeacherStudentRosterItem,
   UpdateUserRequest,
   UpdateProfileRequest,
   UserRole,
@@ -17,6 +21,13 @@ export interface ListUsersQuery {
   role?: string;
   search?: string;
   status?: string;
+}
+
+export interface ListTeacherStudentRosterQuery {
+  courseId?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
 }
 
 export const usersApi = {
@@ -34,6 +45,17 @@ export const usersApi = {
       method: "GET",
       path: `/users/teachers${qs}`,
     });
+  },
+
+  async listTeacherStudentRoster(
+    query: ListTeacherStudentRosterQuery = {},
+  ): Promise<PaginatedResponse<TeacherStudentRosterItem>> {
+    const qs = buildQueryString({ ...query });
+    const raw = await apiRequest<unknown>({
+      method: "GET",
+      path: `/users/students/roster${qs}`,
+    });
+    return TeacherStudentRosterResponseSchema.parse(raw);
   },
 
   create(payload: CreateUserRequest): Promise<AuthUser> {
@@ -80,6 +102,9 @@ export const usersApi = {
       status: payload.status,
       timezone: payload.timezone,
     };
+    if (payload.entryBand !== undefined) {
+      body.entryBand = payload.entryBand;
+    }
     if (normalizedRoles && normalizedRoles.length > 0) {
       body.role = normalizedRoles[0];
       body.roles = normalizedRoles;

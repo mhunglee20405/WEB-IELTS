@@ -485,13 +485,16 @@ describe('MongoDB Schema & Index Integrity', () => {
       const TempStudentProfile = model('TempStudentProfileBandCheck', StudentProfileSchema);
       const badProfile = new TempStudentProfile({
         userId: new Types.ObjectId(),
+        entryBand: 5.3,
         currentBand: 6.3,
         targetBand: 7.5,
       });
+      expect(badProfile.validateSync()?.errors?.entryBand).toBeDefined();
       expect(badProfile.validateSync()?.errors?.currentBand).toBeDefined();
 
       const goodProfile = new TempStudentProfile({
         userId: new Types.ObjectId(),
+        entryBand: 5.5,
         currentBand: 6.5,
         targetBand: 7.5,
       });

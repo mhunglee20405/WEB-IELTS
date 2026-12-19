@@ -1,19 +1,26 @@
 import {
+  Injectable,
   BadRequestException,
   ForbiddenException,
-  Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { leanIfAvailable } from 'src/common/utils/mongoose.util';
 import { getEffectiveRoles } from 'src/common/utils/role.util';
 import { Course, CourseDocument } from 'src/database/schemas/course.schema';
 import {
   Enrollment,
   EnrollmentDocument,
 } from 'src/database/schemas/enrollment.schema';
-import { EnrollmentStatus, UserRole } from 'src/database/schemas/enums';
+import { Lesson, LessonDocument } from 'src/database/schemas/lesson.schema';
+import {
+  EnrollmentStatus,
+  LessonStatus,
+  UserRole,
+} from 'src/database/schemas/enums';
 import {
   StudentProfile,
   StudentProfileDocument,
@@ -42,7 +49,7 @@ function userHasAnyRole(
   return effectiveRoles.some((r) => allowed.includes(r));
 }
 
-function computeStudyStreaks(
+export function computeStudyStreaks(
   dailyPoints: DailyStudyPoint[],
   todayVn: string,
 ): { currentStreakDays: number; longestStreakDays: number } {
@@ -100,14 +107,21 @@ function extractObjectId(ref: unknown): string {
   return String(ref);
 }
 
-function getVnDateString(date: Date): string {
+export function getVnDateString(date: Date): string {
   return formatVnDateTime(date).slice(0, 10);
 }
 
-function shiftVnDate(dateVn: string, deltaDays: number): string {
+export function shiftVnDate(dateVn: string, deltaDays: number): string {
   const [y, m, d] = dateVn.split('-').map(Number);
   const shifted = new Date(Date.UTC(y, m - 1, d + deltaDays, 12, 0, 0));
   return formatVnDateTime(shifted).slice(0, 10);
+}
+
+export function computeStudyIntensity(studySeconds: number): 0 | 1 | 2 | 3 {
+  if (studySeconds >= 2700) return 3;
+  if (studySeconds >= 900) return 2;
+  if (studySeconds >= 1) return 1;
+  return 0;
 }
 
 function toIsoStringOrNull(value: unknown): string | null {
@@ -145,6 +159,24 @@ export interface TeacherStudySummaryItem {
   lastActiveAt: string | null;
 }
 
+export interface StudyHeatmapDayCell {
+  dateVn: string;
+  studySeconds: number;
+  intensity: 0 | 1 | 2 | 3;
+  hasMockExam: boolean;
+  hasCancelledLesson: boolean;
+  isToday: boolean;
+}
+
+export interface StudyStreakHeatmapResponse {
+  month: string;
+  currentStreakDays: number;
+  recordStreakDays: number;
+  totalStudyDays: number;
+  monthStudyDays: number;
+  days: StudyHeatmapDayCell[];
+}
+
 @Injectable()
 export class StudySessionsService {
   constructor(
@@ -156,6 +188,9 @@ export class StudySessionsService {
     private readonly courseModel: Model<CourseDocument>,
     @InjectModel(Enrollment.name)
     private readonly enrollmentModel: Model<EnrollmentDocument>,
+    @Optional()
+    @InjectModel(Lesson.name)
+    private readonly lessonModel?: Model<LessonDocument>,
   ) {}
 
   /**
@@ -589,6 +624,145 @@ export class StudySessionsService {
       longestStreakDays,
       lastActiveAt: toIsoStringOrNull(profile?.lastStudyHeartbeatAt),
       dailyBreakdown,
+    };
+  }
+
+  /**
+   * Return monthly study streak heatmap calendar in Asia/Ho_Chi_Minh (+07:00).
+   */
+  async getStreakHeatmap(
+    studentId: string | Types.ObjectId,
+    month?: string,
+    referenceNow: Date = new Date(),
+  ): Promise<StudyStreakHeatmapResponse> {
+    const studentIdStr = extractObjectId(studentId);
+    if (!Types.ObjectId.isValid(studentIdStr)) {
+      throw new BadRequestException('Invalid student identity');
+    }
+
+    const todayVn = getVnDateString(referenceNow);
+    const resolvedMonth = (month && month.trim()) || todayVn.slice(0, 7);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(resolvedMonth)) {
+      throw new BadRequestException('month must be in YYYY-MM format');
+    }
+
+    const [yearStr, monthStr] = resolvedMonth.split('-');
+    const year = Number(yearStr);
+    const monthNum = Number(monthStr);
+    const daysInMonth = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
+    const monthStartUtc = new Date(Date.UTC(year, monthNum - 1, 1, 0, 0, 0, 0) - 7 * 3600_000);
+    const monthEndUtc = new Date(
+      Date.UTC(year, monthNum - 1, daysInMonth, 23, 59, 59, 999) - 7 * 3600_000,
+    );
+
+    const studentObjectId = new Types.ObjectId(studentIdStr);
+    const execSafe = async <T>(query: any): Promise<T> => {
+      if (!query) return query;
+      return typeof query.exec === 'function' ? await query.exec() : await query;
+    };
+
+    const rawDailyQuery = this.studyDailyModel.find({ studentId: studentObjectId });
+    const selectedDailyQuery =
+      typeof (rawDailyQuery as any)?.select === 'function'
+        ? (rawDailyQuery as any).select('dateVn studySeconds')
+        : rawDailyQuery;
+    const sortedDailyQuery =
+      typeof (selectedDailyQuery as any)?.sort === 'function'
+        ? (selectedDailyQuery as any).sort({ dateVn: 1 })
+        : selectedDailyQuery;
+
+    const rawEnrollmentsQuery = this.enrollmentModel.find({
+      studentId: studentObjectId,
+      status: EnrollmentStatus.ACTIVE,
+    });
+    const selectedEnrollmentsQuery =
+      typeof (rawEnrollmentsQuery as any)?.select === 'function'
+        ? (rawEnrollmentsQuery as any).select('courseId')
+        : rawEnrollmentsQuery;
+
+    const [dailyDocs, enrollments] = await Promise.all([
+      execSafe<Array<{ dateVn?: string; studySeconds?: number }>>(
+        leanIfAvailable(sortedDailyQuery),
+      ),
+      execSafe<Array<{ courseId?: unknown }>>(leanIfAvailable(selectedEnrollmentsQuery)),
+    ]);
+
+    const secondsByDate = new Map<string, number>();
+    const allPoints: DailyStudyPoint[] = [];
+    for (const doc of dailyDocs || []) {
+      const dateVn = typeof doc?.dateVn === 'string' ? doc.dateVn : '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateVn)) continue;
+      const secs = Math.max(0, Number(doc?.studySeconds ?? 0));
+      secondsByDate.set(dateVn, (secondsByDate.get(dateVn) ?? 0) + secs);
+    }
+    for (const [dateVn, studySeconds] of secondsByDate.entries()) {
+      allPoints.push({ dateVn, studySeconds });
+    }
+
+    const totalStudyDays = allPoints.filter((p) => p.studySeconds > 0).length;
+    const { currentStreakDays, longestStreakDays: recordStreakDays } = computeStudyStreaks(
+      allPoints,
+      todayVn,
+    );
+
+    const enrolledCourseIds = this.dedupeObjectIds(
+      (enrollments || []).map((e) => e.courseId),
+    );
+    const cancelledDateSet = new Set<string>();
+    if (
+      enrolledCourseIds.length > 0 &&
+      this.lessonModel &&
+      typeof this.lessonModel.find === 'function'
+    ) {
+      const lessonQuery = this.lessonModel.find({
+        courseId: { $in: enrolledCourseIds },
+        status: LessonStatus.CANCELLED,
+        deletedAt: null,
+        startAt: { $gte: monthStartUtc, $lte: monthEndUtc },
+      });
+      const selectedLessonQuery =
+        typeof (lessonQuery as any)?.select === 'function'
+          ? (lessonQuery as any).select('startAt status deletedAt')
+          : lessonQuery;
+      const cancelledLessons = await execSafe<Array<{ startAt?: Date | string; status?: string; deletedAt?: Date | null }>>(
+        leanIfAvailable(selectedLessonQuery),
+      );
+      for (const lesson of cancelledLessons || []) {
+        if (lesson?.status && lesson.status !== LessonStatus.CANCELLED) continue;
+        if (lesson?.deletedAt) continue;
+        if (!lesson?.startAt) continue;
+        const parsed = new Date(lesson.startAt);
+        if (!Number.isNaN(parsed.getTime())) {
+          cancelledDateSet.add(getVnDateString(parsed));
+        }
+      }
+    }
+
+    const days: StudyHeatmapDayCell[] = [];
+    let monthStudyDays = 0;
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const dateVn = `${resolvedMonth}-${String(day).padStart(2, '0')}`;
+      const studySeconds = secondsByDate.get(dateVn) ?? 0;
+      if (studySeconds > 0) {
+        monthStudyDays += 1;
+      }
+      days.push({
+        dateVn,
+        studySeconds,
+        intensity: computeStudyIntensity(studySeconds),
+        hasMockExam: false,
+        hasCancelledLesson: cancelledDateSet.has(dateVn),
+        isToday: dateVn === todayVn,
+      });
+    }
+
+    return {
+      month: resolvedMonth,
+      currentStreakDays,
+      recordStreakDays,
+      totalStudyDays,
+      monthStudyDays,
+      days,
     };
   }
 }

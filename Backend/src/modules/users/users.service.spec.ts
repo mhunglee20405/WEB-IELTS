@@ -1237,5 +1237,249 @@ describe('UsersService', () => {
       expect(oneStranger.phone).toBeUndefined();
     });
   });
+
+  describe('entryBand & getTeacherStudentRoster', () => {
+    it('validates entryBand 0..9 in 0.5 steps on UpdateUserDto and persists entryBand onto StudentProfile without writing to User doc', async () => {
+      const badBand = plainToInstance(UpdateUserDto, { entryBand: 5.3 } as any);
+      expect((await validate(badBand)).map((e) => e.property)).toContain('entryBand');
+
+      const outOfRange = plainToInstance(UpdateUserDto, { entryBand: 9.5 } as any);
+      expect((await validate(outOfRange)).map((e) => e.property)).toContain('entryBand');
+
+      const goodBand = plainToInstance(UpdateUserDto, { entryBand: 5.5 } as any);
+      expect(await validate(goodBand)).toEqual([]);
+
+      const targetId = '507f1f77bcf86cd799439011';
+      const studentUpsertSpy = jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({}) });
+      const localUserModel: any = {
+        findByIdAndUpdate: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue(mockUser),
+          }),
+        }),
+      };
+
+      const mod = await Test.createTestingModule({
+        providers: [
+          UsersService,
+          { provide: getModelToken(User.name), useValue: localUserModel },
+          {
+            provide: getModelToken(StudentProfile.name),
+            useValue: { updateOne: studentUpsertSpy },
+          },
+          { provide: getModelToken(TeacherProfile.name), useValue: {} },
+        ],
+      }).compile();
+      const entryBandService = mod.get<UsersService>(UsersService);
+
+      await entryBandService.update(targetId, { entryBand: 5.5 } as any);
+      const userUpdateArg = localUserModel.findByIdAndUpdate.mock.calls[0][1];
+      expect(userUpdateArg.$set.entryBand).toBeUndefined();
+      expect(studentUpsertSpy).toHaveBeenCalledWith(
+        { userId: new Types.ObjectId(targetId) },
+        {
+          $set: { entryBand: 5.5 },
+          $setOnInsert: { userId: new Types.ObjectId(targetId) },
+        },
+        { upsert: true },
+      );
+
+      await expect(
+        entryBandService.update(targetId, { entryBand: 5.3 } as any),
+      ).rejects.toThrow(BadRequestException);
+
+      await entryBandService.update(targetId, { entryBand: null } as any);
+      expect(studentUpsertSpy).toHaveBeenLastCalledWith(
+        { userId: new Types.ObjectId(targetId) },
+        {
+          $unset: { entryBand: '' },
+          $setOnInsert: { userId: new Types.ObjectId(targetId) },
+        },
+        { upsert: true },
+      );
+    });
+
+    it('returns 7-column TeacherStudentRosterItem metrics scoped to teacher courses', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-19T08:00:00.000Z'));
+      try {
+        const { Course } = await import('src/database/schemas/course.schema');
+        const { Enrollment } = await import('src/database/schemas/enrollment.schema');
+        const { StudentStudyDaily } = await import('src/database/schemas/student-study-daily.schema');
+        const { Lesson } = await import('src/database/schemas/lesson.schema');
+        const { ExtensionRequest } = await import('src/database/schemas/extension-request.schema');
+        const { PenaltyTransaction } = await import('src/database/schemas/penalty-transaction.schema');
+        const { StudentAssignment } = await import('src/database/schemas/student-assignment.schema');
+        const { Assignment } = await import('src/database/schemas/assignment.schema');
+        const { EnrollmentStatus, LessonStatus, StudentAssignmentStatus } = await import(
+          'src/database/schemas/enums'
+        );
+
+        const teacherId = new Types.ObjectId();
+        const studentId = new Types.ObjectId();
+        const courseId = new Types.ObjectId();
+        const asg1 = new Types.ObjectId();
+        const asg2 = new Types.ObjectId();
+
+        const queryChain = (val: any) => {
+          const q: any = {
+            select: jest.fn().mockImplementation(() => q),
+            lean: jest.fn().mockImplementation(() => q),
+            sort: jest.fn().mockImplementation(() => q),
+            exec: jest.fn().mockResolvedValue(val),
+          };
+          return q;
+        };
+
+        const mod = await Test.createTestingModule({
+          providers: [
+            UsersService,
+            {
+              provide: getModelToken(User.name),
+              useValue: {
+                find: jest.fn().mockReturnValue(
+                  queryChain([
+                    {
+                      _id: studentId,
+                      fullName: 'Le Minh C',
+                      email: 'c@test.com',
+                      phone: '+84900111222',
+                      status: UserStatus.ACTIVE,
+                      role: UserRole.STUDENT,
+                      roles: [UserRole.STUDENT],
+                      toObject() {
+                        return { ...this };
+                      },
+                    },
+                  ]),
+                ),
+              },
+            },
+            {
+              provide: getModelToken(StudentProfile.name),
+              useValue: {
+                find: jest.fn().mockReturnValue(
+                  queryChain([
+                    { userId: studentId, entryBand: 5.0, currentBand: 6.0, targetBand: 7.0 },
+                  ]),
+                ),
+              },
+            },
+            { provide: getModelToken(TeacherProfile.name), useValue: {} },
+            {
+              provide: getModelToken(Course.name),
+              useValue: {
+                find: jest.fn().mockReturnValue(
+                  queryChain([{ _id: courseId, code: 'IELTS-65', title: 'IELTS 6.5', teacherId }]),
+                ),
+              },
+            },
+            {
+              provide: getModelToken(Enrollment.name),
+              useValue: {
+                find: jest.fn().mockReturnValue(
+                  queryChain([{ courseId, studentId, status: EnrollmentStatus.ACTIVE }]),
+                ),
+              },
+            },
+            {
+              provide: getModelToken(StudentStudyDaily.name),
+              useValue: {
+                find: jest.fn().mockReturnValue(
+                  queryChain([
+                    { studentId, dateVn: '2026-12-17', studySeconds: 600 },
+                    { studentId, dateVn: '2026-12-18', studySeconds: 900 },
+                    { studentId, dateVn: '2026-12-19', studySeconds: 1200 },
+                  ]),
+                ),
+              },
+            },
+            {
+              provide: getModelToken(Lesson.name),
+              useValue: {
+                find: jest.fn().mockReturnValue(
+                  queryChain([
+                    { courseId, status: LessonStatus.COMPLETED, deletedAt: null, absentStudentIds: [studentId] },
+                    { courseId, status: LessonStatus.COMPLETED, deletedAt: null, absentStudentIds: [studentId] },
+                    { courseId, status: LessonStatus.CANCELLED, deletedAt: null, absentStudentIds: [studentId] },
+                  ]),
+                ),
+              },
+            },
+            {
+              provide: getModelToken(Assignment.name),
+              useValue: {
+                find: jest.fn().mockReturnValue(
+                  queryChain([
+                    { _id: asg1, courseId, assignedDate: '2026-12-10', status: 'published' },
+                    { _id: asg2, courseId, assignedDate: '2026-12-15', status: 'published' },
+                  ]),
+                ),
+              },
+            },
+            {
+              provide: getModelToken(StudentAssignment.name),
+              useValue: {
+                find: jest.fn().mockReturnValue(
+                  queryChain([
+                    { assignmentId: asg1, studentId, status: StudentAssignmentStatus.PASSED, isTargetAchieved: true },
+                    { assignmentId: asg2, studentId, status: StudentAssignmentStatus.SUBMITTED, isTargetAchieved: false },
+                  ]),
+                ),
+              },
+            },
+            {
+              provide: getModelToken(PenaltyTransaction.name),
+              useValue: {
+                find: jest.fn().mockReturnValue(
+                  queryChain([
+                    { studentId, deltaPoints: 2, isReversed: false },
+                    { studentId, deltaPoints: 1, isReversed: true },
+                  ]),
+                ),
+              },
+            },
+            {
+              provide: getModelToken(ExtensionRequest.name),
+              useValue: {
+                find: jest.fn().mockReturnValue(
+                  queryChain([
+                    { studentId, status: 'pending' },
+                    { studentId, status: 'approved' },
+                  ]),
+                ),
+              },
+            },
+          ],
+        }).compile();
+
+        const rosterService = mod.get<UsersService>(UsersService);
+        const teacherActor: any = {
+          _id: teacherId,
+          role: UserRole.TEACHER,
+          roles: [UserRole.TEACHER],
+        };
+
+        const res = await (rosterService as any).getTeacherStudentRoster(teacherActor, {});
+        expect(res.items).toHaveLength(1);
+        expect(res.items[0]).toMatchObject({
+          studentId: studentId.toHexString(),
+          fullName: 'Le Minh C',
+          email: 'c@test.com',
+          currentStreakDays: 3,
+          entryBand: 5.0,
+          currentBand: 6.0,
+          targetBand: 7.0,
+          monthPassedAssignments: 1,
+          monthTotalAssignments: 2,
+          courseAbsencesCount: 2,
+          monthActivePenalties: 2,
+          monthExtensionsUsed: 2,
+          monthExtensionsLimit: 3,
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
 });
 

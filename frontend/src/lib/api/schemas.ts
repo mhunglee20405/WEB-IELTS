@@ -638,15 +638,105 @@ export const StudentRecentScoreSchema = z.object({
   submittedAt: z.string().optional(),
 });
 
+export const StudentBandJourneySchema = z.object({
+  entryBand: z.number(),
+  currentBand: z.number(),
+  targetBand: z.number(),
+  courseTitle: z.string().optional(),
+});
+
+export const StudentSkillAverageSchema = z.object({
+  skill: ExerciseTypeSchema,
+  averageScore: z.number(),
+  estimatedBand: z.number(),
+  gradedCount: z.number().int().min(0),
+});
+
+export const DailyGoalStudentTodayItemSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  completed: z.boolean().default(false),
+  skill: z.string().optional(),
+  targetValue: z.number().optional(),
+  progressValue: z.number().optional(),
+});
+
+export const StudentStreakSummarySchema = z.object({
+  currentStreakDays: z.number().int().min(0),
+  recordStreakDays: z.number().int().min(0),
+  totalStudyDays: z.number().int().min(0),
+});
+
+export const StudentBandRoadmapSchema = z.object({
+  entryBand: z.number().nullable(),
+  currentBand: z.number().nullable(),
+  targetBand: z.number().nullable(),
+  listeningBand: z.number().nullable(),
+  readingBand: z.number().nullable(),
+});
+
+export const StudentNextLessonSchema = z.intersection(
+  LessonSchema,
+  z.object({
+    meetUnlocked: z.boolean(),
+    upcomingAfter: z.array(LessonSchema),
+  }),
+);
+
 export const StudentDashboardResponseSchema = z.object({
   todayExercises: z.array(StudentAssignmentSummarySchema),
   upcomingDeadlines: z.array(StudentAssignmentSummarySchema),
   upcomingLessons: z.array(LessonSchema),
   recentScores: z.array(StudentRecentScoreSchema).optional(),
+  bandJourney: StudentBandJourneySchema.optional(),
+  bandRoadmap: StudentBandRoadmapSchema.optional(),
+  skillAverages: z.array(StudentSkillAverageSchema).optional(),
+  streakSummary: StudentStreakSummarySchema.optional(),
+  dueTodayCount: z.number().int().min(0).optional(),
+  remainingExtensionQuota: z.number().int().min(0).optional(),
+  activeMonthPenaltyPoints: z.number().min(0).optional(),
+  nextLesson: StudentNextLessonSchema.nullable().optional(),
+  todayDailyGoals: z.array(DailyGoalStudentTodayItemSchema).optional(),
   activePenaltiesCount: z.number().int().min(0),
   extensionsUsedThisMonth: z.number().int().min(0),
   maxExtensionsPerMonth: z.number().int().default(MAX_EXTENSIONS_PER_MONTH),
   unreadNotificationsCount: z.number().int().min(0),
+});
+
+export const TeacherAtRiskFlagSchema = z.enum([
+  "OUT_OF_EXTENSIONS",
+  "REPEATED_FAIL",
+  "HIGH_ABSENCE",
+  "DUE_SOON",
+]);
+
+export const TeacherAtRiskStudentSchema = z.object({
+  studentId: z.string(),
+  fullName: z.string(),
+  courseId: z.string(),
+  courseTitle: z.string(),
+  flag: TeacherAtRiskFlagSchema,
+  detailLabel: z.string(),
+});
+
+export const TeacherUnscheduledCourseSchema = z.object({
+  courseId: z.string(),
+  courseTitle: z.string(),
+  weekLabel: z.string(),
+});
+
+export const TeacherClassBandBucketSchema = z.object({
+  bandLabel: z.string(),
+  count: z.number().int().min(0),
+});
+
+export const TeacherClassBandOverviewSchema = z.object({
+  courseId: z.string(),
+  courseTitle: z.string(),
+  entryAvg: z.number().nullable(),
+  currentAvg: z.number().nullable(),
+  targetAvg: z.number().nullable(),
+  buckets: z.array(TeacherClassBandBucketSchema),
 });
 
 export const TeacherDashboardResponseSchema = z.object({
@@ -657,6 +747,9 @@ export const TeacherDashboardResponseSchema = z.object({
   unreadNotificationsCount: z.number().int().min(0).optional(),
   recentAssignments: z.array(AssignmentSchema),
   upcomingLessons: z.array(LessonSchema),
+  atRiskStudents: z.array(TeacherAtRiskStudentSchema).optional(),
+  unscheduledNextWeekCourses: z.array(TeacherUnscheduledCourseSchema).optional(),
+  classBandOverview: z.array(TeacherClassBandOverviewSchema).optional(),
 });
 
 export function createPaginatedSchema<T extends z.ZodTypeAny>(itemSchema: T) {
@@ -1325,6 +1418,53 @@ export const TeacherStudySummaryItemSchema = z.object({
 export const TeacherStudySummaryResponseSchema = z.object({
   items: z.array(TeacherStudySummaryItemSchema),
 });
+
+export const StudyHeatmapDayCellSchema = z.object({
+  dateVn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  studySeconds: z.number().int().min(0),
+  intensity: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
+  hasMockExam: z.boolean(),
+  hasCancelledLesson: z.boolean(),
+  isToday: z.boolean(),
+});
+
+export const StudyStreakHeatmapResponseSchema = z.object({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  currentStreakDays: z.number().int().min(0),
+  recordStreakDays: z.number().int().min(0),
+  totalStudyDays: z.number().int().min(0),
+  monthStudyDays: z.number().int().min(0),
+  days: z.array(StudyHeatmapDayCellSchema),
+});
+
+export const TeacherStudentRosterItemSchema = z.object({
+  studentId: z.string(),
+  fullName: z.string(),
+  email: z.string(),
+  phone: z.string().optional(),
+  status: UserStatusSchema,
+  courses: z.array(
+    z.object({
+      id: z.string(),
+      code: z.string(),
+      title: z.string(),
+    }),
+  ),
+  currentStreakDays: z.number().int().min(0),
+  entryBand: z.number().nullable(),
+  currentBand: z.number().nullable(),
+  targetBand: z.number().nullable(),
+  monthPassedAssignments: z.number().int().min(0),
+  monthTotalAssignments: z.number().int().min(0),
+  courseAbsencesCount: z.number().int().min(0),
+  monthActivePenalties: z.number().min(0),
+  monthExtensionsUsed: z.number().int().min(0),
+  monthExtensionsLimit: z.number().int().min(0),
+});
+
+export const TeacherStudentRosterResponseSchema = createPaginatedSchema(
+  TeacherStudentRosterItemSchema,
+);
 
 export const AdminResetPasswordResponseSchema = z.object({
   userId: z.string(),

@@ -1,6 +1,38 @@
-import { IsString, IsOptional, MinLength, MaxLength, IsEnum, IsArray, IsEmail } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  MinLength,
+  MaxLength,
+  IsEnum,
+  IsArray,
+  IsEmail,
+  IsNumber,
+  Min,
+  Max,
+  Validate,
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
+} from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { UserRole, UserStatus } from 'src/database/schemas/enums';
+
+@ValidatorConstraint({ name: 'isIeltsHalfBand', async: false })
+export class IsIeltsHalfBandConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (value === undefined || value === null) return true;
+    return (
+      typeof value === 'number' &&
+      Number.isFinite(value) &&
+      value >= 0 &&
+      value <= 9 &&
+      Math.abs(value * 2 - Math.round(value * 2)) < 1e-9
+    );
+  }
+
+  defaultMessage(): string {
+    return 'entryBand must be a valid IELTS band between 0 and 9 in 0.5 increments';
+  }
+}
 
 export class UpdateUserDto {
   @ApiPropertyOptional()
@@ -40,6 +72,14 @@ export class UpdateUserDto {
   @IsOptional()
   @IsString()
   timezone?: string;
+
+  @ApiPropertyOptional({ example: 5.5, minimum: 0, maximum: 9 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(9)
+  @Validate(IsIeltsHalfBandConstraint)
+  entryBand?: number;
 }
 
 export class UpdateUserStatusDto {

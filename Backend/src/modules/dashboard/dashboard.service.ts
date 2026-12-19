@@ -44,7 +44,14 @@ import {
 } from 'src/database/schemas/teacher-profile.schema';
 import { Exercise, ExerciseDocument } from 'src/database/schemas/exercise.schema';
 import { ExamTest, ExamTestDocument } from 'src/database/schemas/exam-test.schema';
+import { ExamAttempt, ExamAttemptDocument } from 'src/database/schemas/exam-attempt.schema';
 import {
+  StudentStudyDaily,
+  StudentStudyDailyDocument,
+} from 'src/database/schemas/student-study-daily.schema';
+import { User, UserDocument as UserDocSchema } from 'src/database/schemas/user.schema';
+import {
+  AttemptStatus,
   CourseStatus,
   EnrollmentStatus,
   ExtensionRequestStatus,
@@ -53,6 +60,10 @@ import {
   TranslationSubmissionStatus,
   UserRole,
 } from 'src/database/schemas/enums';
+import {
+  computeStudyStreaks,
+  shiftVnDate,
+} from 'src/modules/study-sessions/study-sessions.service';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import {
   createVnDailyBounds,
@@ -98,6 +109,15 @@ export class DashboardService {
     @Optional()
     @InjectModel(Exercise.name)
     private readonly exerciseModel?: Model<ExerciseDocument>,
+    @Optional()
+    @InjectModel(ExamAttempt.name)
+    private readonly examAttemptModel?: Model<ExamAttemptDocument>,
+    @Optional()
+    @InjectModel(StudentStudyDaily.name)
+    private readonly studyDailyModel?: Model<StudentStudyDailyDocument>,
+    @Optional()
+    @InjectModel(User.name)
+    private readonly userModel?: Model<UserDocSchema>,
   ) { }
 
   private async execQuery<T>(query: any): Promise<T> {
@@ -429,8 +449,36 @@ export class DashboardService {
       };
     };
 
-    const fetchCountsAndProfileBranch = () =>
-      Promise.all([
+    const fetchCountsAndProfileBranch = () => {
+      const { startOfMonth, endOfMonth } = createVnMonthBounds(now);
+      const monthPenaltyPromise =
+        typeof this.penaltyModel?.find === 'function'
+          ? this.execQuery<any[]>(
+              leanIfAvailable(
+                this.penaltyModel.find({
+                  studentId: student._id,
+                  deltaPoints: { $gt: 0 },
+                  isReversed: false,
+                  createdAt: { $gte: startOfMonth, $lte: endOfMonth },
+                }),
+              ),
+            )
+          : Promise.resolve([]);
+      const studyDailyPromise =
+        this.studyDailyModel && typeof this.studyDailyModel.find === 'function'
+          ? (() => {
+              const q = this.studyDailyModel.find({
+                studentId: student._id,
+                studySeconds: { $gt: 0 },
+              });
+              const sel = typeof (q as any)?.select === 'function'
+                ? (q as any).select('dateVn studySeconds')
+                : q;
+              return this.execQuery<any[]>(leanIfAvailable(sel));
+            })()
+          : Promise.resolve([]);
+
+      return Promise.all([
         this.penaltyModel.countDocuments({
           studentId: student._id,
           deltaPoints: { $gt: 0 },
@@ -443,15 +491,25 @@ export class DashboardService {
         }),
         typeof this.studentProfileModel?.findOne === 'function'
           ? this.execQuery<any>(
-            leanIfAvailable(this.studentProfileModel.findOne({ userId: student._id })),
-          )
+              leanIfAvailable(this.studentProfileModel.findOne({ userId: student._id })),
+            )
           : Promise.resolve(null),
+        monthPenaltyPromise,
+        studyDailyPromise,
       ]);
+    };
 
     const [
       { validSaDocs, refs },
       { lessonDocs, enrolledCourses },
-      [activePenaltiesCount, extensionsUsedThisMonth, unreadNotificationsCount, studentProfile],
+      [
+        activePenaltiesCount,
+        extensionsUsedThisMonth,
+        unreadNotificationsCount,
+        studentProfile,
+        monthPenaltyDocs,
+        studyDailyDocs,
+      ],
     ] = await Promise.all([
       fetchAssignmentsBranch(),
       fetchLessonsAndCoursesBranch(),
@@ -625,11 +683,13 @@ export class DashboardService {
         )
         : null;
     const entryBand =
-      typeof primaryCourse?.startBand === 'number'
-        ? primaryCourse.startBand
-        : typeof studentProfile?.currentBand === 'number'
-          ? studentProfile.currentBand
-          : 5.0;
+      typeof studentProfile?.entryBand === 'number'
+        ? studentProfile.entryBand
+        : typeof primaryCourse?.startBand === 'number'
+          ? primaryCourse.startBand
+          : typeof studentProfile?.currentBand === 'number'
+            ? studentProfile.currentBand
+            : 5.0;
     const currentBand =
       typeof studentProfile?.currentBand === 'number'
         ? studentProfile.currentBand
@@ -648,16 +708,112 @@ export class DashboardService {
       ...(primaryCourse?.title ? { courseTitle: primaryCourse.title } : {}),
     };
 
+    const roadmapEntryBand =
+      typeof studentProfile?.entryBand === 'number'
+        ? studentProfile.entryBand
+        : typeof primaryCourse?.startBand === 'number'
+          ? primaryCourse.startBand
+          : null;
+    const roadmapCurrentBand =
+      typeof studentProfile?.currentBand === 'number'
+        ? studentProfile.currentBand
+        : overallGradedBand ?? roadmapEntryBand;
+    const roadmapTargetBand =
+      typeof studentProfile?.targetBand === 'number'
+        ? studentProfile.targetBand
+        : typeof primaryCourse?.targetBand === 'number'
+          ? primaryCourse.targetBand
+          : null;
+    const listeningBand =
+      skillAverages.find((s) => s.skill === 'listening')?.estimatedBand ?? null;
+    const readingBand =
+      skillAverages.find((s) => s.skill === 'reading')?.estimatedBand ?? null;
+
+    const bandRoadmap = {
+      entryBand: roadmapEntryBand,
+      currentBand: roadmapCurrentBand,
+      targetBand: roadmapTargetBand,
+      listeningBand,
+      readingBand,
+    };
+
+    const studyPoints = ((studyDailyDocs as any[]) || [])
+      .filter(
+        (d) => typeof d?.dateVn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.dateVn),
+      )
+      .map((d) => ({
+        dateVn: d.dateVn as string,
+        studySeconds: Math.max(0, Number(d.studySeconds ?? 0)),
+      }));
+    const activeStudyDateSet = new Set(
+      studyPoints.filter((p) => p.studySeconds > 0).map((p) => p.dateVn),
+    );
+    const { currentStreakDays, longestStreakDays: recordStreakDays } = computeStudyStreaks(
+      studyPoints,
+      todayKey,
+    );
+    const streakSummary = {
+      currentStreakDays,
+      recordStreakDays,
+      totalStudyDays: activeStudyDateSet.size,
+    };
+
+    const dueTodayCount = formattedAssignments.filter((a) => {
+      if (a.passed) return false;
+      const openMs = Date.parse(a.openAt);
+      const dueMs = Date.parse(a.effectiveDueAt);
+      if (!Number.isFinite(dueMs) || dueMs < nowMs) return false;
+      if (Number.isFinite(openMs) && openMs > nowMs) return false;
+      return formatVnDateTime(new Date(dueMs)).slice(0, 10) === todayKey;
+    }).length;
+
+    const maxExtensionsPerMonth = getRuntimeAcademicSettings().maxExtensionsPerMonth;
+    const remainingExtensionQuota = Math.max(0, maxExtensionsPerMonth - extensionsUsedThisMonth);
+
+    const activeMonthPenaltyPoints = Math.max(
+      0,
+      ((monthPenaltyDocs as any[]) || []).reduce((sum, p) => {
+        if (p?.isReversed) return sum;
+        const pts = Number(p?.deltaPoints ?? 0);
+        return pts > 0 ? sum + pts : sum;
+      }, 0),
+    );
+
+    const firstLesson = upcomingLessons[0];
+    const nextLesson = firstLesson
+      ? (() => {
+          const startMs = firstLesson.startAt ? Date.parse(firstLesson.startAt) : NaN;
+          const endMs = firstLesson.endAt ? Date.parse(firstLesson.endAt) : NaN;
+          const meetUnlocked =
+            Number.isFinite(startMs) &&
+            Number.isFinite(endMs) &&
+            nowMs >= startMs - 15 * 60_000 &&
+            nowMs <= endMs + 30 * 60_000;
+          return {
+            ...firstLesson,
+            meetUnlocked,
+            upcomingAfter: upcomingLessons.slice(1),
+          };
+        })()
+      : null;
+
     return {
       todayExercises,
       upcomingDeadlines,
       upcomingLessons,
       recentScores,
       bandJourney,
+      bandRoadmap,
       skillAverages,
+      streakSummary,
+      dueTodayCount,
+      remainingExtensionQuota,
+      activeMonthPenaltyPoints,
+      nextLesson,
+      todayDailyGoals: [],
       activePenaltiesCount,
       extensionsUsedThisMonth,
-      maxExtensionsPerMonth: getRuntimeAcademicSettings().maxExtensionsPerMonth,
+      maxExtensionsPerMonth,
       unreadNotificationsCount,
     };
   }
@@ -718,10 +874,13 @@ export class DashboardService {
         unreadNotificationsCount,
         recentAssignments: [],
         upcomingLessons: [],
+        atRiskStudents: [],
+        unscheduledNextWeekCourses: [],
+        classBandOverview: [],
       };
     }
 
-    const [scopedCounts, lessonDocs] = await Promise.all([
+    const [scopedCounts, lessonDocs, activeEnrollments, allCourseLessons] = await Promise.all([
       this.getTeacherScopedData(teacher, courseIds, true),
       leanIfAvailable(
         this.lessonModel
@@ -734,6 +893,33 @@ export class DashboardService {
           .sort({ startAt: 1 })
           .limit(10),
       ).exec(),
+      typeof this.enrollmentModel?.find === 'function'
+        ? (() => {
+            const q = this.enrollmentModel.find({
+              courseId: { $in: courseIds },
+              status: EnrollmentStatus.ACTIVE,
+            });
+            const pop =
+              typeof (q as any)?.populate === 'function'
+                ? (q as any).populate('studentId', 'fullName email')
+                : q;
+            return this.execQuery<any[]>(leanIfAvailable(pop));
+          })()
+        : Promise.resolve([]),
+      typeof this.lessonModel?.find === 'function'
+        ? (() => {
+            const q = this.lessonModel.find({
+              courseId: { $in: courseIds },
+              deletedAt: null,
+              status: { $ne: LessonStatus.CANCELLED },
+            });
+            const sel =
+              typeof (q as any)?.select === 'function'
+                ? (q as any).select('courseId status deletedAt absentStudentIds')
+                : q;
+            return this.execQuery<any[]>(leanIfAvailable(sel));
+          })()
+        : Promise.resolve([]),
     ]);
 
     const courseTitleMap = new Map<string, string>();
@@ -817,6 +1003,16 @@ export class DashboardService {
       }),
     );
 
+    const { atRiskStudents, unscheduledNextWeekCourses, classBandOverview } =
+      await this.buildTeacherInsights({
+        courses,
+        courseTitleMap,
+        courseAssignments: scopedCounts.courseAssignments,
+        activeEnrollments: activeEnrollments || [],
+        allCourseLessons: allCourseLessons || [],
+        now,
+      });
+
     return {
       activeCoursesCount,
       pendingExtensionsCount: scopedCounts.pendingExtensionsCount,
@@ -825,6 +1021,403 @@ export class DashboardService {
       unreadNotificationsCount,
       recentAssignments,
       upcomingLessons,
+      atRiskStudents,
+      unscheduledNextWeekCourses,
+      classBandOverview,
+    };
+  }
+
+  private async buildTeacherInsights(params: {
+    courses: any[];
+    courseTitleMap: Map<string, string>;
+    courseAssignments: any[];
+    activeEnrollments: any[];
+    allCourseLessons: any[];
+    now: Date;
+  }) {
+    const {
+      courses,
+      courseTitleMap,
+      courseAssignments,
+      activeEnrollments,
+      allCourseLessons,
+      now,
+    } = params;
+    const nowMs = now.getTime();
+    const todayVn = formatVnDateTime(now).slice(0, 10);
+    const [ty, tm, td] = todayVn.split('-').map(Number);
+    const todayUtcDay = new Date(Date.UTC(ty, tm - 1, td)).getUTCDay();
+    const daysUntilNextMonday = todayUtcDay === 0 ? 1 : 8 - todayUtcDay;
+    const nextWeekStartKey = shiftVnDate(todayVn, daysUntilNextMonday);
+    const nextWeekEndKey = shiftVnDate(nextWeekStartKey, 6);
+    const fmtShort = (key: string) => `${key.slice(8, 10)}/${key.slice(5, 7)}`;
+    const weekLabel = `${fmtShort(nextWeekStartKey)} - ${fmtShort(nextWeekEndKey)}`;
+
+    const scheduledCourseIdsNextWeek = new Set<string>();
+    const assignmentToCourseMap = new Map<string, string>();
+    const assignmentIds: Types.ObjectId[] = [];
+    for (const asg of courseAssignments || []) {
+      const asgId = extractObjectId(asg?._id);
+      const cid = extractObjectId(asg?.courseId);
+      if (asgId && cid) {
+        assignmentToCourseMap.set(asgId, cid);
+      }
+      if (asg?._id) {
+        assignmentIds.push(asg._id as Types.ObjectId);
+      }
+      if (asg?.status === 'archived' || asg?.status === 'draft') continue;
+      const dateKey =
+        typeof asg?.assignedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asg.assignedDate)
+          ? asg.assignedDate
+          : asg?.openAt
+            ? formatVnDateTime(new Date(asg.openAt)).slice(0, 10)
+            : '';
+      if (cid && dateKey >= nextWeekStartKey && dateKey <= nextWeekEndKey) {
+        scheduledCourseIdsNextWeek.add(cid);
+      }
+    }
+
+    const unscheduledNextWeekCourses: Array<{
+      courseId: string;
+      courseTitle: string;
+      weekLabel: string;
+    }> = [];
+    for (const c of courses) {
+      const cid = extractObjectId(c?._id);
+      if (!cid) continue;
+      if (c?.startAt && formatVnDateTime(new Date(c.startAt)).slice(0, 10) > nextWeekEndKey) {
+        continue;
+      }
+      if (!scheduledCourseIdsNextWeek.has(cid)) {
+        unscheduledNextWeekCourses.push({
+          courseId: cid,
+          courseTitle: courseTitleMap.get(cid) || c?.title || '',
+          weekLabel,
+        });
+      }
+    }
+
+    const studentNameMap = new Map<string, string>();
+    const studentIdsByCourse = new Map<string, Set<string>>();
+    const enrolledPairs: Array<{ studentId: string; courseId: string }> = [];
+    const seenPair = new Set<string>();
+    const studentObjectIdMap = new Map<string, Types.ObjectId>();
+
+    for (const enr of activeEnrollments) {
+      const cid = extractObjectId(enr?.courseId);
+      const sid = extractObjectId(enr?.studentId);
+      if (!cid || !sid || !courseTitleMap.has(cid)) continue;
+      if (enr?.studentId && typeof enr.studentId === 'object' && enr.studentId.fullName) {
+        studentNameMap.set(sid, String(enr.studentId.fullName));
+      }
+      if (!studentObjectIdMap.has(sid) && Types.ObjectId.isValid(sid)) {
+        studentObjectIdMap.set(sid, new Types.ObjectId(sid));
+      }
+      const cSet = studentIdsByCourse.get(cid) ?? new Set<string>();
+      cSet.add(sid);
+      studentIdsByCourse.set(cid, cSet);
+
+      const pairKey = `${cid}:${sid}`;
+      if (!seenPair.has(pairKey)) {
+        seenPair.add(pairKey);
+        enrolledPairs.push({ studentId: sid, courseId: cid });
+      }
+    }
+
+    const studentObjectIds = Array.from(studentObjectIdMap.values());
+    const missingNameIds = Array.from(studentObjectIdMap.entries())
+      .filter(([sid]) => !studentNameMap.has(sid))
+      .map(([, oid]) => oid);
+
+    const { startOfMonth, endOfMonth } = createVnMonthBounds(now);
+    const maxExtensionsPerMonth = getRuntimeAcademicSettings().maxExtensionsPerMonth;
+
+    const [
+      profiles,
+      monthExtensions,
+      studentAssignmentDocs,
+      failedAttempts,
+      fetchedUsers,
+    ] =
+      studentObjectIds.length === 0
+        ? [[], [], [], [], []]
+        : await Promise.all([
+            typeof this.studentProfileModel?.find === 'function'
+              ? this.execQuery<any[]>(
+                  leanIfAvailable(
+                    this.studentProfileModel.find({ userId: { $in: studentObjectIds } }),
+                  ),
+                )
+              : Promise.resolve([]),
+            typeof this.extensionModel?.find === 'function'
+              ? this.execQuery<any[]>(
+                  leanIfAvailable(
+                    this.extensionModel.find({
+                      studentId: { $in: studentObjectIds },
+                      createdAt: { $gte: startOfMonth, $lte: endOfMonth },
+                    }),
+                  ),
+                )
+              : Promise.resolve([]),
+            assignmentIds.length > 0 && typeof this.studentAssignmentModel?.find === 'function'
+              ? this.execQuery<any[]>(
+                  leanIfAvailable(
+                    this.studentAssignmentModel.find({
+                      assignmentId: { $in: assignmentIds },
+                      studentId: { $in: studentObjectIds },
+                    }),
+                  ),
+                )
+              : Promise.resolve([]),
+            this.examAttemptModel && typeof this.examAttemptModel.find === 'function'
+              ? this.execQuery<any[]>(
+                  leanIfAvailable(
+                    this.examAttemptModel.find({
+                      studentId: { $in: studentObjectIds },
+                      status: {
+                        $in: [
+                          AttemptStatus.SUBMITTED,
+                          AttemptStatus.AUTO_SUBMITTED,
+                          AttemptStatus.EXPIRED,
+                        ],
+                      },
+                      passed: false,
+                    }),
+                  ),
+                )
+              : Promise.resolve([]),
+            missingNameIds.length > 0 &&
+            this.userModel &&
+            typeof this.userModel.find === 'function'
+              ? (() => {
+                  const q = this.userModel.find({ _id: { $in: missingNameIds } });
+                  const sel =
+                    typeof (q as any)?.select === 'function'
+                      ? (q as any).select('fullName')
+                      : q;
+                  return this.execQuery<any[]>(leanIfAvailable(sel));
+                })()
+              : Promise.resolve([]),
+          ]);
+
+    for (const u of fetchedUsers || []) {
+      const uid = extractObjectId(u?._id);
+      if (uid && u?.fullName) {
+        studentNameMap.set(uid, String(u.fullName));
+      }
+    }
+
+    const profileMap = new Map<string, any>();
+    for (const p of profiles || []) {
+      const uid = extractObjectId(p?.userId);
+      if (uid) profileMap.set(uid, p);
+    }
+
+    const extensionsUsedMap = new Map<string, number>();
+    for (const ext of monthExtensions || []) {
+      const sid = extractObjectId(ext?.studentId);
+      if (sid) extensionsUsedMap.set(sid, (extensionsUsedMap.get(sid) ?? 0) + 1);
+    }
+
+    const saToCourseMap = new Map<string, string>();
+    const dueSoonCountMap = new Map<string, number>();
+    for (const sa of studentAssignmentDocs || []) {
+      const sid = extractObjectId(sa?.studentId);
+      const asgId = extractObjectId(sa?.assignmentId);
+      const saId = extractObjectId(sa?._id);
+      const cid = asgId ? assignmentToCourseMap.get(asgId) : undefined;
+      if (saId && cid) saToCourseMap.set(saId, cid);
+      if (!sid || !cid) continue;
+      if (
+        sa?.status === StudentAssignmentStatus.EXCUSED ||
+        sa?.status === StudentAssignmentStatus.PASSED ||
+        sa?.isTargetAchieved
+      ) {
+        continue;
+      }
+      const dueMs = sa?.effectiveDeadlineAt ? new Date(sa.effectiveDeadlineAt).getTime() : NaN;
+      if (Number.isFinite(dueMs) && dueMs >= nowMs && dueMs <= nowMs + 24 * 3600_000) {
+        const key = `${cid}:${sid}`;
+        dueSoonCountMap.set(key, (dueSoonCountMap.get(key) ?? 0) + 1);
+      }
+    }
+
+    const repeatedFailMap = new Map<string, number>();
+    const unscopedFailMap = new Map<string, number>();
+    for (const att of failedAttempts || []) {
+      if (att?.passed !== false) continue;
+      const sid = extractObjectId(att?.studentId);
+      if (!sid) continue;
+      const asgId = att?.assignmentId ? extractObjectId(att.assignmentId) : '';
+      const saId = att?.studentAssignmentId ? extractObjectId(att.studentAssignmentId) : '';
+      const cid =
+        (asgId ? assignmentToCourseMap.get(asgId) : undefined) ||
+        (saId ? saToCourseMap.get(saId) : undefined);
+      if (cid) {
+        const key = `${cid}:${sid}`;
+        repeatedFailMap.set(key, (repeatedFailMap.get(key) ?? 0) + 1);
+      } else {
+        unscopedFailMap.set(sid, (unscopedFailMap.get(sid) ?? 0) + 1);
+      }
+    }
+
+    const absenceCountMap = new Map<string, number>();
+    for (const lesson of allCourseLessons || []) {
+      if (lesson?.deletedAt || lesson?.status === LessonStatus.CANCELLED) continue;
+      const cid = extractObjectId(lesson?.courseId);
+      if (!cid) continue;
+      const absentList =
+        (lesson as { absentStudentIds?: unknown[] }).absentStudentIds ?? [];
+      for (const rawId of absentList) {
+        const sid = extractObjectId(rawId);
+        if (!sid) continue;
+        const key = `${cid}:${sid}`;
+        absenceCountMap.set(key, (absenceCountMap.get(key) ?? 0) + 1);
+      }
+    }
+
+    type AtRiskFlag = 'OUT_OF_EXTENSIONS' | 'REPEATED_FAIL' | 'HIGH_ABSENCE' | 'DUE_SOON';
+    const flagPriority: Record<AtRiskFlag, number> = {
+      OUT_OF_EXTENSIONS: 0,
+      HIGH_ABSENCE: 1,
+      REPEATED_FAIL: 2,
+      DUE_SOON: 3,
+    };
+
+    const atRiskStudents: Array<{
+      studentId: string;
+      fullName: string;
+      courseId: string;
+      courseTitle: string;
+      flag: AtRiskFlag;
+      detailLabel: string;
+    }> = [];
+
+    for (const { studentId, courseId } of enrolledPairs) {
+      const fullName = studentNameMap.get(studentId) || 'Học viên';
+      const courseTitle = courseTitleMap.get(courseId) || '';
+      const pairKey = `${courseId}:${studentId}`;
+
+      const extUsed = extensionsUsedMap.get(studentId) ?? 0;
+      if (maxExtensionsPerMonth > 0 && extUsed >= maxExtensionsPerMonth) {
+        atRiskStudents.push({
+          studentId,
+          fullName,
+          courseId,
+          courseTitle,
+          flag: 'OUT_OF_EXTENSIONS',
+          detailLabel: `${extUsed}/${maxExtensionsPerMonth} lần gia hạn tháng này`,
+        });
+      }
+
+      const failCount =
+        (repeatedFailMap.get(pairKey) ?? 0) + (unscopedFailMap.get(studentId) ?? 0);
+      if (failCount >= 3) {
+        atRiskStudents.push({
+          studentId,
+          fullName,
+          courseId,
+          courseTitle,
+          flag: 'REPEATED_FAIL',
+          detailLabel: `${failCount} lần làm chưa đạt`,
+        });
+      }
+
+      const absenceCount = absenceCountMap.get(pairKey) ?? 0;
+      if (absenceCount >= 3) {
+        atRiskStudents.push({
+          studentId,
+          fullName,
+          courseId,
+          courseTitle,
+          flag: 'HIGH_ABSENCE',
+          detailLabel: `Vắng ${absenceCount} buổi`,
+        });
+      }
+
+      const dueSoonCount = dueSoonCountMap.get(pairKey) ?? 0;
+      if (dueSoonCount > 0) {
+        atRiskStudents.push({
+          studentId,
+          fullName,
+          courseId,
+          courseTitle,
+          flag: 'DUE_SOON',
+          detailLabel:
+            dueSoonCount === 1
+              ? '1 bài sắp đến hạn trong 24h'
+              : `${dueSoonCount} bài sắp đến hạn trong 24h`,
+        });
+      }
+    }
+
+    atRiskStudents.sort((a, b) => flagPriority[a.flag] - flagPriority[b.flag]);
+    const cappedAtRisk = atRiskStudents.slice(0, 50);
+
+    const avgOrNull = (vals: number[]): number | null =>
+      vals.length === 0
+        ? null
+        : Math.round((vals.reduce((s, v) => s + v, 0) / vals.length) * 10) / 10;
+
+    const classBandOverview = courses.map((c: any) => {
+      const cid = extractObjectId(c?._id);
+      const sids = Array.from(studentIdsByCourse.get(cid) ?? []);
+      const entryVals: number[] = [];
+      const currentVals: number[] = [];
+      const targetVals: number[] = [];
+      const bucketCounts: Record<string, number> = {
+        '< 5.0': 0,
+        '5.0 - 5.5': 0,
+        '6.0 - 6.5': 0,
+        '7.0 - 7.5': 0,
+        '8.0+': 0,
+      };
+
+      for (const sid of sids) {
+        const p = profileMap.get(sid);
+        if (typeof p?.entryBand === 'number') entryVals.push(p.entryBand);
+        if (typeof p?.currentBand === 'number') {
+          currentVals.push(p.currentBand);
+          if (p.currentBand < 5.0) bucketCounts['< 5.0'] += 1;
+          else if (p.currentBand < 6.0) bucketCounts['5.0 - 5.5'] += 1;
+          else if (p.currentBand < 7.0) bucketCounts['6.0 - 6.5'] += 1;
+          else if (p.currentBand < 8.0) bucketCounts['7.0 - 7.5'] += 1;
+          else bucketCounts['8.0+'] += 1;
+        }
+        if (typeof p?.targetBand === 'number') targetVals.push(p.targetBand);
+      }
+
+      const entryAvg =
+        entryVals.length > 0
+          ? avgOrNull(entryVals)
+          : typeof c?.startBand === 'number'
+            ? c.startBand
+            : null;
+      const currentAvg = avgOrNull(currentVals);
+      const targetAvg =
+        targetVals.length > 0
+          ? avgOrNull(targetVals)
+          : typeof c?.targetBand === 'number'
+            ? c.targetBand
+            : null;
+
+      return {
+        courseId: cid,
+        courseTitle: courseTitleMap.get(cid) || c?.title || '',
+        entryAvg,
+        currentAvg,
+        targetAvg,
+        buckets: Object.entries(bucketCounts).map(([bandLabel, count]) => ({
+          bandLabel,
+          count,
+        })),
+      };
+    });
+
+    return {
+      atRiskStudents: cappedAtRisk,
+      unscheduledNextWeekCourses,
+      classBandOverview,
     };
   }
 
@@ -857,6 +1450,8 @@ export class DashboardService {
         timezone: 'Asia/Ho_Chi_Minh',
       },
       targetBand: profile?.targetBand ?? 7.0,
+      entryBand: profile?.entryBand ?? null,
+      currentBand: profile?.currentBand ?? null,
       enrolledCoursesCount,
       activePenaltiesCount,
       extensionsUsedThisMonth,

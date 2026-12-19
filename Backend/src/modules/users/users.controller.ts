@@ -77,6 +77,28 @@ export class UsersController {
     return this.usersService.listActiveTeachers(search);
   }
 
+  @Get('students/roster')
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  @ApiOperation({ summary: 'List 7-column student roster metrics scoped to teacher courses' })
+  @ApiQuery({ name: 'courseId', required: false, type: String })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async listTeacherStudentRoster(
+    @CurrentUser() actor: UserDocument,
+    @Query('courseId') courseId?: string,
+    @Query('search') search?: string,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page = 1,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit = 20,
+  ) {
+    return this.usersService.getTeacherStudentRoster(actor, {
+      courseId,
+      search,
+      page,
+      limit,
+    });
+  }
+
   @Get('me')
   @ApiOperation({ summary: 'Get own profile' })
   async getMe(@CurrentUser() user: UserDocument) {

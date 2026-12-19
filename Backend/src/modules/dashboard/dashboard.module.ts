@@ -39,6 +39,12 @@ import {
 import { TeacherProfile, TeacherProfileSchema } from 'src/database/schemas/teacher-profile.schema';
 import { Exercise, ExerciseSchema } from 'src/database/schemas/exercise.schema';
 import { ExamTest, ExamTestSchema } from 'src/database/schemas/exam-test.schema';
+import { ExamAttempt, ExamAttemptSchema } from 'src/database/schemas/exam-attempt.schema';
+import {
+  StudentStudyDaily,
+  StudentStudyDailySchema,
+} from 'src/database/schemas/student-study-daily.schema';
+import { User, UserSchema } from 'src/database/schemas/user.schema';
 
 @Module({
   imports: [
@@ -56,6 +62,9 @@ import { ExamTest, ExamTestSchema } from 'src/database/schemas/exam-test.schema'
       { name: TeacherProfile.name, schema: TeacherProfileSchema },
       { name: Exercise.name, schema: ExerciseSchema },
       { name: ExamTest.name, schema: ExamTestSchema },
+      { name: ExamAttempt.name, schema: ExamAttemptSchema },
+      { name: StudentStudyDaily.name, schema: StudentStudyDailySchema },
+      { name: User.name, schema: UserSchema },
     ]),
   ],
   controllers: [DashboardController],
