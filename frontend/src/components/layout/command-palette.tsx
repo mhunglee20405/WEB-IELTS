@@ -49,7 +49,7 @@ interface PaletteEntry {
   kind: "route" | "action";
 }
 
-function normalizeSearchText(input: string): string {
+export function normalizeSearchText(input: string): string {
   return input
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -238,7 +238,7 @@ export function CommandPalette({
         }
       }}
       onClick={handleBackdropClick}
-      className="lms-dialog max-w-lg overflow-hidden rounded-[2px] border border-[#E2E0E8] p-0 shadow-2xl dark:border-[#2B2936]"
+      className="lms-dialog max-w-lg overflow-hidden rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-0 text-[var(--text-primary)] shadow-2xl"
     >
       {open ? (
         <div onKeyDown={handleKeyDown} className="flex max-h-[75dvh] flex-col">
@@ -246,8 +246,8 @@ export function CommandPalette({
             Bảng điều hướng nhanh
           </h2>
 
-          <div className="flex items-center gap-2.5 border-b border-[#E2E0E8] px-4 py-3 dark:border-[#2B2936]">
-            <Search className="h-4 w-4 shrink-0 text-[#5538EE] dark:text-[#A998FF]" aria-hidden="true" />
+          <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
+            <Search className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" aria-hidden="true" />
             <input
               ref={inputRef}
               type="search"
@@ -258,13 +258,13 @@ export function CommandPalette({
               }}
               placeholder="Tìm trang hoặc thao tác nhanh (hỗ trợ tiếng Việt không dấu)..."
               aria-label="Nhập tên trang hoặc lệnh cần mở nhanh"
-              className="w-full border-0 bg-transparent text-sm text-black placeholder:text-[#66636F] focus:outline-none dark:text-white dark:placeholder:text-[#A5A2B2]"
+              className="w-full border-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
             <button
               type="button"
               onClick={onClose}
               aria-label="Đóng bảng tìm nhanh"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] text-[#66636F] hover:bg-[#ECE9FD] hover:text-black dark:text-[#A5A2B2] dark:hover:bg-[#22202B] dark:hover:text-white"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-none text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -272,7 +272,7 @@ export function CommandPalette({
 
           <div className="lms-scroll-pane flex-1 overflow-y-auto p-2">
             {entries.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="py-8 text-center text-xs text-[var(--text-muted)]">
                 Không tìm thấy mục nào khớp với &ldquo;{query}&rdquo;.
               </div>
             ) : (
@@ -285,7 +285,7 @@ export function CommandPalette({
                   return (
                     <li key={entry.id}>
                       {showGroup ? (
-                        <div className="px-2.5 pt-2 pb-1 text-xs font-medium text-[#66636F] select-none dark:text-[#A5A2B2]">
+                        <div className="px-2.5 pt-2 pb-1 text-xs font-medium text-[var(--text-muted)] select-none">
                           {entry.group}
                         </div>
                       ) : null}
@@ -299,10 +299,10 @@ export function CommandPalette({
                           onMouseEnter={() => setActiveIndex(idx)}
                           onClick={onClose}
                           className={cn(
-                            "flex items-center justify-between gap-3 rounded-[2px] px-3 py-2 text-sm font-medium no-underline transition-colors",
+                            "flex items-center justify-between gap-3 rounded-none px-3 py-2 text-sm font-medium no-underline transition-colors",
                             isHighlighted
-                              ? "bg-[#5538EE] text-white"
-                              : "text-black hover:bg-[#ECE9FD] dark:text-white dark:hover:bg-[#22202B]",
+                              ? "bg-[var(--brand-primary)] text-white"
+                              : "text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
                           )}
                         >
                           <span className="flex items-center gap-2.5 truncate">
@@ -312,7 +312,7 @@ export function CommandPalette({
                             />
                             <span className="truncate">{entry.label}</span>
                             {entry.isActive ? (
-                              <span className="rounded-[2px] border border-current px-1.5 py-0.5 text-[11px] font-medium">
+                              <span className="rounded-none border border-current px-1.5 py-0.5 text-[11px] font-medium">
                                 Hiện tại
                               </span>
                             ) : null}
@@ -334,10 +334,10 @@ export function CommandPalette({
                           onMouseEnter={() => setActiveIndex(idx)}
                           onClick={() => entry.onSelect?.()}
                           className={cn(
-                            "flex w-full items-center justify-between gap-3 rounded-[2px] px-3 py-2 text-left text-sm font-medium transition-colors",
+                            "flex w-full items-center justify-between gap-3 rounded-none px-3 py-2 text-left text-sm font-medium transition-colors",
                             isHighlighted
-                              ? "bg-[#5538EE] text-white"
-                              : "text-black hover:bg-[#ECE9FD] dark:text-white dark:hover:bg-[#22202B]",
+                              ? "bg-[var(--brand-primary)] text-white"
+                              : "text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
                           )}
                         >
                           <span className="flex items-center gap-2.5 truncate">
@@ -373,7 +373,7 @@ export function CommandPalette({
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-[#E2E0E8] bg-[#F5F5F5] px-4 py-2 text-xs text-[#66636F] dark:border-[#2B2936] dark:bg-[#17161C] dark:text-[#A5A2B2]">
+          <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--surface-page)] px-4 py-2 text-xs text-[var(--text-muted)]">
             <span>↑↓ Di chuyển • Enter Mở nhanh • Esc Đóng</span>
             <span className="font-mono font-semibold">Ctrl+K</span>
           </div>

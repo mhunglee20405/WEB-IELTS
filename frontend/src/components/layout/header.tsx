@@ -1,19 +1,32 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  ArrowRight,
   Bell,
   Clock,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  X,
 } from "lucide-react";
-import { ThemeToggle } from "@/components/theme/theme-provider";
+import { ThemeSwitcherSegmented, ThemeToggle } from "@/components/theme/theme-provider";
 import { RiseLogo } from "@/components/ui/rise-logo";
 import { formatVnHeaderClock } from "@/lib/time/vn-clock";
 import { cn } from "@/lib/utils/cn";
+import { normalizeSearchText } from "./command-palette";
+import type { NavItem } from "./sidebar";
 
 const emptySubscribe = () => () => { };
 const CLOCK_REFRESH_INTERVAL_MS = 15_000;
@@ -22,6 +35,8 @@ export interface HeaderProps {
   brandLabel?: string;
   roleLabel?: string;
   userName?: string;
+  navItems?: readonly NavItem[];
+  pathname?: string;
   unreadNotificationsCount?: number;
   notificationsHref?: string;
   headerActions?: ReactNode;
@@ -36,14 +51,15 @@ export interface HeaderProps {
 }
 
 /**
- * RISE IELTS Brand Identity 2.0 Stationary Header.
- * Follows LMS ratio (Sáng 85 · Đen 10 · Iris 5): clean White surface on Light mode
- * (#17161C on Dark) with crisp #E2E0E8 divider and pure Ink left brand rail.
+ * RISE IELTS 4.0 In-Main Topbar.
+ * Sits inside the right-hand main column beside the full-height 232px sidebar.
+ * Provides inline instant global search dropdown, 3-theme segmented switcher,
+ * live VN clock, and notification bell with square Brand Primary unread badge.
  */
 export function Header({
   brandLabel = "RISE IELTS",
-  roleLabel,
-  userName,
+  navItems = [],
+  pathname = "",
   unreadNotificationsCount = 0,
   notificationsHref,
   headerActions,
@@ -62,6 +78,20 @@ export function Header({
     () => false,
   );
   const [now, setNow] = useState<Date>(() => new Date());
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [prevPath, setPrevPath] = useState(pathname);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+  const optionRefs = useRef<Array<HTMLAnchorElement | null>>([]);
+  const listboxId = useId();
+
+  if (prevPath !== pathname) {
+    setPrevPath(pathname);
+    if (searchOpen) setSearchOpen(false);
+    if (searchQuery) setSearchQuery("");
+    if (activeIndex !== 0) setActiveIndex(0);
+  }
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -72,18 +102,79 @@ export function Header({
     };
   }, []);
 
+  useEffect(() => {
+    if (!searchOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [searchOpen]);
+
+  const filteredItems = useMemo(() => {
+    const normalized = normalizeSearchText(searchQuery);
+    if (!normalized) {
+      return navItems;
+    }
+    return navItems.filter((item) => {
+      const target = normalizeSearchText(`${item.label} ${item.group ?? ""} ${item.href}`);
+      return target.includes(normalized);
+    });
+  }, [navItems, searchQuery]);
+
+  const clampedIndex =
+    filteredItems.length > 0 ? Math.min(activeIndex, filteredItems.length - 1) : 0;
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      if (searchOpen) {
+        event.preventDefault();
+        setSearchOpen(false);
+      }
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (!searchOpen) {
+        setSearchOpen(true);
+        setActiveIndex(0);
+        return;
+      }
+      if (filteredItems.length > 0) {
+        const next = (clampedIndex + 1) % filteredItems.length;
+        setActiveIndex(next);
+      }
+      return;
+    }
+    if (event.key === "ArrowUp" && searchOpen && filteredItems.length > 0) {
+      event.preventDefault();
+      const prev = (clampedIndex - 1 + filteredItems.length) % filteredItems.length;
+      setActiveIndex(prev);
+      return;
+    }
+    if (event.key === "Enter" && searchOpen && filteredItems.length > 0) {
+      event.preventDefault();
+      optionRefs.current[clampedIndex]?.click();
+    }
+  };
+
   const formattedClock = isClient ? formatVnHeaderClock(now) : null;
 
   return (
     <header
       data-scrolled={scrolled ? "true" : "false"}
       className={cn(
-        "sticky top-0 z-20 h-14 w-full shrink-0 border-b border-[#E2E0E8] bg-white text-black dark:border-[#2B2936] dark:bg-[#17161C] dark:text-white",
+        "sticky top-0 z-20 h-16 w-full shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]",
         className,
       )}
     >
-      <div className="flex h-full w-full items-center justify-between gap-3 px-4 sm:px-6">
-        <div className="flex items-center gap-3">
+      <div className="mx-auto flex h-full w-full max-w-[1640px] items-center justify-between gap-3 px-4 md:px-6 lg:px-8">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
           {onOpenDrawer ? (
             <button
               type="button"
@@ -91,7 +182,7 @@ export function Header({
               aria-expanded={drawerOpen}
               aria-controls={drawerId}
               aria-label="Mở menu điều hướng"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-black hover:border-black hover:bg-[#ECE9FD] lg:hidden dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-white dark:hover:border-[#A998FF]"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--text-primary)] hover:bg-[var(--surface-muted)] lg:hidden"
             >
               <Menu className="h-4 w-4" aria-hidden={true} />
             </button>
@@ -104,7 +195,7 @@ export function Header({
               aria-expanded={!sidebarCollapsed}
               aria-label={sidebarCollapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"}
               title={sidebarCollapsed ? "Mở rộng menu (Ctrl+B)" : "Thu gọn menu (Ctrl+B)"}
-              className="hidden h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-[#47454F] hover:border-black hover:bg-[#ECE9FD] hover:text-black lg:inline-flex dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:text-white"
+              className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--text-primary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)] lg:inline-flex"
             >
               {sidebarCollapsed ? (
                 <PanelLeftOpen className="h-4 w-4" aria-hidden={true} />
@@ -117,36 +208,144 @@ export function Header({
           <Link
             href="/"
             aria-label={brandLabel}
-            className="flex items-center gap-2.5 text-black no-underline dark:text-white"
+            className="flex shrink-0 items-center text-[var(--text-primary)] no-underline lg:hidden"
           >
             <RiseLogo size="sm" tone="auto" />
-            {brandLabel !== "RISE IELTS" ? (
-              <span className="hidden text-xs font-medium text-[#47454F] xl:inline dark:text-[#C9C7D1]">
-                {brandLabel}
-              </span>
-            ) : null}
           </Link>
 
-          {roleLabel ? (
-            <span className="hidden rounded-[2px] bg-[#ECE9FD] px-2.5 py-0.5 text-xs font-medium text-[#3A22C4] sm:inline-flex dark:bg-[#5538EE]/25 dark:text-[#A998FF]">
-              {roleLabel}
-            </span>
-          ) : null}
+          <div
+            ref={searchContainerRef}
+            className="relative hidden min-w-0 flex-1 max-w-[440px] sm:flex"
+          >
+            <div className="flex h-[44px] w-full items-center gap-2 rounded-none border border-[var(--border-input)] bg-[var(--surface-page)] px-3 transition-colors focus-within:border-[var(--focus-ring)] focus-within:bg-[var(--surface-card)]">
+              <Search
+                className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                aria-hidden={true}
+              />
+              <input
+                type="search"
+                role="combobox"
+                aria-expanded={searchOpen}
+                aria-controls={searchOpen ? listboxId : undefined}
+                aria-autocomplete="list"
+                aria-activedescendant={
+                  searchOpen && filteredItems[clampedIndex]
+                    ? `${listboxId}-opt-${clampedIndex}`
+                    : undefined
+                }
+                aria-label="Tìm nhanh trang, khóa học, bài tập"
+                value={searchQuery}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value);
+                  setSearchOpen(true);
+                  setActiveIndex(0);
+                }}
+                onFocus={() => {
+                  if (searchQuery.trim().length > 0) {
+                    setSearchOpen(true);
+                  }
+                }}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Tìm trang, khóa học, bài tập..."
+                className="w-full min-w-0 rounded-none border-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setActiveIndex(0);
+                  }}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-none text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden={true} />
+                </button>
+              ) : null}
+              {onOpenCommandPalette ? (
+                <button
+                  type="button"
+                  onClick={onOpenCommandPalette}
+                  title="Mở bảng tìm nhanh (Ctrl+K)"
+                  className="hidden shrink-0 items-center gap-1 rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--brand-primary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)] md:inline-flex"
+                >
+                  <span className="sr-only">Tìm nhanh</span>{" "}
+                  <kbd className="font-mono text-[10px] font-medium">Ctrl K</kbd>
+                </button>
+              ) : null}
+            </div>
+
+            {searchOpen ? (
+              <div
+                id={listboxId}
+                role="listbox"
+                aria-label="Kết quả tìm kiếm nhanh"
+                className="absolute inset-x-0 top-full z-40 mt-1 max-h-80 overflow-y-auto rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-1.5 shadow-lg"
+              >
+                {filteredItems.length === 0 ? (
+                  <div
+                    role="status"
+                    className="px-3 py-6 text-center text-sm text-[var(--text-muted)]"
+                  >
+                    Không tìm thấy kết quả phù hợp
+                  </div>
+                ) : (
+                  filteredItems.map((item, idx) => {
+                    const isHighlighted = idx === clampedIndex;
+                    return (
+                      <Link
+                        key={item.href}
+                        id={`${listboxId}-opt-${idx}`}
+                        ref={(el) => {
+                          optionRefs.current[idx] = el;
+                        }}
+                        href={item.href}
+                        role="option"
+                        aria-selected={isHighlighted}
+                        onMouseEnter={() => setActiveIndex(idx)}
+                        onClick={() => {
+                          setSearchOpen(false);
+                          setSearchQuery("");
+                        }}
+                        className={cn(
+                          "flex items-center justify-between gap-2 rounded-none px-3 py-2 text-sm font-medium no-underline transition-colors",
+                          isHighlighted
+                            ? "bg-[var(--brand-primary)] text-white"
+                            : "text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-2 truncate">
+                          <span className="truncate">{item.label}</span>
+                          {item.group ? (
+                            <span
+                              className={cn(
+                                "shrink-0 text-xs font-normal",
+                                isHighlighted ? "text-white/80" : "text-[var(--text-muted)]",
+                              )}
+                            >
+                              {item.group}
+                            </span>
+                          ) : null}
+                        </span>
+                        <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+                      </Link>
+                    );
+                  })
+                )}
+              </div>
+            ) : null}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-2.5">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
           {onOpenCommandPalette ? (
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              title="Tìm nhanh trang (Ctrl+K)"
-              className="hidden h-9 items-center gap-2 rounded-[2px] border border-[#C9C7D1] bg-[#F5F5F5] px-2.5 text-xs font-medium text-[#47454F] hover:border-[#5538EE] hover:bg-[#ECE9FD] hover:text-black md:inline-flex dark:border-[#3E3B4D] dark:bg-[#22202B] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:text-white"
+              aria-label="Mở tìm kiếm nhanh"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--text-primary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)] sm:hidden"
             >
-              <Search className="h-3.5 w-3.5" aria-hidden={true} />
-              <span className="sr-only xl:not-sr-only">Tìm nhanh</span>{" "}
-              <kbd className="rounded-[2px] border border-[#C9C7D1] bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#47454F] dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1]">
-                Ctrl K
-              </kbd>
+              <Search className="h-4 w-4" aria-hidden={true} />
             </button>
           ) : null}
 
@@ -154,19 +353,20 @@ export function Header({
             <span
               data-testid="vn-live-clock"
               aria-label={`Giờ Việt Nam: ${formattedClock}`}
-              className="hidden items-center gap-1.5 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-2.5 py-1.5 text-xs font-medium text-[#47454F] tabular-nums sm:inline-flex dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]"
+              className="hidden items-center gap-1.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-2.5 py-2 text-xs font-medium text-[var(--text-secondary)] tabular-nums 2xl:inline-flex"
             >
-              <Clock className="h-3.5 w-3.5 shrink-0 text-[#66636F] dark:text-[#A5A2B2]" aria-hidden={true} />
+              <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden={true} />
               <span>{formattedClock}</span>
             </span>
           ) : (
             <span
               aria-hidden={true}
-              className="hidden h-7 w-52 rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] sm:inline-flex dark:border-[#2B2936] dark:bg-[#22202B]"
+              className="hidden h-8 w-48 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] 2xl:inline-flex"
             />
           )}
 
-          <ThemeToggle />
+          <ThemeSwitcherSegmented compact className="hidden sm:inline-flex" />
+          <ThemeToggle className="sm:hidden" />
 
           {notificationsHref ? (
             <Link
@@ -176,21 +376,18 @@ export function Header({
                   ? `Thông báo, ${unreadNotificationsCount} chưa đọc`
                   : "Thông báo"
               }
-              className="relative inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-[#47454F] hover:border-black hover:bg-[#ECE9FD] hover:text-black dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:text-white"
+              className="relative inline-flex h-10 w-10 items-center justify-center rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:border-[var(--text-primary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
             >
               <Bell className="h-4 w-4" aria-hidden={true} />
               {unreadNotificationsCount > 0 ? (
-                <span className="absolute -top-1.5 -right-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[#B3261E] px-1 text-[10px] font-semibold text-white">
+                <span
+                  data-testid="notification-unread-badge"
+                  className="absolute -top-1.5 -right-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-none bg-[var(--brand-primary)] px-1 text-[10px] leading-none font-semibold text-white tabular-nums"
+                >
                   {unreadNotificationsCount > 99 ? "99+" : unreadNotificationsCount}
                 </span>
               ) : null}
             </Link>
-          ) : null}
-
-          {userName ? (
-            <span className="hidden max-w-[160px] truncate text-xs font-medium text-black sm:inline dark:text-white">
-              {userName}
-            </span>
           ) : null}
 
           {headerActions}

@@ -92,10 +92,10 @@ describe("Phase 5 Teacher & Admin Portals", () => {
     mockRefresh.mockReset();
   });
 
-  it("renders /teacher/dashboard with KPI counters, notification link, and upcoming lessons without manual extension approval", async () => {
+  it("renders /teacher/dashboard with KPI counters, notification link, and upcoming lessons while exposing /teacher/extensions in teacher nav", async () => {
     expect(
       getPortalNavItems("teacher").some((item) => item.href === "/teacher/extensions"),
-    ).toBe(false);
+    ).toBe(true);
 
     renderWithQuery(<TeacherDashboardPage />);
 

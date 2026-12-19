@@ -12,11 +12,12 @@ import {
   type ReactNode,
   type UIEvent,
 } from "react";
+import Link from "next/link";
 import { X } from "lucide-react";
 import { RiseLogo } from "@/components/ui/rise-logo";
 import { CommandPalette } from "./command-palette";
 import { Header } from "./header";
-import { Sidebar, SidebarNav, type NavItem } from "./sidebar";
+import { getInitialsMonogram, Sidebar, SidebarNav, type NavItem } from "./sidebar";
 import { Footer } from "./footer";
 
 export type { NavItem };
@@ -25,6 +26,8 @@ export interface AppShellProps {
   brandLabel?: string;
   roleLabel?: string;
   userName?: string;
+  profileHref?: string;
+  sidebarFooterActions?: ReactNode;
   navItems: readonly NavItem[];
   unreadNotificationsCount?: number;
   notificationsHref?: string;
@@ -83,16 +86,18 @@ function writeSidebarCollapsed(next: boolean): void {
 }
 
 /**
- * Global App Shell / Dashboard Layout adhering to zero-layout-shift architecture:
- * 1. Root: `h-screen w-screen overflow-hidden flex flex-col`.
- * 2. Stationary Frosted Header with scroll-aware elevation & Ctrl+K Command Palette.
- * 3. Collapsible Desktop Sidebar (`w-56` <-> `w-16` icon rail, Ctrl+B).
- * 4. Exclusive Scroll Container `<main id="main-content">` with route transition.
+ * RISE IELTS 4.0 App Shell architecture:
+ * 1. Root: `h-screen w-screen overflow-hidden flex flex-row`.
+ * 2. Full-height theme-aware Left Sidebar (`w-[232px]` <-> `w-16` icon rail, Ctrl+B)
+ *    with `<RiseLogo tone="light" />` header and chamfered 2-letter monogram user footer.
+ * 3. Right column: In-main Topbar (`max-w-[1640px]`) + Exclusive Scroll Container `<main id="main-content">`.
  */
 export function AppShell({
   brandLabel = "RISE IELTS",
   roleLabel = "Học tập",
   userName,
+  profileHref,
+  sidebarFooterActions,
   navItems,
   unreadNotificationsCount = 0,
   notificationsHref,
@@ -185,9 +190,11 @@ export function AppShell({
     setMainScrolled((prev) => (prev === nextScrolled ? prev : nextScrolled));
   }, []);
 
+  const drawerMonogram = getInitialsMonogram(userName);
+
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#F5F5F5] text-black dark:bg-black dark:text-white">
-      {/* Top Route Transition Sweep Bar — Rise Iris (#5538EE) */}
+    <div className="relative flex h-screen w-screen flex-row overflow-hidden bg-[var(--surface-page)] text-[var(--text-primary)]">
+      {/* Top Route Transition Sweep Bar */}
       <div
         key={`route-sweep-${pathname}`}
         aria-hidden="true"
@@ -199,46 +206,49 @@ export function AppShell({
         Bỏ qua đến nội dung chính
       </a>
 
-      {/* Stationary Top Header */}
-      <Header
+      {/* Full-height Desktop Collapsible Left Sidebar (232px) */}
+      <Sidebar
         brandLabel={brandLabel}
-        roleLabel={roleLabel}
+        navItems={navItems}
+        pathname={pathname}
         userName={userName}
-        unreadNotificationsCount={unreadNotificationsCount}
-        notificationsHref={notificationsHref}
-        headerActions={headerActions}
-        onOpenDrawer={() => setDrawerOpen(true)}
-        drawerOpen={drawerOpen}
-        drawerId={drawerId}
-        sidebarCollapsed={sidebarCollapsed}
-        onToggleSidebar={toggleSidebarCollapsed}
-        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-        scrolled={mainScrolled}
+        roleLabel={roleLabel}
+        profileHref={profileHref}
+        footerActions={sidebarFooterActions}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={toggleSidebarCollapsed}
       />
 
-      {/* Main Body Wrapper */}
-      <div className="flex flex-1 min-h-0 w-full max-w-none overflow-hidden px-0">
-        {/* Desktop Collapsible Left Sidebar */}
-        <Sidebar
+      {/* Right-hand Main Column: In-Main Topbar + Exclusive vertical scroll area */}
+      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+        <Header
+          brandLabel={brandLabel}
+          roleLabel={roleLabel}
+          userName={userName}
           navItems={navItems}
           pathname={pathname}
-          userName={userName}
-          roleLabel={roleLabel}
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={toggleSidebarCollapsed}
+          unreadNotificationsCount={unreadNotificationsCount}
+          notificationsHref={notificationsHref}
+          headerActions={headerActions}
+          onOpenDrawer={() => setDrawerOpen(true)}
+          drawerOpen={drawerOpen}
+          drawerId={drawerId}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={toggleSidebarCollapsed}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          scrolled={mainScrolled}
         />
 
-        {/* Exclusive vertical scroll area */}
         <main
           id="main-content"
           tabIndex={-1}
           onScroll={handleMainScroll}
-          className="flex flex-1 flex-col h-full min-w-0 overflow-y-auto scroll-smooth"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth"
         >
-          {/* Inner content with full-width balanced padding and smooth page enter animation */}
+          {/* Inner content capped at 1640px matching Topbar edges */}
           <div
             key={pathname}
-            className="lms-page-enter w-full flex-1 px-4 py-5 md:px-6 md:py-6 lg:px-8 lg:py-6"
+            className="lms-page-enter mx-auto w-full max-w-[1640px] flex-1 px-4 py-5 md:px-6 md:py-6 lg:px-8 lg:py-6"
           >
             {children}
           </div>
@@ -267,8 +277,8 @@ export function AppShell({
         onClose={() => setDrawerOpen(false)}
         onClick={handleBackdropClick}
       >
-        <div className="flex h-full flex-col bg-black text-white">
-          <div className="flex h-14 items-center justify-between border-b border-[#22202B] px-4">
+        <div className="flex h-full flex-col bg-[var(--sidebar-bg)] text-white">
+          <div className="flex h-16 shrink-0 items-center justify-between border-b border-white/10 px-4">
             <h2 id={drawerTitleId} className="flex items-center">
               <RiseLogo size="sm" tone="light" />
               <span className="sr-only">{brandLabel}</span>
@@ -277,18 +287,64 @@ export function AppShell({
               type="button"
               onClick={() => setDrawerOpen(false)}
               aria-label="Đóng menu điều hướng"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-[#2B2936] bg-[#17161C] text-white hover:border-[#A998FF]"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-none border border-white/20 bg-white/10 text-white hover:border-[var(--accent-primary)]"
             >
               <X className="h-5 w-5" aria-hidden={true} />
             </button>
           </div>
-          <nav aria-label="Điều hướng di động" className="flex-1 overflow-y-auto">
+          <nav aria-label="Điều hướng di động" className="min-h-0 flex-1 overflow-y-auto">
             <SidebarNav
               navItems={navItems}
               pathname={pathname}
               onNavigate={() => setDrawerOpen(false)}
             />
           </nav>
+          {userName || roleLabel || sidebarFooterActions ? (
+            <div className="shrink-0 space-y-2 border-t border-white/10 px-4 py-3">
+              {userName || roleLabel ? (
+                profileHref ? (
+                  <Link
+                    href={profileHref}
+                    onClick={() => setDrawerOpen(false)}
+                    className="flex min-w-0 items-center gap-2.5 no-underline hover:opacity-90"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="rise-chamfer-8 inline-flex h-9 w-9 shrink-0 items-center justify-center bg-[var(--brand-primary)] text-xs font-semibold text-white"
+                    >
+                      {drawerMonogram}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      {userName ? (
+                        <p className="truncate text-sm font-medium text-white">{userName}</p>
+                      ) : null}
+                      {roleLabel ? (
+                        <p className="truncate text-xs text-[#A5A2B2]">{roleLabel}</p>
+                      ) : null}
+                    </div>
+                  </Link>
+                ) : (
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      className="rise-chamfer-8 inline-flex h-9 w-9 shrink-0 items-center justify-center bg-[var(--brand-primary)] text-xs font-semibold text-white"
+                    >
+                      {drawerMonogram}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      {userName ? (
+                        <p className="truncate text-sm font-medium text-white">{userName}</p>
+                      ) : null}
+                      {roleLabel ? (
+                        <p className="truncate text-xs text-[#A5A2B2]">{roleLabel}</p>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              ) : null}
+              {sidebarFooterActions ? <div>{sidebarFooterActions}</div> : null}
+            </div>
+          ) : null}
         </div>
       </dialog>
     </div>

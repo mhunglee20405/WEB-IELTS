@@ -1,9 +1,14 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  getDocumentTitleForPathname,
+  getPortalNavItems,
+  resolveNavGroup,
+} from "@/lib/auth/roles";
 import { AppShell, SIDEBAR_COLLAPSED_STORAGE_KEY } from "./app-shell";
 import { Header } from "./header";
-import { SidebarNav, type NavItem } from "./sidebar";
 import { Footer } from "./footer";
+import { getInitialsMonogram, SidebarNav, type NavItem } from "./sidebar";
 
 // Mock next/navigation
 vi.mock("next/navigation", () => ({
@@ -114,9 +119,9 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     expect(inactiveLink.className).toContain("font-medium");
     expect(activeLink.className).toContain("min-h-[44px]");
     expect(inactiveLink.className).toContain("min-h-[44px]");
-    // Active uses Brand 2.0 Rise Iris (#5538EE) chamfered highlight on Pure Ink (#000000) sidebar
-    expect(activeLink.className).toContain("bg-[#5538EE]");
-    expect(activeLink.className).toContain("rise-chamfer-sm");
+    // Active uses RISE 4.0 Brand Primary chamfered highlight (8px) on sidebar
+    expect(activeLink.className).toContain("bg-[var(--brand-primary)]");
+    expect(activeLink.className).toContain("rise-chamfer-8");
   });
 
   it("renders Footer with copyright and accessible contextual documentation links", () => {
@@ -144,7 +149,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     const aside = container.querySelector("aside");
     expect(aside).not.toBeNull();
     expect(aside).toHaveAttribute("data-collapsed", "false");
-    expect(aside?.className).toContain("w-56");
+    expect(aside?.className).toContain("w-[232px]");
 
     // Collapse via Header button
     const headerCollapseBtn = screen.getByRole("button", {
@@ -168,7 +173,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     fireEvent.click(sidebarExpandBtn);
 
     expect(aside).toHaveAttribute("data-collapsed", "false");
-    expect(aside?.className).toContain("w-56");
+    expect(aside?.className).toContain("w-[232px]");
     expect(window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe("0");
 
     // Ctrl+B toggles collapse when focus is outside input
@@ -236,6 +241,155 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     expect(document.documentElement.classList.contains("eye")).toBe(true);
     expect(document.documentElement.dataset.theme).toBe("eye");
     expect(window.localStorage.getItem("web_ielts_theme")).toBe("eye");
+  });
+
+  it("renders RISE 4.0 Student & Teacher group labels, routes, 232px theme-aware sidebar, and chamfered 2-letter monogram footer", () => {
+    const studentItems: NavItem[] = getPortalNavItems("student").map((item) => ({
+      href: item.href,
+      label: item.label,
+      group: resolveNavGroup("student", item.href),
+    }));
+    const teacherItems: NavItem[] = getPortalNavItems("teacher").map((item) => ({
+      href: item.href,
+      label: item.label,
+      group: resolveNavGroup("teacher", item.href),
+    }));
+
+    expect(getInitialsMonogram("Nguyễn Minh Anh")).toBe("MA");
+    expect(getInitialsMonogram("Trần Đức Minh")).toBe("DM");
+    expect(getInitialsMonogram("Anh Khoa")).toBe("AK");
+    expect(getInitialsMonogram("Admin")).toBe("AD");
+    expect(getInitialsMonogram(undefined)).toBe("RI");
+
+    expect(getDocumentTitleForPathname("/teacher/mock-exams")).toContain("Đề thi thử IELTS");
+
+    const { container, unmount } = render(
+      <AppShell
+        brandLabel="RISE IELTS"
+        roleLabel="Cổng Học viên"
+        userName="Nguyễn Minh Anh"
+        navItems={studentItems}
+      >
+        <div>Student Content</div>
+      </AppShell>,
+    );
+
+    const aside = container.querySelector("aside");
+    expect(aside?.className).toContain("w-[232px]");
+    expect(aside?.className).toContain("bg-[var(--sidebar-bg)]");
+
+    const desktopNav = screen.getByRole("navigation", { name: "Điều hướng chính" });
+    expect(within(desktopNav).getByText("Lớp học")).toBeInTheDocument();
+    expect(within(desktopNav).getByText("Luyện tập")).toBeInTheDocument();
+    expect(within(desktopNav).getByText("Hạn nộp")).toBeInTheDocument();
+    expect(within(desktopNav).getByText("Khác")).toBeInTheDocument();
+    expect(within(desktopNav).getByRole("link", { name: "Nghe chép" })).toHaveAttribute(
+      "href",
+      "/student/dictation",
+    );
+
+    const monogram = screen.getByTestId("sidebar-user-monogram");
+    expect(monogram).toHaveTextContent("MA");
+    expect(monogram.className).toContain("rise-chamfer-8");
+    unmount();
+
+    render(
+      <AppShell
+        brandLabel="RISE IELTS"
+        roleLabel="Cổng Giảng viên"
+        userName="Lê Mạnh Hùng"
+        navItems={teacherItems}
+      >
+        <div>Teacher Content</div>
+      </AppShell>,
+    );
+
+    const teacherNav = screen.getByRole("navigation", { name: "Điều hướng chính" });
+    expect(within(teacherNav).getByText("Lớp học")).toBeInTheDocument();
+    expect(within(teacherNav).getByText("Bài tập")).toBeInTheDocument();
+    expect(within(teacherNav).getByText("Ngân hàng đề")).toBeInTheDocument();
+    expect(within(teacherNav).getByRole("link", { name: "Đề thi thử" })).toHaveAttribute(
+      "href",
+      "/teacher/mock-exams",
+    );
+    expect(within(teacherNav).getByRole("link", { name: "Duyệt gia hạn" })).toHaveAttribute(
+      "href",
+      "/teacher/extensions",
+    );
+    expect(within(teacherNav).getByRole("link", { name: "Đề Reading, Listening" })).toHaveAttribute(
+      "href",
+      "/teacher/question-bank",
+    );
+    expect(within(teacherNav).getByRole("link", { name: "Bài nghe chép" })).toHaveAttribute(
+      "href",
+      "/teacher/dictation",
+    );
+    expect(screen.getByTestId("sidebar-user-monogram")).toHaveTextContent("MH");
+  });
+
+  it("filters navigation destinations immediately in the Topbar inline search dropdown and displays empty state when unmatched", () => {
+    const teacherItems: NavItem[] = getPortalNavItems("teacher").map((item) => ({
+      href: item.href,
+      label: item.label,
+      group: resolveNavGroup("teacher", item.href),
+    }));
+
+    render(
+      <Header
+        brandLabel="RISE IELTS"
+        roleLabel="Cổng Giảng viên"
+        navItems={teacherItems}
+        pathname="/teacher/dashboard"
+        onOpenCommandPalette={vi.fn()}
+      />,
+    );
+
+    const searchInput = screen.getByRole("combobox");
+    expect(searchInput.className).toContain("rounded-none");
+
+    fireEvent.change(searchInput, { target: { value: "thi thu" } });
+    const listbox = screen.getByRole("listbox", { name: /Kết quả tìm kiếm/i });
+    expect(within(listbox).getByRole("option", { name: /Đề thi thử/i })).toHaveAttribute(
+      "href",
+      "/teacher/mock-exams",
+    );
+
+    fireEvent.change(searchInput, { target: { value: "khong-ton-tai-xyz" } });
+    expect(screen.getByText("Không tìm thấy kết quả phù hợp")).toBeInTheDocument();
+
+    fireEvent.keyDown(searchInput, { key: "Escape" });
+    expect(screen.queryByRole("listbox", { name: /Kết quả tìm kiếm/i })).not.toBeInTheDocument();
+  });
+
+  it("renders 3-theme segmented switcher (Sáng, Tối, Bảo vệ mắt) and square brand unread notification badge in Topbar", () => {
+    render(
+      <Header
+        brandLabel="RISE IELTS"
+        roleLabel="Cổng Học viên"
+        unreadNotificationsCount={5}
+        notificationsHref="/student/notifications"
+        navItems={sampleNavItems}
+      />,
+    );
+
+    const switcher = screen.getByTestId("theme-switcher-segmented");
+    expect(within(switcher).getByRole("button", { name: "Sáng" })).toBeInTheDocument();
+    expect(within(switcher).getByRole("button", { name: "Tối" })).toBeInTheDocument();
+    const eyeOption = within(switcher).getByRole("button", { name: "Bảo vệ mắt" });
+    expect(eyeOption).toBeInTheDocument();
+
+    fireEvent.click(eyeOption);
+    expect(document.documentElement.dataset.theme).toBe("eye");
+    expect(document.documentElement.classList.contains("eye")).toBe(true);
+
+    const badge = screen.getByTestId("notification-unread-badge");
+    expect(badge).toHaveTextContent("5");
+    expect(badge.className).toContain("rounded-none");
+    expect(badge.className).toContain("bg-[var(--brand-primary)]");
+    expect(screen.getByRole("link", { name: "Thông báo, 5 chưa đọc" })).toHaveAttribute(
+      "href",
+      "/student/notifications",
+    );
   });
 });
 

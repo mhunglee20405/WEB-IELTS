@@ -562,8 +562,8 @@ dialog.lms-drawer {
   margin-inline-end: auto;
   padding: 0;
   border: none;
-  border-inline-end: 1px solid #22202b;
-  background-color: #000000;
+  border-inline-end: 1px solid rgb(255 255 255 / 0.12);
+  background-color: var(--sidebar-bg);
   color: #ffffff;
   block-size: 100svh;
   max-block-size: 100svh;

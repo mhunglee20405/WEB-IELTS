@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { RiseLogo } from "@/components/ui/rise-logo";
 import { cn } from "@/lib/utils/cn";
 
 export interface NavItem {
@@ -10,6 +11,25 @@ export interface NavItem {
   label: string;
   icon?: ReactNode;
   group?: string;
+}
+
+export function getInitialsMonogram(fullName?: string | null): string {
+  const cleaned = (fullName ?? "").trim();
+  if (!cleaned) return "RI";
+  const normalizeChar = (ch: string) =>
+    ch
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[đĐ]/g, "D")
+      .toUpperCase();
+
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) {
+    return Array.from(parts[0]!.slice(0, 2)).map(normalizeChar).join("");
+  }
+  const secondLast = parts[parts.length - 2] ?? "";
+  const last = parts[parts.length - 1] ?? "";
+  return `${normalizeChar(secondLast.charAt(0))}${normalizeChar(last.charAt(0))}`;
 }
 
 export interface SidebarNavProps {
@@ -21,8 +41,8 @@ export interface SidebarNavProps {
 }
 
 /**
- * RISE IELTS Brand Identity 2.0 Pure-Ink (#000000) Sidebar Navigation.
- * Active item uses solid Rise Iris (#5538EE) with bottom-right chamfer (Page 7).
+ * RISE IELTS 4.0 Theme-Aware Sidebar Navigation (`var(--sidebar-bg)`).
+ * Active item uses solid Brand Primary (`var(--brand-primary)`) with 8px bottom-right chamfer.
  * Active and inactive links maintain identical font-weight and dimensions for zero layout shift.
  */
 export function SidebarNav({
@@ -122,7 +142,7 @@ export function SidebarNav({
       <span
         ref={indicatorRef}
         aria-hidden="true"
-        className="rise-sidebar-ind rise-chamfer-sm"
+        className="rise-sidebar-ind rise-chamfer-8"
       />
       {navItems.map((item, idx) => {
         const isActive = item.href === activeHref;
@@ -136,7 +156,7 @@ export function SidebarNav({
                 idx > 0 ? (
                   <div
                     aria-hidden="true"
-                    className="mx-2 my-2 border-t border-[#22202B]"
+                    className="mx-2 my-2 border-t border-white/10"
                   />
                 ) : null
               ) : (
@@ -145,7 +165,7 @@ export function SidebarNav({
                   className={cn(
                     "overflow-hidden px-3 pb-1.5 text-xs font-medium whitespace-nowrap text-[#A5A2B2] select-none",
                     idx > 0
-                      ? "mt-3.5 border-t border-[#22202B] pt-3"
+                      ? "mt-3.5 border-t border-white/10 pt-3"
                       : "pt-1",
                   )}
                 >
@@ -166,8 +186,8 @@ export function SidebarNav({
                 "rise-sidebar-link group flex min-h-[44px] lg:min-h-[40px] items-center py-2 text-sm font-medium no-underline select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A998FF]",
                 collapsed ? "justify-center px-0" : "gap-2.5 px-3",
                 isActive
-                  ? "rise-sidebar-link--active rise-chamfer-sm bg-[#5538EE] text-white"
-                  : "text-[#C9C7D1] hover:bg-[#17161C] hover:text-white",
+                  ? "rise-sidebar-link--active rise-chamfer-8 bg-[var(--brand-primary)] text-white"
+                  : "text-[#C9C7D1] hover:bg-white/10 hover:text-white",
               )}
             >
               {item.icon ? (
@@ -200,41 +220,43 @@ export function SidebarNav({
 }
 
 export interface SidebarProps {
+  brandLabel?: string;
   navItems: readonly NavItem[];
   pathname: string;
   userName?: string;
   roleLabel?: string;
+  profileHref?: string;
+  footerActions?: ReactNode;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   className?: string;
 }
 
 export function Sidebar({
+  brandLabel = "RISE IELTS",
   navItems,
   pathname,
   userName,
   roleLabel,
+  profileHref,
+  footerActions,
   collapsed = false,
   onToggleCollapse,
   className,
 }: SidebarProps) {
-  return (
-    <aside
-      data-collapsed={collapsed ? "true" : "false"}
-      className={cn(
-        "hidden h-full shrink-0 flex-col overflow-x-hidden border-r border-[#22202B] bg-black text-white transition-[width,min-width,max-width] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none lg:flex",
-        collapsed
-          ? "w-16 min-w-[4rem] max-w-[4rem]"
-          : "w-56 min-w-[14rem] max-w-[14rem]",
-        className,
-      )}
-    >
-      <nav aria-label="Điều hướng chính" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-        <SidebarNav navItems={navItems} pathname={pathname} collapsed={collapsed} />
-      </nav>
+  const monogram = getInitialsMonogram(userName);
 
-      {!collapsed && (userName || roleLabel) ? (
-        <div className="shrink-0 border-t border-[#22202B] px-4 py-3">
+  const identityContent = (
+    <div className={cn("flex min-w-0 items-center", collapsed ? "justify-center" : "gap-2.5")}>
+      <span
+        data-testid="sidebar-user-monogram"
+        aria-hidden="true"
+        className="rise-chamfer-8 inline-flex h-9 w-9 shrink-0 items-center justify-center bg-[var(--brand-primary)] text-xs font-semibold tracking-wide text-white"
+      >
+        {monogram}
+      </span>
+      {!collapsed ? (
+        <div className="min-w-0 flex-1">
           {userName ? (
             <p className="truncate text-sm font-medium text-white">{userName}</p>
           ) : null}
@@ -243,9 +265,75 @@ export function Sidebar({
           ) : null}
         </div>
       ) : null}
+    </div>
+  );
+
+  return (
+    <aside
+      data-collapsed={collapsed ? "true" : "false"}
+      className={cn(
+        "group/sidebar hidden h-full shrink-0 flex-col overflow-x-hidden border-r border-white/10 bg-[var(--sidebar-bg)] text-white transition-[width,min-width,max-width] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none lg:flex",
+        collapsed
+          ? "w-16 min-w-[4rem] max-w-[4rem]"
+          : "w-[232px] min-w-[232px] max-w-[232px]",
+        className,
+      )}
+    >
+      <div
+        className={cn(
+          "flex h-16 shrink-0 items-center border-b border-white/10",
+          collapsed ? "justify-center px-2" : "px-5",
+        )}
+      >
+        <Link
+          href="/"
+          aria-label={brandLabel}
+          className="inline-flex min-w-0 items-center gap-2 text-white no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A998FF]"
+        >
+          {collapsed ? (
+            <span className="rise-chamfer-8 inline-flex h-8 w-8 items-center justify-center bg-white text-sm font-bold text-black">
+              R
+            </span>
+          ) : (
+            <RiseLogo size="sm" tone="light" />
+          )}
+          <span className="sr-only">{brandLabel}</span>
+        </Link>
+      </div>
+
+      <nav aria-label="Điều hướng chính" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+        <SidebarNav navItems={navItems} pathname={pathname} collapsed={collapsed} />
+      </nav>
+
+      {userName || roleLabel || footerActions ? (
+        <div
+          className={cn(
+            "shrink-0 border-t border-white/10",
+            collapsed ? "flex flex-col items-center gap-2 p-2" : "space-y-2 px-4 py-3",
+          )}
+        >
+          {userName || roleLabel ? (
+            profileHref ? (
+              <Link
+                href={profileHref}
+                title={collapsed ? userName ?? roleLabel : "Xem hồ sơ cá nhân"}
+                className="block rounded-none no-underline hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A998FF]"
+              >
+                {identityContent}
+              </Link>
+            ) : (
+              identityContent
+            )
+          ) : null}
+
+          {footerActions ? (
+            <div className={cn(collapsed ? "flex justify-center" : "w-full")}>{footerActions}</div>
+          ) : null}
+        </div>
+      ) : null}
 
       {onToggleCollapse ? (
-        <div className="shrink-0 border-t border-[#22202B] p-2">
+        <div className="shrink-0 border-t border-white/10 p-2">
           <button
             type="button"
             onClick={onToggleCollapse}
@@ -257,7 +345,7 @@ export function Sidebar({
                 : "Thu gọn menu bên (Ctrl+B)"
             }
             className={cn(
-              "flex h-9 w-full items-center rounded-[2px] border border-transparent text-xs font-medium text-[#C9C7D1] hover:border-[#2B2936] hover:bg-[#17161C] hover:text-white",
+              "flex h-9 w-full items-center rounded-none border border-transparent text-xs font-medium text-[#C9C7D1] hover:border-white/20 hover:bg-white/10 hover:text-white",
               collapsed ? "justify-center px-0" : "justify-between px-2.5",
             )}
           >

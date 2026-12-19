@@ -26,31 +26,31 @@ export const PORTAL_ALLOWED_ROLES: Record<PortalRole, PortalRole[]> = {
   admin: ["admin"],
 };
 
-const PORTAL_NAV_ITEMS: Record<PortalRole, PortalNavEntry[]> = {
+export const PORTAL_NAV_ITEMS: Record<PortalRole, PortalNavEntry[]> = {
   student: [
     { href: "/student/dashboard", label: "Tổng quan" },
     { href: "/student/calendar", label: "Lịch học" },
     { href: "/student/courses", label: "Khóa học" },
     { href: "/student/assignments", label: "Bài tập" },
     { href: "/student/practice", label: "Luyện thi IELTS" },
-    { href: "/student/dictation", label: "Nghe chép chính tả" },
+    { href: "/student/dictation", label: "Nghe chép" },
     { href: "/student/vocab-notebook", label: "Sổ từ vựng" },
     { href: "/student/extensions", label: "Xin gia hạn" },
     { href: "/student/penalties", label: "Điểm phạt" },
-    { href: "/student/notifications", label: "Thông báo" },
     { href: "/student/feedback", label: "Góp ý ẩn danh" },
     { href: "/student/profile", label: "Hồ sơ" },
   ],
   teacher: [
     { href: "/teacher/dashboard", label: "Tổng quan" },
     { href: "/teacher/calendar", label: "Lịch dạy" },
-    { href: "/teacher/students", label: "Học viên" },
     { href: "/teacher/courses", label: "Khóa học" },
-    { href: "/teacher/question-bank", label: "Kho đề thi IELTS" },
-    { href: "/teacher/dictation", label: "Nghe chép chính tả" },
-    // { href: "/teacher/exercises", label: "Ngân hàng đề" }, // Tạm ẩn menu Ngân hàng đề, ưu tiên Kho đề thi IELTS
+    { href: "/teacher/students", label: "Học viên" },
     { href: "/teacher/assignments", label: "Giao bài tập" },
+    { href: "/teacher/mock-exams", label: "Đề thi thử" },
     { label: "Chấm bài dịch", href: "/teacher/translations", icon: "languages" },
+    { href: "/teacher/extensions", label: "Duyệt gia hạn" },
+    { href: "/teacher/question-bank", label: "Đề Reading, Listening" },
+    { href: "/teacher/dictation", label: "Bài nghe chép" },
     { label: "Hồ sơ cá nhân", href: "/teacher/profile", icon: "user" },
   ],
   admin: [
@@ -62,6 +62,63 @@ const PORTAL_NAV_ITEMS: Record<PortalRole, PortalNavEntry[]> = {
     { href: "/admin/profile", label: "Hồ sơ cá nhân" },
   ],
 };
+
+export function resolveNavGroup(portal: PortalRole, href: string): string | undefined {
+  if (portal === "student") {
+    if (href.endsWith("/dashboard")) return undefined;
+    if (href.endsWith("/calendar") || href.endsWith("/courses")) {
+      return "Lớp học";
+    }
+    if (
+      href.endsWith("/assignments") ||
+      href.endsWith("/practice") ||
+      href.endsWith("/dictation") ||
+      href.endsWith("/vocab-notebook")
+    ) {
+      return "Luyện tập";
+    }
+    if (href.endsWith("/extensions") || href.endsWith("/penalties")) {
+      return "Hạn nộp";
+    }
+    return "Khác";
+  }
+
+  if (portal === "teacher") {
+    if (href.endsWith("/dashboard")) return undefined;
+    if (
+      href.endsWith("/calendar") ||
+      href.endsWith("/courses") ||
+      href.endsWith("/students")
+    ) {
+      return "Lớp học";
+    }
+    if (
+      href.endsWith("/assignments") ||
+      href.endsWith("/mock-exams") ||
+      href.endsWith("/translations") ||
+      href.endsWith("/extensions")
+    ) {
+      return "Bài tập";
+    }
+    if (
+      href.endsWith("/question-bank") ||
+      href.endsWith("/dictation") ||
+      href.endsWith("/exercises")
+    ) {
+      return "Ngân hàng đề";
+    }
+    return "Khác";
+  }
+
+  if (portal === "admin") {
+    if (href.endsWith("/users") || href.endsWith("/courses") || href.endsWith("/feedbacks")) {
+      return "Vận hành";
+    }
+    return "Hệ thống";
+  }
+
+  return undefined;
+}
 
 export function getRoleLabelVi(role: PortalRole): string {
   return ROLE_LABELS_VI[role];
@@ -172,6 +229,7 @@ const EXACT_ROUTE_TITLES: Record<string, string> = {
   "/teacher/exercises/new": "Tạo đề thi mới",
   "/teacher/assignments": "Quản lý giao bài tập",
   "/teacher/assignments/new": "Giao bài tập mới",
+  "/teacher/mock-exams": "Đề thi thử IELTS",
   "/teacher/extensions": "Lịch sử gia hạn bài tập",
   "/teacher/notifications": "Thông báo giảng dạy",
   "/teacher/translations": "Chấm bài dịch đối chiếu",
