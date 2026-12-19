@@ -35,7 +35,7 @@ import {
   ExtensionRequestStatus,
   UserRole,
 } from 'src/database/schemas/enums';
-import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import { formatVnDateTime, isValidCalendarDateVn } from 'src/common/utils/timezone.util';
 import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { CreateDailyGoalDto, TeacherDailyGoalQueryDto, UpdateDailyGoalDto } from './dto/daily-goal.dto';
 
@@ -105,12 +105,34 @@ export function countCompletedRetranslationParagraphsOnDate(
   for (const sub of submissions || []) {
     const status = String(sub?.status || '').toLowerCase();
     if (status !== 'submitted' && status !== 'reviewed') continue;
-    const rawTs = sub?.submittedAt || sub?.updatedAt;
-    if (!rawTs) continue;
-    const ts = new Date(rawTs);
-    if (Number.isNaN(ts.getTime())) continue;
-    if (formatVnDateTime(ts).slice(0, 10) !== dateVn) continue;
-    count += Math.max(1, countParagraphsInText(sub?.translatedText));
+
+    // Never fall back to updatedAt (teacher grading mutates updatedAt).
+    const matchesSubmittedDates =
+      Array.isArray(sub?.submittedDatesVn) && sub.submittedDatesVn.includes(dateVn);
+
+    let matchesSubmittedAt = false;
+    if (sub?.submittedAt) {
+      const ts = new Date(sub.submittedAt);
+      if (!Number.isNaN(ts.getTime()) && formatVnDateTime(ts).slice(0, 10) === dateVn) {
+        matchesSubmittedAt = true;
+      }
+    }
+
+    if (matchesSubmittedDates || matchesSubmittedAt) {
+      count += Math.max(1, countParagraphsInText(sub?.translatedText));
+      continue;
+    }
+
+    if (Array.isArray(sub?.segments) && sub.segments.length > 0) {
+      const matchedSegments = sub.segments.filter((seg: any) => {
+        if (!seg?.submittedAt) return false;
+        const ts = new Date(seg.submittedAt);
+        return !Number.isNaN(ts.getTime()) && formatVnDateTime(ts).slice(0, 10) === dateVn;
+      });
+      if (matchedSegments.length > 0) {
+        count += matchedSegments.length;
+      }
+    }
   }
   return count;
 }
@@ -184,6 +206,9 @@ export class DailyGoalsService {
   async create(dto: CreateDailyGoalDto, actor: UserDocument) {
     this.assertCanManage(actor);
 
+    if (!isValidCalendarDateVn(dto.startDateVn) || !isValidCalendarDateVn(dto.endDateVn)) {
+      throw new BadRequestException('startDateVn and endDateVn must be valid calendar dates (YYYY-MM-DD)');
+    }
     if (dto.startDateVn > dto.endDateVn) {
       throw new BadRequestException('startDateVn must be on or before endDateVn');
     }
@@ -308,6 +333,9 @@ export class DailyGoalsService {
 
     const nextStart = dto.startDateVn ?? existing.startDateVn;
     const nextEnd = dto.endDateVn ?? existing.endDateVn;
+    if (!isValidCalendarDateVn(nextStart) || !isValidCalendarDateVn(nextEnd)) {
+      throw new BadRequestException('startDateVn and endDateVn must be valid calendar dates (YYYY-MM-DD)');
+    }
     if (nextStart > nextEnd) {
       throw new BadRequestException('startDateVn must be on or before endDateVn');
     }
@@ -435,7 +463,7 @@ export class DailyGoalsService {
     for (const ext of approvedWaivers || []) {
       if (ext?.dailyGoalId) {
         waivedGoalIds.add(extractObjectId(ext.dailyGoalId));
-      } else if (ext?.courseId && ext?.targetDateVn === todayVn) {
+      } else if (!ext?.studentAssignmentId && ext?.courseId && ext?.targetDateVn === todayVn) {
         waivedCourseIds.add(extractObjectId(ext.courseId));
       }
     }

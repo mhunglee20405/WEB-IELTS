@@ -257,11 +257,13 @@ export class DeadlinesService {
       );
       if (publishedAssignments !== undefined) {
         if (publishedAssignments.length === 0) {
+          const dailyGoalResult = await this.processMissedDailyGoals(dto, actor, referenceDate);
           return {
             message: 'Overdue deadline processing completed',
             evaluatedCount: 0,
             processedCount: 0,
             newPenaltiesCount: 0,
+            missedDailyGoalsPenaltiesCount: dailyGoalResult.newPenaltiesCount,
             referenceDateVn: formatVnDateTime(referenceDate),
           };
         }
@@ -628,6 +630,7 @@ export class DeadlinesService {
       status: DailyGoalStatus.ACTIVE,
       penaltyOnMiss: true,
       startDateVn: { $lt: todayVn },
+      endDateVn: { $gte: lookbackStartVn },
     });
     const goalLean = typeof (goalQuery as any)?.lean === 'function' ? (goalQuery as any).lean() : goalQuery;
     const goals: any[] =
@@ -652,13 +655,22 @@ export class DeadlinesService {
         ? await (enrollmentLean as any).exec()
         : await enrollmentLean) || [];
 
+    const uniqueStudentIdMap = new Map<string, Types.ObjectId>();
     const studentsByCourseId = new Map<string, Types.ObjectId[]>();
     for (const enr of activeEnrollments) {
       if (!enr?.courseId || !enr?.studentId) continue;
       const cid = extractObjectId(enr.courseId);
+      const sid = extractObjectId(enr.studentId);
+      if (sid && !uniqueStudentIdMap.has(sid)) {
+        uniqueStudentIdMap.set(sid, enr.studentId);
+      }
       const list = studentsByCourseId.get(cid) ?? [];
       list.push(enr.studentId);
       studentsByCourseId.set(cid, list);
+    }
+    const uniqueActiveStudentIds = Array.from(uniqueStudentIdMap.values());
+    if (uniqueActiveStudentIds.length === 0) {
+      return { evaluatedCount: 0, newPenaltiesCount: 0 };
     }
 
     const dictationIds = Array.from(
@@ -686,6 +698,7 @@ export class DeadlinesService {
       dictationIds.length > 0 && this.dictationProgressModel
         ? execLean(
             this.dictationProgressModel.find({
+              studentId: { $in: uniqueActiveStudentIds },
               exerciseId: { $in: dictationIds.map((id) => new Types.ObjectId(id)) },
             }),
           )
@@ -693,6 +706,7 @@ export class DeadlinesService {
       examTestIds.length > 0 && this.translationModel
         ? execLean(
             this.translationModel.find({
+              studentId: { $in: uniqueActiveStudentIds },
               testId: { $in: examTestIds.map((id) => new Types.ObjectId(id)) },
             }),
           )
@@ -701,6 +715,7 @@ export class DeadlinesService {
         ? execLean(
             this.extensionModel.find({
               courseId: { $in: activeCourseIds },
+              studentId: { $in: uniqueActiveStudentIds },
               status: ExtensionRequestStatus.APPROVED,
               targetDateVn: { $gte: lookbackStartVn, $lte: yesterdayVn },
             }),
@@ -728,7 +743,7 @@ export class DeadlinesService {
       if (!ext.targetDateVn) continue;
       if (ext.dailyGoalId) {
         waivedGoalKeySet.add(`${sId}:${extractObjectId(ext.dailyGoalId)}:${ext.targetDateVn}`);
-      } else if (ext.courseId) {
+      } else if (!ext.studentAssignmentId && ext.courseId) {
         waivedCourseKeySet.add(`${sId}:${extractObjectId(ext.courseId)}:${ext.targetDateVn}`);
       }
     }

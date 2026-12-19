@@ -1165,7 +1165,9 @@ describe('ExtensionsService', () => {
           exec: jest.fn().mockImplementation(async () => {
             if (filter?.batchGroupId) {
               return savedDocs.filter(
-                (d) => d.batchGroupId === filter.batchGroupId && d.status === filter.status,
+                (d) =>
+                  d.batchGroupId === filter.batchGroupId &&
+                  (!filter.status || d.status === filter.status),
               );
             }
             return [];
@@ -1276,9 +1278,165 @@ describe('ExtensionsService', () => {
         expect(reviewRes.reviewedCount).toBe(2);
         expect(reviewRes.waivedDailyGoalsCount).toBe(2);
         expect(savedDocs.every((d) => d.status === ExtensionRequestStatus.APPROVED)).toBe(true);
+
+        // Re-reviewing already-processed batch -> ConflictException (Important #1)
+        await expect(
+          manualService.reviewBatch(
+            reqRes.batchGroupId,
+            { status: ExtensionRequestStatus.APPROVED },
+            teacherActor,
+          ),
+        ).rejects.toThrow(ConflictException);
       } finally {
         jest.useRealTimers();
       }
+    });
+
+    it('Fix Important #1, #2, #3: reverses overdue penalty on reviewBatch approve, keeps counters 0 on reject, blocks 0 active enrollments, and rejects impossible date 2026-02-31', async () => {
+      const { DailyGoal } = await import('src/database/schemas/daily-goal.schema');
+      const { Enrollment } = await import('src/database/schemas/enrollment.schema');
+      const batchId = 'batch-overdue-test';
+      const batchAsgId = new Types.ObjectId();
+      const batchSaId = new Types.ObjectId();
+      const batchGoalId = new Types.ObjectId();
+      const now = new Date('2026-12-20T05:00:00.000Z');
+      const futureDue = new Date('2026-12-22T05:00:00.000Z');
+
+      const pendingSaReq: any = {
+        _id: new Types.ObjectId(),
+        studentId,
+        courseId,
+        studentAssignmentId: batchSaId,
+        batchGroupId: batchId,
+        requestedDeadlineAt: futureDue,
+        status: ExtensionRequestStatus.PENDING,
+      };
+      const pendingGoalReq: any = {
+        _id: new Types.ObjectId(),
+        studentId,
+        courseId,
+        dailyGoalId: batchGoalId,
+        batchGroupId: batchId,
+        targetDateVn: '2026-12-20',
+        requestedDeadlineAt: futureDue,
+        status: ExtensionRequestStatus.PENDING,
+      };
+      const docs = [pendingSaReq, pendingGoalReq];
+
+      const activePenalty: any = {
+        _id: new Types.ObjectId(),
+        studentId,
+        studentAssignmentId: batchSaId,
+        deltaPoints: 1,
+        isReversed: false,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      const reversals: any[] = [];
+      const penaltyModelMock: any = jest.fn().mockImplementation((dto: any) => {
+        reversals.push(dto);
+        return { ...dto, _id: new Types.ObjectId(), save: jest.fn().mockResolvedValue(true) };
+      });
+      penaltyModelMock.find = jest.fn().mockReturnValue({
+        session: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([activePenalty]),
+        }),
+      });
+
+      const overdueSa: any = {
+        _id: batchSaId,
+        studentId,
+        assignmentId: batchAsgId,
+        effectiveDeadlineAt: new Date('2026-12-20T04:00:00.000Z'),
+        status: StudentAssignmentStatus.OVERDUE,
+        penaltyAppliedAt: new Date('2026-12-20T04:30:00.000Z'),
+        save: jest.fn().mockResolvedValue(true),
+      };
+
+      const extModel: any = {
+        find: jest.fn().mockImplementation((filter: any) => ({
+          exec: jest.fn().mockResolvedValue(
+            docs.filter((d) => !filter?.batchGroupId || d.batchGroupId === filter.batchGroupId),
+          ),
+        })),
+        findOneAndUpdate: jest.fn().mockImplementation((filter: any, upd: any) => ({
+          exec: jest.fn().mockImplementation(async () => {
+            const doc = docs.find(
+              (d) => String(d._id) === String(filter._id) && d.status === filter.status,
+            );
+            if (!doc) return null;
+            Object.assign(doc, upd.$set || {});
+            return doc;
+          }),
+        })),
+      };
+      const profileUpdateOne = jest.fn().mockResolvedValue({ modifiedCount: 1 });
+      const courseModelMock = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([{ _id: courseId, teacherId }]),
+          }),
+        }),
+      };
+      const enrollmentModelEmpty = {
+        find: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([]), // 0 active enrollments!
+          }),
+        }),
+      };
+
+      const mod: TestingModule = await Test.createTestingModule({
+        providers: [
+          ExtensionsService,
+          { provide: getModelToken(ExtensionRequest.name), useValue: extModel },
+          { provide: getModelToken(StudentAssignment.name), useValue: { findById: jest.fn().mockReturnValue({ session: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(overdueSa) }) }) } },
+          { provide: getModelToken(Assignment.name), useValue: { findById: jest.fn().mockReturnValue({ session: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({ _id: batchAsgId, courseId, status: 'published', allowRetake: true }) }) }) } },
+          { provide: getModelToken(Course.name), useValue: courseModelMock },
+          { provide: getModelToken(PenaltyTransaction.name), useValue: penaltyModelMock },
+          { provide: getModelToken(StudentProfile.name), useValue: { updateOne: profileUpdateOne } },
+          { provide: getModelToken(Enrollment.name), useValue: enrollmentModelEmpty },
+          { provide: getModelToken(DailyGoal.name), useValue: { find: jest.fn() } },
+          { provide: getConnectionToken(), useValue: connection },
+        ],
+      }).compile();
+
+      const svc = mod.get<ExtensionsService>(ExtensionsService);
+
+      // Important #3: impossible calendar date rejected
+      await expect(
+        svc.requestFullDay({ dateVn: '2026-02-31', extendDays: 1 }, studentActor, now),
+      ).rejects.toThrow(BadRequestException);
+
+      // Important #2: 0 active enrollments rejected even if leftover assignments exist
+      await expect(
+        svc.requestFullDay({ dateVn: '2026-12-20', extendDays: 1 }, studentActor, now),
+      ).rejects.toThrow(BadRequestException);
+
+      // Important #1a: Approve reverses active overdue penalty and updates counters
+      const approved = await svc.reviewBatch(
+        batchId,
+        { status: ExtensionRequestStatus.APPROVED, reviewNote: 'OK' },
+        teacherActor,
+      );
+      expect(approved.updatedAssignmentsCount).toBe(1);
+      expect(approved.waivedDailyGoalsCount).toBe(1);
+      expect(overdueSa.status).toBe(StudentAssignmentStatus.NOT_STARTED);
+      expect(overdueSa.penaltyAppliedAt).toBeUndefined();
+      expect(activePenalty.isReversed).toBe(true);
+      expect(reversals).toHaveLength(1);
+      expect(reversals[0].deltaPoints).toBe(-1);
+
+      // Important #1b: Reject keeps updatedAssignmentsCount and waivedDailyGoalsCount at 0
+      pendingSaReq.status = ExtensionRequestStatus.PENDING;
+      pendingGoalReq.status = ExtensionRequestStatus.PENDING;
+      const rejected = await svc.reviewBatch(
+        batchId,
+        { status: ExtensionRequestStatus.REJECTED, reviewNote: 'No' },
+        teacherActor,
+      );
+      expect(rejected.reviewedCount).toBe(2);
+      expect(rejected.updatedAssignmentsCount).toBe(0);
+      expect(rejected.waivedDailyGoalsCount).toBe(0);
     });
   });
 });

@@ -53,6 +53,7 @@ import {
   createVnDailyBounds,
   formatVnDateTime,
   createVnMonthBounds,
+  isValidCalendarDateVn,
 } from 'src/common/utils/timezone.util';
 import { shiftVnDate } from 'src/modules/study-sessions/study-sessions.service';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
@@ -539,9 +540,12 @@ export class ExtensionsService {
     const todayVn = formatVnDateTime(referenceDate).slice(0, 10);
     const maxGoalHorizonVn = shiftVnDate(todayVn, 14);
 
+    const hasEnrollmentModel = Boolean(
+      this.enrollmentModel && typeof this.enrollmentModel.find === 'function',
+    );
     let activeCourseIds: Types.ObjectId[] = [];
-    if (this.enrollmentModel && typeof this.enrollmentModel.find === 'function') {
-      const enrQuery = this.enrollmentModel.find({
+    if (hasEnrollmentModel) {
+      const enrQuery = this.enrollmentModel!.find({
         studentId: student._id,
         status: EnrollmentStatus.ACTIVE,
       });
@@ -552,6 +556,11 @@ export class ExtensionsService {
             : enrQuery,
         )) || [];
       activeCourseIds = enrollments.map((e) => e.courseId).filter(Boolean);
+      if (activeCourseIds.length === 0) {
+        throw new BadRequestException(
+          'Bạn không có khóa học đang hoạt động nào để gia hạn.',
+        );
+      }
     }
 
     if (activeCourseIds.length === 0) {
@@ -741,6 +750,9 @@ export class ExtensionsService {
       throw new ForbiddenException('Only students can request full-day extensions');
     }
 
+    if (!isValidCalendarDateVn(dto.dateVn)) {
+      throw new BadRequestException('Ngày gia hạn (dateVn) không hợp lệ (định dạng YYYY-MM-DD).');
+    }
     const todayVn = formatVnDateTime(referenceDate).slice(0, 10);
     if (dto.dateVn < todayVn) {
       throw new BadRequestException(
@@ -758,9 +770,12 @@ export class ExtensionsService {
     const trimmedReason = (dto.reason ?? '').trim();
     const batchGroupId = new Types.ObjectId().toHexString();
 
+    const hasEnrollmentModel = Boolean(
+      this.enrollmentModel && typeof this.enrollmentModel.find === 'function',
+    );
     let activeCourseIds: Types.ObjectId[] = [];
-    if (this.enrollmentModel && typeof this.enrollmentModel.find === 'function') {
-      const enrQuery = this.enrollmentModel.find({
+    if (hasEnrollmentModel) {
+      const enrQuery = this.enrollmentModel!.find({
         studentId: student._id,
         status: EnrollmentStatus.ACTIVE,
       });
@@ -771,6 +786,11 @@ export class ExtensionsService {
             : enrQuery,
         )) || [];
       activeCourseIds = enrollments.map((e) => e.courseId).filter(Boolean);
+      if (activeCourseIds.length === 0) {
+        throw new BadRequestException(
+          'Bạn không có khóa học đang hoạt động nào để gia hạn.',
+        );
+      }
     }
 
     const activeCourseIdSet = new Set(activeCourseIds.map((id) => extractObjectId(id)));
@@ -924,7 +944,7 @@ export class ExtensionsService {
           const asg = assignmentMap.get(extractObjectId(sa.assignmentId));
           if (!asg) continue;
           const cid = extractObjectId(asg.courseId);
-          if (activeCourseIdSet.size > 0 && !activeCourseIdSet.has(cid)) continue;
+          if (hasEnrollmentModel && !activeCourseIdSet.has(cid)) continue;
           if (
             !canExtendAssignment(
               asg,
@@ -1123,15 +1143,21 @@ export class ExtensionsService {
       throw new BadRequestException('Invalid batchGroupId');
     }
 
-    const pendingDocs: any[] =
+    const batchDocs: any[] =
       (await this.execOptional<any[]>(
         this.extensionModel.find({
           batchGroupId: batchGroupId.trim(),
-          status: ExtensionRequestStatus.PENDING,
         }),
       )) || [];
 
+    const pendingDocs: any[] = batchDocs.filter(
+      (d) => d.status === ExtensionRequestStatus.PENDING,
+    );
+
     if (pendingDocs.length === 0) {
+      if (batchDocs.length > 0) {
+        throw new ConflictException('Extension batch has already been reviewed');
+      }
       throw new NotFoundException('No pending extension requests found for this batchGroupId');
     }
 
@@ -1198,41 +1224,93 @@ export class ExtensionsService {
               const boundSa =
                 typeof (saQ as any)?.session === 'function' ? (saQ as any).session(session) : saQ;
               const sa = await this.execOptional<any>(boundSa);
-              if (sa) {
-                const newDeadline = new Date(updated.requestedDeadlineAt);
-                if (newDeadline.getTime() > new Date(sa.effectiveDeadlineAt).getTime()) {
-                  if (!sa.originalDeadlineAt) {
-                    sa.originalDeadlineAt = sa.effectiveDeadlineAt;
-                  }
-                  sa.individualDeadlineAt = newDeadline;
-                  sa.extendedDeadlineAt = newDeadline;
-                  sa.effectiveDeadlineAt = newDeadline;
-                  const asgQ = this.assignmentModel?.findById?.(sa.assignmentId);
-                  const boundAsg =
-                    asgQ && typeof (asgQ as any)?.session === 'function'
-                      ? (asgQ as any).session(session)
-                      : asgQ;
-                  const asg = boundAsg ? await this.execOptional<any>(boundAsg) : null;
-                  if (asg) {
-                    await this.exams?.syncDeadlines(
-                      asg,
-                      new Map([[String(sa._id), newDeadline]]),
-                      session,
-                    );
-                  }
-                  if (sa.status === StudentAssignmentStatus.OVERDUE) {
-                    sa.status = sa.lastSubmittedAt
-                      ? StudentAssignmentStatus.SUBMITTED
-                      : StudentAssignmentStatus.NOT_STARTED;
-                  }
-                  await sa.save({ session });
+              if (!sa) {
+                throw new NotFoundException('Student assignment not found');
+              }
+              const asgQ = this.assignmentModel?.findById?.(sa.assignmentId);
+              const boundAsg =
+                asgQ && typeof (asgQ as any)?.session === 'function'
+                  ? (asgQ as any).session(session)
+                  : asgQ;
+              const asg = boundAsg ? await this.execOptional<any>(boundAsg) : null;
+              if (asg) {
+                this.assertExtendable(asg, sa);
+              }
+              const newDeadline = new Date(updated.requestedDeadlineAt);
+              if (newDeadline.getTime() <= new Date(sa.effectiveDeadlineAt).getTime()) {
+                throw new BadRequestException('Hạn mới phải muộn hơn hạn hiện tại');
+              }
+              if (!sa.originalDeadlineAt) {
+                sa.originalDeadlineAt = sa.effectiveDeadlineAt;
+              }
+              sa.individualDeadlineAt = newDeadline;
+              sa.extendedDeadlineAt = newDeadline;
+              sa.effectiveDeadlineAt = newDeadline;
+              if (asg) {
+                await this.exams?.syncDeadlines(
+                  asg,
+                  new Map([[String(sa._id), newDeadline]]),
+                  session,
+                );
+              }
+              if (sa.status === StudentAssignmentStatus.OVERDUE) {
+                sa.status = sa.lastSubmittedAt
+                  ? StudentAssignmentStatus.SUBMITTED
+                  : StudentAssignmentStatus.NOT_STARTED;
+              }
+
+              // Reverse any active overdue penalties for this studentAssignment (matching single-item review())
+              if (this.penaltyModel && typeof this.penaltyModel.find === 'function') {
+                const penQ = this.penaltyModel.find({
+                  studentAssignmentId: sa._id,
+                  deltaPoints: { $gt: 0 },
+                  isReversed: { $ne: true },
+                });
+                const boundPen =
+                  typeof (penQ as any)?.session === 'function'
+                    ? (penQ as any).session(session)
+                    : penQ;
+                const activePenalties: any[] = (await this.execOptional<any[]>(boundPen)) || [];
+                for (const activePenalty of activePenalties) {
+                  const reversalReason = `Automatic penalty reversal upon approved extension request #${extractObjectId(updated._id)}`;
+                  const reversal = new this.penaltyModel({
+                    studentId: sa.studentId,
+                    studentAssignmentId: sa._id,
+                    deltaPoints: -activePenalty.deltaPoints,
+                    reason: reversalReason,
+                    reversedTransactionId: activePenalty._id,
+                    actorId: actor._id,
+                    idempotencyKey: `penalty:reversal:extension:${updated._id}:${activePenalty._id}`,
+                  });
+                  await reversal.save({ session });
+
+                  activePenalty.isReversed = true;
+                  activePenalty.reversedBy = actor._id as Types.ObjectId;
+                  activePenalty.reversedAt = now;
+                  activePenalty.reversalReason = reversalReason;
+                  await activePenalty.save({ session });
+
+                  await this.decrementAndClampPenaltyCache(
+                    sa.studentId,
+                    activePenalty.deltaPoints,
+                    session,
+                  );
+                }
+                if (activePenalties.length > 0) {
+                  sa.penaltyAppliedAt = undefined;
                 }
               }
+
+              await sa.save({ session });
+              updatedAssignmentsCount += 1;
             }
-            updatedAssignmentsCount += 1;
-          } else if (updated.dailyGoalId) {
+          } else if (updated.dailyGoalId && effectiveStatus === ExtensionRequestStatus.APPROVED) {
             waivedDailyGoalsCount += 1;
           }
+        }
+
+        if (reviewedCount === 0) {
+          throw new ConflictException('Extension batch has already been reviewed');
         }
       });
     } finally {

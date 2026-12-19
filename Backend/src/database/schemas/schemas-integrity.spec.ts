@@ -85,6 +85,7 @@ describe('MongoDB Schema & Index Integrity', () => {
       expect(standalonePassageIdx![1].sparse).toBeUndefined();
 
       expect(findIndex(TranslationSubmissionSchema, { studentId: 1, status: 1 })).toBeDefined();
+      expect(TranslationSubmissionSchema.path('submittedDatesVn')).toBeDefined();
     });
   });
 

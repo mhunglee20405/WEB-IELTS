@@ -43,6 +43,9 @@ export class TranslationSubmission {
   @Prop()
   submittedAt?: Date;
 
+  @Prop({ type: [String], default: [] })
+  submittedDatesVn?: string[];
+
   @Prop({ type: Types.ObjectId, ref: 'User' })
   reviewedBy?: Types.ObjectId;
 

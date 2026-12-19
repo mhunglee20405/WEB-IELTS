@@ -6,7 +6,6 @@ import {
   IsMongoId,
   IsOptional,
   IsString,
-  Matches,
   Max,
   MaxLength,
   Min,
@@ -15,6 +14,7 @@ import {
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { ExtensionRequestStatus } from 'src/database/schemas/enums';
+import { IsValidVnDate } from 'src/common/decorators/is-valid-vn-date.decorator';
 
 export class CreateExtensionRequestDto {
   @ApiProperty({ description: 'StudentAssignment ObjectId' })
@@ -40,7 +40,7 @@ export class CreateExtensionRequestDto {
 
 export class CreateDayExtensionRequestDto {
   @ApiProperty({ example: '2026-12-20', description: 'Target Asia/Ho_Chi_Minh date (YYYY-MM-DD)' })
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'dateVn must be YYYY-MM-DD' })
+  @IsValidVnDate({ message: 'dateVn must be a valid calendar date (YYYY-MM-DD)' })
   dateVn: string;
 
   @ApiProperty({ example: 2, minimum: 1, maximum: 7 })

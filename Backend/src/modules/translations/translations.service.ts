@@ -654,19 +654,32 @@ export class TranslationsService {
       existing.translatedText = dto.translatedText;
       existing.status = status;
       if (isSubmitted) {
-        existing.submittedAt = new Date();
+        const submittedAt = new Date();
+        const submittedDateVn = formatVnDateTime(submittedAt).slice(0, 10);
+        existing.submittedAt = submittedAt;
+        const existingDates = Array.isArray(existing.submittedDatesVn)
+          ? existing.submittedDatesVn
+          : [];
+        if (!existingDates.includes(submittedDateVn)) {
+          existing.submittedDatesVn = [...existingDates, submittedDateVn];
+        }
       }
       await existing.save();
       return this.formatTranslation(existing, snapshot?.passage);
     }
 
+    const submittedAt = isSubmitted ? new Date() : undefined;
+    const submittedDatesVn = submittedAt
+      ? [formatVnDateTime(submittedAt).slice(0, 10)]
+      : [];
     const created = new this.translationModel({
       studentAssignmentId: studentAssignment._id,
       assignmentId: assignment._id,
       studentId: student._id,
       translatedText: dto.translatedText,
       status,
-      submittedAt: isSubmitted ? new Date() : undefined,
+      submittedAt,
+      submittedDatesVn,
     });
 
     await created.save();

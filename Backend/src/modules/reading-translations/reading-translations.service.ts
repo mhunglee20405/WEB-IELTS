@@ -48,6 +48,7 @@ import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { gradeQuestion } from 'src/common/utils/exam-grading.util';
 import { leanIfAvailable } from 'src/common/utils/mongoose.util';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
+import { formatVnDateTime } from 'src/common/utils/timezone.util';
 
 @Injectable()
 export class ReadingTranslationsService {
@@ -813,6 +814,7 @@ export class ReadingTranslationsService {
     let sub = existingSub;
 
     const submittedAt = new Date();
+    const submittedDateVn = formatVnDateTime(submittedAt).slice(0, 10);
     const minTranslationWords = this.resolveMinTranslationWords(part);
     const finalText = dto.textVi !== undefined ? dto.textVi : sub?.translatedText || '';
     const wordCount = this.countWords(finalText);
@@ -829,6 +831,10 @@ export class ReadingTranslationsService {
       }
       sub.status = TranslationSubmissionStatus.SUBMITTED;
       sub.submittedAt = submittedAt;
+      const existingDates = Array.isArray(sub.submittedDatesVn) ? sub.submittedDatesVn : [];
+      if (!existingDates.includes(submittedDateVn)) {
+        sub.submittedDatesVn = [...existingDates, submittedDateVn];
+      }
       sub.testId = test._id as Types.ObjectId;
       sub.passageId = passageId;
       if (linkedContext) {
@@ -860,6 +866,7 @@ export class ReadingTranslationsService {
         translatedText: dto.textVi,
         status: TranslationSubmissionStatus.SUBMITTED,
         submittedAt,
+        submittedDatesVn: [submittedDateVn],
       });
       await sub.save();
     }

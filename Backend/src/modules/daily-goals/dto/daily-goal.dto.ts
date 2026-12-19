@@ -5,7 +5,6 @@ import {
   IsMongoId,
   IsOptional,
   IsString,
-  Matches,
   Max,
   MaxLength,
   Min,
@@ -14,6 +13,7 @@ import {
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { DailyGoalStatus, DailyGoalType } from 'src/database/schemas/enums';
+import { IsValidVnDate } from 'src/common/decorators/is-valid-vn-date.decorator';
 
 export class CreateDailyGoalDto {
   @ApiProperty({ description: 'Course ObjectId' })
@@ -54,11 +54,11 @@ export class CreateDailyGoalDto {
   dailyTargetCount: number;
 
   @ApiProperty({ example: '2026-12-20' })
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'startDateVn must be YYYY-MM-DD' })
+  @IsValidVnDate({ message: 'startDateVn must be a valid calendar date (YYYY-MM-DD)' })
   startDateVn: string;
 
   @ApiProperty({ example: '2026-12-31' })
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'endDateVn must be YYYY-MM-DD' })
+  @IsValidVnDate({ message: 'endDateVn must be a valid calendar date (YYYY-MM-DD)' })
   endDateVn: string;
 
   @ApiPropertyOptional({ default: true })
@@ -106,12 +106,12 @@ export class UpdateDailyGoalDto {
 
   @ApiPropertyOptional({ example: '2026-12-20' })
   @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'startDateVn must be YYYY-MM-DD' })
+  @IsValidVnDate({ message: 'startDateVn must be a valid calendar date (YYYY-MM-DD)' })
   startDateVn?: string;
 
   @ApiPropertyOptional({ example: '2026-12-31' })
   @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'endDateVn must be YYYY-MM-DD' })
+  @IsValidVnDate({ message: 'endDateVn must be a valid calendar date (YYYY-MM-DD)' })
   endDateVn?: string;
 
   @ApiPropertyOptional()

@@ -2640,6 +2640,13 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     for (const sa of mockState.studentAssignments) {
       if (sa.studentId && sa.studentId !== userId) continue;
       if (sa.passed || sa.status === "excused") continue;
+      const alreadyPending = mockState.extensions.some(
+        (e) =>
+          e.studentId === userId &&
+          e.studentAssignmentId === sa.studentAssignmentId &&
+          e.status === "pending",
+      );
+      if (alreadyPending) continue;
       const dueMs = Date.parse(sa.effectiveDueAt);
       if (Number.isNaN(dueMs) || dueMs <= nowMs) continue;
       const dateVn = getZonedDateParts(dueMs).dateKey;
@@ -2682,6 +2689,30 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     const body = options.body as CreateDayExtensionRequest;
     const nowMs = Date.now();
     const todayKey = getZonedDateParts(nowMs).dateKey;
+    const parsedDate =
+      typeof body.dateVn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.dateVn)
+        ? new Date(`${body.dateVn}T00:00:00Z`)
+        : null;
+    if (
+      !parsedDate ||
+      Number.isNaN(parsedDate.getTime()) ||
+      parsedDate.toISOString().slice(0, 10) !== body.dateVn
+    ) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "INVALID_DATE_VN",
+        message: "Ngày gia hạn (dateVn) không hợp lệ (định dạng YYYY-MM-DD).",
+        requestId: `mock-day-ext-date-${nowMs}`,
+      });
+    }
+    if (body.dateVn < todayKey) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "PAST_DATE_VN",
+        message: "Chỉ có thể xin gia hạn cho ngày hôm nay hoặc các ngày sắp tới.",
+        requestId: `mock-day-ext-past-${nowMs}`,
+      });
+    }
     const user = getCurrentUser();
     const monthKey = getMonthKeyInTimezone(new Date(nowMs));
     const distinctBatches = new Set<string>();
@@ -2708,17 +2739,54 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         requestId: `mock-day-ext-reason-${nowMs}`,
       });
     }
+    const eligibleAssignments = mockState.studentAssignments.filter((sa) => {
+      if (sa.studentId && sa.studentId !== user.id) return false;
+      if (sa.passed || sa.status === "excused") return false;
+      const alreadyPending = mockState.extensions.some(
+        (e) =>
+          e.studentId === user.id &&
+          e.studentAssignmentId === sa.studentAssignmentId &&
+          e.status === "pending",
+      );
+      if (alreadyPending) return false;
+      const dueMs = Date.parse(sa.effectiveDueAt);
+      if (Number.isNaN(dueMs) || dueMs <= nowMs) return false;
+      return getZonedDateParts(dueMs).dateKey === body.dateVn;
+    });
+    const eligibleGoals = mockState.dailyGoals.filter((g) => {
+      if (
+        g.status !== "ACTIVE" ||
+        !g.penaltyOnMiss ||
+        body.dateVn < g.startDateVn ||
+        body.dateVn > g.endDateVn ||
+        body.dateVn < todayKey
+      ) {
+        return false;
+      }
+      return !mockState.extensions.some(
+        (e) =>
+          e.studentId === user.id &&
+          e.dailyGoalId === g.id &&
+          e.targetDateVn === body.dateVn &&
+          (e.status === "pending" || e.status === "approved"),
+      );
+    });
+    if (eligibleAssignments.length === 0 && eligibleGoals.length === 0) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "NO_EXTENDABLE_ITEMS",
+        message:
+          "Không có bài tập chưa quá hạn hoặc mục tiêu hằng ngày nào đủ điều kiện gia hạn trong ngày đã chọn.",
+        requestId: `mock-day-ext-empty-${nowMs}`,
+      });
+    }
     const batchGroupId = `batch-${nowMs}`;
     const nowIso = new Date(nowMs).toISOString();
     const status = approvalMode === "AUTO_QUOTA" ? "approved" : "pending";
     let updatedAssignmentsCount = 0;
     let waivedDailyGoalsCount = 0;
-    for (const sa of mockState.studentAssignments) {
-      if (sa.studentId && sa.studentId !== user.id) continue;
-      if (sa.passed || sa.status === "excused") continue;
+    for (const sa of eligibleAssignments) {
       const dueMs = Date.parse(sa.effectiveDueAt);
-      if (Number.isNaN(dueMs) || dueMs <= nowMs) continue;
-      if (getZonedDateParts(dueMs).dateKey !== body.dateVn) continue;
       const newDueIso = new Date(dueMs + body.extendDays * 86_400_000).toISOString();
       mockState.extensions.unshift({
         id: `ext-${nowMs}-sa-${updatedAssignmentsCount}`,
@@ -2745,16 +2813,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       }
       updatedAssignmentsCount += 1;
     }
-    for (const g of mockState.dailyGoals) {
-      if (
-        g.status !== "ACTIVE" ||
-        !g.penaltyOnMiss ||
-        body.dateVn < g.startDateVn ||
-        body.dateVn > g.endDateVn ||
-        body.dateVn < todayKey
-      ) {
-        continue;
-      }
+    for (const g of eligibleGoals) {
       const newDueIso = new Date(nowMs + body.extendDays * 86_400_000).toISOString();
       mockState.extensions.unshift({
         id: `ext-${nowMs}-dg-${waivedDailyGoalsCount}`,
@@ -2792,10 +2851,19 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
   if (extBatchReviewMatch && method === "PATCH") {
     const batchGroupId = extBatchReviewMatch[1]!;
     const body = options.body as BatchExtensionReviewRequest;
-    const targets = mockState.extensions.filter(
-      (e) => e.batchGroupId === batchGroupId && e.status === "pending",
-    );
-    if (targets.length === 0) notFound("Không tìm thấy yêu cầu gia hạn đang chờ duyệt.");
+    const allBatch = mockState.extensions.filter((e) => e.batchGroupId === batchGroupId);
+    const targets = allBatch.filter((e) => e.status === "pending");
+    if (targets.length === 0) {
+      if (allBatch.length > 0) {
+        throw new ApiError({
+          statusCode: 409,
+          code: "EXTENSION_BATCH_ALREADY_DECIDED",
+          message: "Yêu cầu gia hạn này đã được xử lý trước đó.",
+          requestId: `mock-batch-conflict-${Date.now()}`,
+        });
+      }
+      notFound("Không tìm thấy yêu cầu gia hạn đang chờ duyệt.");
+    }
     let updatedAssignmentsCount = 0;
     let waivedDailyGoalsCount = 0;
     const nowIso = new Date().toISOString();
@@ -2814,9 +2882,9 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
             sa.effectiveDueAt = ext.requestedDueAt;
             sa.status = "extended";
           }
+          updatedAssignmentsCount += 1;
         }
-        updatedAssignmentsCount += 1;
-      } else if (ext.dailyGoalId) {
+      } else if (ext.dailyGoalId && body.status === "approved") {
         waivedDailyGoalsCount += 1;
       }
     }
