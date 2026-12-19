@@ -209,6 +209,21 @@ describe("RISE 4.0 Teacher Dashboard, Courses & Student Roster Drawer", () => {
     expect(screen.queryByText(/Bài dịch chờ chấm/i)).not.toBeInTheDocument();
   });
 
+  it("shows 'Mở lịch dạy' instead of 'Báo nghỉ buổi này' when there is no nextLesson", async () => {
+    vi.spyOn(dashboardApi, "getTeacherDashboard").mockResolvedValue({
+      ...mockTeacherDashboard,
+      upcomingLessons: [],
+    });
+
+    renderWithQuery(<TeacherDashboardPage />);
+
+    expect(await screen.findByRole("link", { name: /Mở lịch dạy/i })).toHaveAttribute(
+      "href",
+      "/teacher/calendar",
+    );
+    expect(screen.queryByRole("link", { name: /Báo nghỉ buổi này/i })).not.toBeInTheDocument();
+  });
+
   it("renders /teacher/courses with RISE 4.0 filter pills", async () => {
     vi.spyOn(coursesApi, "list").mockResolvedValue({
       items: [
@@ -325,16 +340,28 @@ describe("RISE 4.0 Teacher Dashboard, Courses & Student Roster Drawer", () => {
     expect(screen.getByText(/3 buổi/i)).toBeInTheDocument();
     expect(screen.getByText(/2\/3/)).toBeInTheDocument();
 
+    // Class filter pill aria-pressed check
+    expect(screen.getByRole("button", { name: /^Tất cả lớp$/i })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
     // Open Hồ sơ slide-over drawer
     fireEvent.click(screen.getByRole("button", { name: /Hồ sơ/i }));
 
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByText(/Reading Heat Island/i)).toBeInTheDocument();
     expect(await within(dialog).findByText(/11 giờ 50 phút/i)).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/Band đầu vào/i)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/Lộ trình Band điểm/i)).toBeInTheDocument();
+    expect(within(dialog).getByText("5.0")).toBeInTheDocument();
+    expect(within(dialog).getByText("6.0")).toBeInTheDocument();
+    expect(within(dialog).getByText("6.5")).toBeInTheDocument();
 
     // Trigger inline penalty reversal
     fireEvent.click(within(dialog).getByRole("button", { name: /Hoàn tác điểm phạt/i }));
     const reasonInput = within(dialog).getByLabelText(/Lý do hoàn tác/i);
+    expect(reasonInput).toHaveAttribute("maxLength", "500");
     fireEvent.change(reasonInput, {
       target: { value: "Xác nhận sự cố mất điện khu vực học viên." },
     });

@@ -94,7 +94,7 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
           : "warning";
 
   return (
-    <article className="lms-card lms-card-split gap-3 px-4 py-3">
+    <article className="lms-card lms-card-split gap-3 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-3 text-[var(--text-primary)]">
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <MetaTag variant={skillTagVariant}>
@@ -105,7 +105,7 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
             status={badgeStatus}
             labelOverride={isPreOpen ? "Chưa mở" : badgeStatus === "not_started" && canAttempt ? "Đang mở" : undefined}
           />
-          <span className="text-xs font-medium text-slate-600">{item.courseTitle}</span>
+          <span className="text-xs font-medium text-[var(--text-secondary)]">{item.courseTitle}</span>
 
           {!isPreOpen ? (
             <>
@@ -132,21 +132,21 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
           ) : null}
         </div>
 
-        <h3 className="text-sm font-semibold leading-snug text-slate-900">
+        <h3 className="text-sm font-semibold leading-snug text-[var(--text-primary)]">
           {item.title}
         </h3>
 
-        <dl className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+        <dl className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
           <div>
-            <dt className="inline font-medium text-slate-700">Ngày giao: </dt>
+            <dt className="inline font-medium text-[var(--text-primary)]">Ngày giao: </dt>
             <dd className="inline">{formatDateKeyVi(item.assignedDate)}</dd>
           </div>
           <div>
-            <dt className="inline font-medium text-slate-700">Mở bài: </dt>
+            <dt className="inline font-medium text-[var(--text-primary)]">Mở bài: </dt>
             <dd className="inline">{formatVnDateTime(item.openAt)}</dd>
           </div>
           <div>
-            <dt className="inline font-medium text-slate-700">
+            <dt className="inline font-medium text-[var(--text-primary)]">
               {hasExtendedDue ? "Hạn mới (đã gia hạn): " : "Hạn nộp: "}
             </dt>
             <dd className="inline">
@@ -154,7 +154,9 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
               <span
                 className={cn(
                   "font-medium",
-                  remaining.isOverdue && !isPassed ? "text-red-700" : "text-slate-700",
+                  remaining.isOverdue && !isPassed
+                    ? "text-[var(--semantic-error)]"
+                    : "text-[var(--text-primary)]",
                 )}
               >
                 ({isPassed ? "Đã đạt" : remaining.label})
@@ -164,11 +166,11 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
         </dl>
 
         {isPreOpen ? (
-          <div className="flex items-center gap-1.5 rounded-[2px] bg-[#E2E0E8] px-3 py-2 text-xs text-[#47454F] dark:bg-[#22202B] dark:text-[#C9C7D1]">
+          <div className="flex items-center gap-1.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)]">
             <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
             <p>
               Bài tập sẽ tự động mở vào{" "}
-              <strong className="font-semibold text-black dark:text-white">{formatVnDateTime(item.openAt)}</strong> (giờ
+              <strong className="font-semibold text-[var(--text-primary)]">{formatVnDateTime(item.openAt)}</strong> (giờ
               Việt Nam). Câu hỏi và tệp nghe chỉ hiển thị sau thời điểm mở bài.
             </p>
           </div>
@@ -191,7 +193,7 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
               href={`/student/assignments/${item.studentAssignmentId}/review`}
               className={buttonVariants({ variant: "secondary", size: "sm" })}
             >
-              <CheckCircle2 className="h-3.5 w-3.5 text-[#0B6E4F] dark:text-[#5FD3A6]" aria-hidden={true} />
+              <CheckCircle2 className="h-3.5 w-3.5 text-[var(--semantic-pass)]" aria-hidden={true} />
               Xem lại đáp án
             </Link>
             {canAttempt ? (
@@ -213,7 +215,7 @@ export function AssignmentCard({ item, nowMs }: AssignmentCardProps) {
             <span className="sr-only">: {item.title}</span>
           </Link>
         ) : (
-          <span className="text-sm text-slate-600">
+          <span className="text-sm text-[var(--text-secondary)]">
             {remaining.isOverdue || item.status === "overdue" ? "Đã hết hạn nộp" : "Không còn lượt làm bài"}
           </span>
         )}

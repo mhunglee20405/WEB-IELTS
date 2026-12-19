@@ -60,6 +60,25 @@ function getCountdownDays(startDate: string | undefined, nowMs: number): number 
   return diffDays > 0 ? diffDays : 0;
 }
 
+const MAX_LESSON_PAGES = 10;
+
+async function fetchAllLessonsForProgress(): Promise<Lesson[]> {
+  const firstPage = await lessonsApi.list({ page: 1, limit: 100 });
+  const items = [...firstPage.items];
+  const totalPages = Math.min(firstPage.totalPages ?? 1, MAX_LESSON_PAGES);
+  if (totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: totalPages - 1 }, (_, i) =>
+        lessonsApi.list({ page: i + 2, limit: 100 }),
+      ),
+    );
+    for (const pageRes of rest) {
+      items.push(...pageRes.items);
+    }
+  }
+  return items;
+}
+
 export default function StudentCoursesPage() {
   const tabsPrefix = useId();
   const nowMs = useNowMs(60_000);
@@ -77,14 +96,14 @@ export default function StudentCoursesPage() {
 
   const lessonsQuery = useQuery({
     queryKey: ["student", "courses", "lessons-summary"],
-    queryFn: () => lessonsApi.list({ limit: 100 }),
+    queryFn: () => fetchAllLessonsForProgress(),
     staleTime: 60_000,
     retry: false,
   });
 
   const lessonsByCourse = useMemo(() => {
     const map = new Map<string, { total: number; completed: number; nextLesson: Lesson | null }>();
-    for (const lesson of lessonsQuery.data?.items ?? []) {
+    for (const lesson of lessonsQuery.data ?? []) {
       if (lesson.status === "cancelled") continue;
       const entry = map.get(lesson.courseId) ?? { total: 0, completed: 0, nextLesson: null };
       entry.total += 1;
@@ -102,7 +121,7 @@ export default function StudentCoursesPage() {
       map.set(lesson.courseId, entry);
     }
     return map;
-  }, [lessonsQuery.data?.items, nowMs]);
+  }, [lessonsQuery.data, nowMs]);
 
   const courses = useMemo(() => coursesQuery.data?.items ?? [], [coursesQuery.data?.items]);
   const groupedSections = useMemo(() => {

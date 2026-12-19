@@ -18,6 +18,26 @@ import {
 } from "@/components/ui";
 import { coursesApi, lessonsApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
+import type { Lesson } from "@/lib/api/types";
+
+const MAX_LESSON_PAGES = 10;
+
+async function fetchAllLessonsForProgress(): Promise<Lesson[]> {
+  const firstPage = await lessonsApi.list({ page: 1, limit: 100 });
+  const items = [...firstPage.items];
+  const totalPages = Math.min(firstPage.totalPages ?? 1, MAX_LESSON_PAGES);
+  if (totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: totalPages - 1 }, (_, i) =>
+        lessonsApi.list({ page: i + 2, limit: 100 }),
+      ),
+    );
+    for (const pageRes of rest) {
+      items.push(...pageRes.items);
+    }
+  }
+  return items;
+}
 
 type CourseFilter = "all" | "active" | "upcoming" | "pending_approval" | "completed";
 
@@ -53,14 +73,14 @@ export default function TeacherCoursesPage() {
 
   const lessonsQuery = useQuery({
     queryKey: ["teacher", "courses", "lessons-progress"],
-    queryFn: () => lessonsApi.list({ limit: 100 }),
+    queryFn: () => fetchAllLessonsForProgress(),
     staleTime: 60_000,
     retry: false,
   });
 
   const progressByCourse = useMemo(() => {
     const map = new Map<string, { completed: number; total: number }>();
-    for (const lesson of lessonsQuery.data?.items ?? []) {
+    for (const lesson of lessonsQuery.data ?? []) {
       if (lesson.status === "cancelled") continue;
       const prev = map.get(lesson.courseId) ?? { completed: 0, total: 0 };
       prev.total += 1;
@@ -68,7 +88,7 @@ export default function TeacherCoursesPage() {
       map.set(lesson.courseId, prev);
     }
     return map;
-  }, [lessonsQuery.data?.items]);
+  }, [lessonsQuery.data]);
 
   const courses = query.data?.items ?? [];
 

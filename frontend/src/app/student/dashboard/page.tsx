@@ -439,6 +439,15 @@ export default function StudentDashboardPage() {
                           <span>Vào lớp Google Meet</span>
                           <ExternalLink className="h-4 w-4" aria-hidden={true} />
                         </a>
+                      ) : meetUnlocked && !spotlightLesson.meetUrl ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex min-h-[44px] w-full cursor-not-allowed items-center justify-center gap-2 rounded-none border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-medium text-[#C9C7D1]"
+                        >
+                          <Lock className="h-4 w-4 shrink-0" aria-hidden={true} />
+                          <span>Chưa cập nhật liên kết Meet</span>
+                        </button>
                       ) : (
                         <button
                           type="button"

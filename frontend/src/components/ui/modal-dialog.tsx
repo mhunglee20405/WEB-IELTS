@@ -199,7 +199,12 @@ export function ModalDialog({
         hideHeader ? (
           children
         ) : (
-          <div className="flex max-h-[85dvh] flex-col">
+          <div
+            className={cn(
+              "flex flex-col",
+              size === "drawer-right" ? "h-dvh max-h-dvh" : "max-h-[85dvh]",
+            )}
+          >
             <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] px-6 py-4">
               <div className="min-w-0">
                 <h2

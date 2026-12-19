@@ -523,7 +523,7 @@ dialog.lms-dialog.lms-dialog--drawer-right {
   border-inline-end: 0;
   block-size: 100dvh;
   max-block-size: 100dvh;
-  max-inline-size: min(28rem, 100vw);
+  max-inline-size: min(34rem, 100vw);
   inline-size: 100%;
 }
 

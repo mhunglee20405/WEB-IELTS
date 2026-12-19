@@ -7,6 +7,36 @@ import StudentDashboardPage from "@/app/student/dashboard/page";
 import { StudyStreakHeatmapCard } from "@/components/dashboard/study-streak-heatmap-card";
 import { coursesApi, dashboardApi, lessonsApi, studySessionsApi } from "@/lib/api/endpoints";
 import type { StudentDashboardResponse, StudyStreakHeatmapResponse } from "@/lib/api/types";
+import { getZonedDateParts } from "@/lib/time/vn-time";
+
+function shiftMonth(monthKey: string, delta: number): string {
+  const [yStr, mStr] = monthKey.split("-");
+  const shifted = new Date(Date.UTC(Number(yStr), Number(mStr) - 1 + delta, 1));
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function buildHeatmap(month: string): StudyStreakHeatmapResponse {
+  const [yStr, mStr] = month.split("-");
+  const daysInMonth = new Date(Date.UTC(Number(yStr), Number(mStr), 0)).getUTCDate();
+  return {
+    month,
+    currentStreakDays: 7,
+    recordStreakDays: 14,
+    totalStudyDays: 32,
+    monthStudyDays: 12,
+    days: Array.from({ length: daysInMonth }, (_, i) => {
+      const day = i + 1;
+      return {
+        dateVn: `${month}-${String(day).padStart(2, "0")}`,
+        studySeconds: day % 3 === 0 ? 3000 : day % 2 === 0 ? 1200 : 0,
+        intensity: (day % 3 === 0 ? 3 : day % 2 === 0 ? 2 : 0) as 0 | 1 | 2 | 3,
+        hasMockExam: day === 10,
+        hasCancelledLesson: day === 15,
+        isToday: day === 19,
+      };
+    }),
+  };
+}
 
 vi.mock("@/lib/env", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/env")>();
@@ -43,43 +73,7 @@ function renderWithQuery(ui: ReactNode) {
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
-const mockHeatmapDec: StudyStreakHeatmapResponse = {
-  month: "2026-12",
-  currentStreakDays: 7,
-  recordStreakDays: 14,
-  totalStudyDays: 32,
-  monthStudyDays: 12,
-  days: Array.from({ length: 31 }, (_, i) => {
-    const day = i + 1;
-    return {
-      dateVn: `2026-12-${String(day).padStart(2, "0")}`,
-      studySeconds: day % 3 === 0 ? 3000 : day % 2 === 0 ? 1200 : 0,
-      intensity: (day % 3 === 0 ? 3 : day % 2 === 0 ? 2 : 0) as 0 | 1 | 2 | 3,
-      hasMockExam: day === 10,
-      hasCancelledLesson: day === 15,
-      isToday: day === 19,
-    };
-  }),
-};
-
-const mockHeatmapNov: StudyStreakHeatmapResponse = {
-  month: "2026-11",
-  currentStreakDays: 7,
-  recordStreakDays: 14,
-  totalStudyDays: 32,
-  monthStudyDays: 18,
-  days: Array.from({ length: 30 }, (_, i) => {
-    const day = i + 1;
-    return {
-      dateVn: `2026-11-${String(day).padStart(2, "0")}`,
-      studySeconds: day <= 18 ? 900 : 0,
-      intensity: (day <= 18 ? 1 : 0) as 0 | 1 | 2 | 3,
-      hasMockExam: false,
-      hasCancelledLesson: false,
-      isToday: false,
-    };
-  }),
-};
+const mockHeatmapDec: StudyStreakHeatmapResponse = buildHeatmap("2026-12");
 
 const baseStudentDashboard: StudentDashboardResponse = {
   todayExercises: [
@@ -240,12 +234,15 @@ describe("RISE 4.0 Student Dashboard, Streak Heatmap & Courses", () => {
   });
 
   it("renders /student/dashboard with Dark Hero, Streak Heatmap month switcher, deadline-sorted tasks, daily goals, 15-min Meet lock, and Band Roadmap", async () => {
+    const currentMonth = getZonedDateParts(Date.now()).dateKey.slice(0, 7);
+    const expectedPrevMonth = shiftMonth(currentMonth, -1);
+
     vi.spyOn(dashboardApi, "getStudentDashboard").mockResolvedValue(baseStudentDashboard);
     const heatmapSpy = vi
       .spyOn(studySessionsApi, "getStreakHeatmap")
       .mockImplementation(async (month) => {
-        if (month === "2026-11") return mockHeatmapNov;
-        return mockHeatmapDec;
+        if (month === expectedPrevMonth) return buildHeatmap(expectedPrevMonth);
+        return buildHeatmap(currentMonth);
       });
 
     renderWithQuery(<StudentDashboardPage />);
@@ -275,7 +272,7 @@ describe("RISE 4.0 Student Dashboard, Streak Heatmap & Courses", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Tháng trước/i }));
     await waitFor(() => {
-      expect(heatmapSpy).toHaveBeenCalledWith("2026-11");
+      expect(heatmapSpy).toHaveBeenCalledWith(expectedPrevMonth);
     });
 
     // Daily goals sub-block inside Việc cần làm
@@ -319,6 +316,25 @@ describe("RISE 4.0 Student Dashboard, Streak Heatmap & Courses", () => {
 
     const joinLink = await screen.findByRole("link", { name: /Vào lớp Google Meet/i });
     expect(joinLink).toHaveAttribute("href", "https://meet.google.com/abc-defg-hij");
+  });
+
+  it("shows 'Chưa cập nhật liên kết Meet' when meetUnlocked is true but meetUrl is missing", async () => {
+    vi.spyOn(dashboardApi, "getStudentDashboard").mockResolvedValue({
+      ...baseStudentDashboard,
+      nextLesson: {
+        ...baseStudentDashboard.nextLesson!,
+        meetUrl: undefined,
+        meetUnlocked: true,
+      },
+    });
+    vi.spyOn(studySessionsApi, "getStreakHeatmap").mockResolvedValue(mockHeatmapDec);
+
+    renderWithQuery(<StudentDashboardPage />);
+
+    expect(
+      await screen.findByRole("button", { name: /Chưa cập nhật liên kết Meet/i }),
+    ).toBeDisabled();
+    expect(screen.queryByText(/Mở trước giờ học 15 phút/i)).not.toBeInTheDocument();
   });
 
   it("renders standalone <StudyStreakHeatmapCard /> with mock exam, cancelled lesson, and legend markers", async () => {
@@ -379,33 +395,45 @@ describe("RISE 4.0 Student Dashboard, Streak Heatmap & Courses", () => {
       total: 3,
       totalPages: 1,
     });
-    vi.spyOn(lessonsApi, "list").mockResolvedValue({
-      items: [
-        {
-          id: "l1",
-          courseId: "crs-act",
-          title: "Buổi 1",
-          type: "live_meet",
-          status: "completed",
-          startTime: "2026-12-10T12:30:00.000Z",
-          endTime: "2026-12-10T14:00:00.000Z",
-          timezone: "Asia/Ho_Chi_Minh",
-        },
-        {
-          id: "l2",
-          courseId: "crs-act",
-          title: "Buổi 2",
-          type: "live_meet",
-          status: "scheduled",
-          startTime: "2026-12-22T12:30:00.000Z",
-          endTime: "2026-12-22T14:00:00.000Z",
-          timezone: "Asia/Ho_Chi_Minh",
-        },
-      ],
-      page: 1,
-      limit: 100,
-      total: 2,
-      totalPages: 1,
+    const lessonsSpy = vi.spyOn(lessonsApi, "list").mockImplementation(async (query) => {
+      if ((query?.page ?? 1) === 1) {
+        return {
+          items: [
+            {
+              id: "l1",
+              courseId: "crs-act",
+              title: "Buổi 1",
+              type: "live_meet",
+              status: "completed",
+              startTime: "2026-12-10T12:30:00.000Z",
+              endTime: "2026-12-10T14:00:00.000Z",
+              timezone: "Asia/Ho_Chi_Minh",
+            },
+          ],
+          page: 1,
+          limit: 100,
+          total: 2,
+          totalPages: 2,
+        };
+      }
+      return {
+        items: [
+          {
+            id: "l2",
+            courseId: "crs-act",
+            title: "Buổi 2",
+            type: "live_meet",
+            status: "scheduled",
+            startTime: "2026-12-22T12:30:00.000Z",
+            endTime: "2026-12-22T14:00:00.000Z",
+            timezone: "Asia/Ho_Chi_Minh",
+          },
+        ],
+        page: 2,
+        limit: 100,
+        total: 2,
+        totalPages: 2,
+      };
     });
 
     renderWithQuery(<StudentCoursesPage />);
@@ -413,7 +441,9 @@ describe("RISE 4.0 Student Dashboard, Streak Heatmap & Courses", () => {
     expect(await screen.findByRole("heading", { name: /^Đang học$/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /^Sắp khai giảng$/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /^Đã hoàn thành$/i })).toBeInTheDocument();
-    expect(screen.getByText(/1\/2 buổi/i)).toBeInTheDocument();
+    expect(await screen.findByText(/1\/2 buổi/i)).toBeInTheDocument();
+    expect(lessonsSpy).toHaveBeenCalledWith({ page: 1, limit: 100 });
+    expect(lessonsSpy).toHaveBeenCalledWith({ page: 2, limit: 100 });
     expect(
       screen.getAllByRole("link", { name: /Bài tập của khóa/i }).length,
     ).toBeGreaterThanOrEqual(1);

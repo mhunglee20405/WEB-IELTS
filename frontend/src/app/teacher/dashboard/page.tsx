@@ -465,7 +465,7 @@ export default function TeacherDashboardPage() {
                         href="/teacher/calendar"
                         className="inline-flex min-h-[40px] items-center justify-center rounded-none border border-white/25 bg-white/5 px-3.5 py-2 text-xs font-medium text-white no-underline transition-colors hover:bg-white/15"
                       >
-                        Báo nghỉ buổi này
+                        Mở lịch dạy
                       </Link>
                     </div>
                   )}

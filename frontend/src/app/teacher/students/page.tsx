@@ -40,8 +40,6 @@ export default function TeacherStudentsPage() {
   const [page, setPage] = useState(1);
 
   const [selectedStudent, setSelectedStudent] = useState<TeacherStudentRosterItem | null>(null);
-  const [entryBandDraft, setEntryBandDraft] = useState<string>("");
-  const [entryBandNotice, setEntryBandNotice] = useState<string | null>(null);
   const [reversingPenaltyId, setReversingPenaltyId] = useState<string | null>(null);
   const [reversalReason, setReversalReason] = useState("");
   const [reversalError, setReversalError] = useState<string | null>(null);
@@ -50,7 +48,7 @@ export default function TeacherStudentsPage() {
   const trimmedSearch = search.trim();
 
   const coursesQuery = useQuery({
-    queryKey: teacherKeys.courses("all", "", 1),
+    queryKey: ["teacher", "courses", "filter-options", 50],
     queryFn: () => coursesApi.list({ page: 1, limit: 50 }),
     staleTime: 60_000,
   });
@@ -80,16 +78,22 @@ export default function TeacherStudentsPage() {
   });
 
   const reversePenaltyMutation = useMutation({
-    mutationFn: ({ penaltyId, reason }: { penaltyId: string; reason: string }) =>
-      penaltiesApi.reverse(penaltyId, { reason }),
-    onSuccess: async () => {
+    mutationFn: ({
+      penaltyId,
+      reason,
+    }: {
+      penaltyId: string;
+      studentId: string;
+      reason: string;
+    }) => penaltiesApi.reverse(penaltyId, { reason }),
+    onSuccess: async (_res, vars) => {
       setReversalSuccess("Đã hoàn tác điểm phạt thành công.");
       setReversingPenaltyId(null);
       setReversalReason("");
       setReversalError(null);
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: ["teacher", "student", selectedStudent?.studentId ?? "", "penalties"],
+          queryKey: ["teacher", "student", vars.studentId, "penalties"],
         }),
         queryClient.invalidateQueries({ queryKey: ["teacher", "students", "roster"] }),
         queryClient.invalidateQueries({ queryKey: teacherKeys.dashboard }),
@@ -102,32 +106,8 @@ export default function TeacherStudentsPage() {
     },
   });
 
-  const updateEntryBandMutation = useMutation({
-    mutationFn: ({ studentId, entryBand }: { studentId: string; entryBand: number | null }) =>
-      usersApi.update(studentId, { entryBand }),
-    onSuccess: async (_res, vars) => {
-      setEntryBandNotice("Đã cập nhật band đầu vào.");
-      setSelectedStudent((prev) =>
-        prev && prev.studentId === vars.studentId
-          ? { ...prev, entryBand: vars.entryBand }
-          : prev,
-      );
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["teacher", "students", "roster"] }),
-        queryClient.invalidateQueries({ queryKey: teacherKeys.dashboard }),
-      ]);
-    },
-    onError: () => {
-      setEntryBandNotice("Không thể cập nhật band đầu vào.");
-    },
-  });
-
   const openDrawer = (student: TeacherStudentRosterItem) => {
     setSelectedStudent(student);
-    setEntryBandDraft(
-      typeof student.entryBand === "number" ? String(student.entryBand) : "",
-    );
-    setEntryBandNotice(null);
     setReversingPenaltyId(null);
     setReversalReason("");
     setReversalError(null);
@@ -142,32 +122,14 @@ export default function TeacherStudentsPage() {
     setReversalSuccess(null);
   };
 
-  const handleConfirmReverse = (penaltyId: string) => {
+  const handleConfirmReverse = (penaltyId: string, studentId: string) => {
     const trimmed = reversalReason.trim();
     if (trimmed.length < 10) {
       setReversalError("Vui lòng nhập lý do hoàn tác tối thiểu 10 ký tự.");
       return;
     }
     setReversalError(null);
-    reversePenaltyMutation.mutate({ penaltyId, reason: trimmed });
-  };
-
-  const handleSaveEntryBand = () => {
-    if (!selectedStudent) return;
-    const raw = entryBandDraft.trim();
-    if (raw === "") {
-      updateEntryBandMutation.mutate({ studentId: selectedStudent.studentId, entryBand: null });
-      return;
-    }
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 9) {
-      setEntryBandNotice("Band đầu vào phải nằm trong khoảng 0.0 – 9.0.");
-      return;
-    }
-    updateEntryBandMutation.mutate({
-      studentId: selectedStudent.studentId,
-      entryBand: Math.round(parsed * 2) / 2,
-    });
+    reversePenaltyMutation.mutate({ penaltyId, studentId, reason: trimmed });
   };
 
   const courses = coursesQuery.data?.items ?? [];
@@ -309,6 +271,7 @@ export default function TeacherStudentsPage() {
           >
             <button
               type="button"
+              aria-pressed={courseIdFilter === "all"}
               onClick={() => {
                 setCourseIdFilter("all");
                 setPage(1);
@@ -326,6 +289,7 @@ export default function TeacherStudentsPage() {
               <button
                 key={course.id}
                 type="button"
+                aria-pressed={courseIdFilter === course.id}
                 onClick={() => {
                   setCourseIdFilter(course.id);
                   setPage(1);
@@ -389,7 +353,6 @@ export default function TeacherStudentsPage() {
         size="drawer-right"
         title={selectedStudent ? `Hồ sơ: ${selectedStudent.fullName}` : "Hồ sơ học viên"}
         description={selectedStudent?.email}
-        className="sm:max-w-[34rem]"
       >
         {selectedStudent ? (
           <div className="space-y-5">
@@ -443,41 +406,31 @@ export default function TeacherStudentsPage() {
               )}
             </section>
 
-            {/* Entry Band editor */}
+            {/* Read-only Band Roadmap */}
             <section className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
-              <label
-                htmlFor="drawer-entry-band"
-                className="block text-sm font-semibold text-[var(--text-primary)]"
-              >
-                Band đầu vào
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  id="drawer-entry-band"
-                  type="number"
-                  min={0}
-                  max={9}
-                  step={0.5}
-                  value={entryBandDraft}
-                  onChange={(e) => {
-                    setEntryBandDraft(e.target.value);
-                    setEntryBandNotice(null);
-                  }}
-                  placeholder="VD: 5.0"
-                  className="h-10 w-32 rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] px-3 text-sm tabular-nums text-[var(--text-primary)]"
-                />
-                <button
-                  type="button"
-                  disabled={updateEntryBandMutation.isPending}
-                  onClick={handleSaveEntryBand}
-                  className={buttonVariants({ variant: "secondary", size: "sm" })}
-                >
-                  {updateEntryBandMutation.isPending ? "Đang lưu..." : "Lưu band đầu vào"}
-                </button>
-              </div>
-              {entryBandNotice ? (
-                <p className="text-xs text-[var(--text-secondary)]">{entryBandNotice}</p>
-              ) : null}
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Lộ trình Band điểm
+              </h3>
+              <dl className="grid grid-cols-3 gap-2 text-xs">
+                <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-3 py-2">
+                  <dt className="text-[var(--text-muted)]">Đầu vào</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                    {formatBandVal(selectedStudent.entryBand)}
+                  </dd>
+                </div>
+                <div className="rounded-none border border-[var(--brand-primary)] bg-[var(--brand-primary)] px-3 py-2 text-white">
+                  <dt className="text-[#ECE9FD]">Hiện tại</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums text-white">
+                    {formatBandVal(selectedStudent.currentBand)}
+                  </dd>
+                </div>
+                <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] px-3 py-2">
+                  <dt className="text-[var(--accent-primary)]">Mục tiêu</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                    {formatBandVal(selectedStudent.targetBand)}
+                  </dd>
+                </div>
+              </dl>
             </section>
 
             {/* Penalties + inline reversal */}
@@ -564,6 +517,7 @@ export default function TeacherStudentsPage() {
                             <textarea
                               id={`reverse-reason-${rec.id}`}
                               rows={2}
+                              maxLength={500}
                               value={reversalReason}
                               onChange={(e) => {
                                 setReversalReason(e.target.value);
@@ -581,7 +535,9 @@ export default function TeacherStudentsPage() {
                               <button
                                 type="button"
                                 disabled={reversePenaltyMutation.isPending}
-                                onClick={() => handleConfirmReverse(rec.id)}
+                                onClick={() =>
+                                  handleConfirmReverse(rec.id, selectedStudent.studentId)
+                                }
                                 className={buttonVariants({ variant: "primary", size: "sm" })}
                               >
                                 {reversePenaltyMutation.isPending
