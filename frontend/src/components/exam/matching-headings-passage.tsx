@@ -168,7 +168,6 @@ export function MatchingHeadingsPassage({
           <button
             type="button"
             disabled={isQuestionLocked}
-            aria-label={`Chọn hoặc thả tiêu đề cho đoạn ${paraLabel} (Câu ${question.questionNumber})`}
             aria-expanded={isPickerOpen}
             onClick={() => {
               if (isQuestionLocked) return;
@@ -195,6 +194,9 @@ export function MatchingHeadingsPassage({
             ) : (
               <span className="truncate">Kéo hoặc chọn tiêu đề vào đây</span>
             )}
+            <span className="sr-only">
+              {` — Chọn hoặc thả tiêu đề cho đoạn ${paraLabel} (Câu ${question.questionNumber})`}
+            </span>
           </button>
 
           {currentVal && !isQuestionLocked && (

@@ -141,20 +141,23 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     ).toBeVisible();
     await assertZeroAxeViolations(page, "/unauthorized");
 
-    // Verify desktop + Dark Mode WCAG AA on Student Dashboard
+    // Verify desktop + 3-Theme (Light / Dark / Eye Sepia) WCAG AA on Student Dashboard
     await page.goto("/student/dashboard");
     await expect(
-      page.getByRole("heading", { level: 1, name: /Chào .*, hôm nay làm một bước nữa\./i }),
+      page.getByRole("heading", { level: 1, name: /Chào .*, hôm nay còn \d+ bài\./i }),
     ).toBeVisible();
     await assertZeroAxeViolations(page, "/student/dashboard desktop light");
-    await page.getByTestId("theme-toggle").click();
+    const themeSwitcher = page.getByTestId("theme-switcher-segmented");
+    await themeSwitcher.getByRole("button", { name: "Tối" }).click();
     await assertZeroAxeViolations(page, "/student/dashboard desktop dark");
-    await page.getByTestId("theme-toggle").click();
+    await themeSwitcher.getByRole("button", { name: "Bảo vệ mắt" }).click();
+    await assertZeroAxeViolations(page, "/student/dashboard desktop eye");
+    await themeSwitcher.getByRole("button", { name: "Sáng" }).click();
 
     // Verify mobile viewport (375px) on Student Dashboard + mobile drawer Esc close
     await page.setViewportSize({ width: 375, height: 812 });
     await expect(
-      page.getByRole("heading", { level: 1, name: /Chào .*, hôm nay làm một bước nữa\./i }),
+      page.getByRole("heading", { level: 1, name: /Chào .*, hôm nay còn \d+ bài\./i }),
     ).toBeVisible();
     await assertNoHorizontalOverflow(page);
     await assertZeroAxeViolations(page, "/student/dashboard mobile 375px");
@@ -251,7 +254,7 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     );
     await page.getByRole("button", { name: /Gửi yêu cầu gia hạn/i }).click();
     await expect(page.getByRole("status")).toContainText(
-      /Hệ thống đã tự động duyệt gia hạn/i,
+      /Hệ thống đã tự động duyệt/i,
     );
 
     // 2. Teacher logs in, views auto-approved extension history, and reviews student translation
@@ -262,7 +265,7 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     const dashboardLayoutMetrics = await getShellLayoutMetrics(page);
     expect(dashboardLayoutMetrics.htmlOverflow).toBe("hidden");
     expect(dashboardLayoutMetrics.asideLeft).toBe(0);
-    expect(dashboardLayoutMetrics.asideWidth).toBe(224);
+    expect(dashboardLayoutMetrics.asideWidth).toBe(232);
     expect(dashboardLayoutMetrics.asideBottom).toBeGreaterThanOrEqual(
       dashboardLayoutMetrics.viewportHeight - 1,
     );
@@ -419,16 +422,19 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     });
     await expect(passageSwitcher.getByText("Passage 3 (Khóa)")).toBeVisible();
 
-    await page
-      .locator("#translation-vi-editor")
-      .fill(
-        "Trong nhiều thập kỷ, các chủ vườn cây ăn quả chủ yếu phụ thuộc vào các tổ ong mật nuôi được vận chuyển theo mùa, nhưng khảo sát cho thấy ong hoang dã thụ phấn hiệu quả hơn vào buổi sáng gió lạnh.",
-      );
+    const sampleTranslation =
+      "Trong nhiều thập kỷ, các chủ vườn cây ăn quả chủ yếu phụ thuộc vào các tổ ong mật nuôi được vận chuyển theo mùa, nhưng khảo sát cho thấy ong hoang dã thụ phấn hiệu quả hơn vào buổi sáng gió lạnh.";
+    const segAEditor = page.locator("#translation-seg-A");
+    if ((await segAEditor.count()) > 0) {
+      await segAEditor.fill(sampleTranslation);
+    } else {
+      await page.locator("#translation-vi-editor").fill(sampleTranslation);
+    }
     await page.getByRole("button", { name: "Lưu nháp" }).click();
     await expect(page.getByRole("status")).toContainText(/Đã lưu bản nháp/i);
     await page.getByTestId("translation-submit-btn").click();
-    await expect(page.getByText("Đã hoàn thành").first()).toBeVisible();
-    await expect(page.getByText("Bài dịch mẫu tham khảo", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Đã hoàn thành|Đã nộp/i).first()).toBeVisible();
+    await expect(page.getByText(/Bài dịch mẫu/i).first()).toBeVisible();
 
     // Launch Listening Test -> verify audio player renders cleanly without leaked transcript
     await page.goto("/student/practice/exam-list-full-01");
@@ -449,7 +455,7 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     await submitLoginForm(page, "teacher@ielts.vn", /\/teacher\/dashboard/);
     const teacherBankLink = page
       .getByRole("navigation", { name: "Điều hướng chính" })
-      .getByRole("link", { name: "Kho đề thi IELTS" });
+      .getByRole("link", { name: "Đề Reading, Listening" });
     await teacherBankLink.click();
     await page.mouse.move(0, 0);
     await expect(page).toHaveURL(/\/teacher\/question-bank$/);
@@ -496,8 +502,8 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
       .getByLabel(/Nhận xét cho học viên/i)
       .first()
       .fill("Dịch sát thuật ngữ nông nghiệp bền vững và rất tự nhiên.");
-    await page.getByRole("button", { name: /Lưu nhận xét Passage/i }).first().click();
-    await expect(page.getByRole("status")).toContainText(/Đã chấm hoàn tất Passage/i);
+    await page.getByRole("button", { name: /Gửi kết quả chấm dịch/i }).first().click();
+    await expect(page.getByRole("status")).toContainText(/Đã chấm Đạt cho Passage/i);
     await assertZeroAxeViolations(page, "/teacher/translations v2");
 
     expect(

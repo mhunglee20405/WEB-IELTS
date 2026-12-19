@@ -490,11 +490,11 @@ export function ExamListeningPlayer({
               type="button"
               onClick={() => handleScrub(currentTime - 5)}
               disabled={disabled || !resolvedUrl || playbackQuery.isError}
-              aria-label="Lùi 5 giây"
               className="rise-chamfer-6 inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 border border-[var(--border-input)] bg-[var(--surface-card)] px-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>-5s</span>
+              <span className="sr-only"> (Lùi 5 giây)</span>
             </button>
           )}
 
@@ -519,10 +519,10 @@ export function ExamListeningPlayer({
               type="button"
               onClick={() => handleScrub(currentTime + 5)}
               disabled={disabled || !resolvedUrl || playbackQuery.isError}
-              aria-label="Tới 5 giây"
               className="rise-chamfer-6 inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 border border-[var(--border-input)] bg-[var(--surface-card)] px-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50"
             >
               <span>+5s</span>
+              <span className="sr-only"> (Tới 5 giây)</span>
               <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
@@ -562,7 +562,7 @@ export function ExamListeningPlayer({
             </div>
 
             {/* Time Display */}
-            <span className="shrink-0 text-xs font-semibold text-slate-600 tabular-nums">
+            <span className="shrink-0 text-xs font-semibold text-[var(--text-secondary)] tabular-nums">
               {formatAudioTime(currentTime)} / {formatAudioTime(totalDuration)}
             </span>
           </div>

@@ -81,6 +81,12 @@
   --m-lift: -2px;
 }
 
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+  transition: none !important;
+}
+
 html.dark {
   color-scheme: dark;
   --surface-page: #0e0d12;

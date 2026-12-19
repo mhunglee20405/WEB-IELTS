@@ -587,10 +587,10 @@ export function ExamListeningReviewSplit({
                 <button
                   type="button"
                   onClick={() => seekToTime(currentTime - 5, false)}
-                  aria-label="Lùi 5 giây"
                   className="h-9 shrink-0 cursor-pointer border border-[#47454F] bg-transparent px-2.5 text-[13px] font-semibold text-white hover:border-white"
                 >
-                  −5s
+                  <span>−5s</span>
+                  <span className="sr-only"> (Lùi 5 giây)</span>
                 </button>
                 <button
                   type="button"
@@ -598,15 +598,15 @@ export function ExamListeningReviewSplit({
                   aria-label={isPlaying ? "Tạm dừng" : "Phát"}
                   className="h-9 w-10 shrink-0 cursor-pointer border-0 bg-white text-sm font-bold text-black hover:bg-[#E2E0E8]"
                 >
-                  {isPlaying ? "II" : "▶"}
+                  <span aria-hidden="true">{isPlaying ? "II" : "▶"}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => seekToTime(currentTime + 5, false)}
-                  aria-label="Tới 5 giây"
                   className="h-9 shrink-0 cursor-pointer border border-[#47454F] bg-transparent px-2.5 text-[13px] font-semibold text-white hover:border-white"
                 >
-                  +5s
+                  <span>+5s</span>
+                  <span className="sr-only"> (Tới 5 giây)</span>
                 </button>
                 <input
                   type="range"

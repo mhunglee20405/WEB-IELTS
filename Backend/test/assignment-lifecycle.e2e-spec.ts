@@ -410,6 +410,16 @@ describe('Assignment lifecycle across services and MongoDB transactions', () => 
   it('H-01: charges 0 retroactive penalties before and after course opening day for pre-opening deadlines across MongoDB transactions while charging post-opening deadlines normally', async () => {
     const secondStudentId = oid();
     const preOpenCourseId = oid();
+    const vnDayStr = (daysFromNow: number): string => {
+      const vnMs = Date.now() + 7 * 3600_000 + daysFromNow * 86_400_000;
+      return new Date(vnMs).toISOString().slice(0, 10);
+    };
+    const d1 = vnDayStr(1);
+    const d2 = vnDayStr(2);
+    const d3 = vnDayStr(3);
+    const d4 = vnDayStr(4);
+    const d5 = vnDayStr(5);
+    const d6 = vnDayStr(6);
     try {
       await db.collection('users').insertOne({
         _id: secondStudentId,
@@ -424,25 +434,25 @@ describe('Assignment lifecycle across services and MongoDB transactions', () => 
         code: 'UP-' + String(preOpenCourseId).slice(-6),
         title: 'Pre-Opening Penalty Guard Course',
         status: CourseStatus.UPCOMING,
-        startAt: new Date('2026-12-20T00:00:00+07:00'),
+        startAt: new Date(`${d4}T00:00:00+07:00`),
       });
       await app.get(EnrollmentsService).enroll(String(preOpenCourseId), String(student._id), teacher);
       await app.get(EnrollmentsService).enroll(String(preOpenCourseId), String(secondStudentId), teacher);
 
       const pre1 = await create({
         courseId: String(preOpenCourseId),
-        openAt: '2026-12-17T06:00:00+07:00',
-        deadlineAt: '2026-12-18T06:00:00+07:00',
+        openAt: `${d1}T06:00:00+07:00`,
+        deadlineAt: `${d2}T06:00:00+07:00`,
       });
       const pre2 = await create({
         courseId: String(preOpenCourseId),
-        openAt: '2026-12-18T06:00:00+07:00',
-        deadlineAt: '2026-12-19T06:00:00+07:00',
+        openAt: `${d2}T06:00:00+07:00`,
+        deadlineAt: `${d3}T06:00:00+07:00`,
       });
       const post1 = await create({
         courseId: String(preOpenCourseId),
-        openAt: '2026-12-20T06:00:00+07:00',
-        deadlineAt: '2026-12-21T06:00:00+07:00',
+        openAt: `${d4}T06:00:00+07:00`,
+        deadlineAt: `${d5}T06:00:00+07:00`,
       });
 
       const deadlines = app.get(DeadlinesService);
@@ -450,23 +460,23 @@ describe('Assignment lifecycle across services and MongoDB transactions', () => 
       const beforeOpen = await deadlines.processOverdueAssignments(
         { courseId: String(preOpenCourseId) },
         undefined,
-        new Date('2026-12-19T15:00:00+07:00'),
+        new Date(`${d3}T15:00:00+07:00`),
       );
       expect(beforeOpen.newPenaltiesCount).toBe(0);
 
-      // 2. After opening day (Dec 20 15:00+07:00) -> STILL 0 penalties for all 4 pre-opening StudentAssignments!
+      // 2. After opening day -> STILL 0 penalties for all 4 pre-opening StudentAssignments!
       const afterOpen = await deadlines.processOverdueAssignments(
         { courseId: String(preOpenCourseId) },
         undefined,
-        new Date('2026-12-20T15:00:00+07:00'),
+        new Date(`${d4}T15:00:00+07:00`),
       );
       expect(afterOpen.newPenaltiesCount).toBe(0);
 
-      // 3. After post-opening deadline (Dec 22 10:00+07:00) -> charges ONLY the 2 post-opening rows!
+      // 3. After post-opening deadline -> charges ONLY the 2 post-opening rows!
       const afterPostDue = await deadlines.processOverdueAssignments(
         { courseId: String(preOpenCourseId) },
         undefined,
-        new Date('2026-12-22T10:00:00+07:00'),
+        new Date(`${d6}T10:00:00+07:00`),
       );
       expect(afterPostDue.newPenaltiesCount).toBe(2);
 

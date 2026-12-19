@@ -80,10 +80,16 @@ function applyResolvedThemeToDocument(resolvedTheme: ResolvedTheme): void {
     return;
   }
   const root = document.documentElement;
+  root.setAttribute("data-theme-switching", "true");
   root.classList.toggle("dark", resolvedTheme === "dark");
   root.classList.toggle("eye", resolvedTheme === "eye");
   root.dataset.theme = resolvedTheme;
   root.style.colorScheme = resolvedTheme === "dark" ? "dark" : "light";
+  if (typeof window !== "undefined") {
+    void window.getComputedStyle(root).backgroundColor;
+  }
+  void root.offsetHeight;
+  root.removeAttribute("data-theme-switching");
 }
 
 function notifyThemeListeners(): void {

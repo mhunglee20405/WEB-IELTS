@@ -785,7 +785,7 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
         .expect(200);
       expect(s3LedgerBefore.body.data.totalPoints).toBe(1);
 
-      // Student 3 requests extension into the future (auto-approved within monthly quota)
+      // Student 3 requests extension on overdue assignment -> routes to MANUAL_REVIEW (PENDING) per RISE 4.0 Rule #4
       const extRes = await request(app.getHttpServer())
         .post('/api/v1/extension-requests')
         .set('Authorization', `Bearer ${student3Token}`)
@@ -798,7 +798,25 @@ describe('Phase 6: Deadline, Extension Requests & Penalty Management (e2e)', () 
 
       const s3RequestId = extRes.body.data.id;
       createdExtensionIds.push(s3RequestId);
-      expect(extRes.body.data.status).toBe(ExtensionRequestStatus.APPROVED);
+      expect(extRes.body.data.status).toBe(ExtensionRequestStatus.PENDING);
+
+      // Penalty remains active (1 point) until teacher approves the manual post-deadline extension
+      const s3LedgerPending = await request(app.getHttpServer())
+        .get('/api/v1/penalties/mine')
+        .set('Authorization', `Bearer ${student3Token}`)
+        .expect(200);
+      expect(s3LedgerPending.body.data.totalPoints).toBe(1);
+
+      // Teacher approves the manual post-deadline extension -> reverses active overdue penalty
+      const reviewRes = await request(app.getHttpServer())
+        .patch(`/api/v1/extension-requests/${s3RequestId}/review`)
+        .set('Authorization', `Bearer ${teacherAToken}`)
+        .send({
+          status: ExtensionRequestStatus.APPROVED,
+          reviewNote: 'Giảng viên chấp thuận gia hạn và gỡ điểm phạt quá hạn',
+        })
+        .expect(200);
+      expect(reviewRes.body.data.status).toBe(ExtensionRequestStatus.APPROVED);
 
       // Verify: studentAssignment status reverted from OVERDUE to NOT_STARTED
       const updatedSa = await connection.collection('student_assignments').findOne({

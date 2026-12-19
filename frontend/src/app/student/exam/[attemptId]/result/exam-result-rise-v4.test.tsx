@@ -533,9 +533,9 @@ describe("StudentExamResultPage RISE 4.0 Full Integration (Listening Split & Rea
     expect(document.getElementById("tx-12")).not.toBeNull();
 
     // +5s and -5s controls update playback position cleanly
-    fireEvent.click(screen.getByRole("button", { name: "Tới 5 giây" }));
+    fireEvent.click(screen.getByRole("button", { name: /Tới 5 giây/i }));
     expect(screen.getByText("00:47 / 07:40")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Lùi 5 giây" }));
+    fireEvent.click(screen.getByRole("button", { name: /Lùi 5 giây/i }));
     expect(screen.getByText("00:42 / 07:40")).toBeInTheDocument();
 
     // Wrong-only filter hides Q11 and keeps Q12

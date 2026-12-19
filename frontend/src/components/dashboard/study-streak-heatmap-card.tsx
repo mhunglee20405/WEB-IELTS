@@ -223,7 +223,7 @@ export function StudyStreakHeatmapCard({
                       data-cancelled-lesson={cell.hasCancelledLesson ? "true" : undefined}
                       data-intensity={cell.intensity}
                       className={cn(
-                        "relative flex h-8 items-center justify-center rounded-none text-xs font-medium tabular-nums transition-colors",
+                        "relative flex h-8 items-center justify-center rounded-none text-xs font-medium tabular-nums",
                         getIntensityCellClass(cell.intensity),
                         cell.isToday &&
                           "outline-2 outline-offset-[-2px] outline-[var(--border-strong)] font-semibold",

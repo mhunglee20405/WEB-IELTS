@@ -658,8 +658,8 @@ describe("RISE 4.0 CBT Room 2.0 (PhongThi) & Screen 20 (GVKhoDe)", () => {
 
     const firstRender = renderWithQuery(<StudentExamAttemptPage />);
     expect(await screen.findByTestId("exam-listening-player")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Lùi 5 giây" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Tới 5 giây" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Lùi 5 giây/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Tới 5 giây/i })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("slider", { name: /Tiến độ phát Section 1/i }),
     ).not.toBeInTheDocument();
@@ -672,8 +672,8 @@ describe("RISE 4.0 CBT Room 2.0 (PhongThi) & Screen 20 (GVKhoDe)", () => {
 
     renderWithQuery(<StudentExamAttemptPage />);
     expect(await screen.findByTestId("exam-listening-player")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Lùi 5 giây" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Tới 5 giây" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Lùi 5 giây/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Tới 5 giây/i })).toBeInTheDocument();
     // Switch to Tối theme and verify Listening surfaces use semantic CSS variables & rounded-none
     const themeGroup = screen.getByTestId("exam-theme-switcher");
     fireEvent.click(within(themeGroup).getByRole("button", { name: "Tối" }));
