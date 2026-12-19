@@ -416,7 +416,10 @@ export class ExamAttemptsService {
             type: q.type || group.type,
             groupType: group.type,
             points: q.points ?? 1,
-            options: q.options,
+            options:
+              Array.isArray(q.options) && q.options.length > 0
+                ? q.options
+                : group.sharedOptions,
             grading: q.grading,
             explanation: q.explanation,
             blankLabel: q.blankLabel,
@@ -1550,6 +1553,108 @@ export class ExamAttemptsService {
     };
   }
 
+  private isBlankAttemptAnswer(val: unknown): boolean {
+    if (val === null || val === undefined) return true;
+    if (Array.isArray(val)) {
+      return !val.some((item) => String(item ?? '').trim().length > 0);
+    }
+    return String(val).trim().length === 0;
+  }
+
+  private countAttemptCorrectAnswers(
+    targetAttempt: any,
+    questionMap: Map<string, any>,
+  ): number {
+    const ansMap =
+      targetAttempt?.savedAnswers instanceof Map
+        ? targetAttempt.savedAnswers
+        : new Map(Object.entries(targetAttempt?.savedAnswers || {}));
+    let count = 0;
+    for (const qNum of targetAttempt?.scopeQuestionIds || []) {
+      const q = questionMap.get(qNum);
+      if (!q) continue;
+      const val = ansMap.get(qNum);
+      const gradeRes = gradeQuestion(
+        q.type || q.groupType,
+        val,
+        q.grading,
+        q.points ?? 1,
+      );
+      if (gradeRes.isCorrect) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private async resolveAttemptHistoryStats(
+    attempt: ExamAttemptDocument,
+    questionMap: Map<string, any>,
+  ): Promise<{ attemptNumber: number; previousCorrectCount: number | null }> {
+    if (typeof this.examAttemptModel?.find !== 'function') {
+      return { attemptNumber: 1, previousCorrectCount: null };
+    }
+
+    const historyFilter: Record<string, any> = {
+      studentId: attempt.studentId,
+      status: { $in: [AttemptStatus.SUBMITTED, AttemptStatus.AUTO_SUBMITTED] },
+      ...(attempt.studentAssignmentId
+        ? { studentAssignmentId: attempt.studentAssignmentId }
+        : {
+            studentAssignmentId: null,
+            testId: attempt.testId,
+            mode: attempt.mode,
+            partId: attempt.mode === ExamMode.PART ? attempt.partId : null,
+          }),
+    };
+
+    const rawQuery = this.examAttemptModel.find(historyFilter);
+    if (!rawQuery) {
+      return { attemptNumber: 1, previousCorrectCount: null };
+    }
+    const sortedQuery =
+      typeof rawQuery.sort === 'function'
+        ? rawQuery.sort({ submittedAt: 1, startedAt: 1, _id: 1 })
+        : rawQuery;
+    const rawDocs = await (typeof sortedQuery?.exec === 'function'
+      ? sortedQuery.exec()
+      : sortedQuery);
+    if (!Array.isArray(rawDocs) || rawDocs.length === 0) {
+      return { attemptNumber: 1, previousCorrectCount: null };
+    }
+
+    const scopedDocs = attempt.studentAssignmentId
+      ? rawDocs
+      : rawDocs.filter((doc) => !doc?.studentAssignmentId);
+    if (scopedDocs.length === 0) {
+      return { attemptNumber: 1, previousCorrectCount: null };
+    }
+
+    const ordered = [...scopedDocs].sort((a, b) => {
+      const aTime = new Date(a?.submittedAt || a?.startedAt || 0).getTime();
+      const bTime = new Date(b?.submittedAt || b?.startedAt || 0).getTime();
+      if (aTime !== bTime) return aTime - bTime;
+      return extractObjectId(a?._id).localeCompare(extractObjectId(b?._id));
+    });
+
+    const currentId = extractObjectId(attempt._id);
+    const idx = ordered.findIndex((doc) => extractObjectId(doc?._id) === currentId);
+    const attemptNumber = idx >= 0 ? idx + 1 : ordered.length + 1;
+    const prevDoc =
+      idx > 0
+        ? ordered[idx - 1]
+        : idx < 0
+          ? ordered[ordered.length - 1]
+          : null;
+
+    return {
+      attemptNumber,
+      previousCorrectCount: prevDoc
+        ? this.countAttemptCorrectAnswers(prevDoc, questionMap)
+        : null,
+    };
+  }
+
   private async buildResultPayload(
     attempt: ExamAttemptDocument,
     test: ExamTestDocument,
@@ -1563,7 +1668,25 @@ export class ExamAttemptsService {
     let isPassed = preCalculated?.isPassed;
     let scorePercent = preCalculated?.scorePercent;
     let passScore = preCalculated?.passScore;
-    const linkedAsn = await this.resolveLinkedAssignment(attempt);
+    let linkedSa: StudentAssignmentDocument | null = null;
+    if (
+      attempt.studentAssignmentId &&
+      typeof this.studentAssignmentModel?.findById === 'function'
+    ) {
+      linkedSa = await this.execWithOptionalSession<StudentAssignmentDocument | null>(
+        this.studentAssignmentModel.findById(attempt.studentAssignmentId),
+      );
+    }
+    let linkedAsn: AssignmentDocument | null = null;
+    if (attempt.assignmentId && typeof this.assignmentModel?.findById === 'function') {
+      linkedAsn = await this.execWithOptionalSession<AssignmentDocument | null>(
+        this.assignmentModel.findById(attempt.assignmentId),
+      );
+    } else if (linkedSa?.assignmentId && typeof this.assignmentModel?.findById === 'function') {
+      linkedAsn = await this.execWithOptionalSession<AssignmentDocument | null>(
+        this.assignmentModel.findById(linkedSa.assignmentId),
+      );
+    }
     if (passScore === undefined) {
       passScore =
         linkedAsn?.targetScorePercent ??
@@ -1571,7 +1694,7 @@ export class ExamAttemptsService {
         getRuntimeAcademicSettings().passScorePercent;
     }
 
-    const { questionMap, playableParts } = this.collectTargetQuestions(
+    const { questionMap, partOrdinalMap, playableParts } = this.collectTargetQuestions(
       test,
       attempt.mode,
       attempt.partId ? extractObjectId(attempt.partId) : null,
@@ -1618,7 +1741,18 @@ export class ExamAttemptsService {
     }
 
     // Compute partBreakdown and questionTypeBreakdown
-    const partStatsMap = new Map<string, { partId: string; partNumber: number; title: string; correctCount: number; totalCount: number }>();
+    const partStatsMap = new Map<
+      string,
+      {
+        partId: string;
+        partNumber: number;
+        title: string;
+        correctCount: number;
+        totalCount: number;
+        qMin: number;
+        qMax: number;
+      }
+    >();
     const typeStatsMap = new Map<string, { correctCount: number; totalCount: number }>();
 
     for (const part of playableParts) {
@@ -1629,6 +1763,8 @@ export class ExamAttemptsService {
         title: part.title,
         correctCount: 0,
         totalCount: 0,
+        qMin: Number.POSITIVE_INFINITY,
+        qMax: 0,
       });
     }
 
@@ -1649,7 +1785,14 @@ export class ExamAttemptsService {
             }
             const typeEntry = typeStatsMap.get(qType)!;
             typeEntry.totalCount++;
-            if (partEntry) partEntry.totalCount++;
+            if (partEntry) {
+              partEntry.totalCount++;
+              const numericNo = Number(q.number);
+              if (Number.isFinite(numericNo)) {
+                if (numericNo < partEntry.qMin) partEntry.qMin = numericNo;
+                if (numericNo > partEntry.qMax) partEntry.qMax = numericNo;
+              }
+            }
 
             const val = studentAnswersMap.get(qNum);
             const gradeRes = gradeQuestion(qType, val, q.grading, q.points ?? 1);
@@ -1662,14 +1805,108 @@ export class ExamAttemptsService {
       }
     }
 
-    const partBreakdown = Array.from(partStatsMap.values()).map((p) => ({
+    const allPartStats = Array.from(partStatsMap.values());
+    const nonEmptyPartStats = allPartStats.filter((p) => p.totalCount > 0);
+    const activePartStats =
+      nonEmptyPartStats.length > 0 ? nonEmptyPartStats : allPartStats;
+
+    const partBreakdown = activePartStats.map((p) => ({
       partId: p.partId,
       partNumber: p.partNumber,
       title: p.title,
       correctCount: p.correctCount,
       totalCount: p.totalCount,
       percentage: p.totalCount > 0 ? Math.round((p.correctCount / p.totalCount) * 100) : 0,
+      questionNumberRange:
+        p.qMin <= p.qMax && Number.isFinite(p.qMin)
+          ? { start: p.qMin, end: p.qMax }
+          : { start: 1, end: Math.max(1, p.totalCount) },
     }));
+
+    const questionCells = (attempt.scopeQuestionIds || []).map((qNum, idx) => {
+      const q = questionMap.get(qNum);
+      const parsedNum = Number.parseInt(qNum, 10);
+      const resolvedNum =
+        typeof q?.number === 'number' && Number.isFinite(q.number)
+          ? q.number
+          : Number.isFinite(parsedNum)
+            ? parsedNum
+            : idx + 1;
+      const qType = q?.type || q?.groupType || ExamQuestionType.MULTIPLE_CHOICE_SINGLE;
+      const val = studentAnswersMap.get(qNum);
+      const gradeRes = gradeQuestion(qType, val, q?.grading, q?.points ?? 1);
+      const status: 'correct' | 'wrong' | 'blank' = gradeRes.isCorrect
+        ? 'correct'
+        : this.isBlankAttemptAnswer(val)
+          ? 'blank'
+          : 'wrong';
+      const resolvedPartId =
+        q?.partId || (attempt.partId ? extractObjectId(attempt.partId) : '');
+      return {
+        questionId: qNum,
+        questionNumber: resolvedNum,
+        partId: resolvedPartId,
+        partNumber: (resolvedPartId ? partOrdinalMap.get(resolvedPartId) : undefined) ?? 1,
+        questionType: qType,
+        status,
+      };
+    });
+
+    const { attemptNumber, previousCorrectCount } = await this.resolveAttemptHistoryStats(
+      attempt,
+      questionMap,
+    );
+
+    let assignmentInfo: {
+      assignmentId: string;
+      studentAssignmentId: string;
+      effectiveDeadlineAt: string | null;
+      allowRetake: boolean;
+      maxAttempts: number | null;
+      attemptsCount: number;
+      canRetake: boolean;
+    } | null = null;
+
+    if (attempt.studentAssignmentId && linkedAsn) {
+      const nowMs = Date.now();
+      const rawDeadline = linkedSa?.effectiveDeadlineAt ?? linkedAsn.deadlineAt ?? null;
+      const effectiveDeadlineAt = rawDeadline ? new Date(rawDeadline).toISOString() : null;
+      const allowRetake = Boolean(linkedAsn.allowRetake);
+      const maxAttempts =
+        typeof linkedAsn.maxAttempts === 'number' &&
+        Number.isFinite(linkedAsn.maxAttempts) &&
+        linkedAsn.maxAttempts >= 1
+          ? Math.floor(linkedAsn.maxAttempts)
+          : null;
+      const attemptsCount =
+        typeof linkedSa?.attemptsCount === 'number'
+          ? linkedSa.attemptsCount
+          : attemptNumber;
+      const isOpenStatus = OPENABLE_STATUSES.includes(
+        String(linkedAsn.status || '').toLowerCase() as AssignmentStatus,
+      );
+      const isOpened = !isBeforeOpening(linkedAsn, nowMs);
+      const notExpired =
+        !rawDeadline || nowMs < new Date(rawDeadline).getTime();
+      const notBlockedSa =
+        linkedSa?.status !== StudentAssignmentStatus.EXCUSED &&
+        linkedSa?.status !== StudentAssignmentStatus.COMPLETED &&
+        linkedSa?.status !== StudentAssignmentStatus.OVERDUE;
+      const hasQuota =
+        allowRetake && (maxAttempts === null || attemptsCount < maxAttempts);
+
+      assignmentInfo = {
+        assignmentId: extractObjectId(linkedAsn._id),
+        studentAssignmentId: extractObjectId(attempt.studentAssignmentId),
+        effectiveDeadlineAt,
+        allowRetake,
+        maxAttempts,
+        attemptsCount,
+        canRetake: Boolean(
+          isOpenStatus && isOpened && notExpired && notBlockedSa && hasQuota,
+        ),
+      };
+    }
 
     const questionTypeBreakdown = Array.from(typeStatsMap.entries()).map(([qType, stats]) => ({
       questionType: qType,
@@ -1728,6 +1965,10 @@ export class ExamAttemptsService {
       },
       partBreakdown,
       questionTypeBreakdown,
+      questionCells,
+      attemptNumber,
+      previousCorrectCount,
+      assignmentInfo,
       timeSpentSeconds,
       submittedAt: submittedAtDate.toISOString(),
     };

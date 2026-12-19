@@ -1800,5 +1800,443 @@ describe('ExamAttemptsService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
   });
+
+  describe('RISE v4 Result Metadata & Shared Options', () => {
+    it('returns questionCells (correct/wrong/blank) with zero leaked answer keys on failed attempts and includes partBreakdown.questionNumberRange', async () => {
+      const failedAttemptId = new Types.ObjectId();
+      const failedAttempt: any = {
+        _id: failedAttemptId,
+        studentId,
+        testId,
+        skill: ExamSkill.READING,
+        mode: ExamMode.PART,
+        partId: part1Id.toHexString(),
+        status: AttemptStatus.SUBMITTED,
+        scopeQuestionIds: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+        savedAnswers: new Map<string, unknown>([
+          ['1', 'TRUE'], // correct
+          ['2', 'FALSE'], // correct
+          ['3', 'NOT GIVEN'], // correct
+          ['4', 'TRUE'], // correct
+          ['5', 'FALSE'], // correct
+          ['6', 'FALSE'], // wrong
+          ['7', 'FALSE'], // wrong
+          ['8', '   '], // blank whitespace
+          ['9', []], // blank array
+          // '10' omitted -> blank
+        ]),
+        startedAt: new Date('2026-12-18T08:00:00.000Z'),
+        submittedAt: new Date('2026-12-18T08:15:00.000Z'),
+      };
+
+      examAttemptModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(failedAttempt),
+      });
+
+      const res: any = await service.getResult(failedAttemptId.toHexString(), student);
+
+      expect(res.passed).toBe(false);
+      expect(res.answerReviewAvailable).toBe(false);
+      expect(res.attemptNumber).toBe(1);
+      expect(res.previousCorrectCount).toBeNull();
+      expect(res.partBreakdown[0].questionNumberRange).toEqual({ start: 1, end: 10 });
+      expect(res.questionCells).toHaveLength(10);
+      expect(res.questionCells.map((c: any) => c.status)).toEqual([
+        'correct',
+        'correct',
+        'correct',
+        'correct',
+        'correct',
+        'wrong',
+        'wrong',
+        'blank',
+        'blank',
+        'blank',
+      ]);
+
+      for (const cell of res.questionCells) {
+        expect(cell).not.toHaveProperty('correctAnswer');
+        expect(cell).not.toHaveProperty('acceptedAnswers');
+        expect(cell).not.toHaveProperty('explanation');
+      }
+    });
+
+    it('computes chronological attemptNumber and previousCorrectCount across prior submitted attempts', async () => {
+      const att1Id = new Types.ObjectId();
+      const att2Id = new Types.ObjectId();
+
+      const att1: any = {
+        _id: att1Id,
+        studentId,
+        testId,
+        skill: ExamSkill.READING,
+        mode: ExamMode.PART,
+        partId: part1Id.toHexString(),
+        status: AttemptStatus.SUBMITTED,
+        scopeQuestionIds: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+        savedAnswers: new Map([
+          ['1', 'TRUE'],
+          ['2', 'FALSE'],
+          ['3', 'NOT GIVEN'],
+          ['4', 'FALSE'],
+        ]),
+        startedAt: new Date('2026-12-17T08:00:00.000Z'),
+        submittedAt: new Date('2026-12-17T08:15:00.000Z'),
+      };
+
+      const att2: any = {
+        _id: att2Id,
+        studentId,
+        testId,
+        skill: ExamSkill.READING,
+        mode: ExamMode.PART,
+        partId: part1Id.toHexString(),
+        status: AttemptStatus.SUBMITTED,
+        scopeQuestionIds: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+        savedAnswers: new Map([
+          ['1', 'TRUE'],
+          ['2', 'FALSE'],
+          ['3', 'NOT GIVEN'],
+          ['4', 'TRUE'],
+          ['5', 'FALSE'],
+          ['6', 'TRUE'],
+          ['7', 'TRUE'],
+        ]),
+        startedAt: new Date('2026-12-18T08:00:00.000Z'),
+        submittedAt: new Date('2026-12-18T08:15:00.000Z'),
+      };
+
+      examAttemptModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(att2),
+      });
+      examAttemptModel.find.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([att1, att2]),
+        }),
+      });
+
+      const res: any = await service.getResult(att2Id.toHexString(), student);
+      expect(res.attemptNumber).toBe(2);
+      expect(res.previousCorrectCount).toBe(3);
+      expect(res.correctCount).toBe(7);
+    });
+
+    it('populates assignmentInfo with effectiveDeadlineAt, retake quota, and canRetake calculation', async () => {
+      const asgId = new Types.ObjectId();
+      const saId = new Types.ObjectId();
+      const attId = new Types.ObjectId();
+      const futureDeadline = new Date(Date.now() + 2 * 3600_000);
+
+      const hwAttempt: any = {
+        _id: attId,
+        studentId,
+        testId,
+        assignmentId: asgId,
+        studentAssignmentId: saId,
+        skill: ExamSkill.READING,
+        mode: ExamMode.PART,
+        partId: part1Id.toHexString(),
+        status: AttemptStatus.SUBMITTED,
+        scopeQuestionIds: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+        savedAnswers: new Map([['1', 'TRUE']]),
+        startedAt: new Date(Date.now() - 600_000),
+        submittedAt: new Date(),
+      };
+
+      examAttemptModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(hwAttempt),
+      });
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: asgId,
+          status: 'published',
+          allowRetake: true,
+          maxAttempts: 3,
+          deadlineAt: futureDeadline,
+          targetScorePercent: 70,
+        }),
+      });
+      studentAssignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: saId,
+          assignmentId: asgId,
+          studentId,
+          status: StudentAssignmentStatus.SUBMITTED,
+          effectiveDeadlineAt: futureDeadline,
+          attemptsCount: 2,
+        }),
+      });
+
+      const resCanRetake: any = await service.getResult(attId.toHexString(), student);
+      expect(resCanRetake.assignmentInfo).toEqual({
+        assignmentId: asgId.toHexString(),
+        studentAssignmentId: saId.toHexString(),
+        effectiveDeadlineAt: futureDeadline.toISOString(),
+        allowRetake: true,
+        maxAttempts: 3,
+        attemptsCount: 2,
+        canRetake: true,
+      });
+
+      studentAssignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: saId,
+          assignmentId: asgId,
+          studentId,
+          status: StudentAssignmentStatus.SUBMITTED,
+          effectiveDeadlineAt: futureDeadline,
+          attemptsCount: 3,
+        }),
+      });
+      const resExhausted: any = await service.getResult(attId.toHexString(), student);
+      expect(resExhausted.assignmentInfo.canRetake).toBe(false);
+    });
+
+    it('inherits group.sharedOptions onto review questions when individual question options are omitted', async () => {
+      const headingsTestId = new Types.ObjectId();
+      const headingsPartId = new Types.ObjectId();
+      const sharedHeadings = [
+        { key: 'i', text: 'A lesson in where food comes from' },
+        { key: 'v', text: 'A hobby moves to the city' },
+      ];
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: headingsTestId,
+          title: 'Urban Beekeeping',
+          skill: ExamSkill.READING,
+          status: ExamTestStatus.PUBLISHED,
+          passScore: 70,
+          version: 1,
+          createdBy: teacherOwnerId,
+          parts: [
+            {
+              _id: headingsPartId,
+              ordinal: 1,
+              type: PartType.PASSAGE,
+              title: 'Passage 1',
+              contentHtml: '<p>Bees on roofs.</p>',
+              questionGroups: [
+                {
+                  _id: new Types.ObjectId(),
+                  type: ExamQuestionType.MATCHING_HEADINGS,
+                  order: 1,
+                  sharedOptions: sharedHeadings,
+                  questions: [
+                    {
+                      number: 1,
+                      prompt: 'Paragraph A',
+                      type: ExamQuestionType.MATCHING_HEADINGS,
+                      points: 1,
+                      grading: { acceptedKeys: ['v'] },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      });
+
+      const passedHeadingsAttemptId = new Types.ObjectId();
+      examAttemptModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: passedHeadingsAttemptId,
+          studentId,
+          testId: headingsTestId,
+          skill: ExamSkill.READING,
+          mode: ExamMode.PART,
+          partId: headingsPartId.toHexString(),
+          status: AttemptStatus.SUBMITTED,
+          scopeQuestionIds: ['1'],
+          savedAnswers: new Map([['1', 'v']]),
+          startedAt: new Date(Date.now() - 300_000),
+          submittedAt: new Date(),
+        }),
+      });
+
+      const review: any = await service.getReview(passedHeadingsAttemptId.toHexString(), student);
+      expect(review.questions[0].options).toEqual(sharedHeadings);
+    });
+
+    it('excludes homework attempts from standalone practice attemptNumber/previousCorrectCount, filters 0-question parts, checks openAt + passed retakes in assignmentInfo.canRetake, and avoids NaN questionNumber', async () => {
+      const hwSaId = new Types.ObjectId();
+      const hwAttempt: any = {
+        _id: new Types.ObjectId(),
+        studentId,
+        testId,
+        studentAssignmentId: hwSaId,
+        skill: ExamSkill.READING,
+        mode: ExamMode.PART,
+        partId: part1Id.toHexString(),
+        status: AttemptStatus.SUBMITTED,
+        scopeQuestionIds: ['1', '2'],
+        savedAnswers: new Map([
+          ['1', 'TRUE'],
+          ['2', 'FALSE'],
+        ]),
+        startedAt: new Date('2026-12-17T08:00:00.000Z'),
+        submittedAt: new Date('2026-12-17T08:10:00.000Z'),
+      };
+
+      const standaloneAttemptId = new Types.ObjectId();
+      const standaloneAttempt: any = {
+        _id: standaloneAttemptId,
+        studentId,
+        testId,
+        studentAssignmentId: undefined,
+        skill: ExamSkill.READING,
+        mode: ExamMode.PART,
+        partId: part1Id.toHexString(),
+        status: AttemptStatus.SUBMITTED,
+        scopeQuestionIds: ['q-non-numeric'],
+        savedAnswers: new Map(),
+        startedAt: new Date('2026-12-18T08:00:00.000Z'),
+        submittedAt: new Date('2026-12-18T08:10:00.000Z'),
+      };
+
+      examAttemptModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(standaloneAttempt),
+      });
+      examAttemptModel.find.mockImplementationOnce((filter: any) => {
+        expect(filter).toHaveProperty('studentAssignmentId', null);
+        return {
+          sort: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([hwAttempt, standaloneAttempt]),
+          }),
+        };
+      });
+
+      const standaloneRes: any = await service.getResult(
+        standaloneAttemptId.toHexString(),
+        student,
+      );
+      expect(standaloneRes.attemptNumber).toBe(1);
+      expect(standaloneRes.previousCorrectCount).toBeNull();
+      expect(Number.isFinite(standaloneRes.questionCells[0].questionNumber)).toBe(true);
+      expect(standaloneRes.questionCells[0].questionNumber).toBe(1);
+
+      // 0-question part filtering + passed homework retake + future openAt guard
+      const multiPartTestId = new Types.ObjectId();
+      const pA = new Types.ObjectId();
+      const pB = new Types.ObjectId();
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: multiPartTestId,
+          title: 'Multi-part Custom Group Test',
+          skill: ExamSkill.READING,
+          status: ExamTestStatus.PUBLISHED,
+          passScore: 70,
+          version: 1,
+          createdBy: teacherOwnerId,
+          parts: [
+            { _id: pA, ordinal: 1, type: PartType.PASSAGE, title: 'Passage 1', questionGroups: [] },
+            { _id: pB, ordinal: 2, type: PartType.PASSAGE, title: 'Passage 2', questionGroups: [] },
+          ],
+        }),
+      });
+
+      const asgId = new Types.ObjectId();
+      const saId = new Types.ObjectId();
+      const passedHwAttemptId = new Types.ObjectId();
+      const passedHwAttempt: any = {
+        _id: passedHwAttemptId,
+        studentId,
+        testId: multiPartTestId,
+        assignmentId: asgId,
+        studentAssignmentId: saId,
+        skill: ExamSkill.READING,
+        mode: ExamMode.FULL,
+        partId: null,
+        status: AttemptStatus.SUBMITTED,
+        scopeQuestionIds: ['1'],
+        savedAnswers: new Map([['1', 'TRUE']]),
+        startedAt: new Date(Date.now() - 300_000),
+        submittedAt: new Date(),
+      };
+
+      examAttemptModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(passedHwAttempt),
+      });
+      studentAssignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: saId,
+          assignmentId: asgId,
+          studentId,
+          status: StudentAssignmentStatus.PASSED,
+          effectiveDeadlineAt: new Date(Date.now() + 86400_000),
+          attemptsCount: 1,
+        }),
+      });
+
+      // Passed attempt with allowRetake=true & attemptsCount(1) < maxAttempts(3) -> canRetake: true, 0-question Passage 2 omitted
+      assignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: asgId,
+          status: 'published',
+          openAt: new Date(Date.now() - 3600_000),
+          deadlineAt: new Date(Date.now() + 86400_000),
+          allowRetake: true,
+          maxAttempts: 3,
+          customQuestionGroups: [
+            {
+              type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+              order: 1,
+              questions: [
+                {
+                  number: 1,
+                  prompt: 'Custom Q1',
+                  type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+                  points: 1,
+                  grading: { acceptedKeys: ['TRUE'] },
+                },
+              ],
+            },
+          ],
+        }),
+      });
+
+      const passedRes: any = await service.getResult(
+        passedHwAttemptId.toHexString(),
+        student,
+      );
+      expect(passedRes.passed).toBe(true);
+      expect(passedRes.partBreakdown).toHaveLength(1);
+      expect(passedRes.partBreakdown[0].partId).toBe(pA.toHexString());
+      expect(passedRes.assignmentInfo.canRetake).toBe(true);
+
+      // Rescheduled future openAt -> canRetake: false
+      assignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: asgId,
+          status: 'scheduled',
+          openAt: new Date(Date.now() + 3600_000),
+          deadlineAt: new Date(Date.now() + 86400_000),
+          allowRetake: true,
+          maxAttempts: 3,
+          customQuestionGroups: [
+            {
+              type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+              order: 1,
+              questions: [
+                {
+                  number: 1,
+                  prompt: 'Custom Q1',
+                  type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+                  points: 1,
+                  grading: { acceptedKeys: ['TRUE'] },
+                },
+              ],
+            },
+          ],
+        }),
+      });
+
+      const futureOpenRes: any = await service.getResult(
+        passedHwAttemptId.toHexString(),
+        student,
+      );
+      expect(futureOpenRes.assignmentInfo.canRetake).toBe(false);
+    });
+  });
 });
 

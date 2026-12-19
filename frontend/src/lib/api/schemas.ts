@@ -1122,6 +1122,12 @@ export const ExamResultResponseSchema = z.object({
         correctCount: z.number(),
         totalCount: z.number(),
         percentage: z.number(),
+        questionNumberRange: z
+          .object({
+            start: z.number(),
+            end: z.number(),
+          })
+          .optional(),
       }),
     )
     .optional()
@@ -1143,6 +1149,38 @@ export const ExamResultResponseSchema = z.object({
     )
     .optional()
     .default([]),
+  questionCells: z
+    .array(
+      z.object({
+        questionId: z.string(),
+        questionNumber: z.number(),
+        partId: z.string(),
+        partNumber: z.number(),
+        questionType: z.preprocess((val) => {
+          if (typeof val === "string") {
+            if (val === "MULTIPLE_CHOICE") return "MULTIPLE_CHOICE_SINGLE";
+            if ((ExamQuestionTypeSchema.options as readonly string[]).includes(val)) return val;
+          }
+          return "MULTIPLE_CHOICE_SINGLE";
+        }, ExamQuestionTypeSchema),
+        status: z.enum(["correct", "wrong", "blank"]),
+      }),
+    )
+    .optional(),
+  attemptNumber: z.number().int().min(1).optional(),
+  previousCorrectCount: z.number().int().min(0).nullable().optional(),
+  assignmentInfo: z
+    .object({
+      assignmentId: z.string(),
+      studentAssignmentId: z.string(),
+      effectiveDeadlineAt: z.string().nullable(),
+      allowRetake: z.boolean(),
+      maxAttempts: z.number().nullable(),
+      attemptsCount: z.number().int().min(0),
+      canRetake: z.boolean(),
+    })
+    .nullable()
+    .optional(),
   timeSpentSeconds: z.number().optional().default(0),
   submittedAt: z
     .string()

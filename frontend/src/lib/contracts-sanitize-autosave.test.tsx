@@ -12,6 +12,12 @@ import {
 } from "@/lib/api/endpoints/teacher-exam-tests";
 import { usersApi } from "@/lib/api/endpoints/users";
 import { useExamAutosave } from "@/lib/exam/use-exam-autosave";
+import { ExamResultResponseSchema } from "@/lib/api/schemas";
+import {
+  EXAM_QUESTION_TYPE_SHORT_LABELS,
+  formatReviewChoiceDisplay,
+  parseListeningTranscriptSegments,
+} from "@/lib/exam/question-meta";
 import { safeSetHtml, sanitizeHtml } from "@/lib/sanitize/html";
 
 describe("Sanitizer, Media URL normalization, Authoring contracts & Final-seconds autosave (F-09..F-14)", () => {
@@ -374,5 +380,156 @@ describe("Sanitizer, Media URL normalization, Authoring contracts & Final-second
       rerender({ remaining: 2 });
     });
     expect(saveSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("preserves RISE v4 ExamResultResponse fields in Zod schema while keeping legacy result payloads valid", () => {
+    const parsed = ExamResultResponseSchema.parse({
+      attemptId: "att-rise-1",
+      testId: "test-1",
+      testTitle: "Reading Full Test 3",
+      skill: "READING",
+      mode: "FULL",
+      status: "SUBMITTED",
+      totalQuestions: 40,
+      correctCount: 18,
+      scorePercent: 45,
+      passed: false,
+      passThresholdPercent: 70,
+      ieltsBandEstimate: 5.0,
+      answerReviewAvailable: false,
+      translationEligible: false,
+      attemptNumber: 3,
+      previousCorrectCount: 14,
+      partBreakdown: [
+        {
+          partId: "p-1",
+          partNumber: 1,
+          title: "Passage 1",
+          correctCount: 8,
+          totalCount: 13,
+          percentage: 62,
+          questionNumberRange: { start: 1, end: 13 },
+        },
+      ],
+      questionCells: [
+        {
+          questionId: "1",
+          questionNumber: 1,
+          partId: "p-1",
+          partNumber: 1,
+          questionType: "MATCHING_HEADINGS",
+          status: "correct",
+        },
+        {
+          questionId: "2",
+          questionNumber: 2,
+          partId: "p-1",
+          partNumber: 1,
+          questionType: "MATCHING_HEADINGS",
+          status: "blank",
+        },
+      ],
+      assignmentInfo: {
+        assignmentId: "asg-1",
+        studentAssignmentId: "sa-1",
+        effectiveDeadlineAt: "2026-12-18T14:00:00.000Z",
+        allowRetake: true,
+        maxAttempts: 5,
+        attemptsCount: 3,
+        canRetake: true,
+      },
+      timeSpentSeconds: 3120,
+      submittedAt: "2026-12-18T12:14:00.000Z",
+    });
+
+    expect(parsed.attemptNumber).toBe(3);
+    expect(parsed.previousCorrectCount).toBe(14);
+    expect(parsed.partBreakdown[0]?.questionNumberRange).toEqual({ start: 1, end: 13 });
+    expect(parsed.questionCells).toHaveLength(2);
+    expect(parsed.questionCells?.[1]?.status).toBe("blank");
+    expect(parsed.assignmentInfo?.canRetake).toBe(true);
+
+    // Legacy payload without RISE v4 metadata still parses cleanly
+    const legacy = ExamResultResponseSchema.parse({
+      attemptId: "att-legacy",
+      testId: "test-1",
+      skill: "READING",
+      mode: "PART",
+      status: "SUBMITTED",
+      totalQuestions: 10,
+      correctCount: 7,
+      scorePercent: 70,
+      passed: true,
+    });
+    expect(legacy.attemptId).toBe("att-legacy");
+
+    // Legacy or float maxAttempts in assignmentInfo parses without throwing ZodError
+    const legacyMaxAttempts = ExamResultResponseSchema.parse({
+      attemptId: "att-float-max",
+      testId: "test-1",
+      skill: "READING",
+      mode: "PART",
+      status: "SUBMITTED",
+      totalQuestions: 10,
+      correctCount: 5,
+      scorePercent: 50,
+      passed: false,
+      assignmentInfo: {
+        assignmentId: "asg-legacy",
+        studentAssignmentId: "sa-legacy",
+        effectiveDeadlineAt: null,
+        allowRetake: true,
+        maxAttempts: 0,
+        attemptsCount: 1,
+        canRetake: false,
+      },
+    });
+    expect(legacyMaxAttempts.assignmentInfo?.maxAttempts).toBe(0);
+  });
+
+  it("formats review choice labels, short IELTS question type names, and timestamped/plain Listening transcripts", () => {
+    expect(EXAM_QUESTION_TYPE_SHORT_LABELS.MATCHING_HEADINGS).toBe("Matching Headings");
+    expect(EXAM_QUESTION_TYPE_SHORT_LABELS.TRUE_FALSE_NOT_GIVEN).toBe(
+      "True / False / Not Given",
+    );
+
+    expect(formatReviewChoiceDisplay("NOT_GIVEN")).toBe("NOT GIVEN");
+    expect(formatReviewChoiceDisplay(null)).toBe("(bỏ trống)");
+    expect(formatReviewChoiceDisplay("   ")).toBe("(bỏ trống)");
+    expect(
+      formatReviewChoiceDisplay("B", [
+        { key: "A", text: "the main library" },
+        { key: "B", text: "the student centre" },
+      ]),
+    ).toBe("B  the student centre");
+    expect(
+      formatReviewChoiceDisplay("D", [{ key: "D", text: "Paragraph D" }]),
+    ).toBe("Paragraph D");
+
+    const timestamped = parseListeningTranscriptSegments(
+      "[00:00] Welcome everyone, [Q11]we'll begin right here at the student centre[/Q11].\n[00:42] About ID cards: [Q12]collect them from the library desk[/Q12].",
+    );
+    expect(timestamped).toHaveLength(2);
+    expect(timestamped[0]?.timestampSeconds).toBe(0);
+    expect(timestamped[0]?.timestampLabel).toBe("00:00");
+    expect(timestamped[1]?.timestampSeconds).toBe(42);
+    expect(timestamped[1]?.timestampLabel).toBe("00:42");
+    expect(timestamped[1]?.chunks).toEqual([
+      { type: "text", text: "About ID cards: " },
+      { type: "answer", questionNumber: 12, text: "collect them from the library desk" },
+      { type: "text", text: "." },
+    ]);
+
+    const plain = parseListeningTranscriptSegments(
+      "[Teacher Only Transcript] Receptionist: Welcome to Northbridge Library.",
+    );
+    expect(plain).toHaveLength(1);
+    expect(plain[0]?.timestampSeconds).toBeNull();
+    expect(plain[0]?.chunks).toEqual([
+      {
+        type: "text",
+        text: "Receptionist: Welcome to Northbridge Library.",
+      },
+    ]);
   });
 });

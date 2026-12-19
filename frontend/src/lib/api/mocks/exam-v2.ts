@@ -16,6 +16,7 @@ import {
   type ExamQuestionGroupPublic,
   type ExamQuestionPublic,
   type ExamQuestionReviewItem,
+  type ExamQuestionType,
   type ExamResultResponse,
   type ExamSkill,
   type ExamTestDetailAuthoring,
@@ -1088,8 +1089,70 @@ export function createInitialExamV2MockState(): ExamV2MockState {
         correctCount: 4,
         totalCount: 5,
         percentage: 80,
+        questionNumberRange: { start: 1, end: 5 },
       },
     ],
+    questionTypeBreakdown: [
+      {
+        questionType: "TRUE_FALSE_NOT_GIVEN",
+        correctCount: 3,
+        totalCount: 3,
+      },
+      {
+        questionType: "MULTIPLE_CHOICE_SINGLE",
+        correctCount: 1,
+        totalCount: 1,
+      },
+      {
+        questionType: "MULTIPLE_CHOICE_MULTIPLE",
+        correctCount: 0,
+        totalCount: 1,
+      },
+    ],
+    questionCells: [
+      {
+        questionId: "q-r1-1",
+        questionNumber: 1,
+        partId: "part-r1-p1",
+        partNumber: 1,
+        questionType: "TRUE_FALSE_NOT_GIVEN",
+        status: "correct",
+      },
+      {
+        questionId: "q-r1-2",
+        questionNumber: 2,
+        partId: "part-r1-p1",
+        partNumber: 1,
+        questionType: "TRUE_FALSE_NOT_GIVEN",
+        status: "correct",
+      },
+      {
+        questionId: "q-r1-3",
+        questionNumber: 3,
+        partId: "part-r1-p1",
+        partNumber: 1,
+        questionType: "TRUE_FALSE_NOT_GIVEN",
+        status: "correct",
+      },
+      {
+        questionId: "q-r1-4",
+        questionNumber: 4,
+        partId: "part-r1-p1",
+        partNumber: 1,
+        questionType: "MULTIPLE_CHOICE_SINGLE",
+        status: "correct",
+      },
+      {
+        questionId: "q-r1-5",
+        questionNumber: 5,
+        partId: "part-r1-p1",
+        partNumber: 1,
+        questionType: "MULTIPLE_CHOICE_MULTIPLE",
+        status: "wrong",
+      },
+    ],
+    attemptNumber: 1,
+    previousCorrectCount: null,
     timeSpentSeconds: 615,
     submittedAt: "2026-11-10T10:15:00.000Z",
   };
@@ -1575,24 +1638,47 @@ function finalizeMockAttemptSubmission(
   attempt: StoredMockExamAttempt,
   nextStatus: "SUBMITTED" | "EXPIRED",
 ): ExamResultResponse {
-  const allQuestions: Array<{ part: ExamPartAuthoring; q: ExamQuestionAuthoring }> = [];
+  const allQuestions: Array<{
+    part: ExamPartAuthoring;
+    group: ExamPartAuthoring["questionGroups"][number];
+    q: ExamQuestionAuthoring;
+  }> = [];
   for (const part of attempt.partsAuthoring) {
     for (const group of part.questionGroups) {
       for (const q of group.questions) {
-        allQuestions.push({ part, q });
+        allQuestions.push({ part, group, q });
       }
     }
   }
 
   const reviewItems: ExamQuestionReviewItem[] = [];
+  const questionCells: NonNullable<ExamResultResponse["questionCells"]> = [];
+  const typeMap = new Map<
+    ExamQuestionType,
+    { questionType: ExamQuestionType; correctCount: number; totalCount: number }
+  >();
   const partMap = new Map<
     string,
-    { partId: string; partNumber: number; title: string; correctCount: number; totalCount: number }
+    {
+      partId: string;
+      partNumber: number;
+      title: string;
+      correctCount: number;
+      totalCount: number;
+      qMin: number;
+      qMax: number;
+    }
   >();
 
   let totalCorrect = 0;
-  for (const { part, q } of allQuestions) {
+  for (const { part, group, q } of allQuestions) {
     const studentAnswer = attempt.answers[q.id] ?? null;
+    const isBlank =
+      studentAnswer === null ||
+      studentAnswer === undefined ||
+      (Array.isArray(studentAnswer)
+        ? !studentAnswer.some((v) => String(v ?? "").trim().length > 0)
+        : String(studentAnswer).trim().length === 0);
     const isCorrect = gradeQuestion(q, studentAnswer ?? undefined);
     if (isCorrect) totalCorrect += 1;
 
@@ -1602,10 +1688,32 @@ function finalizeMockAttemptSubmission(
       title: part.title,
       correctCount: 0,
       totalCount: 0,
+      qMin: Number.POSITIVE_INFINITY,
+      qMax: 0,
     };
     pm.totalCount += 1;
     if (isCorrect) pm.correctCount += 1;
+    if (q.questionNumber < pm.qMin) pm.qMin = q.questionNumber;
+    if (q.questionNumber > pm.qMax) pm.qMax = q.questionNumber;
     partMap.set(part.id, pm);
+
+    const tm = typeMap.get(q.questionType) ?? {
+      questionType: q.questionType,
+      correctCount: 0,
+      totalCount: 0,
+    };
+    tm.totalCount += 1;
+    if (isCorrect) tm.correctCount += 1;
+    typeMap.set(q.questionType, tm);
+
+    questionCells.push({
+      questionId: q.id,
+      questionNumber: q.questionNumber,
+      partId: part.id,
+      partNumber: part.partNumber,
+      questionType: q.questionType,
+      status: isCorrect ? "correct" : isBlank ? "blank" : "wrong",
+    });
 
     reviewItems.push({
       questionId: q.id,
@@ -1614,7 +1722,8 @@ function finalizeMockAttemptSubmission(
       questionNumber: q.questionNumber,
       questionType: q.questionType,
       prompt: q.prompt,
-      options: q.options,
+      options:
+        q.options && q.options.length > 0 ? q.options : group.sharedOptions,
       studentAnswer,
       correctAnswer: q.correctAnswer,
       acceptedAnswers: q.acceptedAnswers,
@@ -1676,10 +1785,50 @@ function finalizeMockAttemptSubmission(
             : "Bạn đã đạt ≥ 70% — Passage này đã được mở khóa luyện dịch tiếng Việt."
           : "Phần dịch bài đọc sẽ mở khóa sau khi bạn đạt từ 70% trở lên."
         : null,
-    partBreakdown: Array.from(partMap.values()).map((pm) => ({
-      ...pm,
-      percentage: pm.totalCount > 0 ? Math.round((pm.correctCount / pm.totalCount) * 100) : 0,
-    })),
+    partBreakdown: (() => {
+      const allParts = Array.from(partMap.values());
+      const nonEmpty = allParts.filter((p) => p.totalCount > 0);
+      return (nonEmpty.length > 0 ? nonEmpty : allParts).map((pm) => ({
+        partId: pm.partId,
+        partNumber: pm.partNumber,
+        title: pm.title,
+        correctCount: pm.correctCount,
+        totalCount: pm.totalCount,
+        percentage:
+          pm.totalCount > 0 ? Math.round((pm.correctCount / pm.totalCount) * 100) : 0,
+        questionNumberRange:
+          pm.qMin <= pm.qMax && Number.isFinite(pm.qMin)
+            ? { start: pm.qMin, end: pm.qMax }
+            : { start: 1, end: Math.max(1, pm.totalCount) },
+      }));
+    })(),
+    questionTypeBreakdown: Array.from(typeMap.values()),
+    questionCells,
+    ...(() => {
+      const priorSubmitted = Object.values(state.attempts)
+        .filter(
+          (a) =>
+            a.attemptId !== attempt.attemptId &&
+            a.studentId === attempt.studentId &&
+            (a.status === "SUBMITTED" || a.status === "EXPIRED") &&
+            (attempt.studentAssignmentId
+              ? a.studentAssignmentId === attempt.studentAssignmentId
+              : !a.studentAssignmentId &&
+                a.testId === attempt.testId &&
+                a.mode === attempt.mode &&
+                (a.partId ?? null) === (attempt.partId ?? null)),
+        )
+        .sort(
+          (a, b) =>
+            Date.parse(a.submittedAt ?? a.startedAt) -
+            Date.parse(b.submittedAt ?? b.startedAt),
+        );
+      const lastPrior = priorSubmitted[priorSubmitted.length - 1];
+      return {
+        attemptNumber: priorSubmitted.length + 1,
+        previousCorrectCount: lastPrior?.result?.correctCount ?? null,
+      };
+    })(),
     timeSpentSeconds,
     submittedAt,
   };

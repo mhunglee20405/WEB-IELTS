@@ -1041,6 +1041,27 @@ export interface SubmitExamAttemptRequest {
   flaggedQuestionIds?: string[];
 }
 
+export type ExamQuestionCellStatus = "correct" | "wrong" | "blank";
+
+export interface ExamResultQuestionCell {
+  questionId: string;
+  questionNumber: number;
+  partId: string;
+  partNumber: number;
+  questionType: ExamQuestionType;
+  status: ExamQuestionCellStatus;
+}
+
+export interface ExamResultAssignmentInfo {
+  assignmentId: string;
+  studentAssignmentId: string;
+  effectiveDeadlineAt: string | null;
+  allowRetake: boolean;
+  maxAttempts: number | null;
+  attemptsCount: number;
+  canRetake: boolean;
+}
+
 export interface ExamPartBreakdown {
   partId: string;
   partNumber: number;
@@ -1048,6 +1069,7 @@ export interface ExamPartBreakdown {
   correctCount: number;
   totalCount: number;
   percentage: number;
+  questionNumberRange?: { start: number; end: number };
 }
 
 export interface ExamQuestionTypeBreakdown {
@@ -1079,6 +1101,10 @@ export interface ExamResultResponse {
   translationEligibilityHint?: string | null;
   partBreakdown: ExamPartBreakdown[];
   questionTypeBreakdown?: ExamQuestionTypeBreakdown[];
+  questionCells?: ExamResultQuestionCell[];
+  attemptNumber?: number;
+  previousCorrectCount?: number | null;
+  assignmentInfo?: ExamResultAssignmentInfo | null;
   timeSpentSeconds: number;
   submittedAt: string;
 }
