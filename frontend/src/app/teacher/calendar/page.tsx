@@ -67,6 +67,7 @@ import {
   formatVnDateTime,
   formatVnTime,
   getMonthGridForDateKey,
+  getVnDailyWindowSync,
   getWeekRangeForDateKey,
   getZonedDateParts,
   resolveZonedEventTime,
@@ -228,6 +229,28 @@ function isSafeInternalHref(rawHref?: string | null): boolean {
   if (!rawHref) return false;
   const trimmed = rawHref.trim();
   return trimmed.startsWith("/") && !trimmed.startsWith("//");
+}
+
+async function fetchPaginatedLessons(
+  query: { from: string; to: string; courseId?: string },
+  maxPages = 10,
+): Promise<Lesson[]> {
+  const first = await lessonsApi.list({
+    ...query,
+    page: 1,
+    limit: 100,
+  });
+  const items: Lesson[] = [...first.items];
+  const lastPage = Math.min(Math.max(1, first.totalPages ?? 1), maxPages);
+  for (let page = 2; page <= lastPage; page += 1) {
+    const next = await lessonsApi.list({
+      ...query,
+      page,
+      limit: 100,
+    });
+    items.push(...next.items);
+  }
+  return items;
 }
 
 function CompactAssignmentRow({
@@ -433,37 +456,34 @@ function CancelAndMakeupModal({
   const [formError, setFormError] = useState<string | null>(null);
 
   const cancelMutation = useMutation({
-    mutationFn: async (target: Lesson) => {
-      const hasAnyMakeupField = Boolean(
-        makeupDateKey.trim() || makeupStartHm.trim() || makeupEndHm.trim(),
-      );
+    mutationFn: async ({
+      target,
+      reasonText,
+      makeup,
+    }: {
+      target: Lesson;
+      reasonText: string;
+      makeup: { title: string; dateKey: string; startHm: string; endHm: string } | null;
+    }) => {
       let makeupStartAt: string | undefined;
       let makeupEndAt: string | undefined;
 
-      if (hasAnyMakeupField) {
-        if (!makeupDateKey.trim() || !makeupStartHm.trim() || !makeupEndHm.trim()) {
-          throw new Error(
-            "Vui lòng nhập đầy đủ ngày học bù, giờ bắt đầu và giờ kết thúc học bù.",
-          );
-        }
+      if (makeup) {
         const [startResolved, endResolved] = await Promise.all([
-          resolveZonedEventTime(makeupDateKey, makeupStartHm, DEFAULT_TIMEZONE),
-          resolveZonedEventTime(makeupDateKey, makeupEndHm, DEFAULT_TIMEZONE),
+          resolveZonedEventTime(makeup.dateKey, makeup.startHm, DEFAULT_TIMEZONE),
+          resolveZonedEventTime(makeup.dateKey, makeup.endHm, DEFAULT_TIMEZONE),
         ]);
-        if (Date.parse(startResolved.isoUtc) >= Date.parse(endResolved.isoUtc)) {
-          throw new Error("Giờ kết thúc buổi học bù phải sau giờ bắt đầu.");
-        }
         makeupStartAt = startResolved.isoUtc;
         makeupEndAt = endResolved.isoUtc;
       }
 
       return lessonsApi.cancelLesson(target.id, {
-        ...(reason.trim() ? { reason: reason.trim() } : {}),
+        ...(reasonText ? { reason: reasonText } : {}),
         ...(makeupStartAt && makeupEndAt
           ? {
               makeupStartAt,
               makeupEndAt,
-              ...(makeupTitle.trim() ? { makeupTitle: makeupTitle.trim() } : {}),
+              ...(makeup?.title ? { makeupTitle: makeup.title } : {}),
             }
           : {}),
       });
@@ -480,15 +500,49 @@ function CancelAndMakeupModal({
       onClose();
     },
     onError: (err) => {
-      setFormError(err instanceof Error ? err.message : getFriendlyErrorMessage(err));
+      setFormError(getFriendlyErrorMessage(err));
     },
   });
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!lesson) return;
+
+    const trimmedReason = reason.trim();
+    const trimmedTitle = makeupTitle.trim();
+    const trimmedDate = makeupDateKey.trim();
+    const trimmedStart = makeupStartHm.trim();
+    const trimmedEnd = makeupEndHm.trim();
+    const hasAnyMakeupField = Boolean(
+      trimmedTitle || trimmedDate || trimmedStart || trimmedEnd,
+    );
+
+    if (hasAnyMakeupField) {
+      if (!trimmedDate || !trimmedStart || !trimmedEnd) {
+        setFormError(
+          "Vui lòng nhập đầy đủ ngày học bù, giờ bắt đầu và giờ kết thúc học bù.",
+        );
+        return;
+      }
+      if (trimmedStart >= trimmedEnd) {
+        setFormError("Giờ kết thúc buổi học bù phải sau giờ bắt đầu.");
+        return;
+      }
+    }
+
     setFormError(null);
-    cancelMutation.mutate(lesson);
+    cancelMutation.mutate({
+      target: lesson,
+      reasonText: trimmedReason,
+      makeup: hasAnyMakeupField
+        ? {
+            title: trimmedTitle,
+            dateKey: trimmedDate,
+            startHm: trimmedStart,
+            endHm: trimmedEnd,
+          }
+        : null,
+    });
   };
 
   return (
@@ -681,11 +735,20 @@ export default function TeacherCalendarPage() {
       ? { from: weekRange.fromUtcIso, to: weekRange.toUtcIso }
       : { from: monthGrid.fromUtcIso, to: monthGrid.toUtcIso };
 
-  const wideWindow = useMemo(() => {
-    const from = new Date(nowMs - 60 * 86_400_000).toISOString();
-    const to = new Date(nowMs + 30 * 86_400_000).toISOString();
+  const recentPastWindow = useMemo(() => {
+    const startKey = addDaysToDateKey(todayKey, -21);
+    const from = getVnDailyWindowSync(startKey, "00:00", 24).startUtcIso;
+    const to = getVnDailyWindowSync(todayKey, "00:00", 24).endExclusiveUtcIso;
     return { from, to };
-  }, [nowMs]);
+  }, [todayKey]);
+
+  const upcomingWindow = useMemo(() => {
+    const startKey = addDaysToDateKey(todayKey, -1);
+    const endKey = addDaysToDateKey(todayKey, 30);
+    const from = getVnDailyWindowSync(startKey, "00:00", 24).startUtcIso;
+    const to = getVnDailyWindowSync(endKey, "00:00", 24).endExclusiveUtcIso;
+    return { from, to };
+  }, [todayKey]);
 
   const lessonsQuery = useQuery({
     queryKey: teacherKeys.lessons(
@@ -703,20 +766,36 @@ export default function TeacherCalendarPage() {
     placeholderData: keepPreviousData,
   });
 
-  const overviewLessonsQuery = useQuery({
+  const recentPastLessonsQuery = useQuery({
     queryKey: [
       "teacher",
       "lessons",
-      "overview-spotlight",
+      "recent-past",
       todayKey,
       courseFilter || "all",
     ],
     queryFn: () =>
-      lessonsApi.list({
-        from: wideWindow.from,
-        to: wideWindow.to,
+      fetchPaginatedLessons({
+        from: recentPastWindow.from,
+        to: recentPastWindow.to,
         courseId: courseFilter || undefined,
-        limit: 100,
+      }),
+    staleTime: 30_000,
+  });
+
+  const upcomingLessonsQuery = useQuery({
+    queryKey: [
+      "teacher",
+      "lessons",
+      "upcoming-spotlight",
+      todayKey,
+      courseFilter || "all",
+    ],
+    queryFn: () =>
+      fetchPaginatedLessons({
+        from: upcomingWindow.from,
+        to: upcomingWindow.to,
+        courseId: courseFilter || undefined,
       }),
     staleTime: 30_000,
   });
@@ -743,10 +822,11 @@ export default function TeacherCalendarPage() {
   const allLessons = useMemo(() => lessonsQuery.data?.items ?? [], [lessonsQuery.data]);
   const combinedLessons = useMemo(() => {
     const byId = new Map<string, Lesson>();
-    for (const l of overviewLessonsQuery.data?.items ?? []) byId.set(l.id, l);
+    for (const l of recentPastLessonsQuery.data ?? []) byId.set(l.id, l);
+    for (const l of upcomingLessonsQuery.data ?? []) byId.set(l.id, l);
     for (const l of allLessons) byId.set(l.id, l);
     return Array.from(byId.values());
-  }, [overviewLessonsQuery.data, allLessons]);
+  }, [recentPastLessonsQuery.data, upcomingLessonsQuery.data, allLessons]);
 
   const nextTeachingLesson = useMemo(() => {
     const upcoming = combinedLessons
@@ -894,6 +974,15 @@ export default function TeacherCalendarPage() {
     }
     return list;
   }, [weekRange.dateKeys, assignmentsByDate]);
+
+  const weekMockExams = useMemo(() => {
+    const list: UnifiedCalendarEvent[] = [];
+    for (const key of weekRange.dateKeys) {
+      const dayItems = mockExamsByDate.get(key);
+      if (dayItems) list.push(...dayItems);
+    }
+    return list;
+  }, [weekRange.dateKeys, mockExamsByDate]);
 
   const monthAssignmentCount = useMemo(() => {
     let count = 0;
@@ -1640,6 +1729,70 @@ export default function TeacherCalendarPage() {
               </section>
             ) : null}
           </div>
+
+          {showMockExams && (layer === "mock_exams" || weekMockExams.length > 0) ? (
+            <section aria-label="Đề thi thử trong tuần" className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
+                  <span
+                    className="h-2.5 w-2.5 rounded-none bg-[var(--semantic-warn)]"
+                    aria-hidden={true}
+                  />
+                  {`Đề thi thử trong tuần (${weekMockExams.length})`}
+                </h2>
+                <Link
+                  href="/teacher/mock-exams"
+                  className="text-xs font-semibold text-[var(--accent-primary)] hover:underline"
+                >
+                  Quản lý đề thi →
+                </Link>
+              </div>
+              {weekMockExams.length === 0 ? (
+                <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 text-sm text-[var(--text-muted)]">
+                  Tuần này chưa có đề thi thử nào được lên lịch.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {weekMockExams.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-3.5"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-none border border-[var(--semantic-warn)]/40 bg-[var(--semantic-warn-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--semantic-warn)]">
+                            <FileCheck2 className="h-3 w-3 shrink-0" aria-hidden={true} />
+                            Đề thi thử
+                          </span>
+                          {ev.courseTitle ? (
+                            <span className="text-xs font-medium text-[var(--text-muted)]">
+                              {ev.courseTitle}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="text-sm font-semibold text-[var(--text-primary)]">
+                          {ev.title}
+                        </p>
+                        <p className="text-xs tabular-nums text-[var(--text-muted)]">
+                          {`${formatVnDateTime(ev.startAt)} (GMT+7)`}
+                        </p>
+                      </div>
+                      <Link
+                        href={
+                          isSafeInternalHref(ev.ctaHref)
+                            ? ev.ctaHref!
+                            : "/teacher/mock-exams"
+                        }
+                        className={buttonVariants({ variant: "soft", size: "sm" })}
+                      >
+                        {ev.ctaLabel || "Xem đề thi"}
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : null}
         </TabPanel>
 
         <TabPanel idPrefix={tabsPrefix} value="month" activeValue={mode} className="space-y-6">

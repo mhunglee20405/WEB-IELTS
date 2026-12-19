@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import TeacherCalendarPage from "@/app/teacher/calendar/page";
 import { coursesApi, lessonsApi } from "@/lib/api/endpoints";
+import { ApiError, CODE_MESSAGES_VI } from "@/lib/api/error";
 import * as teacherDataHelpers from "@/lib/teacher/data-helpers";
 import type {
   Course,
@@ -308,5 +309,185 @@ describe("RISE 4.0 Teacher Calendar — 1-Click Attendance & Cancel/Makeup Modal
     });
     expect(cancelLessonSpy.mock.calls[0]?.[1]?.makeupStartAt).toBeTruthy();
     expect(cancelLessonSpy.mock.calls[0]?.[1]?.makeupEndAt).toBeTruthy();
+  });
+
+  it("paginates recentPast lessons so page-2 completed lessons populate Điểm danh buổi gần nhất, renders Đề thi thử trong tuần detail section, validates makeupTitle-only & start>=end synchronously, and maps ApiError via getFriendlyErrorMessage", async () => {
+    const todayKey = getZonedDateParts(Date.now()).dateKey;
+    const todayStart = getVnDailyWindowSync(todayKey, "19:30", 2).startUtcIso;
+    const todayEnd = getVnDailyWindowSync(todayKey, "21:00", 2).startUtcIso;
+    const olderPastKey = getZonedDateParts(new Date(Date.now() - 10 * 86_400_000)).dateKey;
+    const newerPastKey = getZonedDateParts(new Date(Date.now() - 1 * 86_400_000)).dateKey;
+    const futureStart = new Date(Date.now() + 2 * 3600_000).toISOString();
+    const futureEnd = new Date(Date.now() + 3.5 * 3600_000).toISOString();
+
+    const olderLesson: Lesson = {
+      id: "les-page1",
+      courseId: "crs-01",
+      courseTitle: mockCourse.title,
+      title: "Buổi cũ trang 1",
+      type: "live_meet",
+      status: "completed",
+      startTime: getVnDailyWindowSync(olderPastKey, "19:30", 2).startUtcIso,
+      endTime: getVnDailyWindowSync(olderPastKey, "21:00", 2).startUtcIso,
+      timezone: "Asia/Ho_Chi_Minh",
+    };
+
+    const latestCompletedLesson: Lesson = {
+      id: "les-page2-latest",
+      courseId: "crs-01",
+      courseTitle: mockCourse.title,
+      title: "Buổi hoàn thành mới nhất trên trang 2",
+      type: "live_meet",
+      status: "completed",
+      startTime: getVnDailyWindowSync(newerPastKey, "19:30", 2).startUtcIso,
+      endTime: getVnDailyWindowSync(newerPastKey, "21:00", 2).startUtcIso,
+      timezone: "Asia/Ho_Chi_Minh",
+    };
+
+    const upcomingLesson: Lesson = {
+      id: "les-upcoming-fix",
+      courseId: "crs-01",
+      courseTitle: mockCourse.title,
+      title: "Buổi sắp dạy kiểm tra lỗi API",
+      type: "live_meet",
+      status: "scheduled",
+      startTime: futureStart,
+      endTime: futureEnd,
+      timezone: "Asia/Ho_Chi_Minh",
+      meetUrl: "https://meet.google.com/abc-defg-hij",
+    };
+
+    vi.spyOn(coursesApi, "list").mockResolvedValue({
+      items: [mockCourse],
+      page: 1,
+      limit: 100,
+      total: 1,
+      totalPages: 1,
+    });
+    vi.spyOn(teacherDataHelpers, "fetchAllTeacherAssignments").mockResolvedValue([]);
+    vi.spyOn(lessonsApi, "list").mockImplementation(async (query) => {
+      const fromMs = query?.from ? Date.parse(query.from) : 0;
+      const toMs = query?.to ? Date.parse(query.to) : 0;
+      const isRecentPastQuery = fromMs < Date.now() - 5 * 86_400_000 && toMs <= Date.now() + 2 * 86_400_000;
+      if (isRecentPastQuery) {
+        if ((query?.page ?? 1) === 1) {
+          return {
+            items: [olderLesson],
+            page: 1,
+            limit: 100,
+            total: 101,
+            totalPages: 2,
+          };
+        }
+        return {
+          items: [latestCompletedLesson],
+          page: 2,
+          limit: 100,
+          total: 101,
+          totalPages: 2,
+        };
+      }
+      return {
+        items: [upcomingLesson],
+        page: 1,
+        limit: 100,
+        total: 1,
+        totalPages: 1,
+      };
+    });
+    vi.spyOn(lessonsApi, "getAttendance").mockImplementation(async (lessonId) =>
+      makeAttendance(lessonId, latestCompletedLesson.title, []),
+    );
+    vi.spyOn(lessonsApi, "getCalendarFeed").mockResolvedValue({
+      from: todayStart,
+      to: todayEnd,
+      events: [
+        {
+          id: "mock:week-01",
+          kind: "MOCK_EXAM",
+          startAt: todayStart,
+          courseId: "crs-01",
+          courseTitle: mockCourse.title,
+          title: "IELTS Full Mock Test Week Detail",
+          status: "scheduled",
+          ctaHref: "/teacher/mock-exams",
+          ctaLabel: "Mở đề thi thử",
+        },
+      ],
+    });
+    const cancelSpy = vi.spyOn(lessonsApi, "cancelLesson").mockRejectedValue(
+      new ApiError({
+        statusCode: 403,
+        code: "FORBIDDEN",
+        message: "RAW_BACKEND_FORBIDDEN_SHOULD_NOT_APPEAR",
+      }),
+    );
+
+    renderWithQuery(<TeacherCalendarPage />);
+
+    // Important #1: page-2 completed lesson is picked for Điểm danh buổi gần nhất
+    const attendanceCard = screen.getByRole("region", { name: /Điểm danh buổi gần nhất/i });
+    expect(
+      await within(attendanceCard).findByText(/Buổi hoàn thành mới nhất trên trang 2/i),
+    ).toBeInTheDocument();
+
+    // Important #3: clicking Đề thi thử filter shows Đề thi thử trong tuần detail section
+    const layerGroup = screen.getByRole("group", { name: /Lọc loại lịch hiển thị/i });
+    fireEvent.click(within(layerGroup).getByRole("button", { name: /Đề thi thử/i }));
+    const mockSection = await screen.findByRole("region", {
+      name: /Đề thi thử trong tuần/i,
+    });
+    expect(within(mockSection).getByText(/IELTS Full Mock Test Week Detail/i)).toBeInTheDocument();
+    expect(within(mockSection).getByRole("link", { name: /Mở đề thi thử/i })).toHaveAttribute(
+      "href",
+      "/teacher/mock-exams",
+    );
+    expect(
+      screen.queryByRole("region", { name: /Danh sách buổi học trong tuần/i }),
+    ).not.toBeInTheDocument();
+
+    // Important #2: makeupTitle-only & invalid time range validate synchronously without calling API
+    const nextCard = screen.getByRole("region", { name: /Buổi dạy tiếp theo/i });
+    fireEvent.click(within(nextCard).getByRole("button", { name: /Báo nghỉ buổi này/i }));
+    const dialog = await screen.findByRole("dialog");
+
+    fireEvent.change(within(dialog).getByLabelText(/Tiêu đề buổi học bù/i), {
+      target: { value: "Chỉ nhập tiêu đề" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Xác nhận báo nghỉ/i }));
+    expect(
+      await within(dialog).findByText(/Vui lòng nhập đầy đủ ngày học bù/i),
+    ).toBeInTheDocument();
+    expect(cancelSpy).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByLabelText(/Ngày học bù/i), {
+      target: { value: "2026-12-25" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Giờ bắt đầu học bù/i), {
+      target: { value: "21:00" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Giờ kết thúc học bù/i), {
+      target: { value: "19:30" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Xác nhận báo nghỉ/i }));
+    expect(
+      await within(dialog).findByText(/Giờ kết thúc buổi học bù phải sau giờ bắt đầu/i),
+    ).toBeInTheDocument();
+    expect(cancelSpy).not.toHaveBeenCalled();
+
+    // Fix time order and trigger ApiError -> must show getFriendlyErrorMessage, not raw message
+    fireEvent.change(within(dialog).getByLabelText(/Giờ bắt đầu học bù/i), {
+      target: { value: "19:30" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Giờ kết thúc học bù/i), {
+      target: { value: "21:00" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Xác nhận báo nghỉ/i }));
+    expect(
+      await within(dialog).findByText(CODE_MESSAGES_VI.FORBIDDEN!),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(/RAW_BACKEND_FORBIDDEN_SHOULD_NOT_APPEAR/i),
+    ).not.toBeInTheDocument();
   });
 });
