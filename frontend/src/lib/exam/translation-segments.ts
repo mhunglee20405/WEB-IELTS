@@ -131,7 +131,11 @@ export function buildClientTranslationSegments(params: {
       sampleBlocks.length > 0 && sampleBlocks.length === serverSegments.length;
 
     return serverSegments.map((seg, idx) => {
-      const segUnlocked = includeAllSamples || isCompleted || seg.status === "SUBMITTED";
+      const segUnlocked =
+        includeAllSamples ||
+        isCompleted ||
+        seg.status === "SUBMITTED" ||
+        Boolean(seg.submittedAt);
       const sampleHtml =
         seg.sampleHtml ??
         (segUnlocked

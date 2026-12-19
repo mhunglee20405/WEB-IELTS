@@ -11,6 +11,7 @@ import type {
 
 export interface ListTeacherReadingTranslationsQuery {
   status?: "SUBMITTED" | "REVIEWED" | "DRAFT";
+  queueTab?: "pending" | "reviewed";
   testId?: string;
   page?: number;
   limit?: number;

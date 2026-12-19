@@ -483,4 +483,111 @@ describe("CBT Exam Room, SignedAudioPlayer, Translations & Student UX (F-15..F-2
       expect(markAllSpy).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("Fix Round 1 (Important #1 & #3): marks bilingual UI controls/right column with data-ielts-ignore-selection and unlocks RETRANSLATION Daily Goal in mock mode", async () => {
+    const { dispatchExamV2MockRequest } = await import("@/lib/api/mocks/exam-v2");
+    const mockState = {
+      tests: [
+        {
+          id: "t-goal-1",
+          title: "Goal Reading Test",
+          skill: "READING" as const,
+          status: "PUBLISHED" as const,
+          version: 1,
+          partCount: 1,
+          totalQuestions: 1,
+          totalDurationSeconds: 1200,
+          tags: [],
+          allowedModes: ["PART" as const],
+          updatedAt: new Date().toISOString(),
+          parts: [
+            {
+              id: "p-goal-1",
+              partNumber: 1,
+              partType: "PASSAGE" as const,
+              title: "Passage Goal",
+              passageHtml: "<p>Alpha sentence one.</p><p>Beta sentence two.</p>",
+              sampleTranslationHtml: "<p>Mẫu A.</p><p>Mẫu B.</p>",
+              minTranslationWords: 10,
+              questionCount: 1,
+              questionNumberRange: { start: 1, end: 1 },
+              questionGroups: [],
+            },
+          ],
+        },
+      ],
+      attempts: {},
+      unlockedPassagesByStudent: {},
+      passageTranslations: {},
+      passageVocabs: {},
+      userVocabNotebooks: [],
+    };
+
+    const eligRes = dispatchExamV2MockRequest<{ passages: Array<{ eligible: boolean; isRetranslationGoal?: boolean }> }>(
+      mockState,
+      {
+        method: "GET",
+        pathname: "/reading-translations/eligibility",
+        sp: new URLSearchParams("testId=t-goal-1"),
+        body: undefined,
+        currentUser: { id: "stu-01", fullName: "Student", email: "s@test.vn", roles: ["student"] },
+        enrolledCourseIds: ["crs-01"],
+        dailyGoals: [
+          {
+            id: "dg-1",
+            courseId: "crs-01",
+            type: "RETRANSLATION",
+            status: "ACTIVE",
+            examTestId: "t-goal-1",
+            passageId: "p-goal-1",
+          },
+        ],
+      },
+    );
+    expect(eligRes.data?.passages[0]?.eligible).toBe(true);
+    expect(eligRes.data?.passages[0]?.isRetranslationGoal).toBe(true);
+
+    // Check data-ielts-ignore-selection wraps right-hand translation column and headers inside passageRef
+    mockParams = { testId: "t-goal-1", passageId: "p-goal-1" };
+    vi.spyOn(readingTranslationsApi, "getEligibility").mockResolvedValue({
+      testId: "t-goal-1",
+      testTitle: "Goal Reading Test",
+      passThresholdPercent: 70,
+      fullTestPassed: false,
+      passages: [
+        {
+          passageId: "p-goal-1",
+          partNumber: 1,
+          passageTitle: "Passage Goal",
+          eligible: true,
+          isRetranslationGoal: true,
+          status: "DRAFT",
+        },
+      ],
+    });
+    vi.spyOn(readingTranslationsApi, "getPassage").mockResolvedValue({
+      passageId: "p-goal-1",
+      testId: "t-goal-1",
+      testTitle: "Goal Reading Test",
+      partNumber: 1,
+      passageTitle: "Passage Goal",
+      passageHtml: "<p>Alpha sentence one.</p><p>Beta sentence two.</p>",
+      segments: [
+        { key: "A", sourceHtml: "<p>Alpha sentence one.</p>", translatedText: "", status: "DRAFT" },
+        { key: "B", sourceHtml: "<p>Beta sentence two.</p>", translatedText: "", status: "DRAFT" },
+      ],
+      unlocked: true,
+      isRetranslationGoal: true,
+      status: "DRAFT",
+      revision: 1,
+      textVi: "",
+      minTranslationWords: 10,
+    });
+
+    renderWithQuery(<StudentReadingTranslationWorkspacePage />);
+    const segAInput = await screen.findByLabelText(/Bản dịch đoạn A/i);
+    expect(segAInput.closest('[data-ielts-ignore-selection="true"]')).not.toBeNull();
+    const alphaSource = screen.getByText(/Alpha sentence one/i);
+    expect(alphaSource.closest('[data-ielts-ignore-selection="true"]')).toBeNull();
+  });
 });

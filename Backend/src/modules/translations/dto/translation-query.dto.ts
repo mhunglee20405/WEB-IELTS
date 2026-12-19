@@ -1,4 +1,4 @@
-import { IsOptional, IsInt, Min, Max, IsEnum, IsString, IsMongoId } from 'class-validator';
+import { IsOptional, IsInt, Min, Max, IsEnum, IsIn, IsString, IsMongoId } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { TranslationSubmissionStatus } from 'src/database/schemas/enums';
@@ -30,6 +30,11 @@ export class TranslationTeacherQueueQueryDto {
   @IsOptional()
   @IsString()
   status?: string;
+
+  @ApiPropertyOptional({ enum: ['pending', 'reviewed'], description: 'Server-side tab filter: pending or graded/reviewed (including NEEDS_REVISION)' })
+  @IsOptional()
+  @IsIn(['pending', 'reviewed'])
+  queueTab?: 'pending' | 'reviewed';
 
   @ApiPropertyOptional({ description: 'Filter by Course ObjectId' })
   @IsOptional()

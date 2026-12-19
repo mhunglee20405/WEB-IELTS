@@ -229,13 +229,22 @@ export class TranslationsService {
     }
 
     // 3. Load TranslationSubmissions + batched StudentAssignments + Users
+    const normalizedQueryTab = query.queueTab ? query.queueTab.trim().toLowerCase() : '';
     const normalizedQueryStatus = query.status ? query.status.trim().toLowerCase() : '';
     const hasStatusFilter = Boolean(normalizedQueryStatus && normalizedQueryStatus !== 'all');
 
     const subFilter: Record<string, any> = {
       assignmentId: { $in: readingAssignmentIds },
     };
-    if (hasStatusFilter) {
+    if (normalizedQueryTab === 'pending') {
+      subFilter.status = TranslationSubmissionStatus.SUBMITTED;
+    } else if (normalizedQueryTab === 'reviewed') {
+      subFilter.$or = [
+        { status: { $in: [TranslationSubmissionStatus.REVIEWED, 'approved'] } },
+        { verdict: { $in: [TranslationVerdict.APPROVED, TranslationVerdict.NEEDS_REVISION] } },
+        { reviewedAt: { $exists: true, $ne: null } },
+      ];
+    } else if (hasStatusFilter) {
       if (normalizedQueryStatus === 'submitted') {
         subFilter.status = TranslationSubmissionStatus.SUBMITTED;
       } else if (normalizedQueryStatus === 'draft' || normalizedQueryStatus === 'needs_revision') {
@@ -249,6 +258,19 @@ export class TranslationsService {
 
     const rawSubmissions = await this.runBatchedQuery<any>(this.translationModel.find(subFilter));
     const matchedSubmissions = rawSubmissions.filter((sub) => {
+      if (normalizedQueryTab === 'pending') {
+        return this.computeEffectiveTranslationStatus(sub) === 'submitted';
+      }
+      if (normalizedQueryTab === 'reviewed') {
+        const eff = this.computeEffectiveTranslationStatus(sub);
+        return (
+          eff === 'reviewed' ||
+          eff === 'approved' ||
+          eff === 'needs_revision' ||
+          Boolean(sub?.verdict) ||
+          Boolean(sub?.reviewedAt)
+        );
+      }
       if (!hasStatusFilter) return true;
       const eff = this.computeEffectiveTranslationStatus(sub);
       if (normalizedQueryStatus === 'reviewed' || normalizedQueryStatus === 'approved') {
@@ -903,6 +925,12 @@ export class TranslationsService {
 
     if (isNeedsRevision) {
       submission.status = TranslationSubmissionStatus.DRAFT;
+      if (Array.isArray(submission.segments) && submission.segments.length > 0) {
+        submission.segments = submission.segments.map((seg) => ({
+          ...seg,
+          status: 'DRAFT' as const,
+        }));
+      }
     } else {
       submission.status = TranslationSubmissionStatus.REVIEWED;
     }

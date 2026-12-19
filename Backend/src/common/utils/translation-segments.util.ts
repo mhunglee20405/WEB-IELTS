@@ -182,7 +182,11 @@ export function buildTranslationSegments(params: {
         ? stored.translatedText
         : (fallbackTextMap.get(block.key) ?? '');
 
-    const unlocked = includeAllSamples || isCompleted || segStatus === 'SUBMITTED';
+    const unlocked =
+      includeAllSamples ||
+      isCompleted ||
+      segStatus === 'SUBMITTED' ||
+      Boolean(segSubmittedAt);
     let sampleHtml: string | undefined;
     if (unlocked) {
       if (hasMatchedSampleCount) {
@@ -232,5 +236,26 @@ export function appendSubmittedDateVn(
   dates.add(nextDateVn);
   const updated = Array.from(dates);
   doc.submittedDatesVn = updated;
+  return updated;
+}
+
+export function appendSegmentSubmittedDateVn(
+  seg: { submittedAt?: Date | string; submittedDatesVn?: string[] },
+  nextDateVn: string,
+): string[] {
+  const dates = new Set<string>(
+    Array.isArray(seg.submittedDatesVn)
+      ? seg.submittedDatesVn.filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+      : [],
+  );
+  if (dates.size === 0 && seg.submittedAt) {
+    const legacyTs = new Date(seg.submittedAt);
+    if (!Number.isNaN(legacyTs.getTime())) {
+      dates.add(formatVnDateTime(legacyTs).slice(0, 10));
+    }
+  }
+  dates.add(nextDateVn);
+  const updated = Array.from(dates);
+  seg.submittedDatesVn = updated;
   return updated;
 }

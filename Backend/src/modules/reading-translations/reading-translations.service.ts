@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  ConflictException,
   Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -54,6 +55,7 @@ import { leanIfAvailable } from 'src/common/utils/mongoose.util';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
 import {
+  appendSegmentSubmittedDateVn,
   appendSubmittedDateVn,
   buildTranslationSegments,
   joinSegmentsText,
@@ -824,28 +826,42 @@ export class ReadingTranslationsService {
       isCompleted: false,
     });
 
-    const mergedSegments = baseSegments.map((seg) => ({
-      key: seg.key,
-      sourceHtml: seg.sourceHtml,
-      translatedText: seg.translatedText,
-      status: seg.status as 'DRAFT' | 'SUBMITTED',
-      ...(seg.submittedAt ? { submittedAt: new Date(seg.submittedAt) } : {}),
-    }));
+    const storedDatesByKey = new Map<string, string[]>();
+    for (const seg of sub?.segments || []) {
+      if (seg?.key && Array.isArray(seg.submittedDatesVn)) {
+        storedDatesByKey.set(seg.key.toUpperCase(), [...seg.submittedDatesVn]);
+      }
+    }
+
+    const mergedSegments = baseSegments.map((seg) => {
+      const existingDates = storedDatesByKey.get(seg.key.toUpperCase()) ?? [];
+      return {
+        key: seg.key,
+        sourceHtml: seg.sourceHtml,
+        translatedText: seg.translatedText,
+        status: seg.status as 'DRAFT' | 'SUBMITTED',
+        ...(seg.submittedAt ? { submittedAt: new Date(seg.submittedAt) } : {}),
+        submittedDatesVn: existingDates,
+      };
+    });
 
     if (Array.isArray(dto.segments) && dto.segments.length > 0) {
       for (const incoming of dto.segments) {
         const match = mergedSegments.find(
           (s) => s.key.toUpperCase() === String(incoming.key || '').trim().toUpperCase(),
         );
-        if (match && (match.status !== 'SUBMITTED' || sub?.verdict === TranslationVerdict.NEEDS_REVISION)) {
+        if (match && match.status !== 'SUBMITTED') {
           match.translatedText = incoming.translatedText;
         }
       }
-    } else if (dto.segmentKey && dto.textVi !== undefined) {
+    } else if (dto.segmentKey) {
       const match = mergedSegments.find(
         (s) => s.key.toUpperCase() === dto.segmentKey!.trim().toUpperCase(),
       );
-      if (match) {
+      if (match && match.status === 'SUBMITTED') {
+        throw new ConflictException(`Đoạn ${match.key} đã được nộp và không thể chỉnh sửa.`);
+      }
+      if (match && dto.textVi !== undefined) {
         match.translatedText = dto.textVi;
       }
     }
@@ -986,20 +1002,32 @@ export class ReadingTranslationsService {
       storedSegments: sub?.segments,
       isCompleted: false,
     });
-    const mergedSegments = baseSegments.map((seg) => ({
-      key: seg.key,
-      sourceHtml: seg.sourceHtml,
-      translatedText: seg.translatedText,
-      status: seg.status as 'DRAFT' | 'SUBMITTED',
-      ...(seg.submittedAt ? { submittedAt: new Date(seg.submittedAt) } : {}),
-    }));
+    const storedDatesByKey = new Map<string, string[]>();
+    for (const seg of sub?.segments || []) {
+      if (seg?.key && Array.isArray(seg.submittedDatesVn)) {
+        storedDatesByKey.set(seg.key.toUpperCase(), [...seg.submittedDatesVn]);
+      }
+    }
 
+    const mergedSegments = baseSegments.map((seg) => {
+      const existingDates = storedDatesByKey.get(seg.key.toUpperCase()) ?? [];
+      return {
+        key: seg.key,
+        sourceHtml: seg.sourceHtml,
+        translatedText: seg.translatedText,
+        status: seg.status as 'DRAFT' | 'SUBMITTED',
+        ...(seg.submittedAt ? { submittedAt: new Date(seg.submittedAt) } : {}),
+        submittedDatesVn: existingDates,
+      };
+    });
+
+    // Only allow incoming dto.segments to update non-SUBMITTED segments (never overwrite submitted paragraphs!)
     if (Array.isArray(dto.segments) && dto.segments.length > 0) {
       for (const incoming of dto.segments) {
         const match = mergedSegments.find(
           (s) => s.key.toUpperCase() === String(incoming.key || '').trim().toUpperCase(),
         );
-        if (match) {
+        if (match && match.status !== 'SUBMITTED') {
           match.translatedText = incoming.translatedText;
         }
       }
@@ -1015,17 +1043,30 @@ export class ReadingTranslationsService {
       if (!targetSeg) {
         throw new BadRequestException(`Không tìm thấy đoạn văn "${targetKey}" trong bài đọc.`);
       }
+      if (targetSeg.status === 'SUBMITTED') {
+        throw new ConflictException(`Đoạn ${targetKey} đã được nộp trước đó.`);
+      }
       if (dto.textVi !== undefined) {
         targetSeg.translatedText = dto.textVi;
       }
       if (this.countWords(targetSeg.translatedText) < 1) {
         throw new BadRequestException(`Bản dịch cho đoạn ${targetKey} không được để trống.`);
       }
+      const willBeAllSubmitted = mergedSegments.every(
+        (s) => s.key === targetSeg.key || s.status === 'SUBMITTED',
+      );
+      const combinedText = joinSegmentsText(mergedSegments);
+      if (willBeAllSubmitted && this.countWords(combinedText) < minTranslationWords) {
+        const totalWords = this.countWords(combinedText);
+        throw new BadRequestException(
+          `Bài dịch cần tối thiểu ${minTranslationWords} từ trước khi hoàn thành đoạn cuối (hiện có ${totalWords} từ).`,
+        );
+      }
+      appendSegmentSubmittedDateVn(targetSeg, submittedDateVn);
       targetSeg.status = 'SUBMITTED';
       targetSeg.submittedAt = submittedAt;
 
-      const allSubmitted = mergedSegments.every((s) => s.status === 'SUBMITTED');
-      const combinedText = joinSegmentsText(mergedSegments);
+      const allSubmitted = willBeAllSubmitted;
 
       if (sub) {
         sub.translatedText = combinedText;
@@ -1113,11 +1154,19 @@ export class ReadingTranslationsService {
     const wordCount = this.countWords(finalText);
 
     const finalizedSegments = hasIncomingSegments
-      ? mergedSegments.map((s) => ({
-          ...s,
-          status: 'SUBMITTED' as const,
-          submittedAt: s.submittedAt ?? submittedAt,
-        }))
+      ? mergedSegments.map((s) => {
+          if (s.status === 'SUBMITTED') {
+            return s;
+          }
+          const nextSeg = {
+            ...s,
+            status: 'SUBMITTED' as const,
+            submittedAt,
+            submittedDatesVn: [...(s.submittedDatesVn ?? [])],
+          };
+          appendSegmentSubmittedDateVn(nextSeg, submittedDateVn);
+          return nextSeg;
+        })
       : buildTranslationSegments({
           sourceHtml: part.contentHtml || '',
           sourceParagraphs: part.paragraphs,
@@ -1125,13 +1174,21 @@ export class ReadingTranslationsService {
           translatedText: finalText,
           storedSegments: sub?.segments,
           isCompleted: true,
-        }).map((s) => ({
-          key: s.key,
-          sourceHtml: s.sourceHtml,
-          translatedText: s.translatedText,
-          status: 'SUBMITTED' as const,
-          submittedAt: s.submittedAt ? new Date(s.submittedAt) : submittedAt,
-        }));
+        }).map((s) => {
+          const prevDates = storedDatesByKey.get(s.key.toUpperCase()) ?? [];
+          const nextSeg = {
+            key: s.key,
+            sourceHtml: s.sourceHtml,
+            translatedText: s.translatedText,
+            status: 'SUBMITTED' as const,
+            submittedAt: s.submittedAt ? new Date(s.submittedAt) : submittedAt,
+            submittedDatesVn: prevDates,
+          };
+          if (!s.submittedAt || prevDates.length === 0) {
+            appendSegmentSubmittedDateVn(nextSeg, submittedDateVn);
+          }
+          return nextSeg;
+        });
 
     if (sub) {
       this.assertTranslationEditable(sub);
@@ -1273,13 +1330,23 @@ export class ReadingTranslationsService {
     };
 
     const filter: Record<string, any> = {};
-    if (query.status) {
+    const tabOrConditions: Record<string, any>[] = [];
+    if (query.queueTab === 'pending') {
+      filter.status = TranslationSubmissionStatus.SUBMITTED;
+    } else if (query.queueTab === 'reviewed') {
+      tabOrConditions.push(
+        { status: TranslationSubmissionStatus.REVIEWED },
+        { verdict: { $in: [TranslationVerdict.APPROVED, TranslationVerdict.NEEDS_REVISION] } },
+        { reviewedAt: { $exists: true, $ne: null } },
+      );
+    } else if (query.status) {
       filter.status = query.status.toLowerCase();
     }
     if (query.testId && Types.ObjectId.isValid(query.testId)) {
       filter.testId = new Types.ObjectId(query.testId);
     }
 
+    let scopeOrConditions: Record<string, any>[] = [];
     if (query.courseId) {
       if (!Types.ObjectId.isValid(query.courseId)) {
         throw new BadRequestException('Invalid courseId');
@@ -1318,7 +1385,7 @@ export class ReadingTranslationsService {
       if (courseScopeOr.length === 0) {
         return emptyResult;
       }
-      filter.$or = courseScopeOr;
+      scopeOrConditions = courseScopeOr;
     } else if (!isAdminActor(actor)) {
       const [ownedTests, teacherCourses] = await Promise.all([
         leanIfAvailable(this.examTestModel.find({ createdBy: actor._id })).exec(),
@@ -1350,7 +1417,15 @@ export class ReadingTranslationsService {
       if (scopeOr.length === 0) {
         return emptyResult;
       }
-      filter.$or = scopeOr;
+      scopeOrConditions = scopeOr;
+    }
+
+    if (tabOrConditions.length > 0 && scopeOrConditions.length > 0) {
+      filter.$and = [{ $or: tabOrConditions }, { $or: scopeOrConditions }];
+    } else if (tabOrConditions.length > 0) {
+      filter.$or = tabOrConditions;
+    } else if (scopeOrConditions.length > 0) {
+      filter.$or = scopeOrConditions;
     }
 
     const [docs, total] = await Promise.all([
@@ -1479,6 +1554,15 @@ export class ReadingTranslationsService {
 
     if (isNeedsRevision) {
       sub.status = TranslationSubmissionStatus.DRAFT;
+      // Fix Round 1 (Critical #2b): Reset segment statuses to DRAFT so student can revise
+      // paragraphs one by one without prematurely re-locking the passage, while keeping
+      // historical submittedAt & submittedDatesVn intact for Daily Goal credit!
+      if (Array.isArray(sub.segments) && sub.segments.length > 0) {
+        sub.segments = sub.segments.map((seg) => ({
+          ...seg,
+          status: 'DRAFT' as const,
+        }));
+      }
     } else {
       sub.status = TranslationSubmissionStatus.REVIEWED;
     }

@@ -32,8 +32,10 @@ import {
   AssignmentStatus,
   StudentAssignmentStatus,
   TranslationSubmissionStatus,
+  TranslationVerdict,
   EnrollmentStatus,
 } from 'src/database/schemas/enums';
+import { buildTranslationSegments } from 'src/common/utils/translation-segments.util';
 import {
   StudentAssignment,
   StudentAssignmentDocument,
@@ -798,12 +800,25 @@ export class StudentAssignmentsController {
       }
     }
 
-    const trStatus = (existing?.status || 'not_started').toLowerCase();
+    const rawTrStatus = (existing?.status || 'not_started').toLowerCase();
+    const trStatus =
+      existing?.verdict === TranslationVerdict.NEEDS_REVISION && rawTrStatus === 'draft'
+        ? 'needs_revision'
+        : rawTrStatus;
     const isCompleted =
-      trStatus === 'submitted' || trStatus === 'reviewed' || trStatus === 'approved';
+      rawTrStatus === 'submitted' || rawTrStatus === 'reviewed' || rawTrStatus === 'approved';
     const isPassedForSample =
       accessMode === 'student' ? this.isStudentAssignmentPassed(sa, assignment) : true;
     const unlockSample = isCompleted && isPassedForSample;
+    const sampleHtml = unlockSample ? (readingCtx.sampleTranslationHtml || null) : null;
+    const segments = buildTranslationSegments({
+      sourceHtml: passageHtml,
+      sampleTranslationHtml: sampleHtml,
+      translatedText: existing?.translatedText || '',
+      storedSegments: existing?.segments,
+      isCompleted: unlockSample,
+      includeAllSamples: accessMode !== 'student',
+    });
 
     return {
       translationId: existing ? extractObjectId(existing._id) : extractObjectId(sa._id),
@@ -814,11 +829,13 @@ export class StudentAssignmentsController {
       passageHtml,
       passages: readingCtx.passages,
       passageVocabs,
+      segments,
       draftText: existing?.translatedText || '',
       minTranslationWords: readingCtx.minTranslationWords,
       sampleTranslationUnlocked: unlockSample,
-      sampleTranslationHtml: unlockSample ? (readingCtx.sampleTranslationHtml || null) : null,
+      sampleTranslationHtml: sampleHtml,
       status: trStatus,
+      ...(existing?.verdict ? { verdict: existing.verdict } : {}),
       teacherFeedback: existing?.teacherComment || undefined,
       submittedAt: existing?.submittedAt ? new Date(existing.submittedAt).toISOString() : undefined,
       reviewedAt: existing?.reviewedAt ? new Date(existing.reviewedAt).toISOString() : undefined,
@@ -871,8 +888,9 @@ export class StudentAssignmentsController {
 
     if (existing) {
       if (
-        existing.status === TranslationSubmissionStatus.SUBMITTED ||
-        existing.status === TranslationSubmissionStatus.REVIEWED
+        existing.verdict !== TranslationVerdict.NEEDS_REVISION &&
+        (existing.status === TranslationSubmissionStatus.SUBMITTED ||
+          existing.status === TranslationSubmissionStatus.REVIEWED)
       ) {
         throw new BadRequestException('Cannot edit a submitted or reviewed translation');
       }
@@ -894,20 +912,35 @@ export class StudentAssignmentsController {
       await existing.save();
     }
 
+    const draftPassageHtml =
+      readingCtx.passageHtml || assignment.exerciseSnapshot?.passage || '';
+    const draftSegments = buildTranslationSegments({
+      sourceHtml: draftPassageHtml,
+      sampleTranslationHtml: null,
+      translatedText: existing.translatedText,
+      storedSegments: existing.segments,
+      isCompleted: false,
+    });
+
     return {
       translationId: extractObjectId(existing._id),
       studentAssignmentId: extractObjectId(sa._id),
       ...(readingCtx.examTestId ? { examTestId: readingCtx.examTestId, testId: readingCtx.examTestId } : {}),
       ...(readingCtx.passageId ? { passageId: readingCtx.passageId } : {}),
       passageTitle: readingCtx.passageTitle || assignment.exerciseSnapshot?.title || assignment.title || 'Reading Passage',
-      passageHtml: readingCtx.passageHtml || assignment.exerciseSnapshot?.passage || '',
+      passageHtml: draftPassageHtml,
       passages: readingCtx.passages,
       passageVocabs: readingCtx.passageVocabs,
+      segments: draftSegments,
       draftText: existing.translatedText,
       minTranslationWords: readingCtx.minTranslationWords,
       sampleTranslationUnlocked: false,
       sampleTranslationHtml: null,
-      status: existing.status,
+      status:
+        existing.verdict === TranslationVerdict.NEEDS_REVISION
+          ? 'needs_revision'
+          : existing.status,
+      ...(existing.verdict ? { verdict: existing.verdict } : {}),
       teacherFeedback: existing.teacherComment || undefined,
       submittedAt: existing.submittedAt ? new Date(existing.submittedAt).toISOString() : undefined,
       reviewedAt: existing.reviewedAt ? new Date(existing.reviewedAt).toISOString() : undefined,
@@ -969,20 +1002,33 @@ export class StudentAssignmentsController {
       student,
     );
 
+    const submitPassageHtml =
+      readingCtx.passageHtml || assignment.exerciseSnapshot?.passage || '';
+    const submitSampleHtml = readingCtx.sampleTranslationHtml || null;
+    const submitSegments = buildTranslationSegments({
+      sourceHtml: submitPassageHtml,
+      sampleTranslationHtml: submitSampleHtml,
+      translatedText,
+      storedSegments: (result as any).segments,
+      isCompleted: true,
+    });
+
     return {
       translationId: extractObjectId(result.id || (result as any)._id),
       studentAssignmentId: extractObjectId(sa._id),
       ...(readingCtx.examTestId ? { examTestId: readingCtx.examTestId, testId: readingCtx.examTestId } : {}),
       ...(readingCtx.passageId ? { passageId: readingCtx.passageId } : {}),
       passageTitle: readingCtx.passageTitle || assignment.exerciseSnapshot?.title || assignment.title || 'Reading Passage',
-      passageHtml: readingCtx.passageHtml || assignment.exerciseSnapshot?.passage || '',
+      passageHtml: submitPassageHtml,
       passages: readingCtx.passages,
       passageVocabs: readingCtx.passageVocabs,
+      segments: submitSegments,
       draftText: translatedText,
       minTranslationWords: readingCtx.minTranslationWords,
       sampleTranslationUnlocked: true,
-      sampleTranslationHtml: readingCtx.sampleTranslationHtml || null,
+      sampleTranslationHtml: submitSampleHtml,
       status: result.status,
+      ...((result as any).verdict ? { verdict: (result as any).verdict } : {}),
       teacherFeedback: (result as any).teacherComment || undefined,
       submittedAt: result.submittedAt ? new Date(result.submittedAt).toISOString() : new Date().toISOString(),
       reviewedAt: (result as any).reviewedAt ? new Date((result as any).reviewedAt).toISOString() : undefined,

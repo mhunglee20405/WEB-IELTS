@@ -771,5 +771,73 @@ describe('StudentAssignmentsController', () => {
       expect(review.items).toHaveLength(1);
       expect(review.items[0].isCorrect).toBe(true);
     });
+
+    it('Fix Round 1 (Critical #3): returns verdict and bilingual segments on GET/PUT/POST /student-assignments/:id/translation*', async () => {
+      const multiParaAsg = {
+        ...sampleAssignment,
+        exerciseSnapshot: {
+          ...sampleAssignment.exerciseSnapshot,
+          passage: '<p>First paragraph.</p><p>Second paragraph.</p>',
+          sampleTranslationHtml: '<p>Đoạn mẫu 1.</p><p>Đoạn mẫu 2.</p>',
+          minTranslationWords: 5,
+        },
+      };
+      const existingTr: any = {
+        _id: new Types.ObjectId(),
+        studentAssignmentId: saId,
+        assignmentId,
+        studentId: studentAId,
+        translatedText: '[A] Bản dịch một.\n\n[B] Bản dịch hai.',
+        status: TranslationSubmissionStatus.DRAFT,
+        verdict: 'NEEDS_REVISION',
+        teacherComment: 'Sửa lại đoạn B.',
+        save: jest.fn().mockImplementation(function (this: any) {
+          return Promise.resolve(this);
+        }),
+      };
+
+      studentAssignmentModel.findById.mockReturnValue(
+        createChainableQuery({
+          _id: saId,
+          studentId: studentAId,
+          assignmentId: multiParaAsg,
+          status: StudentAssignmentStatus.PASSED,
+          isTargetAchieved: true,
+          bestScore: 90,
+        }),
+      );
+      assignmentModel.findById.mockReturnValue(createChainableQuery(multiParaAsg));
+      translationModel.findOne.mockReturnValue(createChainableQuery(existingTr));
+
+      const got: any = await controller.getTranslation(saId.toHexString(), studentA);
+      expect(got.verdict).toBe('NEEDS_REVISION');
+      expect(got.status).toBe('needs_revision');
+      expect(got.segments.map((s: any) => s.key)).toEqual(['A', 'B']);
+
+      // PUT draft allows editing when verdict === 'NEEDS_REVISION'
+      const saved: any = await controller.saveTranslationDraft(
+        saId.toHexString(),
+        { translatedText: '[A] Bản dịch một đã sửa.\n\n[B] Bản dịch hai đã sửa.' },
+        studentA,
+      );
+      expect(saved.verdict).toBe('NEEDS_REVISION');
+      expect(saved.segments.map((s: any) => s.key)).toEqual(['A', 'B']);
+      expect(saved.sampleTranslationHtml).toBeNull();
+
+      // POST submit returns segments and immediately unlocks sampleTranslationHtml
+      translationsService.submit.mockResolvedValueOnce({
+        id: existingTr._id.toHexString(),
+        status: TranslationSubmissionStatus.SUBMITTED,
+        submittedAt: new Date('2026-12-19T10:00:00.000Z'),
+      });
+      const submitted: any = await controller.submitTranslation(
+        saId.toHexString(),
+        { translatedText: '[A] Bản dịch một đã sửa.\n\n[B] Bản dịch hai đã sửa hoàn chỉnh.' },
+        studentA,
+      );
+      expect(submitted.sampleTranslationUnlocked).toBe(true);
+      expect(submitted.sampleTranslationHtml).toContain('Đoạn mẫu 1.');
+      expect(submitted.segments.map((s: any) => s.key)).toEqual(['A', 'B']);
+    });
   });
 });

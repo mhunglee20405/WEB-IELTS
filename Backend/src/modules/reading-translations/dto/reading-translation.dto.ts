@@ -6,6 +6,7 @@ import {
   Min,
   Max,
   IsEnum,
+  IsIn,
   IsArray,
   ValidateNested,
 } from 'class-validator';
@@ -153,6 +154,12 @@ export class TeacherTranslationQueryDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.toLowerCase() : value))
   @IsEnum(TranslationSubmissionStatus)
   status?: TranslationSubmissionStatus;
+
+  @ApiPropertyOptional({ enum: ['pending', 'reviewed'], description: 'Server-side tab filter: pending or graded/reviewed (including NEEDS_REVISION)' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.toLowerCase() : value))
+  @IsIn(['pending', 'reviewed'])
+  queueTab?: 'pending' | 'reviewed';
 
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()

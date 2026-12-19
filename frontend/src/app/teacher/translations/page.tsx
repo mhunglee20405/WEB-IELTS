@@ -525,54 +525,33 @@ export default function TeacherTranslationsPage() {
   const [bannerFeedback, setBannerFeedback] = useState<string | null>(null);
 
   const query = useQuery({
-    queryKey: teacherKeys.translationsQueue,
-    queryFn: () => fetchTeacherTranslationQueue(),
+    queryKey: [...teacherKeys.translationsQueue, filter],
+    queryFn: () => fetchTeacherTranslationQueue({ queueTab: filter }),
   });
 
   const passageQueueQuery = useQuery({
     queryKey: examKeys.teacherTranslationsList(
-      filter === "pending" ? "SUBMITTED" : undefined,
+      filter === "pending" ? "PENDING" : "REVIEWED",
       undefined,
     ),
     queryFn: () =>
       readingTranslationsApi.listTeacherQueue({
-        status: filter === "pending" ? "SUBMITTED" : undefined,
+        queueTab: filter,
         limit: 50,
       }),
   });
 
-  const passageItems = useMemo(() => {
-    const raw = passageQueueQuery.data?.items ?? [];
-    if (filter === "pending") {
-      return raw.filter((p) => p.status === "SUBMITTED");
-    }
-    return raw.filter(
-      (p) =>
-        p.status === "REVIEWED" ||
-        p.status === "NEEDS_REVISION" ||
-        Boolean(p.verdict) ||
-        Boolean(p.reviewedAt),
-    );
-  }, [passageQueueQuery.data?.items, filter]);
+  const passageItems = useMemo(
+    () => passageQueueQuery.data?.items ?? [],
+    [passageQueueQuery.data?.items],
+  );
 
   const activePassageItem =
     passageItems.find((p) => p.translationId === selectedPassageTransId) ??
     passageItems[0] ??
     null;
 
-  const allItems = useMemo(() => query.data ?? [], [query.data]);
-  const visibleItems = useMemo(
-    () =>
-      filter === "pending"
-        ? allItems.filter((item) => item.workspace.status === "submitted")
-        : allItems.filter(
-            (item) =>
-              item.workspace.status === "approved" ||
-              item.workspace.status === "reviewed" ||
-              item.workspace.status === "needs_revision",
-          ),
-    [allItems, filter],
-  );
+  const visibleItems = useMemo(() => query.data ?? [], [query.data]);
 
   const activeItem =
     visibleItems.find((item) => item.summary.studentAssignmentId === selectedSaId) ??

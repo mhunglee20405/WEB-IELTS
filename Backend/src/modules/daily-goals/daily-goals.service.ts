@@ -103,38 +103,56 @@ export function countCompletedRetranslationParagraphsOnDate(
 ): number {
   let count = 0;
   for (const sub of submissions || []) {
-    const status = String(sub?.status || '').toLowerCase();
-    const isSubmittedOrReviewed = status === 'submitted' || status === 'reviewed';
+    const hasSegmentedTracking =
+      Array.isArray(sub?.segments) &&
+      sub.segments.some(
+        (seg: any) =>
+          Boolean(seg?.submittedAt) ||
+          (Array.isArray(seg?.submittedDatesVn) && seg.submittedDatesVn.length > 0),
+      );
 
-    if (isSubmittedOrReviewed) {
-      // Never fall back to updatedAt (teacher grading mutates updatedAt).
-      const matchesSubmittedDates =
-        Array.isArray(sub?.submittedDatesVn) && sub.submittedDatesVn.includes(dateVn);
-
-      let matchesSubmittedAt = false;
-      if (sub?.submittedAt) {
-        const ts = new Date(sub.submittedAt);
-        if (!Number.isNaN(ts.getTime()) && formatVnDateTime(ts).slice(0, 10) === dateVn) {
-          matchesSubmittedAt = true;
+    // Fix Round 1 (Critical #1): When a submission tracks per-segment submission dates/timestamps,
+    // ALWAYS count strictly per segment to prevent retroactive inflation across multiple days
+    // and preserve historical day credit across NEEDS_REVISION resets.
+    if (hasSegmentedTracking) {
+      for (const seg of sub.segments) {
+        const segDates: string[] = Array.isArray(seg?.submittedDatesVn)
+          ? seg.submittedDatesVn
+          : [];
+        const matchesSegDates = segDates.includes(dateVn);
+        let matchesSegSubmittedAt = false;
+        if (seg?.submittedAt) {
+          const ts = new Date(seg.submittedAt);
+          if (!Number.isNaN(ts.getTime()) && formatVnDateTime(ts).slice(0, 10) === dateVn) {
+            matchesSegSubmittedAt = true;
+          }
+        }
+        if (matchesSegDates || matchesSegSubmittedAt) {
+          count += 1;
         }
       }
+      continue;
+    }
 
-      if (matchesSubmittedDates || matchesSubmittedAt) {
-        count += Math.max(1, countParagraphsInText(sub?.translatedText));
-        continue;
+    // Legacy unsegmented submission fallback
+    const status = String(sub?.status || '').toLowerCase();
+    const isSubmittedOrReviewed = status === 'submitted' || status === 'reviewed';
+    if (!isSubmittedOrReviewed) continue;
+
+    // Never fall back to updatedAt (teacher grading mutates updatedAt).
+    const matchesSubmittedDates =
+      Array.isArray(sub?.submittedDatesVn) && sub.submittedDatesVn.includes(dateVn);
+
+    let matchesSubmittedAt = false;
+    if (sub?.submittedAt) {
+      const ts = new Date(sub.submittedAt);
+      if (!Number.isNaN(ts.getTime()) && formatVnDateTime(ts).slice(0, 10) === dateVn) {
+        matchesSubmittedAt = true;
       }
     }
 
-    if (Array.isArray(sub?.segments) && sub.segments.length > 0) {
-      const matchedSegments = sub.segments.filter((seg: any) => {
-        if (!seg?.submittedAt) return false;
-        if (seg?.status && String(seg.status).toUpperCase() !== 'SUBMITTED') return false;
-        const ts = new Date(seg.submittedAt);
-        return !Number.isNaN(ts.getTime()) && formatVnDateTime(ts).slice(0, 10) === dateVn;
-      });
-      if (matchedSegments.length > 0) {
-        count += matchedSegments.length;
-      }
+    if (matchesSubmittedDates || matchesSubmittedAt) {
+      count += Math.max(1, countParagraphsInText(sub?.translatedText));
     }
   }
   return count;

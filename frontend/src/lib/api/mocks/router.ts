@@ -2558,6 +2558,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
   // Translation teacher queue & review
   if (method === "GET" && pathname === "/translations/teacher-queue") {
     const statusFilter = sp.get("status")?.trim();
+    const queueTab = sp.get("queueTab")?.trim().toLowerCase();
     const courseFilter = sp.get("courseId")?.trim();
     const assignmentFilter = sp.get("assignmentId")?.trim();
 
@@ -2598,7 +2599,21 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         };
         return { summary, workspace: enrichedWorkspace };
       })
-      .filter((entry) => (!statusFilter ? true : entry.workspace.status === statusFilter))
+      .filter((entry) => {
+        if (queueTab === "pending") {
+          return entry.workspace.status === "submitted";
+        }
+        if (queueTab === "reviewed") {
+          return (
+            entry.workspace.status === "approved" ||
+            entry.workspace.status === "reviewed" ||
+            entry.workspace.status === "needs_revision" ||
+            Boolean(entry.workspace.verdict) ||
+            Boolean(entry.workspace.reviewedAt)
+          );
+        }
+        return !statusFilter ? true : entry.workspace.status === statusFilter;
+      })
       .sort((a, b) => priorityOrder[a.workspace.status] - priorityOrder[b.workspace.status]);
 
     return paginate(queueItems, sp) as T;
@@ -2616,6 +2631,12 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       body.verdict === "NEEDS_REVISION" || body.decision === "needs_revision";
     workspace.verdict = isNeedsRevision ? "NEEDS_REVISION" : "APPROVED";
     workspace.status = isNeedsRevision ? "needs_revision" : "approved";
+    if (isNeedsRevision && Array.isArray(workspace.segments) && workspace.segments.length > 0) {
+      workspace.segments = workspace.segments.map((seg) => ({
+        ...seg,
+        status: "DRAFT" as const,
+      }));
+    }
     workspace.teacherFeedback = body.feedback ?? "";
     workspace.reviewedAt = new Date().toISOString();
     const linkedSa = mockState.studentAssignments.find(
@@ -3741,6 +3762,21 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     headers: options.headers,
     currentUser: getCurrentUser(),
     strictExamModeByStudentAssignmentId,
+    dailyGoals: mockState.dailyGoals.map((g) => ({
+      id: g.id,
+      courseId: g.courseId,
+      type: g.type,
+      status: g.status,
+      examTestId: g.examTestId,
+      passageId: g.passageId,
+    })),
+    enrolledCourseIds: mockState.courses
+      .filter((c) =>
+        (mockState.courseStudents[c.id] ?? []).some(
+          (st) => st.studentId === getCurrentUser().id && st.status === "active",
+        ),
+      )
+      .map((c) => c.id),
     mockExamSessions: mockState.mockExamSessions.map((s) => ({
       id: s.id,
       answersUnlockAt: s.answersUnlockAt,

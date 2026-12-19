@@ -30,7 +30,7 @@ describe("Screen 18 GVChamDich — Bilingual A-B-C Translation Grader", () => {
       totalPages: 1,
     });
 
-    vi.spyOn(readingTranslationsApi, "listTeacherQueue").mockResolvedValue({
+    const listSpy = vi.spyOn(readingTranslationsApi, "listTeacherQueue").mockResolvedValue({
       items: [
         {
           translationId: "tr-v2-abc-1",
@@ -128,6 +128,17 @@ describe("Screen 18 GVChamDich — Bilingual A-B-C Translation Grader", () => {
           verdict: "NEEDS_REVISION",
           feedback: "Cần dịch rõ nghĩa hơn ở đoạn B.",
         }),
+      );
+    });
+
+    // Server-side tab filter: initial pending call & switching to Đã chấm triggers queueTab: "reviewed"
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ queueTab: "pending" }),
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Đã chấm/i }));
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ queueTab: "reviewed" }),
       );
     });
   });

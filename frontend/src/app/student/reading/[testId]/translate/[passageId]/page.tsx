@@ -291,7 +291,14 @@ function StudentReadingTranslationWorkspaceInner({
         ...(studentAssignmentId ? { studentAssignmentId } : {}),
         textVi: singleSegText,
         ...(segKey ? { segmentKey: segKey } : {}),
-        ...(useParagraphBilingualMode ? { segments: segmentsPayload } : {}),
+        ...(useParagraphBilingualMode
+          ? {
+              segments: segmentsPayload.filter((entry) => {
+                const segMeta = resolvedSegments.find((r) => r.key === entry.key);
+                return segMeta?.status !== "SUBMITTED";
+              }),
+            }
+          : {}),
         revision: detail?.revision,
       });
     },
@@ -565,10 +572,12 @@ function StudentReadingTranslationWorkspaceInner({
                           aria-label={`Đoạn ${seg.key}`}
                           className="border border-[var(--border-subtle)] bg-[var(--surface-card)]"
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-page)] px-4 py-2.5">
+                          <div
+                            data-ielts-ignore-selection="true"
+                            className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-page)] px-4 py-2.5"
+                          >
                             <div className="flex items-center gap-2">
                               <span
-                                data-ielts-ignore-selection="true"
                                 className="inline-flex h-6 w-6 items-center justify-center rounded-none border border-[var(--border-input)] bg-[var(--surface-muted)] text-xs font-bold text-[var(--semantic-info)]"
                               >
                                 {seg.key}
@@ -591,7 +600,10 @@ function StudentReadingTranslationWorkspaceInner({
 
                           <div className="grid gap-4 p-4 lg:grid-cols-2">
                             <div className="space-y-1.5">
-                              <p className="text-xs font-semibold text-[var(--text-muted)] uppercase">
+                              <p
+                                data-ielts-ignore-selection="true"
+                                className="text-xs font-semibold text-[var(--text-muted)] uppercase"
+                              >
                                 Đoạn gốc
                               </p>
                               <SafeHtml
@@ -602,7 +614,7 @@ function StudentReadingTranslationWorkspaceInner({
                               />
                             </div>
 
-                            <div className="space-y-2.5">
+                            <div data-ielts-ignore-selection="true" className="space-y-2.5">
                               <label
                                 htmlFor={`translation-seg-${seg.key}`}
                                 className="block text-xs font-semibold text-[var(--text-muted)] uppercase"

@@ -1,7 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken, getConnectionToken } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
-import { DailyGoalsService } from './daily-goals.service';
+import {
+  DailyGoalsService,
+  countCompletedRetranslationParagraphsOnDate,
+} from './daily-goals.service';
 import { DailyGoal } from 'src/database/schemas/daily-goal.schema';
 import { Course } from 'src/database/schemas/course.schema';
 import { Enrollment } from 'src/database/schemas/enrollment.schema';
@@ -559,6 +562,51 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
           { _id: teacherId, role: UserRole.TEACHER, roles: [UserRole.TEACHER] } as unknown as UserDocument,
         ),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('Fix Round 1 (Critical #1): counts multi-day incremental A->B->C submissions strictly per segment and preserves Day 1 credit across NEEDS_REVISION', () => {
+      const completedSub = {
+        status: 'submitted',
+        translatedText: '[A] Đoạn một.\n\n[B] Đoạn hai.\n\n[C] Đoạn ba.',
+        submittedAt: new Date('2026-12-20T05:00:00.000Z'),
+        submittedDatesVn: ['2026-12-18', '2026-12-19', '2026-12-20'],
+        segments: [
+          {
+            key: 'A',
+            status: 'SUBMITTED',
+            submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-18'],
+          },
+          {
+            key: 'B',
+            status: 'SUBMITTED',
+            submittedAt: new Date('2026-12-19T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-19'],
+          },
+          {
+            key: 'C',
+            status: 'SUBMITTED',
+            submittedAt: new Date('2026-12-20T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-20'],
+          },
+        ],
+      };
+
+      expect(countCompletedRetranslationParagraphsOnDate([completedSub], '2026-12-18')).toBe(1);
+      expect(countCompletedRetranslationParagraphsOnDate([completedSub], '2026-12-19')).toBe(1);
+      expect(countCompletedRetranslationParagraphsOnDate([completedSub], '2026-12-20')).toBe(1);
+      expect(countCompletedRetranslationParagraphsOnDate([completedSub], '2026-12-21')).toBe(0);
+
+      // Even after NEEDS_REVISION resets segment statuses to DRAFT while keeping submittedDatesVn, Day 1 credit stays 1!
+      const revisedSub = {
+        ...completedSub,
+        status: 'draft',
+        verdict: 'NEEDS_REVISION',
+        segments: completedSub.segments.map((s) => ({ ...s, status: 'DRAFT' })),
+      };
+      expect(countCompletedRetranslationParagraphsOnDate([revisedSub], '2026-12-18')).toBe(1);
+      expect(countCompletedRetranslationParagraphsOnDate([revisedSub], '2026-12-19')).toBe(1);
+      expect(countCompletedRetranslationParagraphsOnDate([revisedSub], '2026-12-20')).toBe(1);
     });
   });
 });

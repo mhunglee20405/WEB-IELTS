@@ -684,6 +684,7 @@ export interface TranslationQueueItem {
 
 export interface ListTeacherTranslationQueueQuery {
   status?: string;
+  queueTab?: "pending" | "reviewed";
   courseId?: string;
   assignmentId?: string;
   page?: number;

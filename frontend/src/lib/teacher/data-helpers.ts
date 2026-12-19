@@ -189,9 +189,14 @@ function isIgnorableMissingResourceError(err: unknown): boolean {
   return err instanceof ApiError && (err.statusCode === 404 || err.statusCode === 403);
 }
 
-export async function fetchTeacherTranslationQueue(): Promise<TranslationQueueItem[]> {
+export async function fetchTeacherTranslationQueue(options?: {
+  queueTab?: "pending" | "reviewed";
+}): Promise<TranslationQueueItem[]> {
   try {
-    const res = await translationsApi.getTeacherQueue({ limit: 100 });
+    const res = await translationsApi.getTeacherQueue({
+      limit: 100,
+      ...(options?.queueTab ? { queueTab: options.queueTab } : {}),
+    });
     return res.items;
   } catch (err) {
     if (!(err instanceof ApiError && err.statusCode === 404)) {

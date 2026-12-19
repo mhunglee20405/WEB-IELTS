@@ -11,6 +11,7 @@ export interface TranslationSegmentRecord {
   sampleHtml?: string;
   status: 'DRAFT' | 'SUBMITTED';
   submittedAt?: Date | string;
+  submittedDatesVn?: string[];
 }
 
 @Schema({ _id: false })
@@ -32,6 +33,9 @@ export class TranslationSegmentSubdoc {
 
   @Prop({ required: false })
   submittedAt?: Date;
+
+  @Prop({ type: [String], default: [] })
+  submittedDatesVn?: string[];
 }
 
 export const TranslationSegmentSubdocSchema = SchemaFactory.createForClass(

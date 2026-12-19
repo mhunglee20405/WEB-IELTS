@@ -1250,6 +1250,174 @@ describe('ReadingTranslationsService', () => {
       expect(legacySub.submittedDatesVn.length).toBeGreaterThanOrEqual(2);
       expect(legacySub.verdict).toBeUndefined();
     });
+
+    it('Fix Round 1 (Critical #2 & Important #2, #4): blocks overwriting submitted segment A, resets segments on NEEDS_REVISION without premature re-lock, enforces minTranslationWords on final segment, and filters server-side queueTab=reviewed', async () => {
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(multiParagraphTest), // minTranslationWords: 10
+      });
+      examAttemptModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: new Types.ObjectId(),
+              studentId: studentAId,
+              testId: multiParagraphTestId,
+              mode: ExamMode.PART,
+              partId: multiParagraphPassageId.toHexString(),
+              status: AttemptStatus.SUBMITTED,
+              scopeQuestionIds: ['1'],
+              savedAnswers: new Map([['1', 'TRUE']]),
+            },
+          ]),
+        }),
+      });
+
+      const subDoc: any = {
+        _id: new Types.ObjectId(),
+        studentId: studentAId,
+        testId: multiParagraphTestId,
+        passageId: multiParagraphPassageId.toHexString(),
+        translatedText: '[A] Bản gốc đoạn A đã nộp.',
+        status: TranslationSubmissionStatus.DRAFT,
+        submittedDatesVn: ['2026-12-18'],
+        segments: [
+          {
+            key: 'A',
+            sourceHtml: '<p>Paragraph alpha about coastal dunes.</p>',
+            translatedText: 'Bản gốc đoạn A đã nộp.',
+            status: 'SUBMITTED',
+            submittedAt: new Date('2026-12-18T05:00:00.000Z'),
+            submittedDatesVn: ['2026-12-18'],
+          },
+          {
+            key: 'B',
+            sourceHtml: '<p>Paragraph beta about mangrove roots.</p>',
+            translatedText: '',
+            status: 'DRAFT',
+            submittedDatesVn: [],
+          },
+          {
+            key: 'C',
+            sourceHtml: '<p>Paragraph gamma about tidal lagoons.</p>',
+            translatedText: '',
+            status: 'DRAFT',
+            submittedDatesVn: [],
+          },
+        ],
+        save: jest.fn().mockImplementation(function (this: any) {
+          return Promise.resolve(this);
+        }),
+      };
+      translationModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(subDoc),
+      });
+
+      // 1. Submitting Paragraph B with a tampered dto.segments entry for already-SUBMITTED A must NOT overwrite A!
+      await service.submitTranslation(
+        multiParagraphPassageId.toHexString(),
+        {
+          testId: multiParagraphTestId.toHexString(),
+          segmentKey: 'B',
+          textVi: 'Bản dịch ngắn B',
+          segments: [
+            { key: 'A', translatedText: 'BỊ GHI ĐÈ TRÁI PHÉP' },
+            { key: 'B', translatedText: 'Bản dịch ngắn B' },
+          ],
+        } as any,
+        studentA,
+      );
+      expect(subDoc.segments.find((s: any) => s.key === 'A').translatedText).toBe(
+        'Bản gốc đoạn A đã nộp.',
+      );
+      expect(subDoc.segments.find((s: any) => s.key === 'A').submittedDatesVn).toEqual([
+        '2026-12-18',
+      ]);
+
+      // 2. Re-submitting already-SUBMITTED segment A is rejected
+      await expect(
+        service.submitTranslation(
+          multiParagraphPassageId.toHexString(),
+          {
+            testId: multiParagraphTestId.toHexString(),
+            segmentKey: 'A',
+            textVi: 'Sửa lậu A',
+          } as any,
+          studentA,
+        ),
+      ).rejects.toThrow();
+
+      // 3. Submitting final Paragraph C when total words < minTranslationWords (10) is rejected
+      subDoc.segments.find((s: any) => s.key === 'A').translatedText = 'A';
+      subDoc.segments.find((s: any) => s.key === 'B').translatedText = 'B';
+      await expect(
+        service.submitTranslation(
+          multiParagraphPassageId.toHexString(),
+          {
+            testId: multiParagraphTestId.toHexString(),
+            segmentKey: 'C',
+            textVi: 'C',
+          } as any,
+          studentA,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // 4. NEEDS_REVISION resets all segments to DRAFT (preserving submittedDatesVn), so submitting B does NOT prematurely re-lock A & C
+      subDoc.status = TranslationSubmissionStatus.SUBMITTED;
+      subDoc.segments = subDoc.segments.map((s: any) => ({ ...s, status: 'SUBMITTED' }));
+      translationModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(subDoc),
+      });
+      await service.reviewTranslation(
+        subDoc._id.toHexString(),
+        { verdict: 'NEEDS_REVISION', teacherComment: 'Dịch lại cả bài.' } as any,
+        teacher,
+      );
+      expect(subDoc.segments.every((s: any) => s.status === 'DRAFT')).toBe(true);
+      expect(subDoc.segments.find((s: any) => s.key === 'A').submittedDatesVn).toEqual([
+        '2026-12-18',
+      ]);
+
+      const afterResubmitB = await service.submitTranslation(
+        multiParagraphPassageId.toHexString(),
+        {
+          testId: multiParagraphTestId.toHexString(),
+          segmentKey: 'B',
+          textVi: 'Đoạn B đã chỉnh sửa rất đầy đủ chi tiết hơn.',
+        } as any,
+        studentA,
+      );
+      expect(afterResubmitB.status).toBe('DRAFT');
+      expect((afterResubmitB as any).verdict).toBe('NEEDS_REVISION');
+      expect((afterResubmitB as any).segments.find((s: any) => s.key === 'A').status).toBe('DRAFT');
+      expect((afterResubmitB as any).segments.find((s: any) => s.key === 'C').status).toBe('DRAFT');
+
+      // 5. Teacher findAllForTeacher with queueTab='reviewed' merges graded $or safely with RBAC scope $or via $and
+      examTestModel.find.mockReturnValue({
+        exec: jest.fn().mockResolvedValue([{ _id: multiParagraphTestId }]),
+      });
+      translationModel.find.mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            sort: jest.fn().mockReturnValue({
+              skip: jest.fn().mockReturnValue({
+                limit: jest.fn().mockReturnValue({
+                  exec: jest.fn().mockResolvedValue([]),
+                }),
+              }),
+            }),
+          }),
+        }),
+      });
+      translationModel.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(0),
+      });
+      await service.findAllForTeacher({ queueTab: 'reviewed', page: 1, limit: 20 }, teacher);
+      const queriedFilter = translationModel.find.mock.calls[0][0];
+      expect(Array.isArray(queriedFilter.$and)).toBe(true);
+      expect(JSON.stringify(queriedFilter.$and)).toContain('NEEDS_REVISION');
+      expect(JSON.stringify(queriedFilter.$and)).toContain('reviewedAt');
+      expect(JSON.stringify(queriedFilter.$and)).toContain(multiParagraphTestId.toHexString());
+    });
   });
 });
 

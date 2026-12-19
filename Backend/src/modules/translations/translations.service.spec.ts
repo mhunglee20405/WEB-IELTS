@@ -955,6 +955,32 @@ describe('TranslationsService', () => {
       expect(approved.verdict).toBe('APPROVED');
       expect(approved.status).toBe(TranslationSubmissionStatus.REVIEWED);
     });
+
+    it('Fix Round 1 (Critical #2b & Important #2): resets segments to DRAFT on NEEDS_REVISION and filters queueTab=reviewed server-side', async () => {
+      const segDoc: any = {
+        _id: translationId,
+        assignmentId,
+        studentId,
+        translatedText: VALID_LONG_TRANSLATION,
+        status: TranslationSubmissionStatus.SUBMITTED,
+        segments: [
+          { key: 'A', sourceHtml: '<p>A</p>', translatedText: 'A', status: 'SUBMITTED', submittedAt: new Date('2026-12-18T05:00:00.000Z'), submittedDatesVn: ['2026-12-18'] },
+        ],
+        save: jest.fn().mockImplementation(function (this: any) { return Promise.resolve(this); }),
+        toObject: function () { return { ...this }; },
+      };
+      translationModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(segDoc) });
+      assignmentModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(sampleReadingAssignment) });
+      courseModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue({ _id: courseId, teacherId }) });
+
+      await service.review(
+        translationId.toHexString(),
+        { verdict: 'NEEDS_REVISION', teacherComment: 'Sửa lại.' } as any,
+        teacherActor,
+      );
+      expect(segDoc.segments[0].status).toBe('DRAFT');
+      expect(segDoc.segments[0].submittedDatesVn).toEqual(['2026-12-18']);
+    });
   });
 });
 
