@@ -34,6 +34,7 @@ import { VocabularyModule } from 'src/modules/vocabulary/vocabulary.module';
 import { FeedbacksModule } from 'src/modules/feedbacks/feedbacks.module';
 import { StudySessionsModule } from 'src/modules/study-sessions/study-sessions.module';
 import { DictationModule } from 'src/modules/dictation/dictation.module';
+import { DailyGoalsModule } from 'src/modules/daily-goals/daily-goals.module';
 
 export const THROTTLER_CONFIG: ThrottlerOptions[] = [
   {
@@ -132,6 +133,7 @@ export const THROTTLER_CONFIG: ThrottlerOptions[] = [
     FeedbacksModule,
     StudySessionsModule,
     DictationModule,
+    DailyGoalsModule,
   ],
   providers: [
     {

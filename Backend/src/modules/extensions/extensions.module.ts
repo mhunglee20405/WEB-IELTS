@@ -22,6 +22,7 @@ import {
   StudentProfileSchema,
 } from 'src/database/schemas/student-profile.schema';
 import { Enrollment, EnrollmentSchema } from 'src/database/schemas/enrollment.schema';
+import { DailyGoal, DailyGoalSchema } from 'src/database/schemas/daily-goal.schema';
 import { User, UserSchema } from 'src/database/schemas/user.schema';
 import { NotificationsModule } from 'src/modules/notifications/notifications.module';
 import { AuditModule } from 'src/modules/audit/audit.module';
@@ -37,6 +38,7 @@ import { AuditModule } from 'src/modules/audit/audit.module';
       { name: PenaltyTransaction.name, schema: PenaltyTransactionSchema },
       { name: StudentProfile.name, schema: StudentProfileSchema },
       { name: Enrollment.name, schema: EnrollmentSchema },
+      { name: DailyGoal.name, schema: DailyGoalSchema },
       { name: User.name, schema: UserSchema },
     ]),
     NotificationsModule,

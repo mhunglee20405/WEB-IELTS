@@ -204,3 +204,21 @@ export enum FeedbackStatus {
   RESOLVED = 'RESOLVED',
 }
 
+// ─── Daily Goals & Parallel Full-Day Extensions ───────────────────────────────
+
+export enum DailyGoalType {
+  DICTATION = 'DICTATION',
+  RETRANSLATION = 'RETRANSLATION',
+}
+
+export enum DailyGoalStatus {
+  ACTIVE = 'ACTIVE',
+  PAUSED = 'PAUSED',
+  ARCHIVED = 'ARCHIVED',
+}
+
+export enum ExtensionApprovalMode {
+  AUTO_QUOTA = 'AUTO_QUOTA',
+  MANUAL_REVIEW = 'MANUAL_REVIEW',
+}
+

@@ -1,5 +1,20 @@
-import { IsMongoId, IsDateString, IsString, MinLength, MaxLength } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import {
+  IsBoolean,
+  IsDateString,
+  IsEnum,
+  IsInt,
+  IsMongoId,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
+import { ExtensionRequestStatus } from 'src/database/schemas/enums';
 
 export class CreateExtensionRequestDto {
   @ApiProperty({ description: 'StudentAssignment ObjectId' })
@@ -21,5 +36,52 @@ export class CreateExtensionRequestDto {
   @MinLength(10)
   @MaxLength(500)
   reason: string;
+}
+
+export class CreateDayExtensionRequestDto {
+  @ApiProperty({ example: '2026-12-20', description: 'Target Asia/Ho_Chi_Minh date (YYYY-MM-DD)' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'dateVn must be YYYY-MM-DD' })
+  dateVn: string;
+
+  @ApiProperty({ example: 2, minimum: 1, maximum: 7 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(7)
+  extendDays: number;
+
+  @ApiPropertyOptional({
+    example: 'Em bị ốm nên xin phép gia hạn cả ngày hôm nay.',
+    description: 'Optional for AUTO_QUOTA; required non-empty (max 500 chars) for MANUAL_REVIEW',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Set true to request manual teacher review instead of consuming auto-quota',
+  })
+  @IsOptional()
+  @IsBoolean()
+  requestManualReview?: boolean;
+}
+
+export class ReviewBatchExtensionDto {
+  @ApiProperty({
+    enum: [ExtensionRequestStatus.APPROVED, ExtensionRequestStatus.REJECTED],
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.toLowerCase() : value))
+  @IsEnum([ExtensionRequestStatus.APPROVED, ExtensionRequestStatus.REJECTED], {
+    message: 'status must be either approved or rejected',
+  })
+  status: ExtensionRequestStatus.APPROVED | ExtensionRequestStatus.REJECTED;
+
+  @ApiPropertyOptional({ maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reviewNote?: string;
 }
 

@@ -112,6 +112,16 @@ export class AssignmentsController {
     return this.assignmentsService.listByStudentForTeacher(studentId, actor);
   }
 
+  @Get('schedule-health')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({
+    summary:
+      'List active/upcoming courses and highlight those with 0 open/scheduled assignments in next Monday–Sunday (Asia/Ho_Chi_Minh)',
+  })
+  getScheduleHealth(@CurrentUser() actor: UserDocument) {
+    return this.assignmentsService.getScheduleHealth(actor);
+  }
+
   @Get(':id')
   @Roles(UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT)
   @ApiOperation({

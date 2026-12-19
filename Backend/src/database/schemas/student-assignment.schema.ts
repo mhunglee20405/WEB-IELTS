@@ -24,6 +24,9 @@ export class StudentAssignment {
   individualDeadlineAt?: Date;
 
   @Prop()
+  extendedDeadlineAt?: Date;
+
+  @Prop()
   excusedByDrop?: boolean;
 
   @Prop({

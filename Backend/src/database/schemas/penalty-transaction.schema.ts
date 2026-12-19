@@ -8,8 +8,14 @@ export class PenaltyTransaction {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true })
   studentId: Types.ObjectId;
 
-  @Prop({ type: Types.ObjectId, ref: 'StudentAssignment', required: true, index: true })
-  studentAssignmentId: Types.ObjectId;
+  @Prop({ type: Types.ObjectId, ref: 'StudentAssignment', required: false, index: true })
+  studentAssignmentId?: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'DailyGoal', required: false, index: true })
+  dailyGoalId?: Types.ObjectId;
+
+  @Prop({ type: String, trim: true, required: false })
+  targetDateVn?: string;
 
   /** +1 for penalty, -1 for reversal */
   @Prop({ required: true })

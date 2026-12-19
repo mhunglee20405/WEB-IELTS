@@ -5,6 +5,7 @@ import type {
   AssignmentFilterTab,
   CreateAssignmentRequest,
   PaginatedResponse,
+  ScheduleHealthResponse,
   StudentAssignmentSummary,
   UpdateAssignmentRequest,
 } from "../types";
@@ -145,6 +146,13 @@ export const assignmentsApi = {
       };
     }
     return res;
+  },
+
+  getScheduleHealth(): Promise<ScheduleHealthResponse> {
+    return apiRequest<ScheduleHealthResponse>({
+      method: "GET",
+      path: "/assignments/schedule-health",
+    });
   },
 };
 

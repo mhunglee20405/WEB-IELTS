@@ -18,10 +18,17 @@ import {
   type CourseStatus,
   type CreateAssignmentRequest,
   type CreateCourseRequest,
+  type CreateDailyGoalRequest,
+  type CreateDayExtensionRequest,
   type CreateExerciseRequest,
   type CreateExtensionRequest,
   type CreateLessonRequest,
   type CreateUserRequest,
+  type BatchExtensionReviewRequest,
+  type DailyGoalItem,
+  type DailyGoalStatus,
+  type DailyGoalStudentTodayItem,
+  type ExtendableDayOption,
   type ExtensionDecisionRequest,
   type ExtensionRequestItem,
   type FeedbackCategory,
@@ -50,6 +57,7 @@ import {
   type UpdateAcademicPolicyRequest,
   type UpdateAssignmentRequest,
   type UpdateCourseRequest,
+  type UpdateDailyGoalRequest,
   type UpdateExerciseRequest,
   type UpdateFeedbackStatusRequest,
   type UpdateLessonAttendanceRequest,
@@ -1937,6 +1945,53 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
   }
 
   // Assignments
+  if (method === "GET" && pathname === "/assignments/schedule-health") {
+    const todayKey = getZonedDateParts(new Date()).dateKey;
+    const [ty, tm, td] = todayKey.split("-").map(Number);
+    const todayUtcDay = new Date(Date.UTC(ty ?? 2026, (tm ?? 1) - 1, td ?? 1)).getUTCDay();
+    const daysUntilNextMonday = todayUtcDay === 0 ? 1 : 8 - todayUtcDay;
+    const nextWeekStartVn = addDaysToDateKey(todayKey, daysUntilNextMonday);
+    const nextWeekEndVn = addDaysToDateKey(nextWeekStartVn, 6);
+    const fmtShort = (key: string) => `${key.slice(8, 10)}/${key.slice(5, 7)}`;
+    const weekLabel = `${fmtShort(nextWeekStartVn)} - ${fmtShort(nextWeekEndVn)}`;
+
+    const courses = mockState.courses
+      .filter((c) => c.status === "active" || c.status === "upcoming")
+      .map((c) => {
+        const nextWeekAssignmentsCount = mockState.assignments.filter(
+          (a) =>
+            a.courseId === c.id &&
+            a.status !== "archived" &&
+            a.status !== "draft" &&
+            a.assignedDate >= nextWeekStartVn &&
+            a.assignedDate <= nextWeekEndVn,
+        ).length;
+        return {
+          courseId: c.id,
+          courseTitle: c.title,
+          code: c.code,
+          status: c.status,
+          nextWeekAssignmentsCount,
+          weekLabel,
+        };
+      });
+
+    return {
+      nextWeekStartVn,
+      nextWeekEndVn,
+      weekLabel,
+      courses,
+      unscheduledCourses: courses
+        .filter((c) => c.nextWeekAssignmentsCount === 0)
+        .map(({ courseId, courseTitle, code, status }) => ({
+          courseId,
+          courseTitle,
+          code,
+          status,
+          weekLabel,
+        })),
+    } as T;
+  }
   if (method === "GET" && pathname === "/assignments/mine") {
     const user = getCurrentUser();
     const statusFilter = sp.get("status");
@@ -2488,7 +2543,291 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     return workspace as T;
   }
 
-  // Extensions
+  // Daily Goals
+  if (method === "POST" && pathname === "/daily-goals") {
+    const body = options.body as CreateDailyGoalRequest;
+    const course = mockState.courses.find((c) => c.id === body.courseId);
+    const created: DailyGoalItem = {
+      id: `dg-${Date.now()}`,
+      courseId: body.courseId,
+      courseTitle: course?.title,
+      assignedBy: getCurrentUser().id,
+      type: body.type,
+      title: body.title.trim(),
+      dictationExerciseId: body.dictationExerciseId,
+      examTestId: body.examTestId,
+      passageId: body.passageId,
+      dailyTargetCount: body.dailyTargetCount,
+      startDateVn: body.startDateVn,
+      endDateVn: body.endDateVn,
+      penaltyOnMiss: body.penaltyOnMiss ?? true,
+      status: body.status ?? "ACTIVE",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    mockState.dailyGoals.unshift(created);
+    return created as T;
+  }
+  if (method === "GET" && pathname === "/daily-goals/teacher") {
+    const courseId = sp.get("courseId");
+    const status = sp.get("status") as DailyGoalStatus | null;
+    const items = mockState.dailyGoals.filter(
+      (g) => (!courseId || g.courseId === courseId) && (!status || g.status === status),
+    );
+    return { items } as T;
+  }
+  if (method === "GET" && pathname === "/daily-goals/student/today") {
+    const todayKey = getZonedDateParts(new Date()).dateKey;
+    const userId = getCurrentUser().id;
+    const items: DailyGoalStudentTodayItem[] = mockState.dailyGoals
+      .filter((g) => g.status === "ACTIVE" && g.startDateVn <= todayKey && g.endDateVn >= todayKey)
+      .map((g) => {
+        const waivedToday = mockState.extensions.some(
+          (e) =>
+            e.studentId === userId &&
+            e.dailyGoalId === g.id &&
+            e.targetDateVn === todayKey &&
+            e.status === "approved",
+        );
+        return {
+          id: g.id,
+          courseId: g.courseId,
+          courseTitle: g.courseTitle,
+          type: g.type,
+          title: g.title,
+          skill: g.type === "DICTATION" ? "listening" : "reading",
+          completed: false,
+          waivedToday,
+          targetValue: g.dailyTargetCount,
+          progressValue: 0,
+          dailyTargetCount: g.dailyTargetCount,
+          startDateVn: g.startDateVn,
+          endDateVn: g.endDateVn,
+          penaltyOnMiss: g.penaltyOnMiss,
+          status: g.status,
+          dictationExerciseId: g.dictationExerciseId,
+          examTestId: g.examTestId,
+          passageId: g.passageId,
+          dateVn: todayKey,
+        };
+      });
+    return items as T;
+  }
+  const dailyGoalPatchMatch = /^\/daily-goals\/([^/]+)$/.exec(pathname);
+  if (dailyGoalPatchMatch && method === "PATCH") {
+    const dg = mockState.dailyGoals.find((g) => g.id === dailyGoalPatchMatch[1]);
+    if (!dg) notFound("Không tìm thấy mục tiêu hằng ngày.");
+    Object.assign(dg, options.body as UpdateDailyGoalRequest, {
+      updatedAt: new Date().toISOString(),
+    });
+    return dg as T;
+  }
+
+  // Extensions (declare static/batch routes BEFORE dynamic :id routes)
+  if (method === "GET" && pathname === "/extensions/extendable-days") {
+    const nowMs = Date.now();
+    const todayKey = getZonedDateParts(nowMs).dateKey;
+    const userId = getCurrentUser().id;
+    const dayMap = new Map<string, ExtendableDayOption>();
+    const ensure = (dateVn: string) => {
+      let row = dayMap.get(dateVn);
+      if (!row) {
+        row = { dateVn, homeworkItems: [], dailyGoalItems: [] };
+        dayMap.set(dateVn, row);
+      }
+      return row;
+    };
+    for (const sa of mockState.studentAssignments) {
+      if (sa.studentId && sa.studentId !== userId) continue;
+      if (sa.passed || sa.status === "excused") continue;
+      const dueMs = Date.parse(sa.effectiveDueAt);
+      if (Number.isNaN(dueMs) || dueMs <= nowMs) continue;
+      const dateVn = getZonedDateParts(dueMs).dateKey;
+      if (dateVn < todayKey) continue;
+      ensure(dateVn).homeworkItems.push({
+        studentAssignmentId: sa.studentAssignmentId,
+        assignmentId: sa.assignmentId,
+        courseId: sa.courseId,
+        courseTitle: sa.courseTitle,
+        title: sa.title,
+        effectiveDeadlineAt: sa.effectiveDueAt,
+      });
+    }
+    const maxKey = addDaysToDateKey(todayKey, 14);
+    for (const g of mockState.dailyGoals) {
+      if (g.status !== "ACTIVE" || !g.penaltyOnMiss || g.endDateVn < todayKey) continue;
+      const start = g.startDateVn > todayKey ? g.startDateVn : todayKey;
+      const end = g.endDateVn < maxKey ? g.endDateVn : maxKey;
+      for (let d = start; d <= end; d = addDaysToDateKey(d, 1)) {
+        const blocked = mockState.extensions.some(
+          (e) =>
+            e.studentId === userId &&
+            e.dailyGoalId === g.id &&
+            e.targetDateVn === d &&
+            (e.status === "pending" || e.status === "approved"),
+        );
+        if (blocked) continue;
+        ensure(d).dailyGoalItems.push({
+          dailyGoalId: g.id,
+          courseId: g.courseId,
+          courseTitle: g.courseTitle ?? "",
+          title: g.title,
+          type: g.type,
+        });
+      }
+    }
+    return Array.from(dayMap.values()).sort((a, b) => a.dateVn.localeCompare(b.dateVn)) as T;
+  }
+  if (method === "POST" && pathname === "/extensions/day") {
+    const body = options.body as CreateDayExtensionRequest;
+    const nowMs = Date.now();
+    const todayKey = getZonedDateParts(nowMs).dateKey;
+    const user = getCurrentUser();
+    const monthKey = getMonthKeyInTimezone(new Date(nowMs));
+    const distinctBatches = new Set<string>();
+    for (const ext of mockState.extensions) {
+      if (
+        ext.studentId === user.id &&
+        ext.status === "approved" &&
+        ext.approvalMode !== "MANUAL_REVIEW" &&
+        getMonthKeyInTimezone(ext.createdAt) === monthKey
+      ) {
+        distinctBatches.add(ext.batchGroupId ?? ext.id);
+      }
+    }
+    const limit = mockState.academicSettings.maxExtensionsPerMonth;
+    const approvalMode =
+      distinctBatches.size < limit && !body.requestManualReview
+        ? "AUTO_QUOTA"
+        : "MANUAL_REVIEW";
+    if (approvalMode === "MANUAL_REVIEW" && !body.reason?.trim()) {
+      throw new ApiError({
+        statusCode: 400,
+        code: "EXTENSION_REASON_REQUIRED",
+        message: "Vui lòng nhập lý do khi gửi yêu cầu gia hạn chờ giáo viên duyệt.",
+        requestId: `mock-day-ext-reason-${nowMs}`,
+      });
+    }
+    const batchGroupId = `batch-${nowMs}`;
+    const nowIso = new Date(nowMs).toISOString();
+    const status = approvalMode === "AUTO_QUOTA" ? "approved" : "pending";
+    let updatedAssignmentsCount = 0;
+    let waivedDailyGoalsCount = 0;
+    for (const sa of mockState.studentAssignments) {
+      if (sa.studentId && sa.studentId !== user.id) continue;
+      if (sa.passed || sa.status === "excused") continue;
+      const dueMs = Date.parse(sa.effectiveDueAt);
+      if (Number.isNaN(dueMs) || dueMs <= nowMs) continue;
+      if (getZonedDateParts(dueMs).dateKey !== body.dateVn) continue;
+      const newDueIso = new Date(dueMs + body.extendDays * 86_400_000).toISOString();
+      mockState.extensions.unshift({
+        id: `ext-${nowMs}-sa-${updatedAssignmentsCount}`,
+        studentAssignmentId: sa.studentAssignmentId,
+        batchGroupId,
+        targetDateVn: body.dateVn,
+        approvalMode,
+        assignmentTitle: sa.title,
+        courseTitle: sa.courseTitle,
+        studentId: user.id,
+        studentName: user.fullName,
+        reason: body.reason?.trim() ?? "",
+        currentDueAt: sa.effectiveDueAt,
+        requestedDueAt: newDueIso,
+        grantedDueAt: status === "approved" ? newDueIso : undefined,
+        status,
+        decidedAt: status === "approved" ? nowIso : undefined,
+        createdAt: nowIso,
+      });
+      if (status === "approved") {
+        if (!sa.originalDueAt) sa.originalDueAt = sa.dueAt || sa.effectiveDueAt;
+        sa.effectiveDueAt = newDueIso;
+        sa.status = "extended";
+      }
+      updatedAssignmentsCount += 1;
+    }
+    for (const g of mockState.dailyGoals) {
+      if (
+        g.status !== "ACTIVE" ||
+        !g.penaltyOnMiss ||
+        body.dateVn < g.startDateVn ||
+        body.dateVn > g.endDateVn ||
+        body.dateVn < todayKey
+      ) {
+        continue;
+      }
+      const newDueIso = new Date(nowMs + body.extendDays * 86_400_000).toISOString();
+      mockState.extensions.unshift({
+        id: `ext-${nowMs}-dg-${waivedDailyGoalsCount}`,
+        dailyGoalId: g.id,
+        batchGroupId,
+        targetDateVn: body.dateVn,
+        approvalMode,
+        assignmentTitle: g.title,
+        courseTitle: g.courseTitle,
+        studentId: user.id,
+        studentName: user.fullName,
+        reason: body.reason?.trim() ?? "",
+        currentDueAt: nowIso,
+        requestedDueAt: newDueIso,
+        grantedDueAt: status === "approved" ? newDueIso : undefined,
+        status,
+        decidedAt: status === "approved" ? nowIso : undefined,
+        createdAt: nowIso,
+      });
+      waivedDailyGoalsCount += 1;
+    }
+    return {
+      approvalMode,
+      status,
+      batchGroupId,
+      updatedAssignmentsCount,
+      waivedDailyGoalsCount,
+      remainingAutoQuota:
+        approvalMode === "AUTO_QUOTA"
+          ? Math.max(0, limit - (distinctBatches.size + 1))
+          : Math.max(0, limit - distinctBatches.size),
+    } as T;
+  }
+  const extBatchReviewMatch = /^\/extensions\/batch\/([^/]+)\/review$/.exec(pathname);
+  if (extBatchReviewMatch && method === "PATCH") {
+    const batchGroupId = extBatchReviewMatch[1]!;
+    const body = options.body as BatchExtensionReviewRequest;
+    const targets = mockState.extensions.filter(
+      (e) => e.batchGroupId === batchGroupId && e.status === "pending",
+    );
+    if (targets.length === 0) notFound("Không tìm thấy yêu cầu gia hạn đang chờ duyệt.");
+    let updatedAssignmentsCount = 0;
+    let waivedDailyGoalsCount = 0;
+    const nowIso = new Date().toISOString();
+    for (const ext of targets) {
+      ext.status = body.status;
+      ext.decisionNote = body.reviewNote;
+      ext.decidedAt = nowIso;
+      if (ext.studentAssignmentId) {
+        if (body.status === "approved") {
+          ext.grantedDueAt = ext.requestedDueAt;
+          const sa = mockState.studentAssignments.find(
+            (s) => s.studentAssignmentId === ext.studentAssignmentId,
+          );
+          if (sa) {
+            if (!sa.originalDueAt) sa.originalDueAt = sa.dueAt || sa.effectiveDueAt;
+            sa.effectiveDueAt = ext.requestedDueAt;
+            sa.status = "extended";
+          }
+        }
+        updatedAssignmentsCount += 1;
+      } else if (ext.dailyGoalId) {
+        waivedDailyGoalsCount += 1;
+      }
+    }
+    return {
+      batchGroupId,
+      status: body.status,
+      reviewedCount: targets.length,
+      updatedAssignmentsCount,
+      waivedDailyGoalsCount,
+    } as T;
+  }
   if (method === "GET" && pathname === "/extensions") {
     const statusFilter = sp.get("status");
     const list = statusFilter

@@ -18,7 +18,11 @@ import {
   ApiParam,
 } from '@nestjs/swagger';
 import { ExtensionsService } from './extensions.service';
-import { CreateExtensionRequestDto } from './dto/create-extension-request.dto';
+import {
+  CreateDayExtensionRequestDto,
+  CreateExtensionRequestDto,
+  ReviewBatchExtensionDto,
+} from './dto/create-extension-request.dto';
 import { ReviewExtensionRequestDto } from './dto/review-extension-request.dto';
 import { ExtensionQueryDto } from './dto/extension-query.dto';
 import { Roles } from 'src/common/decorators/roles.decorator';
@@ -100,6 +104,43 @@ export class ExtensionsController {
     @Query() query: ExtensionQueryDto,
   ) {
     return this.extensionsService.findAll(actor, query);
+  }
+
+  @Get('extendable-days')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({
+    summary:
+      'List upcoming/today Asia/Ho_Chi_Minh dates having >=1 non-overdue extendable assignment or active penaltyOnMiss daily goal',
+  })
+  getExtendableDays(@CurrentUser() student: UserDocument) {
+    return this.extensionsService.getExtendableDays(student);
+  }
+
+  @Post('day')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({
+    summary:
+      'Request full-day extension for non-overdue assignments and active daily goals on dateVn (AUTO_QUOTA or MANUAL_REVIEW)',
+  })
+  requestFullDay(
+    @Body() dto: CreateDayExtensionRequestDto,
+    @CurrentUser() student: UserDocument,
+  ) {
+    return this.extensionsService.requestFullDay(dto, student);
+  }
+
+  @Patch('batch/:batchGroupId/review')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({
+    summary: 'Approve or reject all PENDING extension requests in a batchGroupId',
+  })
+  @ApiParam({ name: 'batchGroupId', description: 'Shared batchGroupId for full-day extension' })
+  reviewBatch(
+    @Param('batchGroupId') batchGroupId: string,
+    @Body() dto: ReviewBatchExtensionDto,
+    @CurrentUser() actor: UserDocument,
+  ) {
+    return this.extensionsService.reviewBatch(batchGroupId, dto, actor);
   }
 
   @Get(':id')

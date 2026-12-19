@@ -26,6 +26,9 @@ export class DictationSentenceStat {
 
   @Prop({ trim: true })
   userText?: string;
+
+  @Prop({ type: Date, required: false })
+  completedAt?: Date;
 }
 
 export const DictationSentenceStatSchema = SchemaFactory.createForClass(DictationSentenceStat);

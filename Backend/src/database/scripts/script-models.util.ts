@@ -27,6 +27,7 @@ import { FeedbackSchema } from '../schemas/feedback.schema';
 import { StudentStudyDailySchema } from '../schemas/student-study-daily.schema';
 import { DictationExerciseSchema } from '../schemas/dictation-exercise.schema';
 import { DictationProgressSchema } from '../schemas/dictation-progress.schema';
+import { DailyGoalSchema } from '../schemas/daily-goal.schema';
 import { redactMongoCredentials } from './r2-backup';
 
 export interface ScriptModelEntry {
@@ -94,6 +95,11 @@ export const SCRIPT_MODEL_DEFINITIONS: readonly ScriptModelEntry[] = [
     collection: 'dictation_progresses',
     modelName: 'DictationProgress',
     schema: DictationProgressSchema,
+  },
+  {
+    collection: 'daily_goals',
+    modelName: 'DailyGoal',
+    schema: DailyGoalSchema,
   },
 ] as const;
 

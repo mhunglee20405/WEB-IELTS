@@ -652,10 +652,17 @@ export const AnswerReviewResponseSchema = z.object({
 });
 
 export const ExtensionStatusSchema = z.enum(["pending", "approved", "rejected", "cancelled"]);
+export const ExtensionApprovalModeSchema = z.enum(["AUTO_QUOTA", "MANUAL_REVIEW"]);
+export const DailyGoalTypeSchema = z.enum(["DICTATION", "RETRANSLATION"]);
+export const DailyGoalStatusSchema = z.enum(["ACTIVE", "PAUSED", "ARCHIVED"]);
 
 export const ExtensionRequestItemSchema = z.object({
   id: z.string(),
-  studentAssignmentId: z.string(),
+  studentAssignmentId: z.string().optional(),
+  dailyGoalId: z.string().optional(),
+  batchGroupId: z.string().optional(),
+  targetDateVn: z.string().optional(),
+  approvalMode: ExtensionApprovalModeSchema.optional(),
   assignmentTitle: z.string(),
   courseTitle: z.string().optional(),
   studentId: z.string(),
@@ -669,6 +676,71 @@ export const ExtensionRequestItemSchema = z.object({
   decisionNote: z.string().optional(),
   decidedAt: z.string().optional(),
   createdAt: z.string(),
+});
+
+export const ExtendableHomeworkItemSchema = z.object({
+  studentAssignmentId: z.string(),
+  assignmentId: z.string(),
+  courseId: z.string(),
+  courseTitle: z.string(),
+  title: z.string(),
+  effectiveDeadlineAt: z.string(),
+});
+
+export const ExtendableDailyGoalItemSchema = z.object({
+  dailyGoalId: z.string(),
+  courseId: z.string(),
+  courseTitle: z.string(),
+  title: z.string(),
+  type: DailyGoalTypeSchema,
+});
+
+export const ExtendableDayOptionSchema = z.object({
+  dateVn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  homeworkItems: z.array(ExtendableHomeworkItemSchema),
+  dailyGoalItems: z.array(ExtendableDailyGoalItemSchema),
+});
+
+export const DayExtensionResultSchema = z.object({
+  approvalMode: ExtensionApprovalModeSchema,
+  status: z.enum(["approved", "pending"]),
+  batchGroupId: z.string(),
+  updatedAssignmentsCount: z.number().int().min(0),
+  waivedDailyGoalsCount: z.number().int().min(0),
+  remainingAutoQuota: z.number().int().min(0),
+});
+
+export const BatchExtensionReviewResultSchema = z.object({
+  batchGroupId: z.string(),
+  status: z.enum(["approved", "rejected"]),
+  reviewedCount: z.number().int().min(0),
+  updatedAssignmentsCount: z.number().int().min(0),
+  waivedDailyGoalsCount: z.number().int().min(0),
+});
+
+export const ScheduleHealthCourseItemSchema = z.object({
+  courseId: z.string(),
+  courseTitle: z.string(),
+  code: z.string().optional(),
+  status: z.string(),
+  nextWeekAssignmentsCount: z.number().int().min(0),
+  weekLabel: z.string(),
+});
+
+export const ScheduleHealthResponseSchema = z.object({
+  nextWeekStartVn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  nextWeekEndVn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  weekLabel: z.string(),
+  courses: z.array(ScheduleHealthCourseItemSchema),
+  unscheduledCourses: z.array(
+    z.object({
+      courseId: z.string(),
+      courseTitle: z.string(),
+      code: z.string().optional(),
+      status: z.string(),
+      weekLabel: z.string(),
+    }),
+  ),
 });
 
 export const PenaltyRecordSchema = z.object({
@@ -738,6 +810,25 @@ export const StudentSkillAverageSchema = z.object({
   gradedCount: z.number().int().min(0),
 });
 
+export const DailyGoalItemSchema = z.object({
+  id: z.string(),
+  courseId: z.string(),
+  courseTitle: z.string().optional(),
+  assignedBy: z.string(),
+  type: DailyGoalTypeSchema,
+  title: z.string(),
+  dictationExerciseId: z.string().optional(),
+  examTestId: z.string().optional(),
+  passageId: z.string().optional(),
+  dailyTargetCount: z.number().int().min(1),
+  startDateVn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endDateVn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  penaltyOnMiss: z.boolean(),
+  status: DailyGoalStatusSchema,
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+});
+
 export const DailyGoalStudentTodayItemSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -745,6 +836,21 @@ export const DailyGoalStudentTodayItemSchema = z.object({
   skill: z.string().optional(),
   targetValue: z.number().optional(),
   progressValue: z.number().optional(),
+  courseId: z.string().optional(),
+  courseTitle: z.string().optional(),
+  type: DailyGoalTypeSchema.optional(),
+  dailyTargetCount: z.number().int().min(1).optional(),
+  startDateVn: z.string().optional(),
+  endDateVn: z.string().optional(),
+  penaltyOnMiss: z.boolean().optional(),
+  status: DailyGoalStatusSchema.optional(),
+  waivedToday: z.boolean().optional(),
+  dictationExerciseId: z.string().optional(),
+  examTestId: z.string().optional(),
+  passageId: z.string().optional(),
+  activeParagraphOrdinal: z.number().int().min(1).optional(),
+  totalParagraphs: z.number().int().min(1).optional(),
+  dateVn: z.string().optional(),
 });
 
 export const StudentStreakSummarySchema = z.object({

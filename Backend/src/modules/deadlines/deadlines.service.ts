@@ -1,5 +1,23 @@
 import { Enrollment } from 'src/database/schemas/enrollment.schema';
+import { DailyGoal, DailyGoalDocument } from 'src/database/schemas/daily-goal.schema';
+import {
+  DictationProgress,
+  DictationProgressDocument,
+} from 'src/database/schemas/dictation-progress.schema';
+import {
+  TranslationSubmission,
+  TranslationSubmissionDocument,
+} from 'src/database/schemas/translation-submission.schema';
+import {
+  ExtensionRequest,
+  ExtensionRequestDocument,
+} from 'src/database/schemas/extension-request.schema';
 import { ExamAttemptsService } from '../exam-attempts/exam-attempts.service';
+import {
+  countCompletedDictationSentencesOnDate,
+  countCompletedRetranslationParagraphsOnDate,
+} from '../daily-goals/daily-goals.service';
+import { shiftVnDate } from '../study-sessions/study-sessions.service';
 import { courseStatusFilter, effectiveCourseStatus } from 'src/common/utils/course-status';
 import { OPENABLE_STATUSES } from 'src/common/utils/assignment-window';
 import {
@@ -29,7 +47,10 @@ import {
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   CourseStatus,
+  DailyGoalStatus,
+  DailyGoalType,
   EnrollmentStatus,
+  ExtensionRequestStatus,
   NotificationType,
   StudentAssignmentStatus,
   UserRole,
@@ -89,6 +110,16 @@ export class DeadlinesService {
     @Optional() private notificationsService?: NotificationsService,
     @Optional() private attempts?: ExamAttemptsService,
     @Optional() @InjectModel(Enrollment.name) private enrollments?: Model<Enrollment>,
+    @Optional() @InjectModel(DailyGoal.name) private dailyGoalModel?: Model<DailyGoalDocument>,
+    @Optional()
+    @InjectModel(DictationProgress.name)
+    private dictationProgressModel?: Model<DictationProgressDocument>,
+    @Optional()
+    @InjectModel(TranslationSubmission.name)
+    private translationModel?: Model<TranslationSubmissionDocument>,
+    @Optional()
+    @InjectModel(ExtensionRequest.name)
+    private extensionModel?: Model<ExtensionRequestDocument>,
   ) { }
 
   private async execOptional<T>(query: any): Promise<T | undefined> {
@@ -538,13 +569,275 @@ export class DeadlinesService {
       }
     }
 
+    const dailyGoalResult = await this.processMissedDailyGoals(dto, actor, referenceDate);
+
     return {
       message: 'Overdue deadline processing completed',
       evaluatedCount: overdueList.length,
       processedCount,
       newPenaltiesCount,
+      missedDailyGoalsPenaltiesCount: dailyGoalResult.newPenaltiesCount,
       referenceDateVn: formatVnDateTime(referenceDate),
     };
+  }
+
+  async processMissedDailyGoals(
+    dto: ProcessOverdueDto = {},
+    actor?: UserDocument,
+    referenceDate: Date = new Date(),
+  ) {
+    if (!this.dailyGoalModel || !this.enrollments) {
+      return { evaluatedCount: 0, newPenaltiesCount: 0 };
+    }
+
+    const todayVn = formatVnDateTime(referenceDate).slice(0, 10);
+    const yesterdayVn = shiftVnDate(todayVn, -1);
+    const lookbackStartVn = shiftVnDate(todayVn, -7);
+
+    const courseFilter: Record<string, any> = {};
+    if (actor && !isAdminActor(actor)) {
+      if (!hasRole(actor, UserRole.TEACHER)) {
+        throw new ForbiddenException('Students cannot manage overdue daily goals');
+      }
+      courseFilter.teacherId = actor._id;
+    }
+    if (dto.courseId) {
+      if (!Types.ObjectId.isValid(dto.courseId)) {
+        throw new BadRequestException('Invalid courseId');
+      }
+      courseFilter._id = new Types.ObjectId(dto.courseId);
+    }
+
+    const rawCourses = (await this.execOptional<any[]>(this.courseModel.find(courseFilter))) || [];
+    const endOfToday = createVnDailyBounds(referenceDate).deadlineAt;
+    const activeCourses = rawCourses.filter(
+      (c) => !c.status || effectiveCourseStatus(c, endOfToday) === CourseStatus.ACTIVE,
+    );
+    if (activeCourses.length === 0) {
+      return { evaluatedCount: 0, newPenaltiesCount: 0 };
+    }
+
+    const courseById = new Map<string, any>();
+    for (const c of activeCourses) {
+      courseById.set(extractObjectId(c._id), c);
+    }
+    const activeCourseIds = activeCourses.map((c) => c._id);
+
+    const goalQuery = this.dailyGoalModel.find({
+      courseId: { $in: activeCourseIds },
+      status: DailyGoalStatus.ACTIVE,
+      penaltyOnMiss: true,
+      startDateVn: { $lt: todayVn },
+    });
+    const goalLean = typeof (goalQuery as any)?.lean === 'function' ? (goalQuery as any).lean() : goalQuery;
+    const goals: any[] =
+      (typeof (goalLean as any)?.exec === 'function'
+        ? await (goalLean as any).exec()
+        : await goalLean) || [];
+
+    if (goals.length === 0) {
+      return { evaluatedCount: 0, newPenaltiesCount: 0 };
+    }
+
+    const enrollmentQuery = this.enrollments.find({
+      courseId: { $in: activeCourseIds },
+      status: EnrollmentStatus.ACTIVE,
+    });
+    const enrollmentLean =
+      typeof (enrollmentQuery as any)?.lean === 'function'
+        ? (enrollmentQuery as any).lean()
+        : enrollmentQuery;
+    const activeEnrollments: any[] =
+      (typeof (enrollmentLean as any)?.exec === 'function'
+        ? await (enrollmentLean as any).exec()
+        : await enrollmentLean) || [];
+
+    const studentsByCourseId = new Map<string, Types.ObjectId[]>();
+    for (const enr of activeEnrollments) {
+      if (!enr?.courseId || !enr?.studentId) continue;
+      const cid = extractObjectId(enr.courseId);
+      const list = studentsByCourseId.get(cid) ?? [];
+      list.push(enr.studentId);
+      studentsByCourseId.set(cid, list);
+    }
+
+    const dictationIds = Array.from(
+      new Set(
+        goals
+          .filter((g) => g.type === DailyGoalType.DICTATION && g.dictationExerciseId)
+          .map((g) => extractObjectId(g.dictationExerciseId)),
+      ),
+    );
+    const examTestIds = Array.from(
+      new Set(
+        goals
+          .filter((g) => g.type === DailyGoalType.RETRANSLATION && g.examTestId)
+          .map((g) => extractObjectId(g.examTestId)),
+      ),
+    );
+
+    const execLean = async (q: any) => {
+      if (!q) return [];
+      const ln = typeof q.lean === 'function' ? q.lean() : q;
+      return (typeof ln?.exec === 'function' ? await ln.exec() : await ln) || [];
+    };
+
+    const [dictationProgressDocs, translationDocs, approvedWaivers] = await Promise.all([
+      dictationIds.length > 0 && this.dictationProgressModel
+        ? execLean(
+            this.dictationProgressModel.find({
+              exerciseId: { $in: dictationIds.map((id) => new Types.ObjectId(id)) },
+            }),
+          )
+        : Promise.resolve([]),
+      examTestIds.length > 0 && this.translationModel
+        ? execLean(
+            this.translationModel.find({
+              testId: { $in: examTestIds.map((id) => new Types.ObjectId(id)) },
+            }),
+          )
+        : Promise.resolve([]),
+      this.extensionModel
+        ? execLean(
+            this.extensionModel.find({
+              courseId: { $in: activeCourseIds },
+              status: ExtensionRequestStatus.APPROVED,
+              targetDateVn: { $gte: lookbackStartVn, $lte: yesterdayVn },
+            }),
+          )
+        : Promise.resolve([]),
+    ]);
+
+    const progressMap = new Map<string, any>();
+    for (const p of dictationProgressDocs || []) {
+      progressMap.set(`${extractObjectId(p.studentId)}:${extractObjectId(p.exerciseId)}`, p);
+    }
+
+    const translationMap = new Map<string, any[]>();
+    for (const sub of translationDocs || []) {
+      const key = `${extractObjectId(sub.studentId)}:${extractObjectId(sub.testId)}`;
+      const list = translationMap.get(key) ?? [];
+      list.push(sub);
+      translationMap.set(key, list);
+    }
+
+    const waivedGoalKeySet = new Set<string>();
+    const waivedCourseKeySet = new Set<string>();
+    for (const ext of approvedWaivers || []) {
+      const sId = extractObjectId(ext.studentId);
+      if (!ext.targetDateVn) continue;
+      if (ext.dailyGoalId) {
+        waivedGoalKeySet.add(`${sId}:${extractObjectId(ext.dailyGoalId)}:${ext.targetDateVn}`);
+      } else if (ext.courseId) {
+        waivedCourseKeySet.add(`${sId}:${extractObjectId(ext.courseId)}:${ext.targetDateVn}`);
+      }
+    }
+
+    const penaltyPoints = getRuntimeAcademicSettings().overduePenaltyPoints || 1;
+    let evaluatedCount = 0;
+    let newPenaltiesCount = 0;
+
+    for (const goal of goals) {
+      if (goal.status !== DailyGoalStatus.ACTIVE || !goal.penaltyOnMiss) continue;
+      const cid = extractObjectId(goal.courseId);
+      const course = courseById.get(cid);
+      if (!course) continue;
+      const students = studentsByCourseId.get(cid) ?? [];
+      if (students.length === 0) continue;
+
+      const courseStartDateVn =
+        course.startAt != null && !Number.isNaN(new Date(course.startAt).getTime())
+          ? formatVnDateTime(new Date(course.startAt)).slice(0, 10)
+          : undefined;
+
+      let startDate = goal.startDateVn > lookbackStartVn ? goal.startDateVn : lookbackStartVn;
+      if (courseStartDateVn && courseStartDateVn > startDate) {
+        startDate = courseStartDateVn;
+      }
+      const endDate = goal.endDateVn < yesterdayVn ? goal.endDateVn : yesterdayVn;
+      if (startDate > endDate) continue;
+
+      const goalIdStr = extractObjectId(goal._id);
+      const targetCount = Math.max(1, Number(goal.dailyTargetCount) || 1);
+
+      for (let dateVn = startDate; dateVn <= endDate; dateVn = shiftVnDate(dateVn, 1)) {
+        if (dateVn >= todayVn) continue;
+        if (courseStartDateVn && dateVn < courseStartDateVn) continue;
+
+        for (const studentId of students) {
+          evaluatedCount += 1;
+          const studentIdStr = extractObjectId(studentId);
+          if (
+            waivedGoalKeySet.has(`${studentIdStr}:${goalIdStr}:${dateVn}`) ||
+            waivedCourseKeySet.has(`${studentIdStr}:${cid}:${dateVn}`)
+          ) {
+            continue;
+          }
+
+          let completedCount = 0;
+          if (goal.type === DailyGoalType.DICTATION && goal.dictationExerciseId) {
+            const prog = progressMap.get(
+              `${studentIdStr}:${extractObjectId(goal.dictationExerciseId)}`,
+            );
+            completedCount = countCompletedDictationSentencesOnDate(prog, dateVn);
+          } else if (goal.type === DailyGoalType.RETRANSLATION && goal.examTestId) {
+            const subs = (
+              translationMap.get(`${studentIdStr}:${extractObjectId(goal.examTestId)}`) ?? []
+            ).filter((s) => !goal.passageId || String(s?.passageId || '') === goal.passageId);
+            completedCount = countCompletedRetranslationParagraphsOnDate(subs, dateVn);
+          }
+
+          if (completedCount >= targetCount) continue;
+
+          const idempotencyKey = `daily_goal:${goalIdStr}:${studentIdStr}:${dateVn}`;
+          const session = await this.connection.startSession();
+          let charged = false;
+          try {
+            await session.withTransaction(async () => {
+              charged = false;
+              const existingQ = this.penaltyModel.findOne({ idempotencyKey });
+              const boundExisting =
+                typeof (existingQ as any)?.session === 'function'
+                  ? (existingQ as any).session(session)
+                  : existingQ;
+              const existing =
+                typeof (boundExisting as any)?.exec === 'function'
+                  ? await (boundExisting as any).exec()
+                  : await boundExisting;
+              if (existing) return;
+
+              const penalty = new this.penaltyModel({
+                studentId,
+                dailyGoalId: goal._id,
+                targetDateVn: dateVn,
+                deltaPoints: penaltyPoints,
+                reason: `Chưa hoàn thành mục tiêu hằng ngày "${goal.title}" ngày ${dateVn}`,
+                idempotencyKey,
+              });
+              await penalty.save({ session });
+
+              await this.studentProfileModel.updateOne(
+                { userId: studentId },
+                { $inc: { penaltyPointsCache: penaltyPoints } },
+                { session },
+              );
+              charged = true;
+            });
+            if (charged) {
+              newPenaltiesCount += 1;
+            }
+          } catch (err: any) {
+            if (err?.code !== 11000) {
+              throw err;
+            }
+          } finally {
+            await session.endSession();
+          }
+        }
+      }
+    }
+
+    return { evaluatedCount, newPenaltiesCount };
   }
 
   async getOverdueAssignments(

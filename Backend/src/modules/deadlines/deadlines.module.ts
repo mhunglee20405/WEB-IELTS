@@ -17,6 +17,20 @@ import {
   StudentProfile,
   StudentProfileSchema,
 } from 'src/database/schemas/student-profile.schema';
+import { Enrollment, EnrollmentSchema } from 'src/database/schemas/enrollment.schema';
+import { DailyGoal, DailyGoalSchema } from 'src/database/schemas/daily-goal.schema';
+import {
+  DictationProgress,
+  DictationProgressSchema,
+} from 'src/database/schemas/dictation-progress.schema';
+import {
+  TranslationSubmission,
+  TranslationSubmissionSchema,
+} from 'src/database/schemas/translation-submission.schema';
+import {
+  ExtensionRequest,
+  ExtensionRequestSchema,
+} from 'src/database/schemas/extension-request.schema';
 import { NotificationsModule } from 'src/modules/notifications/notifications.module';
 
 @Module({
@@ -28,6 +42,11 @@ import { NotificationsModule } from 'src/modules/notifications/notifications.mod
       { name: Course.name, schema: CourseSchema },
       { name: PenaltyTransaction.name, schema: PenaltyTransactionSchema },
       { name: StudentProfile.name, schema: StudentProfileSchema },
+      { name: Enrollment.name, schema: EnrollmentSchema },
+      { name: DailyGoal.name, schema: DailyGoalSchema },
+      { name: DictationProgress.name, schema: DictationProgressSchema },
+      { name: TranslationSubmission.name, schema: TranslationSubmissionSchema },
+      { name: ExtensionRequest.name, schema: ExtensionRequestSchema },
     ]),
     NotificationsModule,
   ],

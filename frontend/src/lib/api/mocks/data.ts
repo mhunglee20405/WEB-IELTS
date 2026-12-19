@@ -12,6 +12,7 @@ import {
   type AuthUser,
   type Course,
   type CourseStudent,
+  type DailyGoalItem,
   type DailyStudyPoint,
   type ExerciseAuthoringDetail,
   type ExercisePublic,
@@ -46,6 +47,7 @@ export interface MockStoreState {
   lastSubmittedAnswers: Record<string, Record<string, string>>;
   translations: Record<string, TranslationWorkspace>;
   extensions: ExtensionRequestItem[];
+  dailyGoals: DailyGoalItem[];
   penalties: PenaltyRecord[];
   auditLogs: AuditLogItem[];
   notifications: NotificationItem[];
@@ -860,6 +862,7 @@ export function createInitialMockState(): MockStoreState {
     },
     translations,
     extensions,
+    dailyGoals: [],
     penalties,
     auditLogs: [
       {

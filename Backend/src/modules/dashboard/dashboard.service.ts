@@ -54,12 +54,14 @@ import {
   AttemptStatus,
   CourseStatus,
   EnrollmentStatus,
+  ExtensionApprovalMode,
   ExtensionRequestStatus,
   LessonStatus,
   StudentAssignmentStatus,
   TranslationSubmissionStatus,
   UserRole,
 } from 'src/database/schemas/enums';
+import { DailyGoalsService } from 'src/modules/daily-goals/daily-goals.service';
 import {
   computeStudyStreaks,
   shiftVnDate,
@@ -118,6 +120,8 @@ export class DashboardService {
     @Optional()
     @InjectModel(User.name)
     private readonly userModel?: Model<UserDocSchema>,
+    @Optional()
+    private readonly dailyGoalsService?: DailyGoalsService,
   ) { }
 
   private async execQuery<T>(query: any): Promise<T> {
@@ -257,9 +261,30 @@ export class DashboardService {
     now: Date,
   ): Promise<number> {
     const { startOfMonth, endOfMonth } = createVnMonthBounds(now);
+    if (typeof (this.extensionModel as any).aggregate === 'function') {
+      const agg = (this.extensionModel as any).aggregate([
+        {
+          $match: {
+            studentId,
+            createdAt: { $gte: startOfMonth, $lte: endOfMonth },
+            status: ExtensionRequestStatus.APPROVED,
+            approvalMode: { $ne: ExtensionApprovalMode.MANUAL_REVIEW },
+          },
+        },
+        {
+          $group: {
+            _id: { $ifNull: ['$batchGroupId', { $toString: '$_id' }] },
+          },
+        },
+        { $count: 'usedCount' },
+      ]);
+      const rows: any[] = (await this.execQuery<any[]>(agg)) || [];
+      return Number(rows[0]?.usedCount ?? 0);
+    }
     return this.extensionModel.countDocuments({
       studentId,
       createdAt: { $gte: startOfMonth, $lte: endOfMonth },
+      approvalMode: { $ne: ExtensionApprovalMode.MANUAL_REVIEW },
     });
   }
 
@@ -511,10 +536,14 @@ export class DashboardService {
         monthPenaltyDocs,
         studyDailyDocs,
       ],
+      todayDailyGoals,
     ] = await Promise.all([
       fetchAssignmentsBranch(),
       fetchLessonsAndCoursesBranch(),
       fetchCountsAndProfileBranch(),
+      this.dailyGoalsService
+        ? this.dailyGoalsService.getStudentTodayGoals(student, now)
+        : Promise.resolve([]),
     ]);
 
     const submittedAtBySaId = new Map<string, string>();
@@ -819,7 +848,7 @@ export class DashboardService {
       remainingExtensionQuota,
       activeMonthPenaltyPoints,
       nextLesson,
-      todayDailyGoals: [],
+      todayDailyGoals,
       activePenaltiesCount,
       extensionsUsedThisMonth,
       maxExtensionsPerMonth,

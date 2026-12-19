@@ -1,7 +1,12 @@
 import { isMockApiMode } from "../../env";
 import { apiRequest, buildQueryString } from "../client";
 import type {
+  BatchExtensionReviewRequest,
+  BatchExtensionReviewResult,
+  CreateDayExtensionRequest,
   CreateExtensionRequest,
+  DayExtensionResult,
+  ExtendableDayOption,
   ExtensionDecisionRequest,
   ExtensionRequestItem,
   PaginatedResponse,
@@ -95,6 +100,32 @@ export const extensionsApi = {
         reviewNote: payload.decisionNote,
         decisionNote: payload.decisionNote,
       },
+    });
+  },
+
+  getExtendableDays(): Promise<ExtendableDayOption[]> {
+    return apiRequest<ExtendableDayOption[]>({
+      method: "GET",
+      path: "/extensions/extendable-days",
+    });
+  },
+
+  requestFullDay(payload: CreateDayExtensionRequest): Promise<DayExtensionResult> {
+    return apiRequest<DayExtensionResult, CreateDayExtensionRequest>({
+      method: "POST",
+      path: "/extensions/day",
+      body: payload,
+    });
+  },
+
+  reviewBatch(
+    batchGroupId: string,
+    payload: BatchExtensionReviewRequest,
+  ): Promise<BatchExtensionReviewResult> {
+    return apiRequest<BatchExtensionReviewResult, BatchExtensionReviewRequest>({
+      method: "PATCH",
+      path: `/extensions/batch/${encodeURIComponent(batchGroupId)}/review`,
+      body: payload,
     });
   },
 };

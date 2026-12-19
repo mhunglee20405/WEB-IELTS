@@ -677,10 +677,15 @@ export interface ListTeacherTranslationQueueQuery {
 }
 
 export type ExtensionStatus = "pending" | "approved" | "rejected" | "cancelled";
+export type ExtensionApprovalMode = "AUTO_QUOTA" | "MANUAL_REVIEW";
 
 export interface ExtensionRequestItem {
   id: string;
-  studentAssignmentId: string;
+  studentAssignmentId?: string;
+  dailyGoalId?: string;
+  batchGroupId?: string;
+  targetDateVn?: string;
+  approvalMode?: ExtensionApprovalMode;
   assignmentTitle: string;
   courseTitle?: string;
   studentId: string;
@@ -694,6 +699,81 @@ export interface ExtensionRequestItem {
   decisionNote?: string;
   decidedAt?: string;
   createdAt: string;
+}
+
+export interface ExtendableHomeworkItem {
+  studentAssignmentId: string;
+  assignmentId: string;
+  courseId: string;
+  courseTitle: string;
+  title: string;
+  effectiveDeadlineAt: string;
+}
+
+export interface ExtendableDailyGoalItem {
+  dailyGoalId: string;
+  courseId: string;
+  courseTitle: string;
+  title: string;
+  type: DailyGoalType;
+}
+
+export interface ExtendableDayOption {
+  dateVn: string;
+  homeworkItems: ExtendableHomeworkItem[];
+  dailyGoalItems: ExtendableDailyGoalItem[];
+}
+
+export interface CreateDayExtensionRequest {
+  dateVn: string;
+  extendDays: number;
+  reason?: string;
+  requestManualReview?: boolean;
+}
+
+export interface DayExtensionResult {
+  approvalMode: ExtensionApprovalMode;
+  status: "approved" | "pending";
+  batchGroupId: string;
+  updatedAssignmentsCount: number;
+  waivedDailyGoalsCount: number;
+  remainingAutoQuota: number;
+}
+
+export interface BatchExtensionReviewRequest {
+  status: "approved" | "rejected";
+  reviewNote?: string;
+}
+
+export interface BatchExtensionReviewResult {
+  batchGroupId: string;
+  status: "approved" | "rejected";
+  reviewedCount: number;
+  updatedAssignmentsCount: number;
+  waivedDailyGoalsCount: number;
+}
+
+export interface ScheduleHealthCourseItem {
+  courseId: string;
+  courseTitle: string;
+  code?: string;
+  status: string;
+  nextWeekAssignmentsCount: number;
+  weekLabel: string;
+}
+
+export interface ScheduleHealthResponse {
+  nextWeekStartVn: string;
+  nextWeekEndVn: string;
+  weekLabel: string;
+  courses: ScheduleHealthCourseItem[];
+  unscheduledCourses: Array<{
+    courseId: string;
+    courseTitle: string;
+    code?: string;
+    status: string;
+    weekLabel: string;
+  }>;
 }
 
 export interface CreateExtensionRequest {
@@ -841,6 +921,54 @@ export interface StudentSkillAverage {
   gradedCount: number;
 }
 
+export type DailyGoalType = "DICTATION" | "RETRANSLATION";
+export type DailyGoalStatus = "ACTIVE" | "PAUSED" | "ARCHIVED";
+
+export interface DailyGoalItem {
+  id: string;
+  courseId: string;
+  courseTitle?: string;
+  assignedBy: string;
+  type: DailyGoalType;
+  title: string;
+  dictationExerciseId?: string;
+  examTestId?: string;
+  passageId?: string;
+  dailyTargetCount: number;
+  startDateVn: string;
+  endDateVn: string;
+  penaltyOnMiss: boolean;
+  status: DailyGoalStatus;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CreateDailyGoalRequest {
+  courseId: string;
+  type: DailyGoalType;
+  title: string;
+  dictationExerciseId?: string;
+  examTestId?: string;
+  passageId?: string;
+  dailyTargetCount: number;
+  startDateVn: string;
+  endDateVn: string;
+  penaltyOnMiss?: boolean;
+  status?: DailyGoalStatus;
+}
+
+export interface UpdateDailyGoalRequest {
+  title?: string;
+  dictationExerciseId?: string;
+  examTestId?: string;
+  passageId?: string;
+  dailyTargetCount?: number;
+  startDateVn?: string;
+  endDateVn?: string;
+  penaltyOnMiss?: boolean;
+  status?: DailyGoalStatus;
+}
+
 export interface DailyGoalStudentTodayItem {
   id: string;
   title: string;
@@ -848,6 +976,21 @@ export interface DailyGoalStudentTodayItem {
   skill?: string;
   targetValue?: number;
   progressValue?: number;
+  courseId?: string;
+  courseTitle?: string;
+  type?: DailyGoalType;
+  dailyTargetCount?: number;
+  startDateVn?: string;
+  endDateVn?: string;
+  penaltyOnMiss?: boolean;
+  status?: DailyGoalStatus;
+  waivedToday?: boolean;
+  dictationExerciseId?: string;
+  examTestId?: string;
+  passageId?: string;
+  activeParagraphOrdinal?: number;
+  totalParagraphs?: number;
+  dateVn?: string;
 }
 
 export interface StudentStreakSummary {

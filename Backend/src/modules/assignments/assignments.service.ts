@@ -47,6 +47,7 @@ import {
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { formatVnDateTime, createVnDailyBounds } from 'src/common/utils/timezone.util';
+import { shiftVnDate } from 'src/modules/study-sessions/study-sessions.service';
 import { ExerciseMapper } from 'src/modules/exercises/mappers/exercise.mapper';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { AuditService } from 'src/modules/audit/audit.service';
@@ -1596,6 +1597,108 @@ export class AssignmentsService implements OnModuleInit {
     });
 
     return { items };
+  }
+
+  async getScheduleHealth(actor: UserDocument, referenceDate: Date = new Date()) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
+      throw new ForbiddenException('Only teachers or admins can view schedule health');
+    }
+
+    const todayVn = formatVnDateTime(referenceDate).slice(0, 10);
+    const [ty, tm, td] = todayVn.split('-').map(Number);
+    const todayUtcDay = new Date(Date.UTC(ty, tm - 1, td)).getUTCDay();
+    const daysUntilNextMonday = todayUtcDay === 0 ? 1 : 8 - todayUtcDay;
+    const nextWeekStartVn = shiftVnDate(todayVn, daysUntilNextMonday);
+    const nextWeekEndVn = shiftVnDate(nextWeekStartVn, 6);
+    const fmtShort = (key: string) => `${key.slice(8, 10)}/${key.slice(5, 7)}`;
+    const weekLabel = `${fmtShort(nextWeekStartVn)} - ${fmtShort(nextWeekEndVn)}`;
+
+    const courseFilter: Record<string, any> = {
+      status: { $in: [CourseStatus.ACTIVE, CourseStatus.UPCOMING] },
+    };
+    if (!isAdminActor(actor)) {
+      courseFilter.teacherId = actor._id;
+    }
+
+    const rawCourses: any[] =
+      (await this.execQuery<any[]>(
+        this.courseModel.find(courseFilter).select('_id code title status startAt'),
+      )) || [];
+
+    const eligibleCourses = rawCourses.filter((c) => {
+      if (!c?._id) return false;
+      if (c.startAt) {
+        const startVn = formatVnDateTime(new Date(c.startAt)).slice(0, 10);
+        if (startVn > nextWeekEndVn) return false;
+      }
+      return true;
+    });
+
+    if (eligibleCourses.length === 0) {
+      return {
+        nextWeekStartVn,
+        nextWeekEndVn,
+        weekLabel,
+        courses: [],
+        unscheduledCourses: [],
+      };
+    }
+
+    const courseIds = eligibleCourses.map((c) => c._id);
+    const assignments: any[] =
+      (await this.execQuery<any[]>(
+        this.assignmentModel
+          .find({
+            courseId: { $in: courseIds },
+            status: { $in: OPENABLE_STATUSES },
+          })
+          .select('courseId assignedDate openAt status'),
+      )) || [];
+
+    const countsByCourseId = new Map<string, number>();
+    for (const asg of assignments) {
+      const cid = extractObjectId(asg.courseId);
+      const dateKey =
+        typeof asg?.assignedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asg.assignedDate)
+          ? asg.assignedDate
+          : asg?.openAt
+            ? formatVnDateTime(new Date(asg.openAt)).slice(0, 10)
+            : '';
+      if (cid && dateKey >= nextWeekStartVn && dateKey <= nextWeekEndVn) {
+        countsByCourseId.set(cid, (countsByCourseId.get(cid) ?? 0) + 1);
+      }
+    }
+
+    const courses = eligibleCourses.map((c) => {
+      const courseId = extractObjectId(c._id);
+      const nextWeekAssignmentsCount = countsByCourseId.get(courseId) ?? 0;
+      return {
+        courseId,
+        courseTitle: c.title || '',
+        ...(c.code ? { code: c.code } : {}),
+        status: c.status,
+        nextWeekAssignmentsCount,
+        weekLabel,
+      };
+    });
+
+    const unscheduledCourses = courses
+      .filter((c) => c.nextWeekAssignmentsCount === 0)
+      .map(({ courseId, courseTitle, code, status }) => ({
+        courseId,
+        courseTitle,
+        ...(code ? { code } : {}),
+        status,
+        weekLabel,
+      }));
+
+    return {
+      nextWeekStartVn,
+      nextWeekEndVn,
+      weekLabel,
+      courses,
+      unscheduledCourses,
+    };
   }
 
   private async updateExamScope(assignment: AssignmentDocument, dto: UpdateAssignmentDto) {

@@ -4,7 +4,9 @@ import { ConfigService } from '@nestjs/config';
 import { DatabaseModule } from '../database.module';
 import { AssignmentSchema } from './assignment.schema';
 import { CourseSchema } from './course.schema';
+import { DailyGoalSchema } from './daily-goal.schema';
 import { AuditLogSchema } from './audit-log.schema';
+import { SCRIPT_MODEL_DEFINITIONS } from '../scripts/script-models.util';
 import { EmailDeliverySchema } from './email-delivery.schema';
 import { FeedbackCategory, FeedbackStatus, NotificationType } from './enums';
 import { ExamAttemptSchema } from './exam-attempt.schema';
@@ -182,9 +184,36 @@ describe('MongoDB Schema & Index Integrity', () => {
       expect(pendingIdx).toBeDefined();
       expect(pendingIdx![1]).toMatchObject({
         unique: true,
-        partialFilterExpression: { status: 'pending' },
+        partialFilterExpression: {
+          status: 'pending',
+          studentAssignmentId: { $type: 'objectId' },
+        },
         name: 'unique_pending_per_student_assignment',
       });
+      expect(ExtensionRequestSchema.path('studentAssignmentId').isRequired).toBeFalsy();
+      expect(ExtensionRequestSchema.path('dailyGoalId')).toBeDefined();
+      expect(ExtensionRequestSchema.path('batchGroupId')).toBeDefined();
+      expect(ExtensionRequestSchema.path('targetDateVn')).toBeDefined();
+      expect(ExtensionRequestSchema.path('approvalMode')).toBeDefined();
+    });
+
+    it('DailyGoalSchema defines daily_goals collection, valid indexes without compound unique sparse, and is registered in SCRIPT_MODEL_DEFINITIONS (28 collections)', () => {
+      expect(DailyGoalSchema.get('collection')).toBe('daily_goals');
+      expect(DailyGoalSchema.get('timestamps')).toBe(true);
+
+      const indexes = DailyGoalSchema.indexes() as IndexEntry[];
+      const compoundUniqueSparse = indexes.filter(
+        ([keys, opts]) => Object.keys(keys).length > 1 && opts.unique === true && opts.sparse === true,
+      );
+      expect(compoundUniqueSparse).toEqual([]);
+      for (const [, opts] of indexes) {
+        if (opts.partialFilterExpression) {
+          expect(JSON.stringify(opts.partialFilterExpression)).not.toContain('"$exists":false');
+        }
+      }
+
+      expect(SCRIPT_MODEL_DEFINITIONS.length).toBe(28);
+      expect(SCRIPT_MODEL_DEFINITIONS.some((m) => m.collection === 'daily_goals')).toBe(true);
     });
 
     it('PenaltyTransactionSchema drops studentId single-field index and preserves covering compound index', () => {

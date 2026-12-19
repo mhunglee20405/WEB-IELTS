@@ -45,9 +45,11 @@ import {
   StudentStudyDailySchema,
 } from 'src/database/schemas/student-study-daily.schema';
 import { User, UserSchema } from 'src/database/schemas/user.schema';
+import { DailyGoalsModule } from 'src/modules/daily-goals/daily-goals.module';
 
 @Module({
   imports: [
+    DailyGoalsModule,
     MongooseModule.forFeature([
       { name: StudentAssignment.name, schema: StudentAssignmentSchema },
       { name: Assignment.name, schema: AssignmentSchema },

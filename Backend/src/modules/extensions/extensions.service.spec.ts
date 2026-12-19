@@ -937,4 +937,348 @@ describe('ExtensionsService', () => {
       expect(overdueSa.penaltyAppliedAt).toBeUndefined();
     });
   });
+
+  describe('Parallel Full-Day + Manual Review Extensions (Review Focus #4)', () => {
+    it('requestFullDay shifts only non-overdue assignments on dateVn, waives active DailyGoal without studentAssignmentId, and consumes 1 monthly auto-quota (1/3)', async () => {
+      const { DailyGoal } = await import('src/database/schemas/daily-goal.schema');
+      const { Enrollment } = await import('src/database/schemas/enrollment.schema');
+      const { ExamAttemptsService } = await import('../exam-attempts/exam-attempts.service');
+      const { formatVnDateTime, createVnDailyBounds } = await import('src/common/utils/timezone.util');
+
+      const now = new Date('2026-12-20T05:00:00.000Z'); // 12:00 VN on 2026-12-20
+      jest.useFakeTimers();
+      jest.setSystemTime(now);
+
+      try {
+        const todayVn = formatVnDateTime(now).slice(0, 10);
+        const dayBounds = createVnDailyBounds(todayVn);
+        const goalId = new Types.ObjectId();
+        const asg1Id = new Types.ObjectId();
+        const asg2Id = new Types.ObjectId();
+        const asgOverdueId = new Types.ObjectId();
+        const sa1Id = new Types.ObjectId();
+        const sa2Id = new Types.ObjectId();
+        const saOverdueId = new Types.ObjectId();
+
+        const overdueDeadline = new Date(now.getTime() - 2 * 3600_000); // 10:00 VN (already overdue!)
+        const upcoming1Deadline = new Date(now.getTime() + 4 * 3600_000); // 16:00 VN
+        const upcoming2Deadline = new Date(dayBounds.deadlineAt.getTime() - 60_000); // 23:59 VN
+
+        const savedRequests: any[] = [];
+        const extModel: any = function (this: any, dto: any) {
+          Object.assign(this, dto);
+          this._id = new Types.ObjectId();
+          this.save = jest.fn().mockImplementation(async () => {
+            savedRequests.push({ ...this });
+            return this;
+          });
+          this.toObject = function () {
+            return { ...this };
+          };
+        };
+        extModel.find = jest.fn().mockReturnValue({
+          session: jest.fn().mockReturnThis(),
+          select: jest.fn().mockReturnThis(),
+          lean: jest.fn().mockReturnThis(),
+          exec: jest.fn().mockResolvedValue([]),
+        });
+        extModel.aggregate = jest.fn().mockReturnValue({
+          session: jest.fn().mockReturnThis(),
+          exec: jest.fn().mockResolvedValue([]), // 0 used quotas
+        });
+        extModel.countDocuments = jest.fn().mockReturnValue({
+          session: jest.fn().mockReturnThis(),
+          exec: jest.fn().mockResolvedValue(0),
+        });
+
+        const saOverdue: any = {
+          _id: saOverdueId,
+          studentId,
+          assignmentId: asgOverdueId,
+          effectiveDeadlineAt: overdueDeadline,
+          status: StudentAssignmentStatus.NOT_STARTED,
+          save: jest.fn().mockResolvedValue(true),
+        };
+        const sa1: any = {
+          _id: sa1Id,
+          studentId,
+          assignmentId: asg1Id,
+          effectiveDeadlineAt: upcoming1Deadline,
+          status: StudentAssignmentStatus.NOT_STARTED,
+          save: jest.fn().mockResolvedValue(true),
+        };
+        const sa2: any = {
+          _id: sa2Id,
+          studentId,
+          assignmentId: asg2Id,
+          effectiveDeadlineAt: upcoming2Deadline,
+          status: StudentAssignmentStatus.IN_PROGRESS,
+          save: jest.fn().mockResolvedValue(true),
+        };
+
+        const saModelMock = {
+          find: jest.fn().mockReturnValue({
+            session: jest.fn().mockReturnThis(),
+            exec: jest.fn().mockResolvedValue([saOverdue, sa1, sa2]),
+          }),
+          findById: jest.fn(),
+        };
+        const asgModelMock = {
+          find: jest.fn().mockReturnValue({
+            session: jest.fn().mockReturnThis(),
+            exec: jest.fn().mockResolvedValue([
+              { _id: asgOverdueId, courseId, title: 'Overdue Task', status: 'published', allowRetake: true },
+              { _id: asg1Id, courseId, title: 'Task 1', status: 'published', allowRetake: true },
+              { _id: asg2Id, courseId, title: 'Task 2', status: 'published', allowRetake: true },
+            ]),
+          }),
+          findById: jest.fn(),
+        };
+        const courseModelMock = {
+          find: jest.fn().mockReturnValue({
+            select: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockReturnThis(),
+            exec: jest.fn().mockResolvedValue([{ _id: courseId, title: 'IELTS 6.5', teacherId }]),
+          }),
+          findById: jest.fn(),
+        };
+        const dailyGoalModelMock = {
+          find: jest.fn().mockReturnValue({
+            session: jest.fn().mockReturnThis(),
+            exec: jest.fn().mockResolvedValue([
+              {
+                _id: goalId,
+                courseId,
+                title: 'Daily Dictation',
+                type: 'DICTATION',
+                startDateVn: todayVn,
+                endDateVn: todayVn,
+                penaltyOnMiss: true,
+                status: 'ACTIVE',
+              },
+            ]),
+          }),
+        };
+        const enrollmentModelMock = {
+          find: jest.fn().mockReturnValue({
+            select: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockReturnThis(),
+            exec: jest.fn().mockResolvedValue([{ courseId, studentId, status: 'active' }]),
+          }),
+        };
+        const syncDeadlines = jest.fn().mockResolvedValue(undefined);
+        const notifMock = { create: jest.fn().mockResolvedValue({}) };
+
+        const mod: TestingModule = await Test.createTestingModule({
+          providers: [
+            ExtensionsService,
+            { provide: getModelToken(ExtensionRequest.name), useValue: extModel },
+            { provide: getModelToken(StudentAssignment.name), useValue: saModelMock },
+            { provide: getModelToken(Assignment.name), useValue: asgModelMock },
+            { provide: getModelToken(Course.name), useValue: courseModelMock },
+            { provide: getModelToken(PenaltyTransaction.name), useValue: { find: jest.fn() } },
+            { provide: getModelToken(StudentProfile.name), useValue: { updateOne: jest.fn().mockResolvedValue(true) } },
+            { provide: getModelToken(Enrollment.name), useValue: enrollmentModelMock },
+            { provide: getModelToken(DailyGoal.name), useValue: dailyGoalModelMock },
+            { provide: ExamAttemptsService, useValue: { syncDeadlines } },
+            { provide: NotificationsService, useValue: notifMock },
+            { provide: getConnectionToken(), useValue: connection },
+          ],
+        }).compile();
+
+        const dayService = mod.get<ExtensionsService>(ExtensionsService);
+        const result = await dayService.requestFullDay(
+          { dateVn: todayVn, extendDays: 2 },
+          studentActor,
+        );
+
+        expect(result.approvalMode).toBe('AUTO_QUOTA');
+        expect(result.status).toBe('approved');
+        expect(result.updatedAssignmentsCount).toBe(2);
+        expect(result.waivedDailyGoalsCount).toBe(1);
+        expect(result.remainingAutoQuota).toBe(2);
+        expect(typeof result.batchGroupId).toBe('string');
+
+        // Overdue assignment was NOT shifted!
+        expect(saOverdue.effectiveDeadlineAt.getTime()).toBe(overdueDeadline.getTime());
+        expect(saOverdue.save).not.toHaveBeenCalled();
+
+        // 2 non-overdue assignments shifted by +2 days
+        expect(sa1.effectiveDeadlineAt.getTime()).toBe(upcoming1Deadline.getTime() + 2 * 86_400_000);
+        expect(sa1.extendedDeadlineAt.getTime()).toBe(upcoming1Deadline.getTime() + 2 * 86_400_000);
+        expect(sa2.effectiveDeadlineAt.getTime()).toBe(upcoming2Deadline.getTime() + 2 * 86_400_000);
+        expect(sa1.save).toHaveBeenCalledTimes(1);
+        expect(sa2.save).toHaveBeenCalledTimes(1);
+        expect(syncDeadlines).toHaveBeenCalledTimes(2);
+
+        // All 3 records share the same batchGroupId; DailyGoal record omits studentAssignmentId
+        expect(savedRequests).toHaveLength(3);
+        expect(new Set(savedRequests.map((r) => r.batchGroupId)).size).toBe(1);
+        const goalReq = savedRequests.find((r) => r.dailyGoalId);
+        expect(goalReq).toBeDefined();
+        expect('studentAssignmentId' in goalReq).toBe(false);
+        expect(goalReq.targetDateVn).toBe(todayVn);
+        expect(goalReq.status).toBe(ExtensionRequestStatus.APPROVED);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('creates PENDING MANUAL_REVIEW batch without E11000 when 3/3 auto-quotas used, requires reason, and teacher approves via reviewBatch', async () => {
+      const { DailyGoal } = await import('src/database/schemas/daily-goal.schema');
+      const { Enrollment } = await import('src/database/schemas/enrollment.schema');
+      const { formatVnDateTime } = await import('src/common/utils/timezone.util');
+
+      const now = new Date('2026-12-20T05:00:00.000Z');
+      jest.useFakeTimers();
+      jest.setSystemTime(now);
+
+      try {
+        const todayVn = formatVnDateTime(now).slice(0, 10);
+        const goalId1 = new Types.ObjectId();
+        const goalId2 = new Types.ObjectId();
+        const savedDocs: any[] = [];
+
+        const extModel: any = function (this: any, dto: any) {
+          Object.assign(this, dto);
+          this._id = new Types.ObjectId();
+          this.save = jest.fn().mockImplementation(async () => {
+            savedDocs.push(this);
+            return this;
+          });
+          this.toObject = function () {
+            return { ...this };
+          };
+        };
+        extModel.aggregate = jest.fn().mockReturnValue({
+          session: jest.fn().mockReturnThis(),
+          exec: jest.fn().mockResolvedValue([{ usedCount: 3 }]), // 3/3 auto-quotas already used!
+        });
+        extModel.countDocuments = jest.fn().mockReturnValue({
+          session: jest.fn().mockReturnThis(),
+          exec: jest.fn().mockResolvedValue(3),
+        });
+        extModel.find = jest.fn().mockImplementation((filter: any) => ({
+          session: jest.fn().mockReturnThis(),
+          select: jest.fn().mockReturnThis(),
+          lean: jest.fn().mockReturnThis(),
+          exec: jest.fn().mockImplementation(async () => {
+            if (filter?.batchGroupId) {
+              return savedDocs.filter(
+                (d) => d.batchGroupId === filter.batchGroupId && d.status === filter.status,
+              );
+            }
+            return [];
+          }),
+        }));
+        extModel.findOneAndUpdate = jest.fn().mockImplementation((filter: any, upd: any) => ({
+          exec: jest.fn().mockImplementation(async () => {
+            const doc = savedDocs.find(
+              (d) => String(d._id) === String(filter._id) && d.status === filter.status,
+            );
+            if (!doc) return null;
+            Object.assign(doc, upd.$set || {});
+            return doc;
+          }),
+        }));
+
+        const dailyGoalModelMock = {
+          find: jest.fn().mockReturnValue({
+            session: jest.fn().mockReturnThis(),
+            exec: jest.fn().mockResolvedValue([
+              {
+                _id: goalId1,
+                courseId,
+                title: 'Dictation Goal',
+                type: 'DICTATION',
+                startDateVn: todayVn,
+                endDateVn: todayVn,
+                penaltyOnMiss: true,
+                status: 'ACTIVE',
+              },
+              {
+                _id: goalId2,
+                courseId,
+                title: 'Retranslation Goal',
+                type: 'RETRANSLATION',
+                startDateVn: todayVn,
+                endDateVn: todayVn,
+                penaltyOnMiss: true,
+                status: 'ACTIVE',
+              },
+            ]),
+          }),
+        };
+        const courseModelMock = {
+          find: jest.fn().mockReturnValue({
+            select: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockReturnThis(),
+            exec: jest.fn().mockResolvedValue([{ _id: courseId, title: 'IELTS 6.5', teacherId }]),
+          }),
+        };
+        const enrollmentModelMock = {
+          find: jest.fn().mockReturnValue({
+            select: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockReturnThis(),
+            exec: jest.fn().mockResolvedValue([{ courseId, studentId, status: 'active' }]),
+          }),
+        };
+        const notifMock = { create: jest.fn().mockResolvedValue({}) };
+
+        const mod: TestingModule = await Test.createTestingModule({
+          providers: [
+            ExtensionsService,
+            { provide: getModelToken(ExtensionRequest.name), useValue: extModel },
+            { provide: getModelToken(StudentAssignment.name), useValue: { find: jest.fn().mockReturnValue({ session: jest.fn().mockReturnThis(), exec: jest.fn().mockResolvedValue([]) }) } },
+            { provide: getModelToken(Assignment.name), useValue: { find: jest.fn() } },
+            { provide: getModelToken(Course.name), useValue: courseModelMock },
+            { provide: getModelToken(PenaltyTransaction.name), useValue: { find: jest.fn() } },
+            { provide: getModelToken(StudentProfile.name), useValue: { updateOne: jest.fn().mockResolvedValue(true) } },
+            { provide: getModelToken(Enrollment.name), useValue: enrollmentModelMock },
+            { provide: getModelToken(DailyGoal.name), useValue: dailyGoalModelMock },
+            { provide: NotificationsService, useValue: notifMock },
+            { provide: getConnectionToken(), useValue: connection },
+          ],
+        }).compile();
+
+        const manualService = mod.get<ExtensionsService>(ExtensionsService);
+
+        // Missing reason -> BadRequestException
+        await expect(
+          manualService.requestFullDay({ dateVn: todayVn, extendDays: 1 }, studentActor),
+        ).rejects.toThrow(BadRequestException);
+
+        // With reason -> creates 2 PENDING MANUAL_REVIEW docs under 1 batchGroupId with NO studentAssignmentId
+        const reqRes = await manualService.requestFullDay(
+          { dateVn: todayVn, extendDays: 1, reason: 'Em bị sốt cần nghỉ học 1 ngày.' },
+          studentActor,
+        );
+
+        expect(reqRes.approvalMode).toBe('MANUAL_REVIEW');
+        expect(reqRes.status).toBe('pending');
+        expect(reqRes.waivedDailyGoalsCount).toBe(2);
+        expect(reqRes.remainingAutoQuota).toBe(0);
+        expect(savedDocs).toHaveLength(2);
+        expect(savedDocs.every((d) => d.batchGroupId === reqRes.batchGroupId)).toBe(true);
+        expect(savedDocs.every((d) => !('studentAssignmentId' in d))).toBe(true);
+        expect(notifMock.create).toHaveBeenCalledWith(
+          expect.objectContaining({ userId: teacherId.toHexString() }),
+        );
+
+        // Teacher approves entire batch
+        const reviewRes = await manualService.reviewBatch(
+          reqRes.batchGroupId,
+          { status: ExtensionRequestStatus.APPROVED, reviewNote: 'Đồng ý gia hạn.' },
+          teacherActor,
+        );
+
+        expect(reviewRes.status).toBe('approved');
+        expect(reviewRes.reviewedCount).toBe(2);
+        expect(reviewRes.waivedDailyGoalsCount).toBe(2);
+        expect(savedDocs.every((d) => d.status === ExtensionRequestStatus.APPROVED)).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
 });

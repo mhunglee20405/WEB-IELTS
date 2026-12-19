@@ -560,6 +560,9 @@ export class DictationService {
         prev?.completed && !st.completed
           ? prev.userText || st.userText || undefined
           : st.userText || prev?.userText || undefined;
+      const completedAt = completed
+        ? prev?.completedAt || (st.completedAt ? new Date(st.completedAt).toISOString() : undefined)
+        : undefined;
       mappedStatsByIndex.set(idx, {
         sentenceId: sentenceIds[idx],
         sentenceIndex: idx,
@@ -569,6 +572,7 @@ export class DictationService {
         completed,
         incomplete,
         userText: resolvedUserText,
+        ...(completedAt ? { completedAt } : {}),
       });
     }
 
@@ -1406,6 +1410,7 @@ export class DictationService {
           completed: boolean;
           incomplete: boolean;
           userText?: string;
+          completedAt?: Date;
         }
       >();
       const completedIndexSet = new Set<number>();
@@ -1437,6 +1442,7 @@ export class DictationService {
           }
           mergedStatsByIndex.set(st.sentenceIndex, {
             ...st,
+            ...(st.completedAt ? { completedAt: new Date(st.completedAt) } : {}),
             incomplete: Boolean((st.incomplete || st.listenCount >= 50) && !st.completed),
           });
         }
@@ -1563,6 +1569,12 @@ export class DictationService {
           resolvedUserText = incomingUserText ?? prev?.userText;
         }
 
+        const completedAt = finalCompleted
+          ? prev?.completedAt
+            ? new Date(prev.completedAt)
+            : new Date()
+          : undefined;
+
         mergedStatsByIndex.set(idx, {
           sentenceId: sentenceIds[idx]!,
           sentenceIndex: idx,
@@ -1572,6 +1584,7 @@ export class DictationService {
           completed: finalCompleted,
           incomplete: finalIncomplete,
           ...(resolvedUserText ? { userText: resolvedUserText } : {}),
+          ...(completedAt ? { completedAt } : {}),
         });
       }
 
@@ -1587,6 +1600,9 @@ export class DictationService {
         if (prev) {
           prev.completed = true;
           prev.incomplete = false;
+          if (!prev.completedAt) {
+            prev.completedAt = new Date();
+          }
         } else {
           mergedStatsByIndex.set(idx, {
             sentenceId: sentenceIds[idx]!,
@@ -1596,6 +1612,7 @@ export class DictationService {
             hintsUsed: 0,
             completed: true,
             incomplete: false,
+            completedAt: new Date(),
           });
         }
       }

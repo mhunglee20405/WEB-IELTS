@@ -30,22 +30,31 @@ import {
   StudentProfileDocument,
 } from 'src/database/schemas/student-profile.schema';
 import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
+import { DailyGoal, DailyGoalDocument } from 'src/database/schemas/daily-goal.schema';
 import { User, UserDocument } from 'src/database/schemas/user.schema';
 import {
+  DailyGoalStatus,
   EnrollmentStatus,
+  ExtensionApprovalMode,
   ExtensionRequestStatus,
   NotificationType,
   StudentAssignmentStatus,
   UserRole,
 } from 'src/database/schemas/enums';
-import { CreateExtensionRequestDto } from './dto/create-extension-request.dto';
+import {
+  CreateDayExtensionRequestDto,
+  CreateExtensionRequestDto,
+  ReviewBatchExtensionDto,
+} from './dto/create-extension-request.dto';
 import { ReviewExtensionRequestDto } from './dto/review-extension-request.dto';
 import { ExtensionQueryDto } from './dto/extension-query.dto';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import {
+  createVnDailyBounds,
   formatVnDateTime,
   createVnMonthBounds,
 } from 'src/common/utils/timezone.util';
+import { shiftVnDate } from 'src/modules/study-sessions/study-sessions.service';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { AuditService } from 'src/modules/audit/audit.service';
@@ -86,7 +95,75 @@ export class ExtensionsService {
     @InjectModel(User.name)
     private userModel?: Model<UserDocument>,
     @Optional() private exams?: ExamAttemptsService,
+    @Optional()
+    @InjectModel(DailyGoal.name)
+    private dailyGoalModel?: Model<DailyGoalDocument>,
   ) {}
+
+  private async execOptional<T>(query: any): Promise<T> {
+    if (!query) return query;
+    return typeof query.exec === 'function' ? await query.exec() : await query;
+  }
+
+  private async countDistinctAutoQuotas(
+    studentId: Types.ObjectId,
+    startOfMonth: Date,
+    endOfMonth: Date,
+    session?: any,
+  ): Promise<number> {
+    if (typeof (this.extensionModel as any).aggregate === 'function') {
+      const pipeline = (this.extensionModel as any).aggregate([
+        {
+          $match: {
+            studentId,
+            createdAt: { $gte: startOfMonth, $lte: endOfMonth },
+            status: ExtensionRequestStatus.APPROVED,
+            approvalMode: { $ne: ExtensionApprovalMode.MANUAL_REVIEW },
+          },
+        },
+        {
+          $group: {
+            _id: { $ifNull: ['$batchGroupId', { $toString: '$_id' }] },
+          },
+        },
+        { $count: 'usedCount' },
+      ]);
+      const bound =
+        session && typeof pipeline?.session === 'function'
+          ? pipeline.session(session)
+          : pipeline;
+      const rows: any[] = (await this.execOptional<any[]>(bound)) || [];
+      return Number(rows[0]?.usedCount ?? 0);
+    }
+
+    const countQuery = this.extensionModel.countDocuments({
+      studentId,
+      createdAt: { $gte: startOfMonth, $lte: endOfMonth },
+      approvalMode: { $ne: ExtensionApprovalMode.MANUAL_REVIEW },
+    });
+    const bound =
+      session && typeof (countQuery as any)?.session === 'function'
+        ? (countQuery as any).session(session)
+        : countQuery;
+    return Number((await this.execOptional<number>(bound)) ?? 0);
+  }
+
+  private async acquireStudentWriteLock(studentId: Types.ObjectId, now: Date, session: any) {
+    if (this.userModel && typeof this.userModel.updateOne === 'function') {
+      const userLockQuery = this.userModel.updateOne(
+        { _id: studentId },
+        { $set: { updatedAt: now } },
+        { session },
+      );
+      await this.execOptional(userLockQuery);
+    } else if (this.studentProfileModel && typeof this.studentProfileModel.updateOne === 'function') {
+      await this.studentProfileModel.updateOne(
+        { userId: studentId },
+        { $set: { 'metadata.lastExtensionQuotaCheckAt': now } },
+        { session },
+      );
+    }
+  }
 
   private assertExtendable(assignment: AssignmentDocument, sa: StudentAssignmentDocument) {
     if (!canExtendAssignment(assignment, sa.status, sa.attemptsCount ?? (sa.lastSubmittedAt ? 1 : 0),
@@ -268,33 +345,15 @@ export class ExtensionsService {
         finalStudentAssignment = txSa;
 
         // Document-level write lock on guaranteed-existing User document (fallback to StudentProfile) to serialize concurrent quota checks
-        if (this.userModel && typeof this.userModel.updateOne === 'function') {
-          const userLockQuery = this.userModel.updateOne(
-            { _id: student._id },
-            { $set: { updatedAt: now } },
-            { session },
-          );
-          if (typeof (userLockQuery as any)?.exec === 'function') {
-            await (userLockQuery as any).exec();
-          } else {
-            await userLockQuery;
-          }
-        } else {
-          await this.studentProfileModel.updateOne(
-            { userId: student._id },
-            { $set: { 'metadata.lastExtensionQuotaCheckAt': now } },
-            { session },
-          );
-        }
+        await this.acquireStudentWriteLock(student._id as Types.ObjectId, now, session);
 
-        // Check monthly quota inside transaction
-        const usedCount = await this.extensionModel
-          .countDocuments({
-            studentId: student._id,
-            createdAt: { $gte: startOfMonth, $lte: endOfMonth },
-          })
-          .session(session)
-          .exec();
+        // Check monthly auto-quota inside transaction (deduplicated by batchGroupId)
+        const usedCount = await this.countDistinctAutoQuotas(
+          student._id as Types.ObjectId,
+          startOfMonth,
+          endOfMonth,
+          session,
+        );
 
         if (usedCount >= maxPerMonth) {
           throw new BadRequestException(
@@ -311,6 +370,7 @@ export class ExtensionsService {
           studentAssignmentId: txSa._id,
           studentId: student._id,
           courseId: assignment.courseId,
+          approvalMode: ExtensionApprovalMode.AUTO_QUOTA,
           reason: dto.reason,
           requestedDeadlineAt: requestedDate,
           grantedDeadlineAt: requestedDate,
@@ -326,6 +386,7 @@ export class ExtensionsService {
           txSa.originalDeadlineAt = txSa.effectiveDeadlineAt;
         }
         txSa.individualDeadlineAt = requestedDate;
+        txSa.extendedDeadlineAt = requestedDate;
         txSa.effectiveDeadlineAt = requestedDate;
         await this.exams?.syncDeadlines(current, new Map([[String(txSa._id), requestedDate]]), session);
 
@@ -450,23 +511,769 @@ export class ExtensionsService {
       throw new ForbiddenException('Only students have extension request quotas');
     }
 
-    const { startOfMonth, endOfMonth } = createVnMonthBounds(new Date());
+    const now = new Date();
+    const { startOfMonth, endOfMonth } = createVnMonthBounds(now);
 
-    const count = await this.extensionModel
-      .countDocuments({
-        studentId: student._id,
-        createdAt: { $gte: startOfMonth, $lte: endOfMonth },
-      })
-      .exec();
+    const count = await this.countDistinctAutoQuotas(
+      student._id as Types.ObjectId,
+      startOfMonth,
+      endOfMonth,
+    );
 
     const maxLimit = getRuntimeAcademicSettings().maxExtensionsPerMonth;
 
     return {
-      month: formatVnDateTime(new Date()).slice(0, 7),
+      month: formatVnDateTime(now).slice(0, 7),
       used: count,
       limit: maxLimit,
       remaining: Math.max(0, maxLimit - count),
       resetAtVn: formatVnDateTime(endOfMonth),
+    };
+  }
+
+  async getExtendableDays(student: UserDocument, referenceDate: Date = new Date()) {
+    if (!hasRole(student, UserRole.STUDENT)) {
+      throw new ForbiddenException('Only students can view extendable days');
+    }
+
+    const todayVn = formatVnDateTime(referenceDate).slice(0, 10);
+    const maxGoalHorizonVn = shiftVnDate(todayVn, 14);
+
+    let activeCourseIds: Types.ObjectId[] = [];
+    if (this.enrollmentModel && typeof this.enrollmentModel.find === 'function') {
+      const enrQuery = this.enrollmentModel.find({
+        studentId: student._id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+      const enrollments: any[] =
+        (await this.execOptional<any[]>(
+          typeof (enrQuery as any)?.select === 'function'
+            ? (enrQuery as any).select('courseId')
+            : enrQuery,
+        )) || [];
+      activeCourseIds = enrollments.map((e) => e.courseId).filter(Boolean);
+    }
+
+    if (activeCourseIds.length === 0) {
+      return [];
+    }
+
+    const activeCourseIdSet = new Set(activeCourseIds.map((id) => extractObjectId(id)));
+    const courseQuery = this.courseModel.find({ _id: { $in: activeCourseIds } });
+    const courses: any[] =
+      (await this.execOptional<any[]>(
+        typeof (courseQuery as any)?.select === 'function'
+          ? (courseQuery as any).select('_id title teacherId')
+          : courseQuery,
+      )) || [];
+    const courseTitleMap = new Map<string, string>();
+    for (const c of courses) {
+      courseTitleMap.set(extractObjectId(c._id), c.title || '');
+    }
+
+    const [studentAssignments, dailyGoals, existingRequests] = await Promise.all([
+      typeof this.studentAssignmentModel.find === 'function'
+        ? this.execOptional<any[]>(
+            this.studentAssignmentModel.find({
+              studentId: student._id,
+              status: {
+                $nin: [
+                  StudentAssignmentStatus.PASSED,
+                  StudentAssignmentStatus.COMPLETED,
+                  StudentAssignmentStatus.EXCUSED,
+                ],
+              },
+              isTargetAchieved: { $ne: true },
+              effectiveDeadlineAt: { $gt: referenceDate },
+            }),
+          )
+        : Promise.resolve([]),
+      this.dailyGoalModel && typeof this.dailyGoalModel.find === 'function'
+        ? this.execOptional<any[]>(
+            this.dailyGoalModel.find({
+              courseId: { $in: activeCourseIds },
+              status: DailyGoalStatus.ACTIVE,
+              penaltyOnMiss: true,
+              endDateVn: { $gte: todayVn },
+            }),
+          )
+        : Promise.resolve([]),
+      typeof this.extensionModel.find === 'function'
+        ? this.execOptional<any[]>(
+            this.extensionModel.find({
+              studentId: student._id,
+              status: {
+                $in: [ExtensionRequestStatus.PENDING, ExtensionRequestStatus.APPROVED],
+              },
+            }),
+          )
+        : Promise.resolve([]),
+    ]);
+
+    const pendingSaIds = new Set<string>();
+    const blockedGoalDates = new Set<string>();
+    for (const req of existingRequests || []) {
+      if (req?.studentAssignmentId && req.status === ExtensionRequestStatus.PENDING) {
+        pendingSaIds.add(extractObjectId(req.studentAssignmentId));
+      }
+      if (req?.dailyGoalId && req.targetDateVn) {
+        blockedGoalDates.add(`${extractObjectId(req.dailyGoalId)}:${req.targetDateVn}`);
+      }
+    }
+
+    const assignmentIds = (studentAssignments || [])
+      .map((sa) => sa.assignmentId)
+      .filter(Boolean);
+    const assignmentMap = new Map<string, any>();
+    if (assignmentIds.length > 0 && typeof this.assignmentModel.find === 'function') {
+      const assignments: any[] =
+        (await this.execOptional<any[]>(
+          this.assignmentModel.find({ _id: { $in: assignmentIds } }),
+        )) || [];
+      for (const a of assignments) {
+        assignmentMap.set(extractObjectId(a._id), a);
+      }
+    }
+
+    const dayMap = new Map<
+      string,
+      {
+        dateVn: string;
+        homeworkItems: Array<{
+          studentAssignmentId: string;
+          assignmentId: string;
+          courseId: string;
+          courseTitle: string;
+          title: string;
+          effectiveDeadlineAt: string;
+        }>;
+        dailyGoalItems: Array<{
+          dailyGoalId: string;
+          courseId: string;
+          courseTitle: string;
+          title: string;
+          type: string;
+        }>;
+      }
+    >();
+
+    const ensureDay = (dateVn: string) => {
+      let bucket = dayMap.get(dateVn);
+      if (!bucket) {
+        bucket = { dateVn, homeworkItems: [], dailyGoalItems: [] };
+        dayMap.set(dateVn, bucket);
+      }
+      return bucket;
+    };
+
+    for (const sa of studentAssignments || []) {
+      if (new Date(sa.effectiveDeadlineAt).getTime() <= referenceDate.getTime()) continue;
+      const saIdStr = extractObjectId(sa._id);
+      if (pendingSaIds.has(saIdStr)) continue;
+      const asg = assignmentMap.get(extractObjectId(sa.assignmentId));
+      if (!asg) continue;
+      const cid = extractObjectId(asg.courseId);
+      if (!activeCourseIdSet.has(cid)) continue;
+      if (
+        !canExtendAssignment(
+          asg,
+          sa.status,
+          sa.attemptsCount ?? (sa.lastSubmittedAt ? 1 : 0),
+          Boolean(sa.isTargetAchieved),
+        )
+      ) {
+        continue;
+      }
+      const dateVn = formatVnDateTime(sa.effectiveDeadlineAt).slice(0, 10);
+      if (dateVn < todayVn) continue;
+
+      ensureDay(dateVn).homeworkItems.push({
+        studentAssignmentId: saIdStr,
+        assignmentId: extractObjectId(asg._id),
+        courseId: cid,
+        courseTitle: courseTitleMap.get(cid) || '',
+        title: asg.title || 'Bài tập',
+        effectiveDeadlineAt: new Date(sa.effectiveDeadlineAt).toISOString(),
+      });
+    }
+
+    const hwDates = Array.from(dayMap.keys());
+    for (const goal of dailyGoals || []) {
+      const cid = extractObjectId(goal.courseId);
+      if (!activeCourseIdSet.has(cid)) continue;
+      const goalIdStr = extractObjectId(goal._id);
+      const startDate = goal.startDateVn > todayVn ? goal.startDateVn : todayVn;
+      const endDate = goal.endDateVn < maxGoalHorizonVn ? goal.endDateVn : maxGoalHorizonVn;
+
+      const candidateDates = new Set<string>();
+      for (let d = startDate; d <= endDate; d = shiftVnDate(d, 1)) {
+        candidateDates.add(d);
+      }
+      for (const hwDate of hwDates) {
+        if (hwDate >= startDate && hwDate <= goal.endDateVn) {
+          candidateDates.add(hwDate);
+        }
+      }
+
+      for (const dateVn of candidateDates) {
+        if (blockedGoalDates.has(`${goalIdStr}:${dateVn}`)) continue;
+        ensureDay(dateVn).dailyGoalItems.push({
+          dailyGoalId: goalIdStr,
+          courseId: cid,
+          courseTitle: courseTitleMap.get(cid) || '',
+          title: goal.title || 'Mục tiêu hằng ngày',
+          type: goal.type,
+        });
+      }
+    }
+
+    return Array.from(dayMap.values())
+      .filter((day) => day.homeworkItems.length > 0 || day.dailyGoalItems.length > 0)
+      .sort((a, b) => a.dateVn.localeCompare(b.dateVn));
+  }
+
+  async requestFullDay(
+    dto: CreateDayExtensionRequestDto,
+    student: UserDocument,
+    referenceDate: Date = new Date(),
+  ) {
+    if (!hasRole(student, UserRole.STUDENT)) {
+      throw new ForbiddenException('Only students can request full-day extensions');
+    }
+
+    const todayVn = formatVnDateTime(referenceDate).slice(0, 10);
+    if (dto.dateVn < todayVn) {
+      throw new BadRequestException(
+        'Chỉ có thể xin gia hạn cho ngày hôm nay hoặc các ngày sắp tới.',
+      );
+    }
+    if (!Number.isInteger(dto.extendDays) || dto.extendDays < 1 || dto.extendDays > 7) {
+      throw new BadRequestException('Số ngày gia hạn phải từ 1 đến 7 ngày.');
+    }
+
+    const now = referenceDate;
+    const { startOfMonth, endOfMonth } = createVnMonthBounds(now);
+    const dayBounds = createVnDailyBounds(dto.dateVn);
+    const maxPerMonth = getRuntimeAcademicSettings().maxExtensionsPerMonth;
+    const trimmedReason = (dto.reason ?? '').trim();
+    const batchGroupId = new Types.ObjectId().toHexString();
+
+    let activeCourseIds: Types.ObjectId[] = [];
+    if (this.enrollmentModel && typeof this.enrollmentModel.find === 'function') {
+      const enrQuery = this.enrollmentModel.find({
+        studentId: student._id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+      const enrollments: any[] =
+        (await this.execOptional<any[]>(
+          typeof (enrQuery as any)?.select === 'function'
+            ? (enrQuery as any).select('courseId')
+            : enrQuery,
+        )) || [];
+      activeCourseIds = enrollments.map((e) => e.courseId).filter(Boolean);
+    }
+
+    const activeCourseIdSet = new Set(activeCourseIds.map((id) => extractObjectId(id)));
+    const teacherByCourseId = new Map<string, string>();
+    if (activeCourseIds.length > 0 && typeof this.courseModel.find === 'function') {
+      const cq = this.courseModel.find({ _id: { $in: activeCourseIds } });
+      const courses: any[] =
+        (await this.execOptional<any[]>(
+          typeof (cq as any)?.select === 'function'
+            ? (cq as any).select('_id title teacherId')
+            : cq,
+        )) || [];
+      for (const c of courses) {
+        if (c?.teacherId) {
+          teacherByCourseId.set(extractObjectId(c._id), extractObjectId(c.teacherId));
+        }
+      }
+    }
+
+    let approvalMode: ExtensionApprovalMode = ExtensionApprovalMode.AUTO_QUOTA;
+    let finalStatus: ExtensionRequestStatus = ExtensionRequestStatus.APPROVED;
+    let updatedAssignmentsCount = 0;
+    let waivedDailyGoalsCount = 0;
+    let remainingAutoQuota = maxPerMonth;
+    const touchedCourseIds = new Set<string>();
+
+    const session = await this.connection.startSession();
+    try {
+      await session.withTransaction(async () => {
+        updatedAssignmentsCount = 0;
+        waivedDailyGoalsCount = 0;
+        touchedCourseIds.clear();
+
+        await this.acquireStudentWriteLock(student._id as Types.ObjectId, now, session);
+
+        const usedAutoQuotas = await this.countDistinctAutoQuotas(
+          student._id as Types.ObjectId,
+          startOfMonth,
+          endOfMonth,
+          session,
+        );
+
+        approvalMode =
+          usedAutoQuotas < maxPerMonth && !dto.requestManualReview
+            ? ExtensionApprovalMode.AUTO_QUOTA
+            : ExtensionApprovalMode.MANUAL_REVIEW;
+
+        if (approvalMode === ExtensionApprovalMode.MANUAL_REVIEW) {
+          if (!trimmedReason) {
+            throw new BadRequestException(
+              'Vui lòng nhập lý do khi gửi yêu cầu gia hạn chờ giáo viên duyệt.',
+            );
+          }
+          if (trimmedReason.length > 500) {
+            throw new BadRequestException('Lý do gia hạn tối đa 500 ký tự.');
+          }
+        }
+
+        finalStatus =
+          approvalMode === ExtensionApprovalMode.AUTO_QUOTA
+            ? ExtensionRequestStatus.APPROVED
+            : ExtensionRequestStatus.PENDING;
+
+        // Fetch StudentAssignments due on dto.dateVn (strictly excluding already-overdue!)
+        let dayAssignments: any[] = [];
+        if (typeof this.studentAssignmentModel.find === 'function') {
+          const saQ = this.studentAssignmentModel.find({
+            studentId: student._id,
+            status: {
+              $nin: [
+                StudentAssignmentStatus.PASSED,
+                StudentAssignmentStatus.COMPLETED,
+                StudentAssignmentStatus.EXCUSED,
+              ],
+            },
+            isTargetAchieved: { $ne: true },
+            effectiveDeadlineAt: {
+              $gte: dayBounds.openAt,
+              $lte: dayBounds.deadlineAt,
+              $gt: now,
+            },
+          });
+          const boundSa =
+            typeof (saQ as any)?.session === 'function' ? (saQ as any).session(session) : saQ;
+          dayAssignments = (await this.execOptional<any[]>(boundSa)) || [];
+        }
+
+        // Guard against mocks that don't evaluate query filters: re-check non-overdue & day bounds in memory
+        dayAssignments = dayAssignments.filter((sa) => {
+          const dueMs = new Date(sa.effectiveDeadlineAt).getTime();
+          if (dueMs <= now.getTime()) return false;
+          if (dueMs < dayBounds.openAt.getTime() || dueMs > dayBounds.deadlineAt.getTime()) {
+            return false;
+          }
+          if (
+            sa.isTargetAchieved ||
+            sa.status === StudentAssignmentStatus.PASSED ||
+            sa.status === StudentAssignmentStatus.COMPLETED ||
+            sa.status === StudentAssignmentStatus.EXCUSED
+          ) {
+            return false;
+          }
+          return true;
+        });
+
+        // Existing pending/approved requests for deduplication
+        const existingReqs: any[] =
+          typeof this.extensionModel.find === 'function'
+            ? (await this.execOptional<any[]>(
+                (() => {
+                  const q = this.extensionModel.find({
+                    studentId: student._id,
+                    status: {
+                      $in: [ExtensionRequestStatus.PENDING, ExtensionRequestStatus.APPROVED],
+                    },
+                  });
+                  return typeof (q as any)?.session === 'function'
+                    ? (q as any).session(session)
+                    : q;
+                })(),
+              )) || []
+            : [];
+
+        const pendingSaIds = new Set<string>();
+        const blockedGoalIds = new Set<string>();
+        for (const r of existingReqs) {
+          if (r?.studentAssignmentId && r.status === ExtensionRequestStatus.PENDING) {
+            pendingSaIds.add(extractObjectId(r.studentAssignmentId));
+          }
+          if (r?.dailyGoalId && r.targetDateVn === dto.dateVn) {
+            blockedGoalIds.add(extractObjectId(r.dailyGoalId));
+          }
+        }
+
+        const assignmentMap = new Map<string, any>();
+        if (dayAssignments.length > 0 && typeof this.assignmentModel.find === 'function') {
+          const asgQ = this.assignmentModel.find({
+            _id: { $in: dayAssignments.map((sa) => sa.assignmentId) },
+          });
+          const boundAsg =
+            typeof (asgQ as any)?.session === 'function' ? (asgQ as any).session(session) : asgQ;
+          const asgs: any[] = (await this.execOptional<any[]>(boundAsg)) || [];
+          for (const a of asgs) {
+            assignmentMap.set(extractObjectId(a._id), a);
+          }
+        }
+
+        const eligibleAssignments: Array<{ sa: any; asg: any }> = [];
+        for (const sa of dayAssignments) {
+          if (pendingSaIds.has(extractObjectId(sa._id))) continue;
+          const asg = assignmentMap.get(extractObjectId(sa.assignmentId));
+          if (!asg) continue;
+          const cid = extractObjectId(asg.courseId);
+          if (activeCourseIdSet.size > 0 && !activeCourseIdSet.has(cid)) continue;
+          if (
+            !canExtendAssignment(
+              asg,
+              sa.status,
+              sa.attemptsCount ?? (sa.lastSubmittedAt ? 1 : 0),
+              Boolean(sa.isTargetAchieved),
+            )
+          ) {
+            continue;
+          }
+          eligibleAssignments.push({ sa, asg });
+        }
+
+        // Fetch active penaltyOnMiss DailyGoals covering dto.dateVn
+        let eligibleGoals: any[] = [];
+        if (
+          this.dailyGoalModel &&
+          typeof this.dailyGoalModel.find === 'function' &&
+          activeCourseIds.length > 0
+        ) {
+          const gq = this.dailyGoalModel.find({
+            courseId: { $in: activeCourseIds },
+            status: DailyGoalStatus.ACTIVE,
+            penaltyOnMiss: true,
+            startDateVn: { $lte: dto.dateVn },
+            endDateVn: { $gte: dto.dateVn },
+          });
+          const boundG =
+            typeof (gq as any)?.session === 'function' ? (gq as any).session(session) : gq;
+          const rawGoals: any[] = (await this.execOptional<any[]>(boundG)) || [];
+          eligibleGoals = rawGoals.filter(
+            (g) =>
+              g.status === DailyGoalStatus.ACTIVE &&
+              g.penaltyOnMiss !== false &&
+              g.startDateVn <= dto.dateVn &&
+              g.endDateVn >= dto.dateVn &&
+              !blockedGoalIds.has(extractObjectId(g._id)),
+          );
+        }
+
+        if (eligibleAssignments.length === 0 && eligibleGoals.length === 0) {
+          throw new BadRequestException(
+            'Không có bài tập chưa quá hạn hoặc mục tiêu hằng ngày nào đủ điều kiện gia hạn trong ngày đã chọn.',
+          );
+        }
+
+        const autoNote =
+          approvalMode === ExtensionApprovalMode.AUTO_QUOTA
+            ? `Hệ thống tự động duyệt gia hạn cả ngày ${dto.dateVn} (+${dto.extendDays} ngày, ${usedAutoQuotas + 1}/${maxPerMonth} lượt trong tháng)`
+            : undefined;
+
+        for (const { sa, asg } of eligibleAssignments) {
+          const oldDeadline = new Date(sa.effectiveDeadlineAt);
+          const newDeadline = new Date(oldDeadline.getTime() + dto.extendDays * 86_400_000);
+          const cid = extractObjectId(asg.courseId);
+          touchedCourseIds.add(cid);
+
+          const reqDoc = new this.extensionModel({
+            studentAssignmentId: sa._id,
+            studentId: student._id,
+            courseId: asg.courseId,
+            batchGroupId,
+            targetDateVn: dto.dateVn,
+            approvalMode,
+            reason: trimmedReason,
+            requestedDeadlineAt: newDeadline,
+            ...(approvalMode === ExtensionApprovalMode.AUTO_QUOTA
+              ? {
+                  grantedDeadlineAt: newDeadline,
+                  reviewedAt: now,
+                  reviewNote: autoNote,
+                }
+              : {}),
+            status: finalStatus,
+          });
+          await reqDoc.save({ session });
+
+          if (approvalMode === ExtensionApprovalMode.AUTO_QUOTA) {
+            if (!sa.originalDeadlineAt) {
+              sa.originalDeadlineAt = oldDeadline;
+            }
+            sa.individualDeadlineAt = newDeadline;
+            sa.extendedDeadlineAt = newDeadline;
+            sa.effectiveDeadlineAt = newDeadline;
+            await this.exams?.syncDeadlines(
+              asg,
+              new Map([[String(sa._id), newDeadline]]),
+              session,
+            );
+            await sa.save({ session });
+          }
+
+          updatedAssignmentsCount += 1;
+        }
+
+        const goalWaiveDeadline = new Date(
+          dayBounds.deadlineAt.getTime() + dto.extendDays * 86_400_000,
+        );
+        for (const goal of eligibleGoals) {
+          const cid = extractObjectId(goal.courseId);
+          touchedCourseIds.add(cid);
+
+          // Omit studentAssignmentId completely so partial unique index ignores DailyGoal-only rows
+          const reqDoc = new this.extensionModel({
+            dailyGoalId: goal._id,
+            studentId: student._id,
+            courseId: goal.courseId,
+            batchGroupId,
+            targetDateVn: dto.dateVn,
+            approvalMode,
+            reason: trimmedReason,
+            requestedDeadlineAt: goalWaiveDeadline,
+            ...(approvalMode === ExtensionApprovalMode.AUTO_QUOTA
+              ? {
+                  grantedDeadlineAt: goalWaiveDeadline,
+                  reviewedAt: now,
+                  reviewNote: autoNote,
+                }
+              : {}),
+            status: finalStatus,
+          });
+          await reqDoc.save({ session });
+          waivedDailyGoalsCount += 1;
+        }
+
+        remainingAutoQuota =
+          approvalMode === ExtensionApprovalMode.AUTO_QUOTA
+            ? Math.max(0, maxPerMonth - (usedAutoQuotas + 1))
+            : Math.max(0, maxPerMonth - usedAutoQuotas);
+      });
+    } finally {
+      await session.endSession();
+    }
+
+    if (this.notificationsService) {
+      const notifiedTeachers = new Set<string>();
+      const studentDisplayName =
+        (student as any).fullName ||
+        (student as any).name ||
+        (student as any).email ||
+        'Học viên';
+
+      for (const cid of touchedCourseIds) {
+        const tId = teacherByCourseId.get(cid);
+        if (!tId || notifiedTeachers.has(tId)) continue;
+        notifiedTeachers.add(tId);
+
+        const isPending =
+          (finalStatus as ExtensionRequestStatus) === ExtensionRequestStatus.PENDING;
+        this.notificationsService
+          .create({
+            userId: tId,
+            type: NotificationType.EXTENSION_REVIEWED,
+            title: isPending
+              ? `Yêu cầu gia hạn cả ngày cần duyệt (${dto.dateVn})`
+              : `Học viên tự gia hạn cả ngày ${dto.dateVn}`,
+            body: isPending
+              ? `${studentDisplayName} gửi yêu cầu gia hạn ngày ${dto.dateVn} (+${dto.extendDays} ngày) cho ${updatedAssignmentsCount} bài tập và ${waivedDailyGoalsCount} mục tiêu hằng ngày. Lý do: "${trimmedReason}"`
+              : `${studentDisplayName} đã tự gia hạn ngày ${dto.dateVn} (+${dto.extendDays} ngày) cho ${updatedAssignmentsCount} bài tập và ${waivedDailyGoalsCount} mục tiêu hằng ngày.`,
+            payload: {
+              batchGroupId,
+              targetDateVn: dto.dateVn,
+              approvalMode,
+              status: finalStatus,
+              courseId: cid,
+              updatedAssignmentsCount,
+              waivedDailyGoalsCount,
+              targetUrl: '/teacher/extensions',
+            },
+          })
+          .catch((err) =>
+            this.logger.warn(`Failed to notify teacher of full-day extension: ${err.message}`),
+          );
+      }
+    }
+
+    return {
+      approvalMode,
+      status: finalStatus,
+      batchGroupId,
+      updatedAssignmentsCount,
+      waivedDailyGoalsCount,
+      remainingAutoQuota,
+    };
+  }
+
+  async reviewBatch(
+    batchGroupId: string,
+    dto: ReviewBatchExtensionDto,
+    actor: UserDocument,
+  ) {
+    if (!isAdminActor(actor) && !hasRole(actor, UserRole.TEACHER)) {
+      throw new ForbiddenException('Students cannot review extension requests');
+    }
+    if (!batchGroupId || !batchGroupId.trim()) {
+      throw new BadRequestException('Invalid batchGroupId');
+    }
+
+    const pendingDocs: any[] =
+      (await this.execOptional<any[]>(
+        this.extensionModel.find({
+          batchGroupId: batchGroupId.trim(),
+          status: ExtensionRequestStatus.PENDING,
+        }),
+      )) || [];
+
+    if (pendingDocs.length === 0) {
+      throw new NotFoundException('No pending extension requests found for this batchGroupId');
+    }
+
+    if (!isAdminActor(actor)) {
+      const distinctCourseIds = Array.from(
+        new Set(pendingDocs.map((d) => extractObjectId(d.courseId))),
+      );
+      const courses: any[] =
+        (await this.execOptional<any[]>(
+          this.courseModel
+            .find({ _id: { $in: distinctCourseIds.map((id) => new Types.ObjectId(id)) } })
+            .select('_id teacherId'),
+        )) || [];
+      const actorId = extractObjectId(actor._id);
+      for (const cid of distinctCourseIds) {
+        const course = courses.find((c) => extractObjectId(c._id) === cid);
+        if (!course || extractObjectId(course.teacherId) !== actorId) {
+          throw new ForbiddenException('You do not teach all courses in this extension batch');
+        }
+      }
+    }
+
+    const effectiveStatus = dto.status;
+    const reviewNote = dto.reviewNote?.trim();
+    const now = new Date();
+    let reviewedCount = 0;
+    let updatedAssignmentsCount = 0;
+    let waivedDailyGoalsCount = 0;
+    const studentIdStr = extractObjectId(pendingDocs[0].studentId);
+
+    const session = await this.connection.startSession();
+    try {
+      await session.withTransaction(async () => {
+        reviewedCount = 0;
+        updatedAssignmentsCount = 0;
+        waivedDailyGoalsCount = 0;
+
+        for (const doc of pendingDocs) {
+          const updateFields: Record<string, any> = {
+            status: effectiveStatus,
+            reviewedBy: actor._id as Types.ObjectId,
+            reviewedAt: now,
+          };
+          if (reviewNote) {
+            updateFields.reviewNote = reviewNote;
+          }
+          if (effectiveStatus === ExtensionRequestStatus.APPROVED) {
+            updateFields.grantedDeadlineAt = doc.requestedDeadlineAt;
+          }
+
+          const updQuery = this.extensionModel.findOneAndUpdate(
+            { _id: doc._id, status: ExtensionRequestStatus.PENDING },
+            { $set: updateFields },
+            { new: true, session },
+          );
+          const updated = await this.execOptional<any>(updQuery);
+          if (!updated) continue;
+
+          reviewedCount += 1;
+
+          if (updated.studentAssignmentId) {
+            if (effectiveStatus === ExtensionRequestStatus.APPROVED) {
+              const saQ = this.studentAssignmentModel.findById(updated.studentAssignmentId);
+              const boundSa =
+                typeof (saQ as any)?.session === 'function' ? (saQ as any).session(session) : saQ;
+              const sa = await this.execOptional<any>(boundSa);
+              if (sa) {
+                const newDeadline = new Date(updated.requestedDeadlineAt);
+                if (newDeadline.getTime() > new Date(sa.effectiveDeadlineAt).getTime()) {
+                  if (!sa.originalDeadlineAt) {
+                    sa.originalDeadlineAt = sa.effectiveDeadlineAt;
+                  }
+                  sa.individualDeadlineAt = newDeadline;
+                  sa.extendedDeadlineAt = newDeadline;
+                  sa.effectiveDeadlineAt = newDeadline;
+                  const asgQ = this.assignmentModel?.findById?.(sa.assignmentId);
+                  const boundAsg =
+                    asgQ && typeof (asgQ as any)?.session === 'function'
+                      ? (asgQ as any).session(session)
+                      : asgQ;
+                  const asg = boundAsg ? await this.execOptional<any>(boundAsg) : null;
+                  if (asg) {
+                    await this.exams?.syncDeadlines(
+                      asg,
+                      new Map([[String(sa._id), newDeadline]]),
+                      session,
+                    );
+                  }
+                  if (sa.status === StudentAssignmentStatus.OVERDUE) {
+                    sa.status = sa.lastSubmittedAt
+                      ? StudentAssignmentStatus.SUBMITTED
+                      : StudentAssignmentStatus.NOT_STARTED;
+                  }
+                  await sa.save({ session });
+                }
+              }
+            }
+            updatedAssignmentsCount += 1;
+          } else if (updated.dailyGoalId) {
+            waivedDailyGoalsCount += 1;
+          }
+        }
+      });
+    } finally {
+      await session.endSession();
+    }
+
+    if (this.notificationsService && reviewedCount > 0) {
+      const isApproved = effectiveStatus === ExtensionRequestStatus.APPROVED;
+      this.notificationsService
+        .create({
+          userId: studentIdStr,
+          type: NotificationType.EXTENSION_REVIEWED,
+          title: isApproved
+            ? 'Yêu cầu gia hạn cả ngày đã được duyệt'
+            : 'Yêu cầu gia hạn cả ngày đã bị từ chối',
+          body: reviewNote
+            ? `Giáo viên đã nhận xét: "${reviewNote}"`
+            : isApproved
+              ? 'Các bài tập và mục tiêu hằng ngày trong ngày xin phép đã được gia hạn.'
+              : 'Yêu cầu gia hạn cả ngày của bạn không được phê duyệt.',
+          payload: {
+            batchGroupId,
+            status: effectiveStatus,
+            reviewNote,
+            updatedAssignmentsCount,
+            waivedDailyGoalsCount,
+          },
+          sendEmail: true,
+          emailTemplateKey: 'extension-reviewed',
+        })
+        .catch((err) =>
+          this.logger.warn(`Failed to notify student of batch extension review: ${err.message}`),
+        );
+    }
+
+    return {
+      batchGroupId,
+      status: effectiveStatus,
+      reviewedCount,
+      updatedAssignmentsCount,
+      waivedDailyGoalsCount,
     };
   }
 
@@ -721,6 +1528,10 @@ export class ExtensionsService {
           throw new BadRequestException('Extension request has already been reviewed');
         }
 
+        if (!updatedRequestDoc.studentAssignmentId) {
+          return;
+        }
+
         const saQuery = this.studentAssignmentModel.findById(updatedRequestDoc.studentAssignmentId);
         const boundSaQuery =
           typeof (saQuery as any)?.session === 'function'
@@ -747,6 +1558,7 @@ export class ExtensionsService {
             throw new BadRequestException('Hạn mới phải muộn hơn hạn hiện tại');
           }
           studentAssignment.individualDeadlineAt = approvedDeadline;
+          studentAssignment.extendedDeadlineAt = approvedDeadline;
           studentAssignment.effectiveDeadlineAt = approvedDeadline;
           await this.exams?.syncDeadlines(current, new Map([[String(studentAssignment._id), approvedDeadline]]), session);
 
@@ -823,7 +1635,12 @@ export class ExtensionsService {
           body: notifBody,
           payload: {
             requestId: extractObjectId(finalRequestDoc._id),
-            studentAssignmentId: extractObjectId(finalRequestDoc.studentAssignmentId),
+            ...(finalRequestDoc.studentAssignmentId
+              ? { studentAssignmentId: extractObjectId(finalRequestDoc.studentAssignmentId) }
+              : {}),
+            ...(finalRequestDoc.dailyGoalId
+              ? { dailyGoalId: extractObjectId(finalRequestDoc.dailyGoalId) }
+              : {}),
             status: effectiveStatus,
             reviewNote: effectiveReviewNote,
           },
@@ -859,7 +1676,7 @@ export class ExtensionsService {
       studentAssignment?.assignmentId?.title ||
       studentAssignment?.title ||
       raw.assignmentTitle ||
-      'Assignment';
+      (raw.dailyGoalId ? 'Mục tiêu hằng ngày' : 'Assignment');
 
     return {
       id: extractObjectId(raw._id),
@@ -869,7 +1686,13 @@ export class ExtensionsService {
       courseId: extractObjectId(raw.courseId),
       course: raw.courseId && typeof raw.courseId === 'object' ? raw.courseId : undefined,
       courseTitle: raw.course?.title || raw.courseId?.title || undefined,
-      studentAssignmentId: extractObjectId(raw.studentAssignmentId),
+      ...(raw.studentAssignmentId
+        ? { studentAssignmentId: extractObjectId(raw.studentAssignmentId) }
+        : {}),
+      ...(raw.dailyGoalId ? { dailyGoalId: extractObjectId(raw.dailyGoalId) } : {}),
+      ...(raw.batchGroupId ? { batchGroupId: raw.batchGroupId } : {}),
+      ...(raw.targetDateVn ? { targetDateVn: raw.targetDateVn } : {}),
+      approvalMode: raw.approvalMode || ExtensionApprovalMode.AUTO_QUOTA,
       assignmentTitle,
       studentAssignment:
         studentAssignment && typeof studentAssignment === 'object' ? studentAssignment : undefined,
