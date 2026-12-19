@@ -63,7 +63,7 @@ export function DataTable<T>({
         tabIndex={0}
         role="region"
         aria-labelledby={captionId}
-        className="lms-table-wrapper"
+        className="lms-table-wrapper rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]"
       >
         <table className="lms-table">
           <caption id={captionId}>{caption}</caption>

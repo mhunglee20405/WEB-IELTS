@@ -186,6 +186,8 @@ export function ModalDialog({
       onClick={handleBackdropClick}
       className={cn(
         "lms-dialog",
+        size !== "bare" &&
+          "rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]",
         size === "lg" && "lms-dialog--lg",
         size === "drawer-right" && "lms-dialog--drawer-right",
         size === "fullscreen" && "lms-dialog--fullscreen",
@@ -198,16 +200,16 @@ export function ModalDialog({
           children
         ) : (
           <div className="flex max-h-[85dvh] flex-col">
-            <div className="flex items-start justify-between gap-4 border-b border-[#E2E0E8] px-6 py-4 dark:border-[#2B2936]">
+            <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] px-6 py-4">
               <div className="min-w-0">
                 <h2
                   id={titleId}
-                  className="text-lg font-semibold text-black dark:text-white"
+                  className="text-lg font-semibold text-[var(--text-primary)]"
                 >
                   {title}
                 </h2>
                 {description ? (
-                  <p id={descId} className="mt-0.5 text-xs text-[#47454F] dark:text-[#C9C7D1]">
+                  <p id={descId} className="mt-0.5 text-xs text-[var(--text-secondary)]">
                     {description}
                   </p>
                 ) : null}
@@ -216,7 +218,7 @@ export function ModalDialog({
                 type="button"
                 onClick={() => dialogRef.current?.close("close-button")}
                 aria-label="Đóng hộp thoại"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] text-[#47454F] hover:bg-[#ECE9FD] hover:text-black dark:text-[#C9C7D1] dark:hover:bg-[#22202B] dark:hover:text-white"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-none text-[var(--text-secondary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-4 w-4" aria-hidden={true} />
               </button>

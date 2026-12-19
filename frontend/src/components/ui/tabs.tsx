@@ -227,10 +227,10 @@ export function Tabs<T extends string = string>({
             {typeof item.count === "number" ? (
               <span
                 className={cn(
-                  "rounded-[2px] px-1.5 py-0.5 text-xs font-medium tabular-nums",
+                  "rounded-none px-1.5 py-0.5 text-xs font-medium tabular-nums",
                   isSelected
                     ? "bg-white/20 text-current"
-                    : "bg-[#E2E0E8] text-[#47454F] dark:bg-[#2B2936] dark:text-[#C9C7D1]",
+                    : "bg-[var(--surface-subtle)] text-[var(--text-secondary)]",
                 )}
               >
                 {item.count}
@@ -271,7 +271,7 @@ export function TabPanel({
       aria-labelledby={tabId}
       tabIndex={0}
       className={cn(
-        "lms-tabpanel-enter rounded-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5538EE] dark:focus-visible:outline-[#A998FF]",
+        "lms-tabpanel-enter rounded-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]",
         className,
       )}
     >

@@ -1,6 +1,6 @@
 "use client";
 
-import { Moon, Sun } from "lucide-react";
+import { Eye, Moon, Sun } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -14,8 +14,8 @@ import { cn } from "@/lib/utils/cn";
 
 export const THEME_STORAGE_KEY = "web_ielts_theme";
 
-export type ThemePreference = "light" | "dark" | "system";
-export type ResolvedTheme = "light" | "dark";
+export type ThemePreference = "light" | "dark" | "eye" | "system";
+export type ResolvedTheme = "light" | "dark" | "eye";
 
 export interface ThemeContextValue {
   theme: ThemePreference;
@@ -33,7 +33,7 @@ let activeMediaQueryMatch: boolean | null = null;
 let teardownSystemMedia: (() => void) | null = null;
 
 function isValidThemePreference(value: unknown): value is ThemePreference {
-  return value === "light" || value === "dark" || value === "system";
+  return value === "light" || value === "dark" || value === "eye" || value === "system";
 }
 
 function readStoredTheme(): ThemePreference {
@@ -81,7 +81,9 @@ function applyResolvedThemeToDocument(resolvedTheme: ResolvedTheme): void {
   }
   const root = document.documentElement;
   root.classList.toggle("dark", resolvedTheme === "dark");
-  root.style.colorScheme = resolvedTheme;
+  root.classList.toggle("eye", resolvedTheme === "eye");
+  root.dataset.theme = resolvedTheme;
+  root.style.colorScheme = resolvedTheme === "dark" ? "dark" : "light";
 }
 
 function notifyThemeListeners(): void {
@@ -187,15 +189,17 @@ function useThemeStoreValue(): ThemeContextValue {
   const resolvedTheme: ResolvedTheme = theme === "system" ? systemTheme : theme;
 
   const setTheme = useCallback((nextTheme: ThemePreference) => {
-    writeStoredTheme(nextTheme);
+    const safeTheme: ThemePreference = isValidThemePreference(nextTheme) ? nextTheme : "light";
+    writeStoredTheme(safeTheme);
     const nextResolved: ResolvedTheme =
-      nextTheme === "system" ? (readSystemPrefersDark() ? "dark" : "light") : nextTheme;
+      safeTheme === "system" ? (readSystemPrefersDark() ? "dark" : "light") : safeTheme;
     applyResolvedThemeToDocument(nextResolved);
     notifyThemeListeners();
   }, []);
 
   const toggleTheme = useCallback(() => {
-    const nextTheme: ThemePreference = resolvedTheme === "dark" ? "light" : "dark";
+    const nextTheme: ThemePreference =
+      resolvedTheme === "light" ? "dark" : resolvedTheme === "dark" ? "eye" : "light";
     setTheme(nextTheme);
   }, [resolvedTheme, setTheme]);
 
@@ -232,27 +236,91 @@ export interface ThemeToggleProps {
 
 export function ThemeToggle({ className }: ThemeToggleProps) {
   const { resolvedTheme, toggleTheme } = useTheme();
-  const isDark = resolvedTheme === "dark";
-  const label = isDark ? "Chuyển sang chế độ sáng" : "Chuyển sang chế độ tối";
+  const label =
+    resolvedTheme === "light"
+      ? "Chuyển sang chế độ tối"
+      : resolvedTheme === "dark"
+        ? "Chuyển sang chế độ bảo vệ mắt"
+        : "Chuyển sang chế độ sáng";
 
   return (
     <button
       type="button"
       onClick={toggleTheme}
       aria-label={label}
-      aria-pressed={isDark}
+      aria-pressed={resolvedTheme !== "light"}
       title={label}
       data-testid="theme-toggle"
+      data-theme-mode={resolvedTheme}
       className={cn(
-        "inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-[#C9C7D1] bg-white text-[#47454F] transition-colors hover:border-black hover:bg-[#ECE9FD] hover:text-black dark:border-[#3E3B4D] dark:bg-[#17161C] dark:text-[#C9C7D1] dark:hover:border-[#A998FF] dark:hover:bg-[#22202B] dark:hover:text-white",
+        "inline-flex h-9 w-9 items-center justify-center rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-secondary)] transition-colors hover:border-[var(--text-primary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]",
         className,
       )}
     >
-      {isDark ? (
-        <Sun className="h-4 w-4 text-[#A998FF]" aria-hidden={true} />
+      {resolvedTheme === "dark" ? (
+        <Moon className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden={true} />
+      ) : resolvedTheme === "eye" ? (
+        <Eye className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden={true} />
       ) : (
-        <Moon className="h-4 w-4" aria-hidden={true} />
+        <Sun className="h-4 w-4" aria-hidden={true} />
       )}
     </button>
+  );
+}
+
+export interface ThemeSwitcherSegmentedProps {
+  className?: string;
+  compact?: boolean;
+}
+
+const THEME_OPTIONS: ReadonlyArray<{
+  value: ResolvedTheme;
+  label: string;
+  Icon: typeof Sun;
+}> = [
+  { value: "light", label: "Sáng", Icon: Sun },
+  { value: "dark", label: "Tối", Icon: Moon },
+  { value: "eye", label: "Bảo vệ mắt", Icon: Eye },
+];
+
+export function ThemeSwitcherSegmented({
+  className,
+  compact = false,
+}: ThemeSwitcherSegmentedProps) {
+  const { resolvedTheme, setTheme } = useTheme();
+
+  return (
+    <div
+      role="group"
+      aria-label="Chế độ hiển thị"
+      data-testid="theme-switcher-segmented"
+      className={cn(
+        "inline-flex items-stretch border border-[var(--border-subtle)] bg-[var(--surface-card)] p-0.5 rounded-none",
+        className,
+      )}
+    >
+      {THEME_OPTIONS.map(({ value, label, Icon }) => {
+        const isActive = resolvedTheme === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            onClick={() => setTheme(value)}
+            aria-pressed={isActive}
+            data-theme-option={value}
+            className={cn(
+              "inline-flex items-center justify-center gap-1.5 rounded-none font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]",
+              compact ? "min-h-7 px-2 py-1 text-[11px]" : "min-h-8 px-2.5 py-1.5 text-xs",
+              isActive
+                ? "bg-[var(--brand-primary)] text-white"
+                : "text-[var(--text-secondary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]",
+            )}
+          >
+            <Icon className={compact ? "h-3 w-3 shrink-0" : "h-3.5 w-3.5 shrink-0"} aria-hidden={true} />
+            <span>{label}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }

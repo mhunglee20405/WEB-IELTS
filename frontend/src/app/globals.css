@@ -1,20 +1,18 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant eye (&:where(.eye, .eye *));
 
 /* ============================================================================
-   RISE IELTS — Brand Identity 2.0 (11/2026)
-   Palette: Ink (#000000), White (#FFFFFF), Paper (#F5F5F5),
-            Rise Iris (#5538EE), Iris Night (#A998FF), Iris Mist (#ECE9FD)
-   Purple-Tinted Neutrals: 900 (#17161C), 700 (#47454F), 500 (#66636F),
-                           300 (#C9C7D1), 200 (#E2E0E8)
-   Typography: Be Vietnam Pro (300/400/500/600/700), fallback Arial
-   LMS Ratio: Sáng 85 · Đen 10 · Iris 5
+   RISE IELTS — Design System 4.0
+   3 Display Themes: light (Sáng), dark (Tối), eye (Bảo vệ mắt — Warm Sepia)
+   Typography: Geist + Be Vietnam Pro (via next/font/google), fallback Arial
+   Geometry: Zero-radius square containers + signature bottom-right chamfer
    ============================================================================ */
 
 :root {
   color-scheme: light;
-  --font-brand: "Be Vietnam Pro", Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-reading: "Be Vietnam Pro", Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-brand: var(--font-geist), var(--font-be-vietnam), Arial, sans-serif;
+  --font-reading: var(--font-be-vietnam), var(--font-geist), Arial, sans-serif;
 
   /* Core brand tokens */
   --rise-ink: #000000;
@@ -44,11 +42,18 @@
   --border-subtle: #e2e0e8;
   --border-input: #c9c7d1;
   --border-strong: #000000;
+  --sidebar-bg: #000000;
+  --night-card: #17161c;
 
   --brand-primary: #5538ee;
   --brand-primary-hover: #4328d6;
   --accent-primary: #5538ee;
   --focus-ring: #5538ee;
+
+  /* Activity heatmap tokens (Light) */
+  --hm0: #eceaf0;
+  --hm1: #d9d2ff;
+  --hm2: #a998ff;
 
   /* WCAG-verified Status Palette (Light) */
   --semantic-pass: #0b6e4f;
@@ -78,36 +83,78 @@
 
 html.dark {
   color-scheme: dark;
-  --surface-page: #000000;
-  --surface-card: #17161c;
-  --surface-muted: #22202b;
-  --surface-subtle: #2b2936;
-  --text-primary: #ffffff;
-  --text-secondary: #c9c7d1;
-  --text-muted: #a5a2b2;
-  --border-subtle: #2b2936;
+  --surface-page: #0e0d12;
+  --surface-card: #19181f;
+  --surface-muted: #29224f;
+  --surface-subtle: #2d2b35;
+  --text-primary: #f3f2f7;
+  --text-secondary: #c9c6d3;
+  --text-muted: #9e9aa8;
+  --border-subtle: #2d2b35;
   --border-input: #3e3b4d;
-  --border-strong: #ffffff;
+  --border-strong: #f3f2f7;
+  --sidebar-bg: #000000;
+  --night-card: #211e2c;
 
   --brand-primary: #5538ee;
   --brand-primary-hover: #674df2;
-  --accent-primary: #a998ff;
-  --focus-ring: #a998ff;
+  --accent-primary: #b3a6ff;
+  --focus-ring: #b3a6ff;
 
-  /* WCAG-verified Status Palette (Dark on #17161C) */
+  /* Activity heatmap tokens (Dark) */
+  --hm0: #25232e;
+  --hm1: #3c316b;
+  --hm2: #6b56cc;
+
+  /* WCAG-verified Status Palette (Dark on #19181F) */
   --semantic-pass: #5fd3a6;
   --semantic-pass-bg: rgb(11 110 79 / 0.24);
   --semantic-warn: #f2bd55;
   --semantic-warn-bg: rgb(133 84 0 / 0.28);
   --semantic-error: #ff9389;
   --semantic-error-bg: rgb(179 38 30 / 0.26);
-  --semantic-info: #a998ff;
+  --semantic-info: #b3a6ff;
   --semantic-info-bg: rgb(85 56 238 / 0.24);
 }
 
+html.eye {
+  color-scheme: light;
+  --surface-page: #f1e8d3;
+  --surface-card: #faf4e6;
+  --surface-muted: #eae0ca;
+  --surface-subtle: #e3d6ba;
+  --text-primary: #2e2418;
+  --text-secondary: #54463a;
+  --text-muted: #756554;
+  --border-subtle: #e3d6ba;
+  --border-input: #cfc0a1;
+  --border-strong: #2e2418;
+  --sidebar-bg: #2a2017;
+  --night-card: #2a2017;
+
+  --brand-primary: #6a4bc4;
+  --brand-primary-hover: #5336a8;
+  --accent-primary: #5336a8;
+  --focus-ring: #5336a8;
+
+  /* Activity heatmap tokens (Warm Sepia) */
+  --hm0: #e8dec8;
+  --hm1: #d4c5e8;
+  --hm2: #9c83ce;
+
+  /* WCAG-verified Status Palette (Warm Sepia on #FAF4E6) */
+  --semantic-pass: #1b5e3f;
+  --semantic-pass-bg: #e2ebdc;
+  --semantic-warn: #7a4a00;
+  --semantic-warn-bg: #f2e4c2;
+  --semantic-error: #9b2c24;
+  --semantic-error-bg: #f2ddd3;
+  --semantic-info: #5336a8;
+  --semantic-info-bg: #eae0ca;
+}
+
 /* Context-Aware Exam Room:
-   Defaults to Light Mode (Paper #F5F5F5 + White #FFFFFF + Ink #000000),
-   while supporting an instant in-room Quick Dark-Mode Toggle (.exam-dark-room) */
+   Supports Light (.exam-light-room), Dark (.exam-dark-room), and Eye-Protection Sepia (.exam-eye-room) */
 .exam-light-room {
   color-scheme: light;
   --surface-page: #f5f5f5;
@@ -129,21 +176,43 @@ html.dark {
 
 .exam-dark-room {
   color-scheme: dark;
-  --surface-page: #000000;
-  --surface-card: #17161c;
-  --surface-muted: #22202b;
-  --surface-subtle: #2b2936;
-  --text-primary: #ffffff;
-  --text-secondary: #c9c7d1;
-  --text-muted: #a5a2b2;
-  --border-subtle: #2b2936;
+  --surface-page: #0e0d12;
+  --surface-card: #19181f;
+  --surface-muted: #29224f;
+  --surface-subtle: #2d2b35;
+  --text-primary: #f3f2f7;
+  --text-secondary: #c9c6d3;
+  --text-muted: #9e9aa8;
+  --border-subtle: #2d2b35;
   --border-input: #3e3b4d;
-  --border-strong: #ffffff;
+  --border-strong: #f3f2f7;
   --brand-primary: #5538ee;
-  --accent-primary: #a998ff;
-  --focus-ring: #a998ff;
-  background-color: #000000 !important;
-  color: #ffffff !important;
+  --accent-primary: #b3a6ff;
+  --focus-ring: #b3a6ff;
+  background-color: #0e0d12 !important;
+  color: #f3f2f7 !important;
+}
+
+.exam-eye-room {
+  color-scheme: light;
+  --surface-page: #f1e8d3;
+  --surface-card: #faf4e6;
+  --surface-muted: #eae0ca;
+  --surface-subtle: #e3d6ba;
+  --text-primary: #2e2418;
+  --text-secondary: #54463a;
+  --text-muted: #756554;
+  --border-subtle: #e3d6ba;
+  --border-input: #cfc0a1;
+  --border-strong: #2e2418;
+  --brand-primary: #6a4bc4;
+  --brand-primary-hover: #5336a8;
+  --accent-primary: #5336a8;
+  --focus-ring: #5336a8;
+  --sidebar-bg: #2a2017;
+  --night-card: #2a2017;
+  background-color: #f1e8d3 !important;
+  color: #2e2418 !important;
 }
 
 * {
@@ -249,8 +318,8 @@ textarea {
 }
 
 .rise-chamfer-btn--primary {
-  --btn-bg: #5538ee;
-  --btn-bg-hover: #4328d6;
+  --btn-bg: var(--brand-primary);
+  --btn-bg-hover: var(--brand-primary-hover);
   color: #ffffff;
 }
 
@@ -261,9 +330,15 @@ textarea {
 }
 
 html.dark .rise-chamfer-btn--dark {
-  --btn-bg: #ffffff;
+  --btn-bg: #f3f2f7;
   --btn-bg-hover: #e2e0e8;
-  color: #000000;
+  color: #0e0d12;
+}
+
+html.eye .rise-chamfer-btn--dark {
+  --btn-bg: #2a2017;
+  --btn-bg-hover: #3d3023;
+  color: #faf4e6;
 }
 
 .rise-chamfer-btn--outline {
@@ -276,10 +351,18 @@ html.dark .rise-chamfer-btn--dark {
 
 html.dark .rise-chamfer-btn--outline {
   --btn-bg: #3e3b4d;
-  --btn-bg-hover: #a998ff;
-  --btn-inner: #17161c;
-  --btn-inner-hover: #22202b;
-  color: #ffffff;
+  --btn-bg-hover: #b3a6ff;
+  --btn-inner: #19181f;
+  --btn-inner-hover: #29224f;
+  color: #f3f2f7;
+}
+
+html.eye .rise-chamfer-btn--outline {
+  --btn-bg: #cfc0a1;
+  --btn-bg-hover: #2e2418;
+  --btn-inner: #faf4e6;
+  --btn-inner-hover: #eae0ca;
+  color: #2e2418;
 }
 
 .rise-chamfer-btn--outline::after {
@@ -318,9 +401,16 @@ html.dark .rise-chamfer-btn--outline {
 
 html.dark .rise-chamfer-btn--disabled,
 html.dark .rise-chamfer-btn:disabled {
-  --btn-bg: #2b2936;
-  --btn-bg-hover: #2b2936;
-  color: #a5a2b2;
+  --btn-bg: #2d2b35;
+  --btn-bg-hover: #2d2b35;
+  color: #9e9aa8;
+}
+
+html.eye .rise-chamfer-btn--disabled,
+html.eye .rise-chamfer-btn:disabled {
+  --btn-bg: #e3d6ba;
+  --btn-bg-hover: #e3d6ba;
+  color: #756554;
 }
 
 .rise-chamfer-btn:focus-visible {
@@ -338,6 +428,33 @@ html.dark .rise-chamfer-btn:disabled {
   clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
 }
 
+/* RISE 4.0 signature bottom-right chamfer scale */
+.rise-chamfer-32 {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 32px), calc(100% - 32px) 100%, 0 100%);
+}
+
+.rise-chamfer-16 {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%);
+}
+
+.rise-chamfer-8 {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+}
+
+.rise-chamfer-6 {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
+}
+
+/* Keep :focus-visible outline unclipped when combined with .rise-chamfer-btn */
+.rise-chamfer-btn.rise-chamfer-8 {
+  clip-path: none;
+}
+
+.rise-chamfer-btn.rise-chamfer-8::before,
+.rise-chamfer-btn.rise-chamfer-8::after {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+}
+
 .rise-chamfer-sm {
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
 }
@@ -347,7 +464,7 @@ dialog.lms-dialog {
   margin: auto;
   padding: 0;
   border: 1px solid var(--border-subtle);
-  border-radius: 2px;
+  border-radius: 0;
   background-color: var(--surface-card);
   color: var(--text-primary);
   max-inline-size: min(32rem, calc(100vw - 2rem));
@@ -619,7 +736,7 @@ dialog.lms-drawer[open]::backdrop {
     font-size: 0.875rem;
     line-height: 1.5;
     padding: 0.5625rem 0.875rem;
-    border-radius: 2px;
+    border-radius: 0;
     border: 1px solid var(--border-input);
     background-color: var(--surface-card);
     color: var(--text-primary);
@@ -642,7 +759,11 @@ dialog.lms-drawer[open]::backdrop {
   }
 
   html.dark .lms-input:focus {
-    box-shadow: 0 0 0 1px var(--focus-ring), 0 0 0 4px rgb(169 152 255 / 0.22);
+    box-shadow: 0 0 0 1px var(--focus-ring), 0 0 0 4px rgb(179 166 255 / 0.22);
+  }
+
+  html.eye .lms-input:focus {
+    box-shadow: 0 0 0 1px var(--focus-ring), 0 0 0 4px rgb(106 75 196 / 0.18);
   }
 
   @media (pointer: coarse) {
@@ -773,8 +894,8 @@ dialog.lms-drawer[open]::backdrop {
   top: 0;
   bottom: auto;
   height: var(--h, 0px);
-  border-radius: 2px;
-  background-color: #5538ee;
+  border-radius: 0;
+  background-color: var(--brand-primary);
   transform: translate(var(--x, 0px), var(--y, 0px)) scale(var(--sx, 1), var(--sy, 1));
 }
 
@@ -808,7 +929,7 @@ dialog.lms-drawer[open]::backdrop {
 
   .rise-chamfer-ink,
   .lms-card.rise-chamfer-ink {
-    --card-bg: #000000;
+    --card-bg: var(--night-card);
     background-color: var(--card-bg);
     clip-path: polygon(0 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%);
     color: #ffffff;
@@ -816,8 +937,14 @@ dialog.lms-drawer[open]::backdrop {
 
   html.dark .rise-chamfer-ink,
   html.dark .lms-card.rise-chamfer-ink {
-    --card-bg: #17161c;
-    box-shadow: inset 0 0 0 1px #2b2936;
+    --card-bg: var(--night-card);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
+  }
+
+  html.eye .rise-chamfer-ink,
+  html.eye .lms-card.rise-chamfer-ink {
+    --card-bg: var(--night-card);
+    color: #faf4e6;
   }
 
   @container (min-width: 34rem) {
@@ -836,14 +963,14 @@ dialog.lms-drawer[open]::backdrop {
   }
 }
 
-/* Pure Ink (#000000) Sidebar */
+/* Theme-aware Sidebar (Ink #000000 in light/dark, Warm Espresso #2A2017 in eye) */
 .lms-sidebar {
   width: 14.5rem;
   min-width: 14.5rem;
   max-width: 14.5rem;
   flex-shrink: 0;
   overflow-x: hidden;
-  background-color: #000000;
+  background-color: var(--sidebar-bg);
   color: #ffffff;
 }
 
@@ -877,7 +1004,7 @@ dialog.lms-drawer[open]::backdrop {
   .lms-toolbar .lms-tablist {
     border-bottom: 0;
     border: 1px solid var(--border-subtle);
-    border-radius: 2px;
+    border-radius: 0;
     background-color: var(--surface-card);
     padding: 0.1875rem;
     gap: 0.1875rem;
@@ -887,7 +1014,7 @@ dialog.lms-drawer[open]::backdrop {
 
   .lms-toolbar .lms-tab {
     min-height: 36px;
-    border-radius: 2px;
+    border-radius: 0;
     padding: 0.375rem 0.875rem;
     font-size: 0.8125rem;
     font-weight: 500;
@@ -897,7 +1024,7 @@ dialog.lms-drawer[open]::backdrop {
   .lms-toolbar :is(select, input[type="text"], input[type="search"], input[type="date"], .lms-input) {
     height: 44px;
     min-height: 44px;
-    border-radius: 2px;
+    border-radius: 0;
   }
 
   .lms-toolbar select {
@@ -911,19 +1038,21 @@ dialog.lms-drawer[open]::backdrop {
 }
 
 .lms-toolbar .lms-tab[aria-selected="true"] {
-  background-color: #5538ee;
+  background-color: var(--brand-primary);
   color: #ffffff;
   font-weight: 600;
 }
 
-html.dark .lms-toolbar .lms-tab[aria-selected="true"] {
-  background-color: #5538ee;
+html.dark .lms-toolbar .lms-tab[aria-selected="true"],
+html.eye .lms-toolbar .lms-tab[aria-selected="true"] {
+  background-color: var(--brand-primary);
   color: #ffffff;
 }
 
-/* When FLIP indicator is active, keep the selected tab transparent so the sliding pill shines through in BOTH Light & Dark mode */
+/* When FLIP indicator is active, keep the selected tab transparent so the sliding pill shines through in all themes */
 .lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"],
-html.dark .lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"] {
+html.dark .lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"],
+html.eye .lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"] {
   background-color: transparent;
   color: #ffffff;
 }
@@ -993,7 +1122,7 @@ html.dark .lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"] {
   z-index: 0;
   width: var(--nav-w, 0px);
   height: var(--nav-h, 0px);
-  background-color: #5538ee;
+  background-color: var(--brand-primary);
   pointer-events: none;
   transform: translate3d(var(--nav-x, 0px), var(--nav-y, 0px), 0);
   transition: transform 280ms var(--m-ease-enter), width 200ms var(--m-ease-enter), height 200ms var(--m-ease-enter);
@@ -1133,7 +1262,11 @@ html.dark .lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"] {
 }
 
 html.dark .lms-shimmer {
-  background-color: #22202b;
+  background-color: #25232e;
+}
+
+html.eye .lms-shimmer {
+  background-color: #e3d6ba;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1248,11 +1381,15 @@ html.dark .lms-shimmer {
 
   /* Top route navigation bar — Rise Iris (#5538EE) */
   .lms-route-bar {
-    background-color: #5538ee;
+    background-color: var(--brand-primary);
   }
 
   html.dark .lms-route-bar {
-    background-color: #a998ff;
+    background-color: var(--accent-primary);
+  }
+
+  html.eye .lms-route-bar {
+    background-color: var(--brand-primary);
   }
 
   .lms-route-bar--loading {
@@ -1270,7 +1407,12 @@ html.dark .lms-shimmer {
   }
 
   html.dark .lms-shimmer {
-    background: linear-gradient(100deg, #17161c 20%, #2b2936 48%, #17161c 76%);
+    background: linear-gradient(100deg, #19181f 20%, #2d2b35 48%, #19181f 76%);
+    background-size: 220% 100%;
+  }
+
+  html.eye .lms-shimmer {
+    background: linear-gradient(100deg, #e3d6ba 20%, #faf4e6 48%, #e3d6ba 76%);
     background-size: 220% 100%;
   }
 
@@ -1517,7 +1659,7 @@ progress.lms-progress::-moz-progress-bar {
   }
 
   /* Inside Exam Room, never let instructions or prompts fade */
-  :is(.exam-light-room, .exam-dark-room) :is(.text-slate-700, .text-slate-800, .text-slate-900) {
+  :is(.exam-light-room, .exam-dark-room, .exam-eye-room) :is(.text-slate-700, .text-slate-800, .text-slate-900) {
     color: var(--text-primary);
   }
 
@@ -1532,11 +1674,15 @@ progress.lms-progress::-moz-progress-bar {
     background-color: var(--surface-page);
   }
 
-  :where(html.dark) :where(:not(.exam-light-room, .exam-light-room *)) .bg-white:not([class*="dark:bg-"]) {
+  :where(html.dark) :where(:not(.exam-light-room, .exam-light-room *, .exam-eye-room, .exam-eye-room *)) .bg-white:not([class*="dark:bg-"]) {
     background-color: var(--surface-card);
   }
 
-  :where(html.dark) :where(:not(.exam-light-room, .exam-light-room *)) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) {
+  :where(html.eye) :where(:not(.exam-light-room, .exam-light-room *, .exam-dark-room, .exam-dark-room *)) .bg-white:not([class*="eye:bg-"]) {
+    background-color: var(--surface-card);
+  }
+
+  :where(html.dark, html.eye) :where(:not(.exam-light-room, .exam-light-room *)) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) {
     background-color: var(--surface-card);
     color: var(--text-primary);
     border-color: var(--border-input);

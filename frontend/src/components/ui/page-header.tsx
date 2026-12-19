@@ -14,12 +14,12 @@ export function PageHeader({ lead, title, actions, className }: PageHeaderProps)
   return (
     <header
       className={cn(
-        "flex flex-col gap-3 border-b border-[#E2E0E8] pb-4 sm:flex-row sm:items-center sm:justify-between dark:border-[#2B2936]",
+        "flex flex-col gap-3 border-b border-[var(--border-subtle)] pb-4 sm:flex-row sm:items-center sm:justify-between",
         className,
       )}
     >
       <div className="min-w-0">
-        <h1 className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] text-black dark:text-white">
+        <h1 className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
           {lead ? (
             <>
               <span className="font-light">{lead}</span>{" "}

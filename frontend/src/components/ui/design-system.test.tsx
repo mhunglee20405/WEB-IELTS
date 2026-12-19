@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Badge, Button, MetaTag, Pagination, SearchInput, StatusBadge, Toolbar } from "./index";
+import { Badge, Button, Card, MetaTag, Pagination, SearchInput, StatusBadge, Toolbar } from "./index";
 
 describe("LMS Design System UI Primitives", () => {
   it("hides interactive pagination controls when totalPages <= 1 while keeping item count", () => {
@@ -48,9 +48,10 @@ describe("LMS Design System UI Primitives", () => {
     expect(onChange).toHaveBeenLastCalledWith("");
   });
 
-  it("renders Brand Identity 2.0 chamfered buttons, WCAG status badges, and rectangular MetaTags", () => {
+  it("renders RISE 4.0 square zero-radius cards/badges, chamfered primary buttons, and WCAG status badges", () => {
     render(
       <div>
+        <Card data-testid="ds-card">Nội dung thẻ</Card>
         <MetaTag variant="code">C01-IELTS</MetaTag>
         <Badge variant="format">Lớp nhóm</Badge>
         <StatusBadge status="active" />
@@ -61,8 +62,12 @@ describe("LMS Design System UI Primitives", () => {
       </div>,
     );
 
-    expect(screen.getByText("C01-IELTS").className).toContain("rounded-[2px]");
-    expect(screen.getByText("Lớp nhóm").className).toContain("rounded-[2px]");
+    const card = screen.getByTestId("ds-card");
+    expect(card.className).toContain("rounded-none");
+    expect(card.className).toContain("border-[var(--border-subtle)]");
+    expect(card.className).toContain("bg-[var(--surface-card)]");
+    expect(screen.getByText("C01-IELTS").className).toContain("rounded-none");
+    expect(screen.getByText("Lớp nhóm").className).toContain("rounded-none");
     const statusBadge = screen.getByText("Đang hoạt động").parentElement;
     expect(statusBadge?.className).toContain("bg-[#E3F3EC]");
     expect(statusBadge?.className).toContain("text-[#0B6E4F]");
@@ -70,12 +75,15 @@ describe("LMS Design System UI Primitives", () => {
     expect(mutedBadge?.className).toContain("bg-[#E2E0E8]");
     expect(mutedBadge?.className).toContain("text-[#47454F]");
     const primaryBtn = screen.getByRole("button", { name: "Tạo mới" });
+    expect(primaryBtn.className).toContain("rise-chamfer-8");
     expect(primaryBtn.className).toContain("rise-chamfer-btn--primary");
     expect(primaryBtn.className).toContain("min-h-[44px]");
     expect(screen.getByRole("button", { name: "Quản lý học viên" }).className).toContain(
       "rise-chamfer-btn--dark",
     );
-    expect(screen.getByRole("button", { name: "Chỉnh sửa" }).className).toContain("text-[#5538EE]");
+    expect(screen.getByRole("button", { name: "Chỉnh sửa" }).className).toContain(
+      "text-[var(--accent-primary)]",
+    );
   });
 });
 

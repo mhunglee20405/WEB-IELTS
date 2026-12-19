@@ -9,8 +9,8 @@ export interface CardProps extends HTMLAttributes<HTMLElement> {
 }
 
 /**
- * RISE IELTS Brand Identity 2.0 Container Card:
- * 16px bottom-right chamfer, zero drop shadow, White surface on Paper ground, 24px internal padding.
+ * RISE IELTS 4.0 Container Card:
+ * 16px bottom-right chamfer, zero drop shadow, square border tokens, CSS variable surface, 24px internal padding.
  */
 export function Card({
   as = "div",
@@ -24,8 +24,10 @@ export function Card({
   return (
     <Component
       className={cn(
-        "lms-card",
-        tone === "ink" && "rise-chamfer-ink",
+        "lms-card rounded-none",
+        tone === "ink"
+          ? "rise-chamfer-ink bg-[var(--night-card)] text-white"
+          : "border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]",
         interactive && "lms-card-interactive",
         className,
       )}
@@ -44,7 +46,7 @@ export function CardFooter({ className, children, ...props }: CardFooterProps) {
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E0E8] pt-3.5 dark:border-[#2B2936]",
+        "flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3.5",
         className,
       )}
       {...props}

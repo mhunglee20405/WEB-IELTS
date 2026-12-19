@@ -6,12 +6,12 @@ export type ButtonVariant = "primary" | "soft" | "secondary" | "ghost" | "danger
 export type ButtonSize = "sm" | "md" | "lg";
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: "rise-chamfer-btn rise-chamfer-btn--primary text-white",
-  soft: "rise-chamfer-btn rise-chamfer-btn--dark",
-  secondary: "rise-chamfer-btn rise-chamfer-btn--outline",
+  primary: "rise-chamfer-btn rise-chamfer-btn--primary rise-chamfer-8 rounded-none text-white",
+  soft: "rise-chamfer-btn rise-chamfer-btn--dark rounded-none",
+  secondary: "rise-chamfer-btn rise-chamfer-btn--outline rounded-none",
   ghost:
-    "border border-transparent bg-transparent text-[#5538EE] hover:bg-[#ECE9FD] hover:underline underline-offset-4 dark:text-[#A998FF] dark:hover:bg-[#5538EE]/20",
-  danger: "rise-chamfer-btn rise-chamfer-btn--danger text-white",
+    "rounded-none border border-transparent bg-transparent text-[var(--accent-primary)] hover:bg-[var(--surface-muted)] hover:underline underline-offset-4",
+  danger: "rise-chamfer-btn rise-chamfer-btn--danger rounded-none text-white",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
@@ -34,7 +34,7 @@ export function buttonVariants({
   className,
 }: ButtonStyleOptions = {}): string {
   return cn(
-    "inline-flex items-center justify-center font-medium whitespace-nowrap select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5538EE] dark:focus-visible:outline-[#A998FF] disabled:cursor-not-allowed",
+    "inline-flex items-center justify-center rounded-none font-medium whitespace-nowrap select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] disabled:cursor-not-allowed",
     VARIANT_CLASSES[variant],
     SIZE_CLASSES[size],
     fullWidth && "w-full",

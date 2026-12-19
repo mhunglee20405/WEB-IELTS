@@ -13,21 +13,21 @@ export type BadgeVariant =
 
 const BADGE_VARIANTS: Record<BadgeVariant, string> = {
   neutral:
-    "bg-[#E2E0E8] text-[#47454F] dark:bg-[#2B2936] dark:text-[#C9C7D1]",
+    "bg-[var(--surface-subtle)] text-[var(--text-secondary)]",
   code:
-    "border border-[#C9C7D1] bg-[#F5F5F5] font-mono text-[#000000] dark:border-[#3E3B4D] dark:bg-[#22202B] dark:text-white",
+    "border border-[var(--border-input)] bg-[var(--surface-page)] font-mono text-[var(--text-primary)]",
   format:
-    "bg-[#E2E0E8] text-[#47454F] dark:bg-[#2B2936] dark:text-[#C9C7D1]",
+    "bg-[var(--surface-subtle)] text-[var(--text-secondary)]",
   info:
-    "bg-[#ECE9FD] text-[#3A22C4] dark:bg-[#5538EE]/25 dark:text-[#A998FF]",
+    "bg-[var(--semantic-info-bg)] text-[var(--semantic-info)]",
   accent:
-    "bg-[#ECE9FD] text-[#3A22C4] dark:bg-[#5538EE]/25 dark:text-[#A998FF]",
+    "bg-[var(--semantic-info-bg)] text-[var(--semantic-info)]",
   success:
-    "bg-[#E3F3EC] text-[#0B6E4F] dark:bg-[#0B6E4F]/25 dark:text-[#5FD3A6]",
+    "bg-[var(--semantic-pass-bg)] text-[var(--semantic-pass)]",
   warning:
-    "bg-[#FBF0D9] text-[#855400] dark:bg-[#855400]/28 dark:text-[#F2BD55]",
+    "bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)]",
   danger:
-    "bg-[#FCE9E7] text-[#B3261E] dark:bg-[#B3261E]/26 dark:text-[#FF9389]",
+    "bg-[var(--semantic-error-bg)] text-[var(--semantic-error)]",
 };
 
 export interface BadgeProps {
@@ -37,14 +37,14 @@ export interface BadgeProps {
 }
 
 /**
- * RISE IELTS Brand Identity 2.0 Metadata Chip.
- * Compact rectangular badge in sentence case with WCAG-verified purple-tinted neutral or status fills.
+ * RISE IELTS 4.0 Metadata Chip.
+ * Zero-radius square badge in sentence case with theme-aware WCAG semantic fills.
  */
 export function Badge({ children, variant = "neutral", className }: BadgeProps) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-xs font-medium leading-[18px] whitespace-nowrap",
+        "inline-flex items-center gap-1 rounded-none px-2 py-0.5 text-xs font-medium leading-[18px] whitespace-nowrap",
         BADGE_VARIANTS[variant],
         className,
       )}
