@@ -180,13 +180,16 @@ describe("Phase 12 UI features (Feedback, Study-Time, Admin Reset Password & Rem
     });
   });
 
-  it("renders Teacher Students study-time column and Student Detail study summary breakdown", async () => {
+  it("renders Teacher Students 7-column roster with study-time inside Hồ sơ drawer and Student Detail study summary breakdown", async () => {
     const { unmount } = renderWithQuery(<TeacherStudentsPage />);
 
     expect(await screen.findByText("Khổng Phú Cường")).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: /Thời gian học/i })).toBeInTheDocument();
-    expect(screen.getByText("11 giờ 50 phút")).toBeInTheDocument();
-    expect(screen.getByText(/7 ngày:\s*4 giờ/i)).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader")).toHaveLength(7);
+    const studentRow = screen.getByText("Khổng Phú Cường").closest("tr")!;
+    fireEvent.click(within(studentRow).getByRole("button", { name: /Hồ sơ/i }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("11 giờ 50 phút")).toBeInTheDocument();
+    expect(dialog.textContent).toMatch(/7 ngày:\s*4 giờ/i);
     unmount();
 
     mockRouteParams = { id: "stu-01" };

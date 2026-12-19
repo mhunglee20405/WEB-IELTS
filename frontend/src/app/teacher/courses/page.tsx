@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { BookOpen, CalendarClock, Plus, Users } from "lucide-react";
+import { BookOpen, CalendarClock, Plus, Send, Users } from "lucide-react";
 import {
   buttonVariants,
   MetaTag,
@@ -16,16 +16,16 @@ import {
   Toolbar,
   type TabItem,
 } from "@/components/ui";
-import { coursesApi } from "@/lib/api/endpoints";
+import { coursesApi, lessonsApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
 
 type CourseFilter = "all" | "active" | "upcoming" | "pending_approval" | "completed";
 
 const COURSE_TABS: readonly TabItem<CourseFilter>[] = [
   { id: "all", label: "Tất cả" },
-  { id: "active", label: "Đang hoạt động" },
+  { id: "active", label: "Đang dạy" },
   { id: "pending_approval", label: "Chờ phê duyệt" },
-  { id: "upcoming", label: "Sắp mở" },
+  { id: "upcoming", label: "Sắp khai giảng" },
   { id: "completed", label: "Đã kết thúc" },
 ];
 
@@ -51,6 +51,25 @@ export default function TeacherCoursesPage() {
     placeholderData: keepPreviousData,
   });
 
+  const lessonsQuery = useQuery({
+    queryKey: ["teacher", "courses", "lessons-progress"],
+    queryFn: () => lessonsApi.list({ limit: 100 }),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const progressByCourse = useMemo(() => {
+    const map = new Map<string, { completed: number; total: number }>();
+    for (const lesson of lessonsQuery.data?.items ?? []) {
+      if (lesson.status === "cancelled") continue;
+      const prev = map.get(lesson.courseId) ?? { completed: 0, total: 0 };
+      prev.total += 1;
+      if (lesson.status === "completed") prev.completed += 1;
+      map.set(lesson.courseId, prev);
+    }
+    return map;
+  }, [lessonsQuery.data?.items]);
+
   const courses = query.data?.items ?? [];
 
   return (
@@ -58,14 +77,14 @@ export default function TeacherCoursesPage() {
       <PageHeader
         lead="Quản lý"
         title="khóa học"
-        subtitle="Theo dõi lớp 1:1, lớp nhóm và danh sách học viên ghi danh."
+        subtitle="Theo dõi lớp 1:1, lớp nhóm, tiến độ buổi học và danh sách học viên ghi danh."
         actions={
           <Link
             href="/teacher/courses/new"
             className={buttonVariants({ variant: "primary", size: "md" })}
           >
             <Plus className="h-4 w-4" aria-hidden={true} />
-            Tạo khóa học mới
+            Tạo khóa học
           </Link>
         }
       />
@@ -106,68 +125,118 @@ export default function TeacherCoursesPage() {
         emptyTitle="Chưa có khóa học nào phù hợp"
         emptyDescription="Tạo khóa học mới hoặc thay đổi từ khóa/bộ lọc trạng thái."
       >
-        <div className="lms-card divide-y divide-[#E2E0E8] overflow-hidden p-0 dark:divide-[#2B2936]">
-          {courses.map((course) => (
-            <article
-              key={course.id}
-              className="flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-[#F5F5F5]/75 sm:flex-row sm:items-center sm:justify-between dark:hover:bg-[#22202B]/70"
-            >
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <MetaTag variant="code">{course.code}</MetaTag>
-                  <MetaTag variant="format">
-                    {course.courseType === "1:1" ? "Lớp 1:1" : "Lớp nhóm"}
-                  </MetaTag>
-                  <StatusBadge status={course.status} />
-                  <h2 className="text-[15px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
-                    <Link
-                      href={`/teacher/courses/${encodeURIComponent(course.id)}`}
-                      className="rise-link hover:text-[#5538EE] dark:hover:text-[#A998FF]"
-                    >
-                      {course.title}
-                    </Link>
-                  </h2>
-                </div>
-                <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#66636F] dark:text-[#A39FB0]">
-                  <span className="font-medium tabular-nums text-[#47454F] dark:text-[#C9C7D1]">
-                    Band {course.startBand ?? "—"} → {course.targetBand ?? "—"} ·{" "}
-                    {course.studentCount ?? 0}
-                    {course.courseType === "1:1" ? "/1" : ""} học viên
-                  </span>
-                  {course.weeklySchedule && course.weeklySchedule.length > 0 ? (
-                    <span className="inline-flex items-center gap-1 rounded-[2px] bg-[#ECE9FD] px-2 py-0.5 text-[11px] font-medium text-[#3A22C4] dark:bg-[#231C4A] dark:text-[#A998FF]">
-                      <CalendarClock className="h-3 w-3" aria-hidden={true} />
-                      {course.weeklySchedule
-                        .map((s) => `${SHORT_DAYS[s.dayOfWeek] ?? "Buổi"} ${s.startTimeHm}`)
-                        .join(", ")}
-                    </span>
-                  ) : null}
-                  {course.description ? (
-                    <span className="truncate text-[#66636F] dark:text-[#A39FB0]">
-                      · {course.description}
-                    </span>
-                  ) : null}
-                </p>
-              </div>
+        <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+          {courses.map((course) => {
+            const lessonStats = progressByCourse.get(course.id);
+            const completed = lessonStats?.completed ?? 0;
+            const total = lessonStats?.total ?? 0;
+            const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+            const isAssignable =
+              course.status === "active" || course.status === "upcoming";
 
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <Link
-                  href={`/teacher/courses/${encodeURIComponent(course.id)}`}
-                  className={buttonVariants({ variant: "ghost", size: "sm" })}
-                >
-                  <BookOpen className="h-3.5 w-3.5" aria-hidden={true} />
-                  Chỉnh sửa khóa học
-                </Link>
-                <Link
-                  href={`/teacher/courses/${encodeURIComponent(course.id)}/students`}
-                  className={buttonVariants({ variant: "soft", size: "sm" })}
-                >
-                  <Users className="h-3.5 w-3.5" aria-hidden={true} />
-                  Quản lý học viên
-                </Link>
-              </div>
-            </article>
-          ))}
+            return (
+              <article
+                key={course.id}
+                className="rise-chamfer-16 flex flex-col justify-between gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 text-[var(--text-primary)]"
+              >
+                <div className="space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <MetaTag variant="code">{course.code}</MetaTag>
+                      <MetaTag variant="format">
+                        {course.courseType === "1:1" ? "Lớp 1:1" : "Lớp nhóm"}
+                      </MetaTag>
+                    </div>
+                    <StatusBadge status={course.status} />
+                  </div>
+
+                  <div className="space-y-1">
+                    <h2 className="text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+                      <Link
+                        href={`/teacher/courses/${encodeURIComponent(course.id)}`}
+                        className="rise-link hover:text-[var(--accent-primary)]"
+                      >
+                        {course.title}
+                      </Link>
+                    </h2>
+                    {course.description ? (
+                      <p className="line-clamp-2 text-xs text-[var(--text-secondary)]">
+                        {course.description}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <dl className="grid grid-cols-2 gap-3 border-y border-[var(--border-subtle)] py-3 text-xs">
+                    <div>
+                      <dt className="text-[11px] text-[var(--text-muted)]">Học viên</dt>
+                      <dd className="mt-0.5 font-semibold tabular-nums text-[var(--text-primary)]">
+                        {course.studentCount ?? 0}
+                        {course.courseType === "1:1" ? "/1" : ""} học viên
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[var(--text-muted)]">Lộ trình Band</dt>
+                      <dd className="mt-0.5 font-semibold tabular-nums text-[var(--text-primary)]">
+                        {course.startBand ?? "—"} → {course.targetBand ?? "—"}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--text-secondary)]">Tiến độ buổi học</span>
+                      <span className="font-semibold tabular-nums text-[var(--text-primary)]">
+                        {total > 0 ? `${completed}/${total} buổi` : "Chưa có lịch"}
+                      </span>
+                    </div>
+                    <div className="h-2 w-full bg-[var(--surface-subtle)]">
+                      <div
+                        className="rise-progress-diagonal h-full bg-[var(--brand-primary)]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {course.weeklySchedule && course.weeklySchedule.length > 0 ? (
+                    <p className="inline-flex items-center gap-1.5 rounded-none bg-[var(--semantic-info-bg)] px-2 py-1 text-[11px] font-medium text-[var(--semantic-info)]">
+                      <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+                      <span>
+                        {course.weeklySchedule
+                          .map((s) => `${SHORT_DAYS[s.dayOfWeek] ?? "Buổi"} ${s.startTimeHm}`)
+                          .join(", ")}
+                      </span>
+                    </p>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Link
+                    href={`/teacher/courses/${encodeURIComponent(course.id)}`}
+                    className={buttonVariants({ variant: "ghost", size: "sm" })}
+                  >
+                    <BookOpen className="h-3.5 w-3.5" aria-hidden={true} />
+                    Chỉnh sửa
+                  </Link>
+                  <Link
+                    href={`/teacher/courses/${encodeURIComponent(course.id)}/students`}
+                    className={buttonVariants({ variant: "soft", size: "sm" })}
+                  >
+                    <Users className="h-3.5 w-3.5" aria-hidden={true} />
+                    Học viên
+                  </Link>
+                  {isAssignable ? (
+                    <Link
+                      href={`/teacher/assignments/new?courseId=${encodeURIComponent(course.id)}`}
+                      className={buttonVariants({ variant: "secondary", size: "sm" })}
+                    >
+                      <Send className="h-3.5 w-3.5" aria-hidden={true} />
+                      Giao bài
+                    </Link>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
         </div>
 
         {query.data ? (
@@ -182,4 +251,3 @@ export default function TeacherCoursesPage() {
     </div>
   );
 }
-

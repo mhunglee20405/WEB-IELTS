@@ -8,7 +8,7 @@ import { ArrowLeft, CheckCircle2, Clock, Send, Users } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { CourseForm } from "@/components/teacher/course-form";
 import { CourseStudentsPanel } from "@/components/teacher/course-students-panel";
-import { buttonVariants, PageHeader, QueryState } from "@/components/ui";
+import { buttonVariants, MetaTag, PageHeader, QueryState, StatusBadge } from "@/components/ui";
 import { coursesApi } from "@/lib/api/endpoints";
 import { teacherKeys } from "@/lib/api/query-keys";
 
@@ -39,6 +39,8 @@ export default function TeacherEditCoursePage() {
     },
   });
 
+  const course = courseQuery.data;
+
   return (
     <div className="w-full space-y-6">
       <PageHeader
@@ -54,8 +56,7 @@ export default function TeacherEditCoursePage() {
               <ArrowLeft className="h-4 w-4" aria-hidden={true} />
               Quay lại
             </Link>
-            {courseQuery.data?.status === "active" ||
-            courseQuery.data?.status === "upcoming" ? (
+            {course?.status === "active" || course?.status === "upcoming" ? (
               <Link
                 href={`/teacher/assignments/new?courseId=${encodeURIComponent(courseId)}`}
                 className={buttonVariants({ variant: "secondary", size: "sm" })}
@@ -78,7 +79,7 @@ export default function TeacherEditCoursePage() {
       {savedNotice ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-4 py-3 text-sm font-medium text-[#0B6E4F] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
+          className="flex items-center gap-2 rounded-none border border-[var(--border-subtle)] border-l-4 border-l-[var(--semantic-pass)] bg-[var(--semantic-pass-bg)] px-4 py-3 text-sm font-medium text-[var(--semantic-pass)]"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>Đã cập nhật thông tin khóa học thành công (đã đồng bộ lịch dạy hàng tuần).</span>
@@ -92,12 +93,35 @@ export default function TeacherEditCoursePage() {
         onRetry={() => void courseQuery.refetch()}
         loadingLabel="Đang tải thông tin khóa học..."
       >
-        {courseQuery.data ? (
+        {course ? (
           <div className="space-y-5">
-            {courseQuery.data.status === "pending_approval" ? (
+            {/* Compact RISE 4.0 Course Overview Strip */}
+            <section className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-6 py-4 text-[var(--text-primary)]">
+              <div className="flex flex-wrap items-center gap-2">
+                <MetaTag variant="code">{course.code}</MetaTag>
+                <MetaTag variant="format">
+                  {course.courseType === "1:1" ? "Lớp 1:1" : "Lớp nhóm"}
+                </MetaTag>
+                <StatusBadge status={course.status} />
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
+                  {course.title}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--text-secondary)]">
+                <span className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  Band {course.startBand ?? "—"} → {course.targetBand ?? "—"}
+                </span>
+                <span className="tabular-nums">
+                  {course.studentCount ?? 0}
+                  {course.courseType === "1:1" ? "/1" : ""} học viên
+                </span>
+              </div>
+            </section>
+
+            {course.status === "pending_approval" ? (
               <div
                 role="status"
-                className="flex items-start gap-2.5 rounded-[2px] border border-[#855400]/30 bg-[#FBF0D9] px-4 py-3 text-xs text-[#855400] sm:text-sm dark:border-[#F2BD55]/30 dark:bg-[#33240C] dark:text-[#F2BD55]"
+                className="flex items-start gap-2.5 rounded-none border border-[var(--border-subtle)] border-l-4 border-l-[var(--semantic-warn)] bg-[var(--semantic-warn-bg)] px-4 py-3 text-xs text-[var(--semantic-warn)] sm:text-sm"
               >
                 <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
                 <div>
@@ -111,17 +135,17 @@ export default function TeacherEditCoursePage() {
 
             <CourseStudentsPanel
               courseId={courseId}
-              courseTitle={courseQuery.data.title}
-              courseType={courseQuery.data.courseType}
+              courseTitle={course.title}
+              courseType={course.courseType}
               portal="teacher"
             />
 
-            <div className="lms-card p-6">
-              <h2 className="mb-4 text-[18px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+            <div className="rise-chamfer-16 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]">
+              <h2 className="mb-4 text-[18px] font-semibold text-[var(--text-primary)]">
                 Thông tin &amp; lịch dạy khóa học
               </h2>
               <CourseForm
-                key={courseQuery.data.id}
+                key={course.id}
                 mode="edit"
                 actorRole="teacher"
                 currentUserCard={
@@ -134,7 +158,7 @@ export default function TeacherEditCoursePage() {
                       }
                     : undefined
                 }
-                initialCourse={courseQuery.data}
+                initialCourse={course}
                 isPending={updateMutation.isPending}
                 serverError={updateMutation.error}
                 submitLabel="Lưu thay đổi"

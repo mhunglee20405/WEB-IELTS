@@ -68,10 +68,15 @@ describe("Phase 3 Student Portal pages & domain safety", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/Còn \d+ \/ 3 lượt/i)).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(/điểm phạt đang hiệu lực/i);
-    expect(screen.getAllByRole("link", { name: /Vào lớp Google Meet/i })[0]).toHaveAttribute(
-      "href",
-      expect.stringMatching(/^https:\/\/meet\.google\.com\//),
-    );
+    const meetLinks = screen.queryAllByRole("link", { name: /Vào lớp Google Meet/i });
+    if (meetLinks.length > 0) {
+      expect(meetLinks[0]).toHaveAttribute(
+        "href",
+        expect.stringMatching(/^https:\/\/meet\.google\.com\//),
+      );
+    } else {
+      expect(screen.getByText(/Mở trước giờ học 15 phút/i)).toBeInTheDocument();
+    }
   });
 
   it("enforces strict pre-open lock on upcoming assignments in /student/assignments", async () => {

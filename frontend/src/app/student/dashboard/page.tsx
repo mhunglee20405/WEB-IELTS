@@ -1,32 +1,29 @@
 "use client";
 
-import { estimateBandFromPercent } from "@/lib/estimate-band";
-
 import {
   AlertTriangle,
   ArrowRight,
   Award,
-  Bell,
-  CalendarDays,
   CheckCircle2,
   Clock,
   ExternalLink,
+  Lock,
   ShieldAlert,
+  Target,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, type CSSProperties } from "react";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/components/auth/auth-provider";
+import { StudyStreakHeatmapCard } from "@/components/dashboard/study-streak-heatmap-card";
 import { AssignmentCard } from "@/components/student/assignment-card";
-import { LessonCard } from "@/components/student/lesson-card";
-import { StudyStreakHeatmap } from "@/components/student/study-streak-heatmap";
-import { AnimatedCount, buttonVariants, QueryState } from "@/components/ui";
+import { buttonVariants, QueryState, RiseLogo } from "@/components/ui";
 import { dashboardApi } from "@/lib/api/endpoints";
 import { studentKeys } from "@/lib/api/query-keys";
 import { PASS_SCORE_THRESHOLD, getExerciseTypeLabel } from "@/lib/api/types";
 import { isHttpsUrl } from "@/lib/sanitize/html";
 import { useNowMs } from "@/lib/time/use-now";
-import { formatVnDate, formatVnTime, getZonedDateParts } from "@/lib/time/vn-time";
+import { formatVnDate, formatVnTime } from "@/lib/time/vn-time";
 
 function getFirstName(fullName?: string): string {
   if (!fullName) return "bạn";
@@ -34,10 +31,13 @@ function getFirstName(fullName?: string): string {
   return parts[parts.length - 1] || "bạn";
 }
 
+function formatBandValue(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? value.toFixed(1) : "—";
+}
+
 export default function StudentDashboardPage() {
   const { user } = useAuth();
   const nowMs = useNowMs(60_000);
-  const todayKey = getZonedDateParts(nowMs).dateKey;
 
   const dashboardQuery = useQuery({
     queryKey: studentKeys.dashboard,
@@ -45,174 +45,107 @@ export default function StudentDashboardPage() {
   });
 
   const data = dashboardQuery.data;
+  const firstName = getFirstName(user?.fullName);
+
+  const sortedTodayExercises = useMemo(() => {
+    const list = [...(data?.todayExercises ?? [])];
+    list.sort((a, b) => {
+      const aMs = Date.parse(a.effectiveDueAt || a.dueAt || "");
+      const bMs = Date.parse(b.effectiveDueAt || b.dueAt || "");
+      if (Number.isNaN(aMs) && Number.isNaN(bMs)) return 0;
+      if (Number.isNaN(aMs)) return 1;
+      if (Number.isNaN(bMs)) return -1;
+      return aMs - bMs;
+    });
+    return list;
+  }, [data?.todayExercises]);
+
   const overdueTodayCount =
     data?.todayExercises.filter((item) => item.status === "overdue").length ?? 0;
   const completedTodayCount =
     data?.todayExercises.filter(
-      (item) =>
-        item.passed || item.status === "passed" || item.status === "submitted",
+      (item) => item.passed || item.status === "passed" || item.status === "submitted",
     ).length ?? 0;
   const totalTodayCount = data?.todayExercises.length ?? 0;
-  const todayCompletionPercent =
-    totalTodayCount > 0 ? Math.round((completedTodayCount / totalTodayCount) * 100) : 0;
+  const dueTodayCount =
+    typeof data?.dueTodayCount === "number"
+      ? data.dueTodayCount
+      : Math.max(0, totalTodayCount - completedTodayCount);
 
+  const maxExtensions = data?.maxExtensionsPerMonth ?? 3;
   const remainingExtensions = data
-    ? Math.max(0, data.maxExtensionsPerMonth - data.extensionsUsedThisMonth)
+    ? typeof data.remainingExtensionQuota === "number"
+      ? data.remainingExtensionQuota
+      : Math.max(0, maxExtensions - data.extensionsUsedThisMonth)
+    : 0;
+  const activeMonthPenaltyPoints = data
+    ? typeof data.activeMonthPenaltyPoints === "number"
+      ? data.activeMonthPenaltyPoints
+      : data.activePenaltiesCount
     : 0;
 
-  const latestScore = data?.recentScores?.[0]?.score ?? null;
-  const roundedLatestScore = latestScore !== null ? Math.round(latestScore) : null;
-  const currentBand =
-    typeof data?.bandJourney?.currentBand === "number"
-      ? data.bandJourney.currentBand
-      : latestScore !== null
-        ? estimateBandFromPercent(latestScore)
-        : 5.5;
-  const entryBand =
-    typeof data?.bandJourney?.entryBand === "number"
-      ? data.bandJourney.entryBand
-      : Math.max(4.5, Number((currentBand - 0.5).toFixed(1)));
-  const targetBand =
-    typeof data?.bandJourney?.targetBand === "number"
-      ? data.bandJourney.targetBand
-      : Math.min(9.0, Number((currentBand + 1.0).toFixed(1)));
-  const nextStepBand =
-    targetBand > currentBand
-      ? Number(Math.min(targetBand, currentBand + 0.5).toFixed(1))
-      : targetBand;
-  const bandSpan = targetBand - entryBand;
-  const bandProgressPercent =
-    bandSpan > 0
-      ? Math.min(100, Math.max(0, Math.round(((currentBand - entryBand) / bandSpan) * 100)))
-      : 100;
-  const journeyCourseTitle = data?.bandJourney?.courseTitle;
-
-  const nextLesson = data?.upcomingLessons?.[0] ?? null;
-  const nextLessonStartIso = nextLesson ? nextLesson.startTime || nextLesson.startAt : null;
-  const nextLessonSafeMeetUrl =
-    nextLesson?.meetUrl && isHttpsUrl(nextLesson.meetUrl) ? nextLesson.meetUrl : null;
-
-  const primaryActionHref = data?.todayExercises[0]
-    ? `/student/assignments/${encodeURIComponent(data.todayExercises[0].studentAssignmentId)}`
+  const firstPendingAssignment =
+    sortedTodayExercises.find(
+      (item) => !item.passed && item.status !== "passed" && item.status !== "submitted",
+    ) ?? sortedTodayExercises[0];
+  const primaryActionHref = firstPendingAssignment
+    ? `/student/assignments/${encodeURIComponent(firstPendingAssignment.studentAssignmentId)}`
     : "/student/practice";
-  const primaryActionLabel = data?.todayExercises[0]
-    ? "Làm tiếp bài đang dở"
-    : "Bắt đầu luyện thi";
 
-  const milestoneDateKeys = useMemo(() => {
-    const keys: string[] = [];
-    for (const item of data?.recentScores ?? []) {
-      if (item.submittedAt) {
-        try {
-          keys.push(getZonedDateParts(item.submittedAt).dateKey);
-        } catch {
-          // Ignore unparseable timestamps
-        }
-      }
-    }
-    return keys;
-  }, [data?.recentScores]);
-
-  const skillBands = useMemo(() => {
-    const SKILL_LABELS: Record<string, string> = {
-      listening: "Kỹ năng Nghe",
-      reading: "Kỹ năng Đọc",
-      vocabulary: "Từ vựng",
-      grammar: "Ngữ pháp",
-    };
-
-    const serverSkills = data?.skillAverages ?? [];
-    let rows: Array<{ label: string; band: number; gradedCount?: number }>;
-
-    if (serverSkills.length > 0) {
-      rows = serverSkills.map((item) => ({
-        label: SKILL_LABELS[item.skill] ?? item.skill,
-        band: item.estimatedBand,
-        gradedCount: item.gradedCount,
-      }));
-    } else {
-      const buckets = {
-        listening: [] as number[],
-        reading: [] as number[],
-        vocabulary: [] as number[],
-        grammar: [] as number[],
-      };
-      for (const item of data?.recentScores ?? []) {
-        const band = estimateBandFromPercent(item.score);
-        if (item.exerciseType === "listening") buckets.listening.push(band);
-        else if (item.exerciseType === "reading") buckets.reading.push(band);
-        else if (item.exerciseType === "vocabulary") buckets.vocabulary.push(band);
-        else if (item.exerciseType === "grammar") buckets.grammar.push(band);
-      }
-
-      const avg = (vals: number[]) =>
-        Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1));
-
-      const candidates: Array<{ label: string; band: number; gradedCount?: number }> = [
-        ...(buckets.listening.length > 0
-          ? [{ label: "Kỹ năng Nghe", band: avg(buckets.listening), gradedCount: buckets.listening.length }]
-          : []),
-        ...(buckets.reading.length > 0
-          ? [{ label: "Kỹ năng Đọc", band: avg(buckets.reading), gradedCount: buckets.reading.length }]
-          : []),
-        ...(buckets.vocabulary.length > 0
-          ? [{ label: "Từ vựng", band: avg(buckets.vocabulary), gradedCount: buckets.vocabulary.length }]
-          : []),
-        ...(buckets.grammar.length > 0
-          ? [{ label: "Ngữ pháp", band: avg(buckets.grammar), gradedCount: buckets.grammar.length }]
-          : []),
-      ];
-
-      rows =
-        candidates.length > 0
-          ? candidates
-          : [
-            { label: "Kỹ năng Nghe", band: Number(Math.min(9, currentBand + 0.5).toFixed(1)) },
-            { label: "Kỹ năng Đọc", band: currentBand },
-            { label: "Từ vựng", band: Number(Math.max(4.5, currentBand - 0.5).toFixed(1)) },
-            { label: "Ngữ pháp", band: currentBand },
-          ];
-    }
-
-    let minBand = Infinity;
-    for (const row of rows) {
-      if (row.band < minBand) minBand = row.band;
-    }
-    return rows.map((row) => ({ ...row, isPriority: row.band === minBand }));
-  }, [data?.skillAverages, data?.recentScores, currentBand]);
-
-  const hasRealSkillData =
-    (data?.skillAverages?.length ?? 0) > 0 || (data?.recentScores?.length ?? 0) > 0;
-  const prioritySkill = hasRealSkillData
-    ? skillBands.find((row) => row.isPriority) ?? null
+  const nextLessonData = data?.nextLesson ?? null;
+  const fallbackFirstLesson = data?.upcomingLessons?.[0] ?? null;
+  const spotlightLesson = nextLessonData ?? fallbackFirstLesson;
+  const spotlightStartIso = spotlightLesson
+    ? spotlightLesson.startTime || spotlightLesson.startAt
     : null;
-  const firstName = getFirstName(user?.fullName);
+  const spotlightSafeMeetUrl =
+    spotlightLesson?.meetUrl && isHttpsUrl(spotlightLesson.meetUrl)
+      ? spotlightLesson.meetUrl
+      : null;
+  const meetUnlocked = Boolean(nextLessonData?.meetUnlocked);
+  const upcomingAfterLessons = (
+    nextLessonData?.upcomingAfter ?? data?.upcomingLessons.slice(1) ?? []
+  ).slice(0, 4);
+
+  const entryBand = data?.bandRoadmap?.entryBand ?? data?.bandJourney?.entryBand ?? null;
+  const currentBand = data?.bandRoadmap?.currentBand ?? data?.bandJourney?.currentBand ?? null;
+  const targetBand = data?.bandRoadmap?.targetBand ?? data?.bandJourney?.targetBand ?? null;
+  const targetMarkerPercent =
+    typeof targetBand === "number" && targetBand > 0
+      ? Math.min(100, Math.max(0, (targetBand / 9) * 100))
+      : null;
+
+  const skillRows = useMemo(() => {
+    const hasRoadmap = Boolean(data?.bandRoadmap);
+    const serverListening =
+      data?.bandRoadmap?.listeningBand ??
+      data?.skillAverages?.find((s) => s.skill === "listening")?.estimatedBand ??
+      null;
+    const serverReading =
+      data?.bandRoadmap?.readingBand ??
+      data?.skillAverages?.find((s) => s.skill === "reading")?.estimatedBand ??
+      null;
+
+    if (hasRoadmap) {
+      return [
+        { key: "listening", label: "Listening", band: serverListening },
+        { key: "reading", label: "Reading", band: serverReading },
+      ];
+    }
+
+    const derived: Array<{ key: string; label: string; band: number | null }> = [];
+    for (const s of data?.skillAverages ?? []) {
+      derived.push({
+        key: s.skill,
+        label: getExerciseTypeLabel(s.skill),
+        band: s.estimatedBand,
+      });
+    }
+    return derived;
+  }, [data?.bandRoadmap, data?.skillAverages]);
 
   return (
     <div className="space-y-6">
-      {/* Brand Identity 2.0 Greeting Bar (Page 7): Light 300 lead + SemiBold 600 focus, 1 single Iris primary button */}
-      <header
-        data-enter
-        className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
-      >
-        <div>
-          <h1 className="text-[28px] leading-[38px] font-light tracking-[-0.01em] text-black sm:text-[34px] sm:leading-[44px] dark:text-white">
-            Chào {firstName},{" "}
-            <strong className="font-semibold">hôm nay làm một bước nữa.</strong>
-          </h1>
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-          <Link
-            href={primaryActionHref}
-            className={buttonVariants({ variant: "primary", size: "md" })}
-          >
-            <span>{primaryActionLabel}</span>
-            <ArrowRight className="h-4 w-4" aria-hidden={true} />
-          </Link>
-        </div>
-      </header>
-
       <QueryState
         isLoading={dashboardQuery.isLoading}
         isError={dashboardQuery.isError}
@@ -222,159 +155,130 @@ export default function StudentDashboardPage() {
       >
         {data ? (
           <div className="space-y-6">
-            {/* Row 1 (Page 7 signature layout): Band Staircase Card + Pure Ink Next Lesson Card */}
-            <div className="grid gap-5 lg:grid-cols-12">
+            {/* Row 1: Dark Hero Card + StudyStreakHeatmapCard */}
+            <div className="grid gap-5 lg:grid-cols-2">
               <section
-                aria-label="Lộ trình Band điểm"
-                className="lms-card justify-between gap-5 lg:col-span-8"
+                aria-label="Tổng quan hôm nay"
+                className="rise-chamfer-32 relative flex flex-col justify-between gap-6 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white sm:p-8"
               >
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <div>
-                    <h2 className="text-xl leading-[30px] font-semibold tracking-[-0.01em] text-black dark:text-white">
-                      Lộ trình đến band {targetBand.toFixed(1)}
-                    </h2>
-                    {journeyCourseTitle ? (
-                      <p className="text-xs text-[#66636F] dark:text-[#A5A2B2]">{journeyCourseTitle}</p>
-                    ) : null}
-                  </div>
-                  <span className="text-xs font-medium text-[#66636F] dark:text-[#A5A2B2]">
-                    {totalTodayCount > 0
-                      ? `Hôm nay: ${completedTodayCount}/${totalTodayCount} bài (${todayCompletionPercent}%)`
-                      : roundedLatestScore !== null
-                        ? `Bài gần nhất: ${roundedLatestScore}%`
-                        : `Chặng ${currentBand.toFixed(1)} → ${targetBand.toFixed(1)}`}
-                  </span>
-                </div>
+                <div
+                  aria-hidden={true}
+                  className="pointer-events-none absolute -right-14 -bottom-14 h-40 w-40 rotate-45 bg-[#5538EE]/30"
+                />
+                <div
+                  aria-hidden={true}
+                  className="pointer-events-none absolute right-0 bottom-0 h-1.5 w-28 bg-[#5538EE]"
+                />
 
-                {/* Iconic 4-Step Ascending Band Staircase (Page 7) — once-on-load rising entrance */}
-                <div className="grid grid-cols-2 items-end gap-3 pt-2 sm:grid-cols-4">
-                  <div
-                    className="rise-chamfer-sm rise-stair-step flex h-20 flex-col justify-between bg-black p-3.5 text-white"
-                    style={{ "--stair-delay": "0ms" } as CSSProperties}
-                  >
-                    <span className="text-xl font-semibold tabular-nums">{entryBand.toFixed(1)}</span>
-                    <span className="text-xs text-[#C9C7D1]">Đầu vào ✓</span>
-                  </div>
-                  <div
-                    className="rise-chamfer-sm rise-stair-step flex h-28 flex-col justify-between bg-[#5538EE] p-3.5 text-white"
-                    style={{ "--stair-delay": "70ms" } as CSSProperties}
-                  >
-                    <span className="text-xl font-semibold tabular-nums">{currentBand.toFixed(1)}</span>
-                    <span className="text-xs text-[#ECE9FD]">Đang ở đây</span>
-                  </div>
-                  <div
-                    className="rise-chamfer-sm rise-stair-step flex h-34 flex-col justify-between bg-[#E2E0E8] p-3.5 text-black dark:bg-[#2B2936] dark:text-white"
-                    style={{ "--stair-delay": "140ms" } as CSSProperties}
-                  >
-                    <span className="text-xl font-semibold tabular-nums">{nextStepBand.toFixed(1)}</span>
-                    <span className="text-xs text-[#47454F] dark:text-[#C9C7D1]">Chặng kế</span>
-                  </div>
-                  <div
-                    className="rise-chamfer-sm rise-stair-step flex h-40 flex-col justify-between bg-[#ECE9FD] p-3.5 text-black dark:bg-[#22202B] dark:text-white"
-                    style={{ "--stair-delay": "210ms" } as CSSProperties}
-                  >
-                    <span className="text-xl font-semibold tabular-nums">{targetBand.toFixed(1)}</span>
-                    <span className="text-xs text-[#3A22C4] dark:text-[#A998FF]">Mục tiêu</span>
-                  </div>
-                </div>
-
-                {/* Iris Mist Priority-Skill Recommendation + Band Journey Progress Track (Page 7) */}
-                <div className="space-y-2.5 rounded-[2px] bg-[#ECE9FD] px-4 py-3 dark:bg-[#5538EE]/20">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-[#3A22C4] dark:text-[#A998FF]">
-                      {prioritySkill && currentBand < targetBand
-                        ? `Gợi ý ưu tiên: tập trung luyện thêm ${prioritySkill.label} (band ${prioritySkill.band.toFixed(1)}), kỹ năng đang cách mục tiêu ${targetBand.toFixed(1)} xa nhất.`
-                        : currentBand >= targetBand && roundedLatestScore !== null
-                          ? `Bạn đã chạm mốc mục tiêu band ${targetBand.toFixed(1)} (bài gần nhất ${roundedLatestScore}%) — duy trì luyện đề để giữ phong độ.`
-                          : "Hoàn thành bài tập đầu tiên để hệ thống phân tích điểm mạnh và kỹ năng cần ưu tiên."}
-                    </span>
-                    <span className="shrink-0 font-semibold text-[#3A22C4] tabular-nums dark:text-[#A998FF]">
-                      Tiến độ lộ trình: {bandProgressPercent}%
+                <div className="relative space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <RiseLogo size="sm" tone="light" />
+                    <span className="text-xs font-medium text-[#C9C7D1]">
+                      {formatVnDate(nowMs)} · GMT+7
                     </span>
                   </div>
-                  <div className="h-2 w-full bg-[#E2E0E8] dark:bg-[#2B2936]" aria-hidden="true">
-                    {bandProgressPercent > 0 ? (
-                      <div
-                        className="rise-progress-diagonal rise-bar-fill h-full bg-[#5538EE] dark:bg-[#A998FF]"
-                        style={{ width: `${bandProgressPercent}%`, "--bar-delay": "260ms" } as CSSProperties}
+
+                  <div className="space-y-2">
+                    <h1 className="text-[28px] leading-[36px] font-semibold tracking-[-0.02em] text-white sm:text-[34px] sm:leading-[42px]">
+                      Chào {firstName}, hôm nay còn {dueTodayCount} bài.
+                    </h1>
+                    <p className="text-sm text-[#C9C7D1]">
+                      {totalTodayCount > 0
+                        ? `Bạn đã hoàn thành ${completedTodayCount}/${totalTodayCount} bài được giao hôm nay.`
+                        : "Hôm nay chưa có bài tập đến hạn. Bạn có thể tự luyện đề CBT để giữ nhịp."}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <Link
+                      href={primaryActionHref}
+                      className="rise-chamfer-btn rise-chamfer-btn--primary rise-chamfer-8 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-none px-5 py-2.5 text-sm font-medium text-white no-underline"
+                    >
+                      <span>Làm bài tiếp</span>
+                      <ArrowRight className="h-4 w-4" aria-hidden={true} />
+                    </Link>
+
+                    <Link
+                      href="/student/extensions"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-none border border-white/25 bg-white/5 px-3.5 py-2 text-xs font-medium text-white no-underline transition-colors hover:bg-white/15"
+                    >
+                      <Clock className="h-3.5 w-3.5 text-[#A998FF]" aria-hidden={true} />
+                      <span>
+                        Còn {remainingExtensions} / {maxExtensions} lượt gia hạn
+                      </span>
+                    </Link>
+
+                    <Link
+                      href="/student/penalties"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-none border border-white/25 bg-white/5 px-3.5 py-2 text-xs font-medium text-white no-underline transition-colors hover:bg-white/15"
+                    >
+                      <ShieldAlert
+                        className={
+                          activeMonthPenaltyPoints > 0
+                            ? "h-3.5 w-3.5 text-[#FF9389]"
+                            : "h-3.5 w-3.5 text-[#C9C7D1]"
+                        }
+                        aria-hidden={true}
                       />
-                    ) : null}
+                      <span>{activeMonthPenaltyPoints} điểm phạt</span>
+                    </Link>
                   </div>
                 </div>
+
+                <dl className="relative grid grid-cols-3 gap-4 border-t border-white/15 pt-4">
+                  <div>
+                    <dt className="text-[11px] uppercase tracking-[0.06em] text-[#C9C7D1]">
+                      Còn hôm nay
+                    </dt>
+                    <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-white">
+                      {dueTodayCount}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] uppercase tracking-[0.06em] text-[#C9C7D1]">
+                      Đã xong
+                    </dt>
+                    <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-white">
+                      {completedTodayCount}/{totalTodayCount}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] uppercase tracking-[0.06em] text-[#C9C7D1]">
+                      Thông báo
+                    </dt>
+                    <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-white">
+                      <Link
+                        href="/student/notifications"
+                        className="text-white no-underline hover:text-[#A998FF]"
+                      >
+                        {data.unreadNotificationsCount}
+                      </Link>
+                    </dd>
+                  </div>
+                </dl>
               </section>
 
-              {/* Pure Ink (#000000) Next Lesson Spotlight Card (Page 7) */}
-              <section
-                aria-label="Buổi học tiếp theo"
-                className="lms-card rise-chamfer-ink justify-between gap-5 lg:col-span-4"
-              >
-                <div className="space-y-3">
-                  <p className="text-sm font-semibold text-white">Buổi học tiếp theo</p>
-                  {nextLesson ? (
-                    <div className="space-y-1.5">
-                      <p className="text-[40px] leading-[48px] font-light tracking-[-0.03em] text-white tabular-nums">
-                        {nextLessonStartIso && !Number.isNaN(Date.parse(nextLessonStartIso))
-                          ? formatVnTime(nextLessonStartIso)
-                          : "Sắp mở"}
-                      </p>
-                      <p className="text-sm font-medium text-[#ECE9FD]">
-                        {nextLessonStartIso && !Number.isNaN(Date.parse(nextLessonStartIso))
-                          ? `${formatVnDate(nextLessonStartIso)} · `
-                          : ""}
-                        {nextLesson.title}
-                      </p>
-                      <p className="text-xs text-[#C9C7D1]">
-                        {nextLesson.teacherName ? `Giáo viên: ${nextLesson.teacherName}` : "Lớp học trực tuyến RISE IELTS"}
-                        {nextLesson.courseTitle ? ` · ${nextLesson.courseTitle}` : ""}
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      <p className="text-2xl font-light text-white">Chưa có lịch mới</p>
-                      <p className="text-xs text-[#C9C7D1]">
-                        Kiểm tra lịch tuần hoặc luyện đề CBT trong lúc chờ buổi học tiếp theo.
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {nextLessonSafeMeetUrl ? (
-                  <a
-                    href={nextLessonSafeMeetUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rise-chamfer-btn rise-chamfer-btn--white inline-flex min-h-[44px] w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium no-underline"
-                  >
-                    <span>Vào lớp Google Meet</span>
-                    <ExternalLink className="h-4 w-4" aria-hidden={true} />
-                  </a>
-                ) : (
-                  <Link
-                    href="/student/calendar"
-                    className="rise-chamfer-btn rise-chamfer-btn--white inline-flex min-h-[44px] w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium no-underline"
-                  >
-                    <span>Xem lịch học</span>
-                    <ArrowRight className="h-4 w-4" aria-hidden={true} />
-                  </Link>
-                )}
-              </section>
+              <StudyStreakHeatmapCard
+                streakSummaryFallback={data.streakSummary}
+                calendarHref="/student/calendar"
+              />
             </div>
 
             {overdueTodayCount > 0 || data.activePenaltiesCount > 0 ? (
               <div
                 role="alert"
-                className="lms-card flex flex-col gap-3 border-l-4 border-[#B3261E] bg-[#FCE9E7] px-5 py-4 text-black sm:flex-row sm:items-center sm:justify-between dark:border-[#FF9389] dark:bg-[#B3261E]/25 dark:text-white"
+                className="flex flex-col gap-3 rounded-none border border-[var(--border-subtle)] border-l-4 border-l-[var(--semantic-error)] bg-[var(--semantic-error-bg)] px-5 py-4 text-[var(--text-primary)] sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="flex items-start gap-2.5">
                   <AlertTriangle
-                    className="mt-0.5 h-4 w-4 shrink-0 text-[#B3261E] dark:text-[#FF9389]"
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[var(--semantic-error)]"
                     aria-hidden={true}
                   />
                   <div className="space-y-0.5 text-sm">
-                    <p className="font-semibold text-[#B3261E] dark:text-[#FF9389]">
+                    <p className="font-semibold text-[var(--semantic-error)]">
                       Cảnh báo hạn nộp &amp; kỷ luật học tập
                     </p>
-                    <p className="text-xs text-[#47454F] dark:text-[#C9C7D1]">
+                    <p className="text-xs text-[var(--text-secondary)]">
                       {overdueTodayCount > 0
                         ? `Có ${overdueTodayCount} bài tập hôm nay đã quá hạn. `
                         : ""}
@@ -401,277 +305,367 @@ export default function StudentDashboardPage() {
               </div>
             ) : null}
 
-            {/* 4 KPI Strip — Flat White 16px-chamfered cards */}
-            <section aria-label="Chỉ số học tập chính" className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              <article className="lms-card lms-card-interactive justify-between gap-2 p-5">
-                <div className="flex items-center justify-between text-xs font-medium text-[#66636F] dark:text-[#A5A2B2]">
-                  <span>Bài tập hôm nay</span>
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
+            {/* Row 2: Việc cần làm + Dark Buổi học tiếp theo */}
+            <div className="grid gap-5 lg:grid-cols-12">
+              <section
+                aria-labelledby="today-exercises-heading"
+                className="rise-chamfer-16 flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)] lg:col-span-7"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+                  <h2
+                    id="today-exercises-heading"
+                    className="text-lg font-semibold tracking-[-0.01em] text-[var(--text-primary)]"
+                  >
+                    Việc cần làm
+                  </h2>
+                  <Link
+                    href="/student/assignments"
+                    className="rise-link text-xs font-medium text-[var(--accent-primary)] hover:underline"
+                  >
+                    Xem tất cả →
+                  </Link>
                 </div>
-                <p className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] tabular-nums">
-                  <AnimatedCount value={data.todayExercises.length} suffix=" bài" />
-                </p>
-                <Link
-                  href="/student/assignments"
-                  className="rise-link inline-flex w-fit max-w-full items-center gap-1 text-xs font-medium text-[#5538EE] dark:text-[#A998FF]"
-                >
-                  <span className="truncate">Mở danh sách bài tập</span>
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
-                </Link>
-              </article>
 
-              <article className="lms-card lms-card-interactive justify-between gap-2 p-5">
-                <div className="flex items-center justify-between text-xs font-medium text-[#66636F] dark:text-[#A5A2B2]">
-                  <span>Hạn mức gia hạn</span>
-                  <Clock className="h-4 w-4 shrink-0 text-[#47454F] dark:text-[#C9C7D1]" aria-hidden={true} />
-                </div>
-                <p className="text-2xl leading-[38px] font-semibold tracking-[-0.01em] tabular-nums">
-                  <AnimatedCount
-                    prefix="Còn "
-                    value={remainingExtensions}
-                    suffix={` / ${data.maxExtensionsPerMonth} lượt`}
-                  />
-                </p>
-                <Link
-                  href="/student/extensions"
-                  className="rise-link inline-flex w-fit max-w-full items-center gap-1 text-xs font-medium text-[#47454F] hover:text-[#5538EE] dark:text-[#C9C7D1] dark:hover:text-[#A998FF]"
-                >
-                  <span className="truncate">Đã dùng {data.extensionsUsedThisMonth} lượt trong tháng</span>
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
-                </Link>
-              </article>
-
-              <article className="lms-card lms-card-interactive justify-between gap-2 p-5">
-                <div className="flex items-center justify-between text-xs font-medium text-[#66636F] dark:text-[#A5A2B2]">
-                  <span>Điểm phạt hiệu lực</span>
-                  <ShieldAlert
-                    className={`h-4 w-4 shrink-0 ${
-                      data.activePenaltiesCount > 0
-                        ? "text-[#B3261E] dark:text-[#FF9389]"
-                        : "text-[#47454F] dark:text-[#C9C7D1]"
-                    }`}
-                    aria-hidden={true}
-                  />
-                </div>
-                <p className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] tabular-nums">
-                  <AnimatedCount value={data.activePenaltiesCount} />
-                </p>
-                <Link
-                  href="/student/penalties"
-                  className="rise-link inline-flex w-fit max-w-full items-center gap-1 text-xs font-medium text-[#47454F] hover:text-[#5538EE] dark:text-[#C9C7D1] dark:hover:text-[#A998FF]"
-                >
-                  <span className="truncate">Xem lịch sử điểm phạt</span>
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
-                </Link>
-              </article>
-
-              <article className="lms-card lms-card-interactive justify-between gap-2 p-5">
-                <div className="flex items-center justify-between text-xs font-medium text-[#66636F] dark:text-[#A5A2B2]">
-                  <span>Thông báo chưa đọc</span>
-                  <Bell className="h-4 w-4 shrink-0 text-[#47454F] dark:text-[#C9C7D1]" aria-hidden={true} />
-                </div>
-                <p className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] tabular-nums">
-                  <AnimatedCount value={data.unreadNotificationsCount} />
-                </p>
-                <Link
-                  href="/student/notifications"
-                  className="rise-link inline-flex w-fit max-w-full items-center gap-1 text-xs font-medium text-[#47454F] hover:text-[#5538EE] dark:text-[#C9C7D1] dark:hover:text-[#A998FF]"
-                >
-                  <span className="truncate">Đi tới hộp thông báo</span>
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
-                </Link>
-              </article>
-            </section>
-
-            {/* Study Streak Heatmap — Rise Iris Brand 2.0 */}
-            <StudyStreakHeatmap
-              todayKey={todayKey}
-              milestoneDateKeys={milestoneDateKeys}
-              hasCompletedToday={completedTodayCount > 0}
-              continueHref={primaryActionHref}
-            />
-
-            {/* Row 2: Today's Tasks + Skill Band Bars & Recent Scores */}
-            <div className="grid gap-6 lg:grid-cols-12">
-              <div className="space-y-6 lg:col-span-7">
-                <section aria-labelledby="today-exercises-heading" className="space-y-3">
-                  <div className="flex items-center justify-between gap-2 border-b border-[#E2E0E8] pb-2.5 dark:border-[#2B2936]">
-                    <h2 id="today-exercises-heading" className="text-xl leading-[30px] font-semibold tracking-[-0.01em]">
-                      Việc cần làm hôm nay
-                    </h2>
-                    <Link
-                      href="/student/assignments"
-                      className="rise-link text-xs font-medium text-[#5538EE] dark:text-[#A998FF]"
-                    >
-                      Xem tất cả →
-                    </Link>
-                  </div>
-                  {data.todayExercises.length === 0 ? (
-                    <div className="lms-card text-sm text-[#47454F] dark:text-[#C9C7D1]">
-                      Không có bài tập nào được giao trong ngày hôm nay.
+                {data.todayDailyGoals && data.todayDailyGoals.length > 0 ? (
+                  <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3.5">
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                      <Target className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden={true} />
+                      <span>Mục tiêu hôm nay</span>
                     </div>
-                  ) : (
-                    <div className="space-y-4">
-                      {data.todayExercises.map((item) => (
-                        <AssignmentCard
-                          key={item.studentAssignmentId}
-                          item={item}
-                          nowMs={nowMs}
-                        />
+                    <ul className="space-y-1.5">
+                      {data.todayDailyGoals.map((goal) => (
+                        <li
+                          key={goal.id}
+                          className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]"
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <CheckCircle2
+                              className={
+                                goal.completed
+                                  ? "h-3.5 w-3.5 shrink-0 text-[var(--semantic-pass)]"
+                                  : "h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+                              }
+                              aria-hidden={true}
+                            />
+                            <span
+                              className={
+                                goal.completed
+                                  ? "line-through text-[var(--text-muted)]"
+                                  : "font-medium text-[var(--text-primary)]"
+                              }
+                            >
+                              {goal.title}
+                            </span>
+                          </span>
+                          {typeof goal.targetValue === "number" ? (
+                            <span className="shrink-0 font-semibold tabular-nums text-[var(--text-primary)]">
+                              {goal.progressValue ?? 0}/{goal.targetValue}
+                            </span>
+                          ) : null}
+                        </li>
                       ))}
-                    </div>
-                  )}
-                </section>
+                    </ul>
+                  </div>
+                ) : null}
 
-                <section aria-labelledby="upcoming-lessons-heading" className="space-y-3">
-                  <div className="flex items-center justify-between gap-2 border-b border-[#E2E0E8] pb-2.5 dark:border-[#2B2936]">
-                    <h2
-                      id="upcoming-lessons-heading"
-                      className="flex items-center gap-2 text-xl leading-[30px] font-semibold tracking-[-0.01em]"
-                    >
-                      <CalendarDays className="h-5 w-5 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
-                      Buổi học trực tuyến sắp tới
+                {sortedTodayExercises.length === 0 ? (
+                  <div className="rounded-none border border-dashed border-[var(--border-subtle)] p-5 text-sm text-[var(--text-secondary)]">
+                    Không có bài tập nào được giao trong ngày hôm nay.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {sortedTodayExercises.map((item) => (
+                      <AssignmentCard
+                        key={item.studentAssignmentId}
+                        item={item}
+                        nowMs={nowMs}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section
+                aria-label="Buổi học tiếp theo"
+                className="rise-chamfer-32 flex flex-col justify-between gap-5 rounded-none bg-[var(--night-card)] p-6 text-white lg:col-span-5"
+              >
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-lg font-semibold tracking-[-0.01em] text-white">
+                      Buổi học tiếp theo
                     </h2>
                     <Link
                       href="/student/calendar"
-                      className="rise-link text-xs font-medium text-[#5538EE] dark:text-[#A998FF]"
+                      className="text-xs font-medium text-[#A998FF] hover:underline"
                     >
                       Mở lịch học →
                     </Link>
                   </div>
-                  {data.upcomingLessons.length === 0 ? (
-                    <div className="lms-card text-sm text-[#47454F] dark:text-[#C9C7D1]">
-                      Chưa có buổi học nào sắp diễn ra.
+
+                  {spotlightLesson ? (
+                    <div className="space-y-3 border-b border-white/15 pb-4">
+                      <div>
+                        <p className="text-[36px] leading-[42px] font-light tracking-[-0.03em] text-white tabular-nums">
+                          {spotlightStartIso && !Number.isNaN(Date.parse(spotlightStartIso))
+                            ? formatVnTime(spotlightStartIso)
+                            : "Sắp mở"}
+                        </p>
+                        <p className="mt-1 text-sm font-medium text-[#ECE9FD]">
+                          {spotlightStartIso && !Number.isNaN(Date.parse(spotlightStartIso))
+                            ? `${formatVnDate(spotlightStartIso)} · `
+                            : ""}
+                          {spotlightLesson.title}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[#C9C7D1]">
+                          {spotlightLesson.teacherName
+                            ? `Giáo viên: ${spotlightLesson.teacherName}`
+                            : "Lớp học trực tuyến RISE IELTS"}
+                          {spotlightLesson.courseTitle ? ` · ${spotlightLesson.courseTitle}` : ""}
+                        </p>
+                      </div>
+
+                      {spotlightLesson.meetUrl && !spotlightSafeMeetUrl ? (
+                        <p className="flex items-center gap-1.5 text-xs text-[#F2BD55]">
+                          <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+                          Liên kết Google Meet bị chặn do không đúng định dạng HTTPS an toàn.
+                        </p>
+                      ) : meetUnlocked && spotlightSafeMeetUrl ? (
+                        <a
+                          href={spotlightSafeMeetUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rise-chamfer-btn rise-chamfer-btn--white inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-none px-4 py-2.5 text-sm font-medium no-underline"
+                        >
+                          <span>Vào lớp Google Meet</span>
+                          <ExternalLink className="h-4 w-4" aria-hidden={true} />
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex min-h-[44px] w-full cursor-not-allowed items-center justify-center gap-2 rounded-none border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-medium text-[#C9C7D1]"
+                        >
+                          <Lock className="h-4 w-4 shrink-0" aria-hidden={true} />
+                          <span>Mở trước giờ học 15 phút</span>
+                        </button>
+                      )}
                     </div>
                   ) : (
-                    <div className="space-y-4">
-                      {data.upcomingLessons.slice(0, 3).map((lesson) => (
-                        <LessonCard key={lesson.id} lesson={lesson} />
-                      ))}
+                    <div className="space-y-1.5 border-b border-white/15 pb-4">
+                      <p className="text-2xl font-light text-white">Chưa có lịch mới</p>
+                      <p className="text-xs text-[#C9C7D1]">
+                        Kiểm tra lịch học hoặc luyện đề CBT trong lúc chờ buổi học tiếp theo.
+                      </p>
                     </div>
                   )}
-                </section>
-              </div>
 
-              <div className="space-y-6 lg:col-span-5">
-                {/* Skill Band Bar Card (Page 7): Scale 0-9, Rise Iris marks the priority skill */}
-                <section aria-labelledby="skill-bands-heading" className="lms-card gap-4">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <h2
-                      id="skill-bands-heading"
-                      className="text-xl leading-[30px] font-semibold tracking-[-0.01em]"
-                    >
-                      Band theo kỹ năng, mục tiêu {targetBand.toFixed(1)}
-                    </h2>
-                  </div>
-
-                  <div className="space-y-3.5">
-                    {skillBands.map((row, idx) => (
-                      <div key={row.label} className="grid grid-cols-[100px_1fr_36px] items-center gap-3 text-sm">
-                        <span className="font-medium text-[#47454F] dark:text-[#C9C7D1]">
-                          {row.label}
-                        </span>
-                        <div className="h-2 w-full bg-[#E2E0E8] dark:bg-[#2B2936]">
-                          <div
-                            className={`rise-bar-fill h-full ${row.isPriority
-                              ? "rise-progress-diagonal bg-[#5538EE] dark:bg-[#A998FF]"
-                              : "bg-black dark:bg-white"
-                              }`}
-                            style={{
-                              width: `${Math.min(100, Math.round((row.band / 9) * 100))}%`,
-                              "--bar-delay": `${100 + idx * 65}ms`,
-                            } as CSSProperties}
-                          />
-                        </div>
-                        <span
-                          className={`text-right font-semibold tabular-nums ${row.isPriority ? "text-[#5538EE] dark:text-[#A998FF]" : "text-black dark:text-white"
-                            }`}
-                        >
-                          {row.band.toFixed(1)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-
-                <section aria-labelledby="recent-scores-heading" className="space-y-3">
-                  <div className="border-b border-[#E2E0E8] pb-2.5 dark:border-[#2B2936]">
-                    <h2
-                      id="recent-scores-heading"
-                      className="flex items-center gap-2 text-xl leading-[30px] font-semibold tracking-[-0.01em]"
-                    >
-                      <Award className="h-5 w-5 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
-                      Điểm gần đây
-                    </h2>
-                  </div>
-                  {!data.recentScores || data.recentScores.length === 0 ? (
-                    <div className="lms-card text-sm text-[#47454F] dark:text-[#C9C7D1]">
-                      Chưa có bài nộp nào được chấm điểm.
-                    </div>
-                  ) : (
-                    <ul className="space-y-3.5">
-                      {data.recentScores.map((scoreItem) => {
-                        const scoreThreshold = scoreItem.passThreshold ?? PASS_SCORE_THRESHOLD;
-                        const isItemPassed = scoreItem.passed ?? scoreItem.score >= scoreThreshold;
-                        return (
-                          <li
-                            key={scoreItem.studentAssignmentId}
-                            className="lms-card gap-2 p-5"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 space-y-1">
-                                <span className="inline-flex rounded-[2px] bg-[#ECE9FD] px-2 py-0.5 text-[11px] font-semibold text-[#3A22C4] dark:bg-[#5538EE]/25 dark:text-[#A998FF]">
-                                  {getExerciseTypeLabel(scoreItem.exerciseType).toUpperCase()}
-                                </span>
-                                <p className="truncate text-sm font-semibold text-black dark:text-white">
-                                  {scoreItem.title}
-                                </p>
+                  {upcomingAfterLessons.length > 0 ? (
+                    <div className="space-y-2.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C9C7D1]">
+                        Sau đó
+                      </p>
+                      <ul className="divide-y divide-white/10">
+                        {upcomingAfterLessons.map((lesson) => {
+                          const startIso = lesson.startTime || lesson.startAt;
+                          return (
+                            <li
+                              key={lesson.id}
+                              className="flex items-start justify-between gap-3 py-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-white">{lesson.title}</p>
+                                {lesson.courseTitle ? (
+                                  <p className="truncate text-[#C9C7D1]">{lesson.courseTitle}</p>
+                                ) : null}
                               </div>
-                              <span
-                                className={`rounded-[2px] px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ${isItemPassed
-                                  ? "bg-[#E3F3EC] text-[#0B6E4F] dark:bg-[#0B6E4F]/25 dark:text-[#5FD3A6]"
-                                  : "bg-[#FBF0D9] text-[#855400] dark:bg-[#855400]/28 dark:text-[#F2BD55]"
-                                  }`}
-                              >
-                                {scoreItem.score}%
+                              <span className="shrink-0 text-right font-medium tabular-nums text-[#ECE9FD]">
+                                {startIso && !Number.isNaN(Date.parse(startIso))
+                                  ? `${formatVnDate(startIso)} ${formatVnTime(startIso)}`
+                                  : "—"}
                               </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              </section>
+            </div>
+
+            {/* Row 3: Kết quả gần đây + Lộ trình đến band */}
+            <div className="grid gap-5 lg:grid-cols-2">
+              <section
+                aria-labelledby="recent-scores-heading"
+                className="rise-chamfer-16 flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+                  <h2
+                    id="recent-scores-heading"
+                    className="flex items-center gap-2 text-lg font-semibold tracking-[-0.01em] text-[var(--text-primary)]"
+                  >
+                    <Award className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden={true} />
+                    <span>Kết quả gần đây</span>
+                  </h2>
+                </div>
+
+                {!data.recentScores || data.recentScores.length === 0 ? (
+                  <p className="text-sm text-[var(--text-secondary)]">
+                    Chưa có bài nộp nào được chấm điểm.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[var(--border-subtle)]">
+                    {data.recentScores.map((scoreItem) => {
+                      const scoreThreshold = scoreItem.passThreshold ?? PASS_SCORE_THRESHOLD;
+                      const isItemPassed = scoreItem.passed ?? scoreItem.score >= scoreThreshold;
+                      return (
+                        <li
+                          key={scoreItem.studentAssignmentId}
+                          className="space-y-2 py-3.5 first:pt-0 last:pb-0"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-1">
+                              <span className="inline-flex rounded-none bg-[var(--semantic-info-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--semantic-info)]">
+                                {getExerciseTypeLabel(scoreItem.exerciseType).toUpperCase()}
+                              </span>
+                              <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                                {scoreItem.title}
+                              </p>
                             </div>
-                            <p className="text-xs text-[#47454F] dark:text-[#C9C7D1]">
-                              {isItemPassed
-                                ? `Đạt ngưỡng >= ${scoreThreshold}% · Đã mở đáp án chi tiết`
-                                : `Còn cách ngưỡng mở khóa ${Math.max(1, scoreThreshold - scoreItem.score)}% · Luyện lại ngay`}
-                            </p>
-                            {isItemPassed ? (
-                              <div className="flex items-center gap-3 pt-0.5">
-                                <Link
-                                  href={`/student/assignments/${scoreItem.studentAssignmentId}/review`}
-                                  className="text-xs font-medium text-[#5538EE] underline-offset-4 hover:underline dark:text-[#A998FF]"
-                                >
-                                  Xem đáp án &amp; sửa lỗi →
-                                </Link>
-                                <Link
-                                  href={`/student/assignments/${scoreItem.studentAssignmentId}`}
-                                  className="text-xs font-medium text-[#47454F] underline-offset-4 hover:text-black hover:underline dark:text-[#C9C7D1] dark:hover:text-white"
-                                >
-                                  Làm lại bài tập
-                                </Link>
-                              </div>
-                            ) : (
+                            <span
+                              className={
+                                isItemPassed
+                                  ? "rounded-none bg-[var(--semantic-pass-bg)] px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-[var(--semantic-pass)]"
+                                  : "rounded-none bg-[var(--semantic-warn-bg)] px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-[var(--semantic-warn)]"
+                              }
+                            >
+                              {scoreItem.score}%
+                            </span>
+                          </div>
+                          <p className="text-xs text-[var(--text-secondary)]">
+                            {isItemPassed
+                              ? `Đạt ngưỡng >= ${scoreThreshold}% · Đã mở đáp án chi tiết`
+                              : `Còn cách ngưỡng mở khóa ${Math.max(1, scoreThreshold - scoreItem.score)}% · Luyện lại ngay`}
+                          </p>
+                          {isItemPassed ? (
+                            <div className="flex flex-wrap items-center gap-3">
+                              <Link
+                                href={`/student/assignments/${scoreItem.studentAssignmentId}/review`}
+                                className="text-xs font-medium text-[var(--accent-primary)] underline-offset-4 hover:underline"
+                              >
+                                Xem đáp án &amp; sửa lỗi →
+                              </Link>
                               <Link
                                 href={`/student/assignments/${scoreItem.studentAssignmentId}`}
-                                className="text-xs font-medium text-[#5538EE] underline-offset-4 hover:underline dark:text-[#A998FF]"
+                                className="text-xs font-medium text-[var(--text-secondary)] underline-offset-4 hover:text-[var(--text-primary)] hover:underline"
                               >
-                                Làm lại bài tập →
-                                <span className="sr-only">: {scoreItem.title}</span>
+                                Làm lại bài tập
                               </Link>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </section>
-              </div>
+                            </div>
+                          ) : (
+                            <Link
+                              href={`/student/assignments/${scoreItem.studentAssignmentId}`}
+                              className="text-xs font-medium text-[var(--accent-primary)] underline-offset-4 hover:underline"
+                            >
+                              Làm lại bài tập →
+                              <span className="sr-only">: {scoreItem.title}</span>
+                            </Link>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+
+              <section
+                aria-labelledby="band-roadmap-heading"
+                className="rise-chamfer-16 flex flex-col justify-between gap-5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+                  <h2
+                    id="band-roadmap-heading"
+                    className="text-lg font-semibold tracking-[-0.01em] text-[var(--text-primary)]"
+                  >
+                    Lộ trình đến band{targetBand != null ? ` ${targetBand.toFixed(1)}` : ""}
+                  </h2>
+                  {data.bandJourney?.courseTitle ? (
+                    <span className="text-xs text-[var(--text-muted)]">
+                      {data.bandJourney.courseTitle}
+                    </span>
+                  ) : null}
+                </div>
+
+                {/* Đầu vào -> Hiện tại -> Mục tiêu */}
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] p-3.5">
+                    <p className="text-xs text-[var(--text-muted)]">Đầu vào</p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
+                      {formatBandValue(entryBand)}
+                    </p>
+                  </div>
+                  <div className="rise-chamfer-8 rounded-none bg-[var(--brand-primary)] p-3.5 text-white">
+                    <p className="text-xs text-[#ECE9FD]">Hiện tại</p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-white">
+                      {formatBandValue(currentBand)}
+                    </p>
+                  </div>
+                  <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3.5">
+                    <p className="text-xs text-[var(--accent-primary)]">Mục tiêu</p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
+                      {formatBandValue(targetBand)}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Horizontal bars on 0–9 scale with target marker */}
+                {skillRows.length > 0 ? (
+                  <div className="space-y-4">
+                    {skillRows.map((row) => {
+                      const pct =
+                        typeof row.band === "number" && Number.isFinite(row.band)
+                          ? Math.min(100, Math.max(0, Math.round((row.band / 9) * 100)))
+                          : 0;
+                      return (
+                        <div
+                          key={row.key}
+                          className="grid grid-cols-[90px_1fr_40px] items-center gap-3 text-sm"
+                        >
+                          <span className="font-medium text-[var(--text-secondary)]">
+                            {row.label}
+                          </span>
+                          <div className="relative h-3 w-full bg-[var(--surface-subtle)]">
+                            <div
+                              className="rise-progress-diagonal h-full bg-[var(--brand-primary)]"
+                              style={{ width: `${pct}%` }}
+                            />
+                            {targetMarkerPercent !== null ? (
+                              <span
+                                aria-hidden={true}
+                                title={`Mục tiêu ${targetBand?.toFixed(1)}`}
+                                className="absolute -top-1 bottom-[-4px] w-0.5 bg-[var(--border-strong)]"
+                                style={{ left: `${targetMarkerPercent}%` }}
+                              />
+                            ) : null}
+                          </div>
+                          <span className="text-right font-semibold tabular-nums text-[var(--text-primary)]">
+                            {formatBandValue(row.band)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                    {targetBand != null ? (
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        Thang điểm 0–9 · Vạch dọc đánh dấu mục tiêu band {targetBand.toFixed(1)}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Hoàn thành bài tập đầu tiên để hệ thống ước lượng band theo từng kỹ năng.
+                  </p>
+                )}
+              </section>
             </div>
           </div>
         ) : null}
