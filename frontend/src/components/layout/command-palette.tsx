@@ -4,6 +4,7 @@ import Link from "next/link";
 import {
   ArrowRight,
   Compass,
+  Eye,
   Moon,
   PanelLeft,
   Search,
@@ -19,7 +20,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
-import { useTheme } from "@/components/theme/theme-provider";
+import { useTheme, type ResolvedTheme } from "@/components/theme/theme-provider";
 import {
   isTopOpenDialog,
   pushOpenDialog,
@@ -44,6 +45,7 @@ interface PaletteEntry {
   href?: string;
   onSelect?: () => void;
   isActive?: boolean;
+  themeIcon?: ResolvedTheme;
   kind: "route" | "action";
 }
 
@@ -72,7 +74,7 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [prevOpen, setPrevOpen] = useState(open);
-  const { resolvedTheme, toggleTheme } = useTheme();
+  const { resolvedTheme, setTheme } = useTheme();
 
   if (prevOpen !== open) {
     setPrevOpen(open);
@@ -142,21 +144,24 @@ export function CommandPalette({
       };
     });
 
-    const actionEntries: PaletteEntry[] = [
-      {
-        id: "action:theme",
-        label:
-          resolvedTheme === "dark"
-            ? "Chuyển sang giao diện Sáng"
-            : "Chuyển sang giao diện Tối",
-        group: "Thao tác nhanh",
-        kind: "action",
-        onSelect: () => {
-          toggleTheme();
-          onClose();
-        },
-      },
+    const themeActions: ReadonlyArray<{ value: ResolvedTheme; label: string }> = [
+      { value: "light", label: "Chuyển sang giao diện Sáng" },
+      { value: "dark", label: "Chuyển sang giao diện Tối" },
+      { value: "eye", label: "Chuyển sang giao diện Bảo vệ mắt" },
     ];
+
+    const actionEntries: PaletteEntry[] = themeActions.map((option) => ({
+      id: `action:theme:${option.value}`,
+      label: option.label,
+      group: "Thao tác nhanh",
+      isActive: resolvedTheme === option.value,
+      themeIcon: option.value,
+      kind: "action",
+      onSelect: () => {
+        setTheme(option.value);
+        onClose();
+      },
+    }));
 
     if (onToggleSidebar) {
       actionEntries.push({
@@ -182,7 +187,7 @@ export function CommandPalette({
       const target = normalizeSearchText(`${entry.label} ${entry.group} ${entry.href ?? ""}`);
       return target.includes(q);
     });
-  }, [navItems, pathname, query, resolvedTheme, sidebarCollapsed, toggleTheme, onToggleSidebar, onClose]);
+  }, [navItems, pathname, query, resolvedTheme, sidebarCollapsed, setTheme, onToggleSidebar, onClose]);
 
   const clampedIndex = entries.length > 0 ? Math.min(activeIndex, entries.length - 1) : 0;
 
@@ -336,16 +341,21 @@ export function CommandPalette({
                           )}
                         >
                           <span className="flex items-center gap-2.5 truncate">
-                            {entry.id === "action:theme" ? (
-                              resolvedTheme === "dark" ? (
-                                <Sun className="h-4 w-4 shrink-0" aria-hidden="true" />
-                              ) : (
-                                <Moon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                              )
+                            {entry.themeIcon === "light" ? (
+                              <Sun className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            ) : entry.themeIcon === "dark" ? (
+                              <Moon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            ) : entry.themeIcon === "eye" ? (
+                              <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
                             ) : (
                               <PanelLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
                             )}
                             <span className="truncate">{entry.label}</span>
+                            {entry.isActive ? (
+                              <span className="rounded-none border border-current px-1.5 py-0.5 text-[11px] font-medium">
+                                Hiện tại
+                              </span>
+                            ) : null}
                           </span>
                           <ArrowRight
                             className={cn(

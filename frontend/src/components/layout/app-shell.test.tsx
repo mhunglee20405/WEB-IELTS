@@ -14,6 +14,10 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
   afterEach(() => {
     vi.useRealTimers();
     window.localStorage.removeItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
+    window.localStorage.removeItem("web_ielts_theme");
+    document.documentElement.classList.remove("dark", "eye");
+    delete document.documentElement.dataset.theme;
+    document.documentElement.style.colorScheme = "";
   });
 
   const sampleNavItems: NavItem[] = [
@@ -199,6 +203,39 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
 
     fireEvent.change(paletteInput, { target: { value: "khoa hoc" } });
     expect(screen.getAllByRole("link", { name: /Khóa học/i }).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("exposes direct 3-theme actions (Sáng, Tối, Bảo vệ mắt) in CommandPalette and clears html.dark on eye mode", () => {
+    document.documentElement.classList.add("dark");
+    window.localStorage.setItem("web_ielts_theme", "dark");
+
+    render(
+      <AppShell
+        brandLabel="IELTS Academic LMS"
+        roleLabel="Cổng Giảng viên"
+        navItems={sampleNavItems}
+      >
+        <div>Nội dung</div>
+      </AppShell>,
+    );
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+
+    expect(
+      screen.getByRole("button", { name: /Chuyển sang giao diện Sáng/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Chuyển sang giao diện Tối/i }),
+    ).toBeInTheDocument();
+    const eyeBtn = screen.getByRole("button", {
+      name: /Chuyển sang giao diện Bảo vệ mắt/i,
+    });
+    fireEvent.click(eyeBtn);
+
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(document.documentElement.classList.contains("eye")).toBe(true);
+    expect(document.documentElement.dataset.theme).toBe("eye");
+    expect(window.localStorage.getItem("web_ielts_theme")).toBe("eye");
   });
 });
 
