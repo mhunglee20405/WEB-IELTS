@@ -148,7 +148,29 @@ export default function StudentAssignmentsPage() {
 
   const assignmentsQuery = useQuery({
     queryKey: studentKeys.assignments(activeTab, "all", page),
-    queryFn: () => assignmentsApi.listMine({ tab: activeTab, page, limit: pageLimit }),
+    queryFn: async () => {
+      const first = await assignmentsApi.listMine({
+        tab: activeTab,
+        page,
+        limit: pageLimit,
+      });
+      if (!isOverview || first.totalPages <= 1) {
+        return first;
+      }
+      const allItems = [...first.items];
+      for (let nextPage = 2; nextPage <= first.totalPages; nextPage++) {
+        const next = await assignmentsApi.listMine({
+          tab: activeTab,
+          page: nextPage,
+          limit: pageLimit,
+        });
+        allItems.push(...next.items);
+      }
+      return {
+        ...first,
+        items: allItems,
+      };
+    },
     refetchInterval: 60_000,
   });
 
@@ -179,7 +201,10 @@ export default function StudentAssignmentsPage() {
         overdueItems.push(item);
         continue;
       }
-      if (item.assignedDate === todayKey) {
+      if (
+        item.assignedDate === todayKey ||
+        (item.assignedDate < todayKey && !isPassedOrDone(item))
+      ) {
         todayItems.push(item);
         continue;
       }
@@ -348,7 +373,7 @@ export default function StudentAssignmentsPage() {
                                 className={cn(
                                   "flex h-5 w-5 shrink-0 items-center justify-center rounded-none border",
                                   done
-                                    ? "border-[var(--semantic-pass)] bg-[var(--semantic-pass)] text-white"
+                                    ? "border-[var(--semantic-pass)] bg-[var(--semantic-pass)] text-[var(--surface-card)]"
                                     : "border-[var(--border-strong)] bg-[var(--surface-card)]",
                                 )}
                               >
@@ -402,7 +427,7 @@ export default function StudentAssignmentsPage() {
                               className={cn(
                                 "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-none border",
                                 done
-                                  ? "border-[var(--semantic-pass)] bg-[var(--semantic-pass)] text-white"
+                                  ? "border-[var(--semantic-pass)] bg-[var(--semantic-pass)] text-[var(--surface-card)]"
                                   : "border-[var(--border-strong)] bg-[var(--surface-card)]",
                               )}
                             >

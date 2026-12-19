@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StudentExtensionsPage from "@/app/student/extensions/page";
 import TeacherExtensionsPage from "@/app/teacher/extensions/page";
 import { assignmentsApi, authApi, extensionsApi, systemApi } from "@/lib/api/endpoints";
-import { ApiError } from "@/lib/api/error";
 import type { ExtendableDayOption, ExtensionRequestItem } from "@/lib/api/types";
 
 vi.mock("next/navigation", () => ({
@@ -169,7 +168,8 @@ describe("RISE 4.0 Screen 9 (XinGiaHan Parallel Flow) & Teacher Batch Review", (
       });
     });
 
-    // History badge
+    // History monthly header & badge
+    expect(screen.getByText("Tháng 12/2026 · 1 lần")).toBeInTheDocument();
     expect(screen.getByText("Tự duyệt")).toBeInTheDocument();
   });
 
@@ -228,27 +228,59 @@ describe("RISE 4.0 Screen 9 (XinGiaHan Parallel Flow) & Teacher Batch Review", (
     });
   });
 
-  it("renders a clean empty state instead of an error alert when student has 0 active courses", async () => {
+  it("renders a clean empty state instead of an error alert when student has 0 active courses, and groups history by VN month", async () => {
     vi.spyOn(extensionsApi, "getQuota").mockResolvedValue({
       month: "2026-12",
       used: 0,
       limit: 3,
       remaining: 3,
     });
-    vi.spyOn(extensionsApi, "getExtendableDays").mockRejectedValue(
-      new ApiError({
-        statusCode: 400,
-        code: "NO_ACTIVE_COURSE",
-        message: "Bạn không có khóa học đang hoạt động nào để gia hạn.",
-        requestId: "req-empty",
-      }),
-    );
+    vi.spyOn(extensionsApi, "getExtendableDays").mockResolvedValue([]);
     vi.spyOn(extensionsApi, "listMine").mockResolvedValue({
-      items: [],
+      items: [
+        {
+          id: "ext-nov-1",
+          approvalMode: "AUTO_QUOTA",
+          assignmentTitle: "Reading November Item",
+          courseTitle: "IELTS 6.5 — K12",
+          studentId: "stu-01",
+          reason: "Lý do tháng 11",
+          currentDueAt: "2026-11-28T23:00:00.000Z",
+          requestedDueAt: "2026-11-30T23:00:00.000Z",
+          grantedDueAt: "2026-11-30T23:00:00.000Z",
+          status: "approved",
+          createdAt: "2026-11-28T05:00:00.000Z",
+        },
+        {
+          id: "ext-dec-1",
+          approvalMode: "AUTO_QUOTA",
+          assignmentTitle: "Reading December Item 1",
+          courseTitle: "IELTS 6.5 — K12",
+          studentId: "stu-01",
+          reason: "Lý do tháng 12 lần 1",
+          currentDueAt: "2026-12-05T23:00:00.000Z",
+          requestedDueAt: "2026-12-07T23:00:00.000Z",
+          grantedDueAt: "2026-12-07T23:00:00.000Z",
+          status: "approved",
+          createdAt: "2026-12-05T05:00:00.000Z",
+        },
+        {
+          id: "ext-dec-2",
+          approvalMode: "MANUAL_REVIEW",
+          assignmentTitle: "Reading December Item 2",
+          courseTitle: "IELTS 6.5 — K12",
+          studentId: "stu-01",
+          reason: "Lý do tháng 12 lần 2",
+          currentDueAt: "2026-12-10T23:00:00.000Z",
+          requestedDueAt: "2026-12-12T23:00:00.000Z",
+          status: "pending",
+          createdAt: "2026-12-10T05:00:00.000Z",
+        },
+      ],
       page: 1,
       limit: 20,
-      total: 0,
-      totalPages: 0,
+      total: 3,
+      totalPages: 1,
     });
 
     renderWithQuery(<StudentExtensionsPage />);
@@ -257,6 +289,8 @@ describe("RISE 4.0 Screen 9 (XinGiaHan Parallel Flow) & Teacher Batch Review", (
       await screen.findByText(/Hiện chưa có ngày nào có bài tập hoặc mục tiêu cần gia hạn/i),
     ).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Tháng 12/2026 · 2 lần")).toBeInTheDocument();
+    expect(screen.getByText("Tháng 11/2026 · 1 lần")).toBeInTheDocument();
   });
 
   it("groups pending full-day requests by batchGroupId on /teacher/extensions and supports Duyệt cả ngày + single manual decide", async () => {

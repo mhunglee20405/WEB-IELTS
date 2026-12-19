@@ -316,6 +316,113 @@ describe("RISE 4.0 Screen 4 (DanhSachBai) & Screen 17 (GVGiaoBai)", () => {
     expect(screen.getByText("Reading Past Archive Item")).toBeInTheDocument();
   });
 
+  it("uses contrast-safe checkbox foreground token, keeps extended earlier-day open items visible in today list, and fetches pages > 1 in overview", async () => {
+    const extendedEarlierItem: StudentAssignmentSummary = {
+      studentAssignmentId: "sa-ext-earlier",
+      assignmentId: "asg-ext-earlier",
+      courseId: "crs-01",
+      courseTitle: "IELTS Academic 6.5 — K12",
+      title: "Extended Reading From Day 15",
+      exerciseType: "reading",
+      assignedDate: "2026-12-15",
+      openAt: "2026-12-14T23:00:00.000Z",
+      dueAt: "2026-12-15T23:00:00.000Z",
+      effectiveDueAt: "2026-12-21T23:00:00.000Z",
+      timezone: "Asia/Ho_Chi_Minh",
+      status: "extended",
+      attemptsCount: 0,
+      bestScore: null,
+      passThreshold: 70,
+      passed: false,
+      canAttempt: true,
+      answerReviewUnlocked: false,
+      translationAvailable: false,
+      translationStatus: "not_started",
+      penaltyApplied: false,
+    };
+
+    const page2Item: StudentAssignmentSummary = {
+      studentAssignmentId: "sa-page-2",
+      assignmentId: "asg-page-2",
+      courseId: "crs-01",
+      courseTitle: "IELTS Academic 6.5 — K12",
+      title: "Today Item On Page 2",
+      exerciseType: "listening",
+      assignedDate: "2026-12-19",
+      openAt: "2026-12-18T23:00:00.000Z",
+      dueAt: "2026-12-19T23:00:00.000Z",
+      effectiveDueAt: "2026-12-19T23:00:00.000Z",
+      timezone: "Asia/Ho_Chi_Minh",
+      status: "passed",
+      attemptsCount: 1,
+      bestScore: 92,
+      passThreshold: 70,
+      passed: true,
+      answerReviewUnlocked: true,
+      translationAvailable: false,
+      translationStatus: "not_started",
+      penaltyApplied: false,
+    };
+
+    const listMineSpy = vi
+      .spyOn(assignmentsApi, "listMine")
+      .mockImplementation(async (params) => {
+        if ((params?.page ?? 1) === 1) {
+          return {
+            items: [extendedEarlierItem],
+            page: 1,
+            limit: 100,
+            total: 2,
+            totalPages: 2,
+            counts: {
+              all: 2,
+              today: 1,
+              open: 1,
+              upcoming: 0,
+              passed: 1,
+              failed: 0,
+              overdue: 0,
+            },
+          };
+        }
+        return {
+          items: [page2Item],
+          page: 2,
+          limit: 100,
+          total: 2,
+          totalPages: 2,
+          counts: {
+            all: 2,
+            today: 1,
+            open: 1,
+            upcoming: 0,
+            passed: 1,
+            failed: 0,
+            overdue: 0,
+          },
+        };
+      });
+    vi.spyOn(dailyGoalsApi, "getStudentToday").mockResolvedValue([mockTodayGoals[0]!]);
+
+    const { container } = renderWithQuery(<StudentAssignmentsPage />);
+
+    // Both extended earlier-day item AND page 2 item appear in active hero list
+    expect(await screen.findByText("Extended Reading From Day 15")).toBeInTheDocument();
+    expect(screen.getByText("Today Item On Page 2")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Bài các ngày trước/i })).not.toBeInTheDocument();
+    expect(listMineSpy).toHaveBeenCalledWith(expect.objectContaining({ tab: "all", page: 2, limit: 100 }));
+
+    // Completed checkboxes use contrast-safe text-[var(--surface-card)] instead of text-white
+    const completedCheckboxes = container.querySelectorAll(
+      '[class*="bg-[var(--semantic-pass)]"]',
+    );
+    expect(completedCheckboxes.length).toBeGreaterThanOrEqual(2);
+    completedCheckboxes.forEach((el) => {
+      expect(el.className).toContain("text-[var(--surface-card)]");
+      expect(el.className).not.toContain("text-white");
+    });
+  });
+
   it("renders GVGiaoBai with next-week unscheduled warning banner, Mục tiêu mỗi ngày section + DailyGoalModal create flow, and 3 status groups", async () => {
     const mockCourses: Course[] = [
       {

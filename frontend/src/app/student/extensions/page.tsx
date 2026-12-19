@@ -22,7 +22,7 @@ import {
   StatusBadge,
 } from "@/components/ui";
 import { assignmentsApi, authApi, extensionsApi } from "@/lib/api/endpoints";
-import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
+import { getFriendlyErrorMessage } from "@/lib/api/error";
 import { studentKeys } from "@/lib/api/query-keys";
 import {
   MAX_EXTENSIONS_PER_MONTH,
@@ -160,6 +160,32 @@ function groupHistoryRows(rows: ExtensionRequestItem[]): GroupedHistoryEntry[] {
     });
   }
   return order.map((key) => groups.get(key)!);
+}
+
+interface MonthlyHistorySection {
+  monthKey: string;
+  label: string;
+  entries: GroupedHistoryEntry[];
+}
+
+function groupHistoryByMonth(entries: GroupedHistoryEntry[]): MonthlyHistorySection[] {
+  const byMonth = new Map<string, GroupedHistoryEntry[]>();
+  for (const entry of entries) {
+    const monthKey = getMonthKeyInTimezone(entry.createdAt);
+    const list = byMonth.get(monthKey) ?? [];
+    list.push(entry);
+    byMonth.set(monthKey, list);
+  }
+  return Array.from(byMonth.entries())
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([monthKey, monthEntries]) => {
+      const [yyyy, mm] = monthKey.split("-");
+      return {
+        monthKey,
+        label: mm && yyyy ? `Tháng ${mm}/${yyyy}` : monthKey,
+        entries: monthEntries,
+      };
+    });
 }
 
 interface FullDayExtensionFormProps {
@@ -807,16 +833,7 @@ function ExtensionsContent() {
 
   const extendableDaysQuery = useQuery({
     queryKey: ["student", "extensions", "extendable-days"],
-    queryFn: async () => {
-      try {
-        return await extensionsApi.getExtendableDays();
-      } catch (err) {
-        if (err instanceof ApiError && err.statusCode === 400) {
-          return [];
-        }
-        throw err;
-      }
-    },
+    queryFn: () => extensionsApi.getExtendableDays(),
   });
 
   const extensionsQuery = useQuery({
@@ -844,6 +861,10 @@ function ExtensionsContent() {
     [extensionsQuery.data],
   );
   const historyGroups = useMemo(() => groupHistoryRows(rows), [rows]);
+  const monthlyHistorySections = useMemo(
+    () => groupHistoryByMonth(historyGroups),
+    [historyGroups],
+  );
 
   const monthKey = quotaQuery.data?.month ?? fallbackMonthKey;
   const monthNumber = monthKey.slice(5, 7) || fallbackMonthKey.slice(5, 7);
@@ -1001,86 +1022,104 @@ function ExtensionsContent() {
           isLoading={extensionsQuery.isLoading}
           isError={extensionsQuery.isError}
           error={extensionsQuery.error}
-          isEmpty={historyGroups.length === 0}
+          isEmpty={monthlyHistorySections.length === 0}
           onRetry={() => void extensionsQuery.refetch()}
           loadingLabel="Đang tải lịch sử gia hạn..."
           emptyTitle="Chưa có yêu cầu gia hạn nào"
           emptyDescription="Khi bạn gửi yêu cầu gia hạn cả ngày hoặc bài lẻ, lịch sử và trạng thái duyệt sẽ hiển thị tại đây."
         >
-          <div className="space-y-3">
-            {historyGroups.map((group) => {
-              const isBatch = Boolean(group.batchGroupId);
-              const heading = isBatch
-                ? group.targetDateVn
-                  ? `Gia hạn cả ngày ${formatDateKeyVi(group.targetDateVn)}`
-                  : "Gia hạn cả ngày"
-                : group.items[0]?.assignmentTitle ?? "Gia hạn bài tập";
-              return (
-                <article
-                  key={group.key}
-                  className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4"
-                >
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                          {heading}
-                        </h3>
-                        <MetaTag
-                          variant={group.approvalMode === "MANUAL_REVIEW" ? "warning" : "info"}
-                        >
-                          {group.approvalMode === "MANUAL_REVIEW"
-                            ? "Giảng viên duyệt"
-                            : "Tự duyệt"}
-                        </MetaTag>
-                        <StatusBadge status={group.status} />
-                      </div>
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        Lý do: {group.reason || "Không có ghi chú"}
-                      </p>
-                      {group.decisionNote ? (
-                        <p className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)]">
-                          {group.decisionNote}
-                        </p>
-                      ) : null}
-                    </div>
-                    <p className="shrink-0 text-xs tabular-nums text-[var(--text-muted)]">
-                      Gửi lúc: {formatVnDateTime(group.createdAt)}
-                    </p>
-                  </div>
-
-                  <ul className="mt-3 divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
-                    {group.items.map((item) => (
-                      <li
-                        key={item.id}
-                        className="flex flex-col gap-1 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+          <div className="space-y-5">
+            {monthlyHistorySections.map((section) => (
+              <div key={section.monthKey} className="space-y-2.5">
+                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1.5">
+                  <h3 className="text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                    {section.label} · {section.entries.length} lần
+                  </h3>
+                </div>
+                <div className="space-y-3">
+                  {section.entries.map((group) => {
+                    const isBatch = Boolean(group.batchGroupId);
+                    const heading = isBatch
+                      ? group.targetDateVn
+                        ? `Gia hạn cả ngày ${formatDateKeyVi(group.targetDateVn)}`
+                        : "Gia hạn cả ngày"
+                      : group.items[0]?.assignmentTitle ?? "Gia hạn bài tập";
+                    return (
+                      <article
+                        key={group.key}
+                        className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4"
                       >
-                        <div className="min-w-0">
-                          <span className="font-medium text-[var(--text-primary)]">
-                            {item.assignmentTitle}
-                          </span>
-                          {item.courseTitle ? (
-                            <span className="text-[var(--text-muted)]"> · {item.courseTitle}</span>
-                          ) : null}
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="min-w-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-sm font-semibold text-[var(--text-primary)]">
+                                {heading}
+                              </h4>
+                              <MetaTag
+                                variant={
+                                  group.approvalMode === "MANUAL_REVIEW" ? "warning" : "info"
+                                }
+                              >
+                                {group.approvalMode === "MANUAL_REVIEW"
+                                  ? "Giảng viên duyệt"
+                                  : "Tự duyệt"}
+                              </MetaTag>
+                              <StatusBadge status={group.status} />
+                            </div>
+                            <p className="text-xs text-[var(--text-secondary)]">
+                              Lý do: {group.reason || "Không có ghi chú"}
+                            </p>
+                            {group.decisionNote ? (
+                              <p className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)]">
+                                {group.decisionNote}
+                              </p>
+                            ) : null}
+                          </div>
+                          <p className="shrink-0 text-xs tabular-nums text-[var(--text-muted)]">
+                            Gửi lúc: {formatVnDateTime(group.createdAt)}
+                          </p>
                         </div>
-                        <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
-                          {item.dailyGoalId ? (
-                            "Miễn trừ mục tiêu ngày"
-                          ) : (
-                            <>
-                              {formatVnDateTime(item.currentDueAt)} →{" "}
-                              <strong className="font-semibold text-[var(--accent-primary)]">
-                                {formatVnDateTime(item.grantedDueAt || item.requestedDueAt)}
-                              </strong>
-                            </>
-                          )}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </article>
-              );
-            })}
+
+                        <ul className="mt-3 divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+                          {group.items.map((item) => (
+                            <li
+                              key={item.id}
+                              className="flex flex-col gap-1 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-medium text-[var(--text-primary)]">
+                                  {item.assignmentTitle}
+                                </span>
+                                {item.courseTitle ? (
+                                  <span className="text-[var(--text-muted)]">
+                                    {" "}
+                                    · {item.courseTitle}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
+                                {item.dailyGoalId ? (
+                                  "Miễn trừ mục tiêu ngày"
+                                ) : (
+                                  <>
+                                    {formatVnDateTime(item.currentDueAt)} →{" "}
+                                    <strong className="font-semibold text-[var(--accent-primary)]">
+                                      {formatVnDateTime(
+                                        item.grantedDueAt || item.requestedDueAt,
+                                      )}
+                                    </strong>
+                                  </>
+                                )}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </article>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         </QueryState>
 
