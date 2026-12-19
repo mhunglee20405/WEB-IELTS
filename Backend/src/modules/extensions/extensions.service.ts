@@ -556,11 +556,6 @@ export class ExtensionsService {
             : enrQuery,
         )) || [];
       activeCourseIds = enrollments.map((e) => e.courseId).filter(Boolean);
-      if (activeCourseIds.length === 0) {
-        throw new BadRequestException(
-          'Bạn không có khóa học đang hoạt động nào để gia hạn.',
-        );
-      }
     }
 
     if (activeCourseIds.length === 0) {

@@ -1,37 +1,51 @@
 "use client";
 
-import { canExtendAssignment } from "@/lib/student/assignment-access";
-import { CalendarClock, CheckCircle2, Clock, Send, ShieldAlert } from "lucide-react";
+import {
+  CalendarClock,
+  CalendarDays,
+  CheckCircle2,
+  Clock,
+  Headphones,
+  Languages,
+  Send,
+  ShieldAlert,
+} from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   buttonVariants,
-  DataTable,
+  MetaTag,
   PageHeader,
   Pagination,
   QueryState,
   StatusBadge,
-  type DataTableColumn,
 } from "@/components/ui";
 import { assignmentsApi, authApi, extensionsApi } from "@/lib/api/endpoints";
-import { getFriendlyErrorMessage } from "@/lib/api/error";
+import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 import { studentKeys } from "@/lib/api/query-keys";
 import {
   MAX_EXTENSIONS_PER_MONTH,
+  type ExtendableDayOption,
   type ExtensionRequestItem,
   type StudentAssignmentSummary,
 } from "@/lib/api/types";
+import { canExtendAssignment } from "@/lib/student/assignment-access";
 import { useNowMs } from "@/lib/time/use-now";
 import {
+  formatDateKeyVi,
   formatVnDateTime,
   getMonthKeyInTimezone,
   getZonedDateParts,
 } from "@/lib/time/vn-time";
+import { cn } from "@/lib/utils/cn";
 
-const MAX_EXTENSION_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_EXTENSION_DAYS = 7;
 const MAX_EXTENSION_MS = MAX_EXTENSION_DAYS * DAY_MS;
+const EXTEND_DAY_OPTIONS = [1, 2, 3, 5, 7] as const;
+
+type ExtensionModeTab = "day" | "single";
 
 function formatVnDateTimeLocalValue(input: Date | string | number): string {
   const parts = getZonedDateParts(input, "Asia/Ho_Chi_Minh");
@@ -46,9 +60,7 @@ function formatVnDateTimeLocalValue(input: Date | string | number): string {
 function parseVnDateTimeLocalToUtcMs(localValue: string): number {
   const trimmed = localValue.trim();
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
-  if (!match) {
-    return Number.NaN;
-  }
+  if (!match) return Number.NaN;
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
@@ -64,21 +76,30 @@ function parseVnDateTimeLocalToUtcMs(localValue: string): number {
   ) {
     return Number.NaN;
   }
-  // Asia/Ho_Chi_Minh has a fixed UTC+7 offset with no DST
   return utcShifted.getTime() - 7 * 60 * 60 * 1000;
+}
+
+function getNextMonthResetLabel(monthKey: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return "01 tháng sau";
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const next = new Date(Date.UTC(year, month, 1));
+  const nextMm = String(next.getUTCMonth() + 1).padStart(2, "0");
+  const nextYyyy = next.getUTCFullYear();
+  return `01/${nextMm}/${nextYyyy}`;
+}
+
+function shiftIsoByDays(iso: string, days: number): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  return new Date(ms + days * DAY_MS).toISOString();
 }
 
 function computeDeadlineBoundsForAssignment(
   assignment: StudentAssignmentSummary | null,
   nowMs: number,
-): {
-  currentDueMs: number | null;
-  minDeadlineMs: number;
-  maxDeadlineMs: number | null;
-  minDeadlineLocalValue: string;
-  maxDeadlineLocalValue: string;
-  defaultRequestedLocalValue: string;
-} {
+) {
   const rawDueMs = assignment ? Date.parse(assignment.effectiveDueAt) : Number.NaN;
   const currentDueMs = Number.isNaN(rawDueMs) ? null : rawDueMs;
   const baseFloorMs = currentDueMs !== null ? Math.max(currentDueMs, nowMs) : nowMs;
@@ -103,70 +124,403 @@ function computeDeadlineBoundsForAssignment(
   };
 }
 
-const EXTENSION_COLUMNS: DataTableColumn<ExtensionRequestItem>[] = [
-  {
-    key: "assignment",
-    header: "Bài tập & Khóa học",
-    renderCell: (row) => (
-      <div>
-        <p className="font-semibold text-[#17161C] dark:text-[#F5F5F5]">{row.assignmentTitle}</p>
-        {row.courseTitle ? (
-          <p className="text-xs text-[#66636F] dark:text-[#A39FB0]">{row.courseTitle}</p>
+interface GroupedHistoryEntry {
+  key: string;
+  batchGroupId?: string;
+  targetDateVn?: string;
+  approvalMode: "AUTO_QUOTA" | "MANUAL_REVIEW";
+  status: ExtensionRequestItem["status"];
+  reason: string;
+  decisionNote?: string;
+  createdAt: string;
+  items: ExtensionRequestItem[];
+}
+
+function groupHistoryRows(rows: ExtensionRequestItem[]): GroupedHistoryEntry[] {
+  const groups = new Map<string, GroupedHistoryEntry>();
+  const order: string[] = [];
+  for (const row of rows) {
+    const key = row.batchGroupId ? `batch:${row.batchGroupId}` : `item:${row.id}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.items.push(row);
+      continue;
+    }
+    order.push(key);
+    groups.set(key, {
+      key,
+      batchGroupId: row.batchGroupId,
+      targetDateVn: row.targetDateVn,
+      approvalMode: row.approvalMode === "MANUAL_REVIEW" ? "MANUAL_REVIEW" : "AUTO_QUOTA",
+      status: row.status,
+      reason: row.reason,
+      decisionNote: row.decisionNote,
+      createdAt: row.createdAt,
+      items: [row],
+    });
+  }
+  return order.map((key) => groups.get(key)!);
+}
+
+interface FullDayExtensionFormProps {
+  days: ExtendableDayOption[];
+  remaining: number;
+  todayKey: string;
+}
+
+function FullDayExtensionForm({ days, remaining, todayKey }: FullDayExtensionFormProps) {
+  const queryClient = useQueryClient();
+  const [selectedDateVn, setSelectedDateVn] = useState<string>(days[0]?.dateVn ?? "");
+  const [extendDays, setExtendDays] = useState<number>(1);
+  const [manualMode, setManualMode] = useState(false);
+  const [reason, setReason] = useState("");
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [successBanner, setSuccessBanner] = useState<string | null>(null);
+
+  const effectiveSelectedDate =
+    days.find((d) => d.dateVn === selectedDateVn)?.dateVn ?? days[0]?.dateVn ?? "";
+  const selectedDay = useMemo(
+    () => days.find((d) => d.dateVn === effectiveSelectedDate) ?? null,
+    [days, effectiveSelectedDate],
+  );
+
+  const isManualBranch = remaining === 0 || manualMode;
+
+  const fullDayMutation = useMutation({
+    mutationFn: (payload: Parameters<typeof extensionsApi.requestFullDay>[0]) =>
+      extensionsApi.requestFullDay(payload),
+    onSuccess: async (result) => {
+      setServerError(null);
+      setValidationError(null);
+      setReason("");
+      setManualMode(false);
+      if (result.approvalMode === "AUTO_QUOTA" && result.status === "approved") {
+        setSuccessBanner(
+          `Hệ thống đã tự động duyệt gia hạn cả ngày: cập nhật ${result.updatedAssignmentsCount} bài tập và miễn trừ ${result.waivedDailyGoalsCount} mục tiêu. Còn lại ${result.remainingAutoQuota} lượt tự duyệt tháng này.`,
+        );
+      } else {
+        setSuccessBanner(
+          "Yêu cầu gia hạn cả ngày đã được gửi tới giảng viên xét duyệt. Bạn sẽ nhận thông báo khi giảng viên phản hồi.",
+        );
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["student", "extensions"] }),
+        queryClient.invalidateQueries({ queryKey: studentKeys.profile }),
+        queryClient.invalidateQueries({ queryKey: studentKeys.dashboard }),
+        queryClient.invalidateQueries({ queryKey: ["student", "assignments"] }),
+        queryClient.invalidateQueries({ queryKey: ["student", "daily-goals"] }),
+      ]);
+    },
+    onError: (err) => {
+      setSuccessBanner(null);
+      setServerError(getFriendlyErrorMessage(err));
+    },
+  });
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSuccessBanner(null);
+    setServerError(null);
+
+    if (!selectedDay) {
+      setValidationError("Vui lòng chọn ngày cần gia hạn.");
+      return;
+    }
+
+    const trimmedReason = reason.trim();
+    if (isManualBranch && !trimmedReason) {
+      setValidationError(
+        "Vui lòng nhập lý do xin gia hạn khi gửi yêu cầu tới giảng viên xét duyệt.",
+      );
+      return;
+    }
+    if (trimmedReason.length > 500) {
+      setValidationError("Lý do xin gia hạn không vượt quá 500 ký tự.");
+      return;
+    }
+
+    setValidationError(null);
+    fullDayMutation.mutate({
+      dateVn: selectedDay.dateVn,
+      extendDays,
+      reason: trimmedReason || undefined,
+      requestManualReview: isManualBranch,
+    });
+  };
+
+  if (days.length === 0) {
+    return (
+      <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-center">
+        <CalendarDays
+          className="mx-auto mb-2 h-6 w-6 text-[var(--text-muted)]"
+          aria-hidden={true}
+        />
+        <p className="text-sm font-semibold text-[var(--text-primary)]">
+          Hiện chưa có ngày nào có bài tập hoặc mục tiêu cần gia hạn.
+        </p>
+        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+          Khi bạn có bài tập sắp đến hạn hoặc mục tiêu hằng ngày đang áp dụng, danh sách sẽ xuất hiện tại đây.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <form
+      noValidate
+      onSubmit={handleSubmit}
+      className="rise-chamfer-16 space-y-6 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 sm:p-6"
+      aria-labelledby="full-day-form-heading"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+        <h2
+          id="full-day-form-heading"
+          className="text-[18px] font-semibold text-[var(--text-primary)]"
+        >
+          Xin gia hạn cả ngày
+        </h2>
+        <MetaTag variant={isManualBranch ? "warning" : "info"}>
+          {isManualBranch ? "Giảng viên xét duyệt" : "Tự động duyệt ngay"}
+        </MetaTag>
+      </div>
+
+      {successBanner ? (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-none border border-[var(--border-subtle)] border-l-4 border-l-[var(--semantic-pass)] bg-[var(--semantic-pass-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-pass)] sm:text-sm"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
+          <span>{successBanner}</span>
+        </div>
+      ) : null}
+
+      {validationError || serverError ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-none border border-[var(--border-subtle)] border-l-4 border-l-[var(--semantic-error)] bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-error)] sm:text-sm"
+        >
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
+          <span>{validationError ?? serverError}</span>
+        </div>
+      ) : null}
+
+      {/* Step 1: Chọn ngày cần gia hạn */}
+      <fieldset className="space-y-3">
+        <legend className="text-sm font-semibold text-[var(--text-primary)]">
+          1 · Chọn ngày cần gia hạn
+        </legend>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {days.map((day) => {
+            const active = day.dateVn === selectedDay?.dateVn;
+            const isToday = day.dateVn === todayKey;
+            return (
+              <button
+                key={day.dateVn}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setSelectedDateVn(day.dateVn);
+                  setValidationError(null);
+                }}
+                className={cn(
+                  "flex flex-col items-start gap-1.5 rounded-none border p-3.5 text-left transition-colors",
+                  active
+                    ? "border-[var(--brand-primary)] bg-[var(--surface-muted)]"
+                    : "border-[var(--border-input)] bg-[var(--surface-page)] hover:border-[var(--border-strong)]",
+                )}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className="text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                    {formatDateKeyVi(day.dateVn)}
+                  </span>
+                  {isToday ? <MetaTag variant="accent">Hôm nay</MetaTag> : null}
+                </div>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {day.homeworkItems.length} bài tập · {day.dailyGoalItems.length} mục tiêu ngày
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      {/* Step 2: Gia hạn thêm & Preview table */}
+      <div className="space-y-3">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm font-semibold text-[var(--text-primary)]">
+            2 · Gia hạn thêm
+          </p>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Số ngày gia hạn thêm">
+            {EXTEND_DAY_OPTIONS.map((num) => {
+              const selected = extendDays === num;
+              return (
+                <button
+                  key={num}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setExtendDays(num)}
+                  className={cn(
+                    "min-h-9 rounded-none border px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors",
+                    selected
+                      ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                      : "border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
+                  )}
+                >
+                  +{num} ngày
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {selectedDay ? (
+          <div className="overflow-x-auto rounded-none border border-[var(--border-subtle)]">
+            <table className="w-full border-collapse text-left text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-page)] text-xs font-semibold uppercase tracking-[0.04em] text-[var(--text-secondary)]">
+                  <th className="px-3.5 py-2.5">Hạng mục</th>
+                  <th className="px-3.5 py-2.5">Hạn cũ</th>
+                  <th className="px-3.5 py-2.5">Hạn mới dự kiến</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)] bg-[var(--surface-card)]">
+                {selectedDay.homeworkItems.map((hw) => {
+                  const newIso = shiftIsoByDays(hw.effectiveDeadlineAt, extendDays);
+                  return (
+                    <tr key={hw.studentAssignmentId}>
+                      <td className="px-3.5 py-2.5">
+                        <p className="font-semibold text-[var(--text-primary)]">{hw.title}</p>
+                        <p className="text-xs text-[var(--text-secondary)]">{hw.courseTitle}</p>
+                      </td>
+                      <td className="px-3.5 py-2.5 tabular-nums text-[var(--text-secondary)]">
+                        {formatVnDateTime(hw.effectiveDeadlineAt)}
+                      </td>
+                      <td className="px-3.5 py-2.5 font-semibold tabular-nums text-[var(--accent-primary)]">
+                        {formatVnDateTime(newIso)}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {selectedDay.dailyGoalItems.map((dg) => (
+                  <tr key={dg.dailyGoalId}>
+                    <td className="px-3.5 py-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 rounded-none bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)]">
+                          {dg.type === "DICTATION" ? (
+                            <Headphones className="h-3 w-3" aria-hidden={true} />
+                          ) : (
+                            <Languages className="h-3 w-3" aria-hidden={true} />
+                          )}
+                          {dg.type === "DICTATION" ? "Nghe chép" : "Dịch lại"}
+                        </span>
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {dg.title}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[var(--text-secondary)]">{dg.courseTitle}</p>
+                    </td>
+                    <td className="px-3.5 py-2.5 tabular-nums text-[var(--text-secondary)]">
+                      {formatDateKeyVi(selectedDay.dateVn)}
+                    </td>
+                    <td className="px-3.5 py-2.5 font-semibold text-[var(--semantic-pass)]">
+                      Miễn trừ ngày này
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : null}
       </div>
-    ),
-  },
-  {
-    key: "dates",
-    header: "Mốc hạn nộp (GMT+7)",
-    renderCell: (row) => (
-      <div className="space-y-0.5 text-xs tabular-nums">
-        <p className="text-[#66636F] dark:text-[#A39FB0]">
-          Hạn cũ: <span className="font-medium text-[#17161C] dark:text-[#E2E0E8]">{formatVnDateTime(row.currentDueAt)}</span>
-        </p>
-        <p className="font-semibold text-[#3A22C4] dark:text-[#A998FF]">
-          {row.status === "approved"
-            ? `Hạn mới duyệt: ${formatVnDateTime(row.grantedDueAt || row.requestedDueAt)}`
-            : `Xin dời đến: ${formatVnDateTime(row.requestedDueAt)}`}
-        </p>
-      </div>
-    ),
-  },
-  {
-    key: "reason",
-    header: "Lý do & Ghi nhận",
-    renderCell: (row) => {
-      const isSystemNote = Boolean(row.decisionNote?.startsWith("Hệ thống"));
-      return (
-        <div className="space-y-1 text-xs">
-          <p className="text-[#17161C] dark:text-[#E2E0E8]">{row.reason}</p>
-          {row.decisionNote ? (
-            <p className="rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] px-2.5 py-1.5 text-[#47454F] dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#C9C7D1]">
-              <strong className="font-semibold text-[#17161C] dark:text-[#F5F5F5]">
-                {isSystemNote ? "Tự động:" : "Giảng viên:"}
-              </strong>{" "}
-              {row.decisionNote}
-            </p>
-          ) : null}
-        </div>
-      );
-    },
-  },
-  {
-    key: "status",
-    header: "Trạng thái",
-    renderCell: (row) => (
-      <div className="space-y-1">
-        <StatusBadge status={row.status} />
-        <p className="text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]">
-          Gửi lúc: {formatVnDateTime(row.createdAt)}
-        </p>
-      </div>
-    ),
-  },
-];
 
-interface ExtensionFormProps {
+      {/* Step 3: Lý do & Xác nhận */}
+      <div className="space-y-3">
+        <p className="text-sm font-semibold text-[var(--text-primary)]">
+          3 · Lý do &amp; Xác nhận
+        </p>
+
+        {remaining > 0 ? (
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] sm:text-sm">
+            <input
+              type="checkbox"
+              checked={manualMode}
+              onChange={(e) => {
+                setManualMode(e.target.checked);
+                setValidationError(null);
+              }}
+              className="h-4 w-4 rounded-none accent-[var(--brand-primary)]"
+            />
+            <span>Xin giảng viên xét duyệt thêm (không trừ lượt tự duyệt tháng này)</span>
+          </label>
+        ) : null}
+
+        <div
+          role={isManualBranch ? "note" : "status"}
+          className={cn(
+            "rounded-none border border-[var(--border-subtle)] border-l-4 px-3.5 py-2.5 text-xs sm:text-sm",
+            isManualBranch
+              ? "border-l-[var(--semantic-warn)] bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)]"
+              : "border-l-[var(--semantic-info)] bg-[var(--surface-muted)] text-[var(--accent-primary)]",
+          )}
+        >
+          {remaining === 0
+            ? "Bạn đã dùng hết lượt tự duyệt tháng này. Yêu cầu sẽ được gửi tới giảng viên xét duyệt."
+            : manualMode
+              ? "Yêu cầu này sẽ được gửi tới giảng viên xét duyệt và không trừ lượt tự duyệt."
+              : "Hệ thống duyệt ngay khi còn lượt."}
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="day-ext-reason"
+              className="block text-xs font-medium text-[var(--text-primary)] sm:text-sm"
+            >
+              Lý do xin gia hạn {isManualBranch ? "(bắt buộc)" : "(không bắt buộc)"}
+            </label>
+            <span className="text-xs tabular-nums text-[var(--text-muted)]">
+              {reason.length} / 500
+            </span>
+          </div>
+          <textarea
+            id="day-ext-reason"
+            rows={3}
+            maxLength={500}
+            value={reason}
+            onChange={(e) => {
+              setReason(e.target.value);
+              setValidationError(null);
+            }}
+            placeholder={
+              isManualBranch
+                ? "Nhập lý do cụ thể để giảng viên xét duyệt..."
+                : "Tùy chọn: ghi chú lý do để giảng viên nắm tình hình học tập..."
+            }
+            className="lms-input min-h-[88px] resize-y rounded-none text-sm"
+          />
+        </div>
+
+        <div className="flex justify-end border-t border-[var(--border-subtle)] pt-4">
+          <button
+            type="submit"
+            disabled={fullDayMutation.isPending}
+            className={buttonVariants({ variant: "primary", size: "md" })}
+          >
+            <Send className="h-4 w-4" aria-hidden={true} />
+            {fullDayMutation.isPending
+              ? "Đang gửi yêu cầu..."
+              : isManualBranch
+                ? "Gửi giảng viên xét duyệt"
+                : "Gửi yêu cầu · dùng 1 lượt"}
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+interface SingleAssignmentFormProps {
   eligibleAssignments: StudentAssignmentSummary[];
   initialSelectedId: string;
   usedThisMonth: number;
@@ -174,13 +528,13 @@ interface ExtensionFormProps {
   nowMs: number;
 }
 
-function ExtensionRequestForm({
+function SingleAssignmentExtensionForm({
   eligibleAssignments,
   initialSelectedId,
   usedThisMonth,
   maxPerMonth,
   nowMs,
-}: ExtensionFormProps) {
+}: SingleAssignmentFormProps) {
   const queryClient = useQueryClient();
   const resolvedDefaultId =
     eligibleAssignments.find((a) => a.studentAssignmentId === initialSelectedId)
@@ -188,13 +542,11 @@ function ExtensionRequestForm({
     eligibleAssignments[0]?.studentAssignmentId ??
     "";
 
-  const [selectedAssignmentId, setSelectedAssignmentId] =
-    useState<string>(resolvedDefaultId);
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>(resolvedDefaultId);
   const selectedAssignment = useMemo(
     () =>
-      eligibleAssignments.find(
-        (item) => item.studentAssignmentId === selectedAssignmentId,
-      ) ?? null,
+      eligibleAssignments.find((item) => item.studentAssignmentId === selectedAssignmentId) ??
+      null,
     [eligibleAssignments, selectedAssignmentId],
   );
 
@@ -237,7 +589,7 @@ function ExtensionRequestForm({
       setValidationError(null);
       setReason("");
       setSuccessBanner(
-        "Hệ thống đã tự động duyệt gia hạn và cập nhật hạn nộp mới cho bài tập của bạn. Thông báo đã được gửi tới giảng viên.",
+        "Đã gửi yêu cầu gia hạn bài tập lẻ. Hệ thống đã cập nhật hoặc chuyển tới giảng viên theo hạn mức tháng.",
       );
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["student", "extensions"] }),
@@ -284,13 +636,13 @@ function ExtensionRequestForm({
     }
     if (maxDeadlineMs !== null && requestedMs > maxDeadlineMs) {
       setValidationError(
-        `Hạn nộp mới không được vượt quá ${MAX_EXTENSION_DAYS} ngày kể từ hạn nộp hiện tại (tối đa đến ${formatVnDateTime(new Date(maxDeadlineMs).toISOString())} GMT+7).`,
+        `Hạn nộp mới không được vượt quá ${MAX_EXTENSION_DAYS} ngày kể từ hạn hiện tại.`,
       );
       return;
     }
     const trimmedReason = reason.trim();
     if (trimmedReason.length < 10) {
-      setValidationError("Lý do xin gia hạn cần tối thiểu 10 ký tự để gửi thông báo cho giảng viên.");
+      setValidationError("Lý do xin gia hạn cần tối thiểu 10 ký tự.");
       return;
     }
     if (trimmedReason.length > 500) {
@@ -299,10 +651,9 @@ function ExtensionRequestForm({
     }
 
     setValidationError(null);
-    const requestedDueAt = new Date(requestedMs).toISOString();
     requestMutation.mutate({
       studentAssignmentId: selectedAssignmentId,
-      requestedDueAt,
+      requestedDueAt: new Date(requestedMs).toISOString(),
       reason: trimmedReason,
     });
   };
@@ -311,17 +662,17 @@ function ExtensionRequestForm({
     <form
       noValidate
       onSubmit={handleSubmit}
-      className="lms-card space-y-5 p-6"
-      aria-labelledby="extension-form-heading"
+      className="rise-chamfer-16 space-y-5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 sm:p-6"
+      aria-labelledby="single-ext-heading"
     >
-      <h2 id="extension-form-heading" className="text-[18px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
-        Xin gia hạn tự động
+      <h2 id="single-ext-heading" className="text-[18px] font-semibold text-[var(--text-primary)]">
+        Xin gia hạn bài tập lẻ
       </h2>
 
       {successBanner ? (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-3.5 py-2.5 text-xs text-[#0B6E4F] sm:text-sm dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
+          className="flex items-start gap-2.5 rounded-none border border-[var(--border-subtle)] border-l-4 border-l-[var(--semantic-pass)] bg-[var(--semantic-pass-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-pass)] sm:text-sm"
         >
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{successBanner}</span>
@@ -331,7 +682,7 @@ function ExtensionRequestForm({
       {validationError || serverError ? (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] px-3.5 py-2.5 text-xs text-[#B3261E] sm:text-sm dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
+          className="flex items-start gap-2.5 rounded-none border border-[var(--border-subtle)] border-l-4 border-l-[var(--semantic-error)] bg-[var(--semantic-error-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-error)] sm:text-sm"
         >
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{validationError ?? serverError}</span>
@@ -340,17 +691,20 @@ function ExtensionRequestForm({
 
       {isQuotaExhausted ? (
         <div
-          role="alert"
-          className="rounded-[2px] border border-[#855400]/30 bg-[#FBF0D9] px-3.5 py-2.5 text-xs text-[#855400] sm:text-sm dark:border-[#F2BD55]/30 dark:bg-[#33240C] dark:text-[#F2BD55]"
+          role="note"
+          className="rounded-none border border-[var(--border-subtle)] border-l-4 border-l-[var(--semantic-warn)] bg-[var(--semantic-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--semantic-warn)] sm:text-sm"
         >
-          Bạn đã sử dụng hết hạn mức {usedThisMonth} / {maxPerMonth} lượt gia hạn trong tháng
-          này nên không thể xin gia hạn thêm. Hạn mức sẽ tự động đặt lại vào ngày 01 tháng sau.
+          Bạn đã dùng hết {usedThisMonth}/{maxPerMonth} lượt tự duyệt tháng này. Chuyển sang mục{" "}
+          <strong>Xin gia hạn cả ngày</strong> để gửi yêu cầu giảng viên xét duyệt.
         </div>
       ) : null}
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-1.5">
-          <label htmlFor="ext-assignment" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
+          <label
+            htmlFor="ext-assignment"
+            className="block text-xs font-medium text-[var(--text-primary)] sm:text-sm"
+          >
             Chọn bài tập cần gia hạn
           </label>
           <select
@@ -358,14 +712,14 @@ function ExtensionRequestForm({
             disabled={isQuotaExhausted || eligibleAssignments.length === 0}
             value={selectedAssignmentId}
             onChange={(e) => handleAssignmentSelect(e.target.value)}
-            className="lms-input h-11 text-sm"
+            className="lms-input h-11 rounded-none text-sm"
           >
             {eligibleAssignments.length === 0 ? (
               <option value="">Không còn bài tập nào cần gia hạn</option>
             ) : (
               eligibleAssignments.map((item) => (
                 <option key={item.studentAssignmentId} value={item.studentAssignmentId}>
-                  {item.title} (Hạn hiện tại: {formatVnDateTime(item.effectiveDueAt)})
+                  {item.title} (Hạn: {formatVnDateTime(item.effectiveDueAt)})
                 </option>
               ))
             )}
@@ -373,8 +727,11 @@ function ExtensionRequestForm({
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="ext-date" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
-            Hạn nộp mới đề xuất (giờ Việt Nam GMT+7)
+          <label
+            htmlFor="ext-date"
+            className="block text-xs font-medium text-[var(--text-primary)] sm:text-sm"
+          >
+            Hạn nộp mới đề xuất (GMT+7)
           </label>
           <input
             id="ext-date"
@@ -382,59 +739,45 @@ function ExtensionRequestForm({
             min={deadlineBounds.minDeadlineLocalValue}
             max={deadlineBounds.maxDeadlineLocalValue || undefined}
             disabled={isQuotaExhausted || eligibleAssignments.length === 0}
-            aria-describedby="ext-date-hint"
             value={requestedDateTime}
             onChange={(e) => {
               setRequestedDateTime(e.target.value);
               setValidationError(null);
             }}
-            className="lms-input h-11 text-sm"
+            className="lms-input h-11 rounded-none text-sm"
           />
-          <p id="ext-date-hint" className="text-xs text-[#66636F] dark:text-[#A39FB0]">
-            Chỉ được gia hạn tối đa <strong>+{MAX_EXTENSION_DAYS} ngày</strong> kể từ hạn hiện tại
-            {deadlineBounds.maxDeadlineMs !== null ? (
-              <>
-                {" "}
-                (tối đa đến{" "}
-                <strong>
-                  {formatVnDateTime(new Date(deadlineBounds.maxDeadlineMs).toISOString())}
-                </strong>{" "}
-                GMT+7).
-              </>
-            ) : (
-              "."
-            )}
-          </p>
         </div>
       </div>
 
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <label htmlFor="ext-reason" className="block text-xs font-medium text-[#17161C] sm:text-sm dark:text-[#E2E0E8]">
-            Lý do xin gia hạn
+          <label
+            htmlFor="ext-reason"
+            className="block text-xs font-medium text-[var(--text-primary)] sm:text-sm"
+          >
+            Lý do xin gia hạn (tối thiểu 10 ký tự)
           </label>
-          <span className="text-xs tabular-nums text-[#66636F] dark:text-[#A39FB0]">
-            {reason.trim().length} / 500 ký tự
+          <span className="text-xs tabular-nums text-[var(--text-muted)]">
+            {reason.trim().length} / 500
           </span>
         </div>
         <textarea
           id="ext-reason"
           rows={3}
+          maxLength={500}
           disabled={isQuotaExhausted || eligibleAssignments.length === 0}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          placeholder="Ví dụ: Em bị ốm và cần thêm 24 giờ để hoàn thành bài đọc và phần dịch..."
-          className="lms-input min-h-[88px] resize-y text-sm"
+          placeholder="Ví dụ: Em bị ốm và cần thêm 24 giờ để hoàn thành bài đọc..."
+          className="lms-input min-h-[88px] resize-y rounded-none text-sm"
         />
       </div>
 
-      <div className="flex justify-end border-t border-[#E2E0E8] pt-4 dark:border-[#2B2936]">
+      <div className="flex justify-end border-t border-[var(--border-subtle)] pt-4">
         <button
           type="submit"
           disabled={
-            requestMutation.isPending ||
-            isQuotaExhausted ||
-            eligibleAssignments.length === 0
+            requestMutation.isPending || isQuotaExhausted || eligibleAssignments.length === 0
           }
           className={buttonVariants({ variant: "primary", size: "md" })}
         >
@@ -449,9 +792,32 @@ function ExtensionRequestForm({
 function ExtensionsContent() {
   const searchParams = useSearchParams();
   const initialSelectedId = searchParams.get("studentAssignmentId") ?? "";
+  const [modeTab, setModeTab] = useState<ExtensionModeTab>(
+    initialSelectedId ? "single" : "day",
+  );
   const [page, setPage] = useState(1);
   const nowMs = useNowMs(60_000);
-  const currentMonthKey = getMonthKeyInTimezone(nowMs);
+  const todayKey = getZonedDateParts(nowMs).dateKey;
+  const fallbackMonthKey = getMonthKeyInTimezone(nowMs);
+
+  const quotaQuery = useQuery({
+    queryKey: ["student", "extensions", "quota"],
+    queryFn: () => extensionsApi.getQuota(),
+  });
+
+  const extendableDaysQuery = useQuery({
+    queryKey: ["student", "extensions", "extendable-days"],
+    queryFn: async () => {
+      try {
+        return await extensionsApi.getExtendableDays();
+      } catch (err) {
+        if (err instanceof ApiError && err.statusCode === 400) {
+          return [];
+        }
+        throw err;
+      }
+    },
+  });
 
   const extensionsQuery = useQuery({
     queryKey: studentKeys.extensionsMine(page),
@@ -473,87 +839,251 @@ function ExtensionsContent() {
     [assignmentsQuery.data],
   );
 
-  const rows = extensionsQuery.data?.items ?? [];
-  const maxPerMonth =
-    profileQuery.data?.maxExtensionsPerMonth ?? MAX_EXTENSIONS_PER_MONTH;
-  const usedThisMonth =
+  const rows = useMemo(
+    () => extensionsQuery.data?.items ?? [],
+    [extensionsQuery.data],
+  );
+  const historyGroups = useMemo(() => groupHistoryRows(rows), [rows]);
+
+  const monthKey = quotaQuery.data?.month ?? fallbackMonthKey;
+  const monthNumber = monthKey.slice(5, 7) || fallbackMonthKey.slice(5, 7);
+  const resetDateLabel = getNextMonthResetLabel(monthKey);
+
+  const limit =
+    quotaQuery.data?.limit ??
+    profileQuery.data?.maxExtensionsPerMonth ??
+    MAX_EXTENSIONS_PER_MONTH;
+  const used =
+    quotaQuery.data?.used ??
     profileQuery.data?.extensionsUsedThisMonth ??
-    rows.filter((ext) => getMonthKeyInTimezone(ext.createdAt) === currentMonthKey).length;
-  const remainingQuota = Math.max(0, maxPerMonth - usedThisMonth);
+    rows.filter(
+      (ext) =>
+        ext.status === "approved" &&
+        ext.approvalMode !== "MANUAL_REVIEW" &&
+        getMonthKeyInTimezone(ext.createdAt) === monthKey,
+    ).length;
+  const remaining = quotaQuery.data?.remaining ?? Math.max(0, limit - used);
 
   return (
     <div className="w-full space-y-6">
       <PageHeader
         lead="Gia hạn"
         title="nộp bài"
-        subtitle={`Hạn mức gia hạn tháng ${currentMonthKey} (Asia/Ho_Chi_Minh).`}
+        subtitle={`Quản lý hạn mức gia hạn tự duyệt và gửi giảng viên xét duyệt theo giờ Việt Nam (GMT+7).`}
       />
 
-      <section aria-label="Hạn mức gia hạn tháng hiện tại" className="grid gap-4 sm:grid-cols-3">
-        <article className="lms-card gap-2 px-5 py-4">
-          <div className="flex items-center justify-between text-[13px] font-medium text-[#66636F] dark:text-[#A39FB0]">
-            <span>Đã sử dụng trong tháng</span>
-            <Clock className="h-4 w-4 text-[#855400] dark:text-[#F2BD55]" aria-hidden={true} />
+      {/* Monthly Quota Hero Card */}
+      <section
+        aria-label="Hạn mức gia hạn tháng hiện tại"
+        className="rise-chamfer-32 rounded-none bg-[var(--night-card)] p-6 text-white sm:p-7"
+      >
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1.5">
+            <p className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.06em] text-[#C9C7D1]">
+              <CalendarClock className="h-3.5 w-3.5 text-[#A998FF]" aria-hidden={true} />
+              Hạn mức tự duyệt hằng tháng
+            </p>
+            <h2 className="text-[26px] leading-[34px] font-semibold tabular-nums text-white sm:text-[32px] sm:leading-[40px]">
+              {remaining} lượt còn lại · tháng {monthNumber}
+            </h2>
+            <p className="text-sm tabular-nums text-[#C9C7D1]">
+              Đã dùng {used}/{limit} · lượt mới từ {resetDateLabel}
+            </p>
           </div>
-          <p className="text-[28px] font-bold leading-none tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
-            {usedThisMonth} / {maxPerMonth} lượt
-          </p>
-        </article>
 
-        <article className="lms-card gap-2 px-5 py-4">
-          <div className="flex items-center justify-between text-[13px] font-medium text-[#66636F] dark:text-[#A39FB0]">
-            <span>Lượt còn lại</span>
-            <CalendarClock className="h-4 w-4 text-[#5538EE] dark:text-[#A998FF]" aria-hidden={true} />
+          <div className="flex flex-col items-start gap-2 sm:items-end">
+            <div className="flex gap-1.5" aria-hidden={true}>
+              {Array.from({ length: Math.max(1, limit) }, (_, idx) => {
+                const isRemaining = idx < remaining;
+                return (
+                  <span
+                    key={idx}
+                    className={cn(
+                      "h-3 w-10 rounded-none border",
+                      isRemaining
+                        ? "border-[#A998FF] bg-[#5538EE]"
+                        : "border-white/25 bg-white/10",
+                    )}
+                  />
+                );
+              })}
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-xs text-[#C9C7D1]">
+              <Clock className="h-3.5 w-3.5" aria-hidden={true} />
+              Hết lượt vẫn có thể gửi giảng viên duyệt
+            </span>
           </div>
-          <p className="text-[28px] font-bold leading-none tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
-            {remainingQuota} lượt
-          </p>
-        </article>
-
-        <article className="lms-card gap-2 px-5 py-4">
-          <div className="flex items-center justify-between text-[13px] font-medium text-[#66636F] dark:text-[#A39FB0]">
-            <span>Bài tập đủ điều kiện xin gia hạn</span>
-            <CheckCircle2 className="h-4 w-4 text-[#0B6E4F] dark:text-[#5FD3A6]" aria-hidden={true} />
-          </div>
-          <p className="text-[28px] font-bold leading-none tabular-nums text-[#17161C] dark:text-[#F5F5F5]">
-            {eligibleAssignments.length} bài
-          </p>
-        </article>
+        </div>
       </section>
 
-      <QueryState
-        isLoading={assignmentsQuery.isLoading || profileQuery.isLoading}
-        isError={assignmentsQuery.isError}
-        error={assignmentsQuery.error}
-        onRetry={() => void assignmentsQuery.refetch()}
-        loadingLabel="Đang tải danh sách bài tập..."
+      {/* Mode Switcher */}
+      <div
+        role="tablist"
+        aria-label="Chọn hình thức xin gia hạn"
+        className="flex flex-wrap gap-2 border-b border-[var(--border-subtle)] pb-3"
       >
-        <ExtensionRequestForm
-          key={`${initialSelectedId}-${eligibleAssignments.length}`}
-          eligibleAssignments={eligibleAssignments}
-          initialSelectedId={initialSelectedId}
-          usedThisMonth={usedThisMonth}
-          maxPerMonth={maxPerMonth}
-          nowMs={nowMs}
-        />
-      </QueryState>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={modeTab === "day"}
+          onClick={() => setModeTab("day")}
+          className={cn(
+            "min-h-10 rounded-none border px-4 py-2 text-sm font-medium transition-colors",
+            modeTab === "day"
+              ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+              : "border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
+          )}
+        >
+          Xin gia hạn cả ngày
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={modeTab === "single"}
+          onClick={() => setModeTab("single")}
+          className={cn(
+            "min-h-10 rounded-none border px-4 py-2 text-sm font-medium transition-colors",
+            modeTab === "single"
+              ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+              : "border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
+          )}
+        >
+          Chọn bài lẻ
+        </button>
+      </div>
 
-      <section aria-label="Lịch sử yêu cầu gia hạn" className="space-y-3">
-        <h2 className="text-[18px] font-semibold text-[#17161C] dark:text-[#F5F5F5]">
-          Lịch sử yêu cầu gia hạn
+      {modeTab === "day" ? (
+        <QueryState
+          isLoading={extendableDaysQuery.isLoading || quotaQuery.isLoading}
+          isError={extendableDaysQuery.isError}
+          error={extendableDaysQuery.error}
+          onRetry={() => {
+            void extendableDaysQuery.refetch();
+            void quotaQuery.refetch();
+          }}
+          loadingLabel="Đang tải các ngày đủ điều kiện gia hạn..."
+        >
+          <FullDayExtensionForm
+            days={extendableDaysQuery.data ?? []}
+            remaining={remaining}
+            todayKey={todayKey}
+          />
+        </QueryState>
+      ) : (
+        <QueryState
+          isLoading={assignmentsQuery.isLoading || profileQuery.isLoading}
+          isError={assignmentsQuery.isError}
+          error={assignmentsQuery.error}
+          onRetry={() => void assignmentsQuery.refetch()}
+          loadingLabel="Đang tải danh sách bài tập..."
+        >
+          <SingleAssignmentExtensionForm
+            key={`${initialSelectedId}-${eligibleAssignments.length}`}
+            eligibleAssignments={eligibleAssignments}
+            initialSelectedId={initialSelectedId}
+            usedThisMonth={used}
+            maxPerMonth={limit}
+            nowMs={nowMs}
+          />
+        </QueryState>
+      )}
+
+      {/* History */}
+      <section aria-labelledby="extensions-history-heading" className="space-y-3">
+        <h2
+          id="extensions-history-heading"
+          className="text-[18px] font-semibold text-[var(--text-primary)]"
+        >
+          Các lần xin gia hạn
         </h2>
-        <DataTable
-          caption="Danh sách các yêu cầu gia hạn bạn đã gửi trong hệ thống"
-          columns={EXTENSION_COLUMNS}
-          rows={rows}
-          getRowKey={(row) => row.id}
+
+        <QueryState
           isLoading={extensionsQuery.isLoading}
           isError={extensionsQuery.isError}
           error={extensionsQuery.error}
+          isEmpty={historyGroups.length === 0}
           onRetry={() => void extensionsQuery.refetch()}
+          loadingLabel="Đang tải lịch sử gia hạn..."
           emptyTitle="Chưa có yêu cầu gia hạn nào"
-          emptyDescription="Khi bạn gửi đơn xin gia hạn cho bài tập chưa đạt, trạng thái phê duyệt sẽ hiển thị tại đây."
-        />
+          emptyDescription="Khi bạn gửi yêu cầu gia hạn cả ngày hoặc bài lẻ, lịch sử và trạng thái duyệt sẽ hiển thị tại đây."
+        >
+          <div className="space-y-3">
+            {historyGroups.map((group) => {
+              const isBatch = Boolean(group.batchGroupId);
+              const heading = isBatch
+                ? group.targetDateVn
+                  ? `Gia hạn cả ngày ${formatDateKeyVi(group.targetDateVn)}`
+                  : "Gia hạn cả ngày"
+                : group.items[0]?.assignmentTitle ?? "Gia hạn bài tập";
+              return (
+                <article
+                  key={group.key}
+                  className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4"
+                >
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                          {heading}
+                        </h3>
+                        <MetaTag
+                          variant={group.approvalMode === "MANUAL_REVIEW" ? "warning" : "info"}
+                        >
+                          {group.approvalMode === "MANUAL_REVIEW"
+                            ? "Giảng viên duyệt"
+                            : "Tự duyệt"}
+                        </MetaTag>
+                        <StatusBadge status={group.status} />
+                      </div>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        Lý do: {group.reason || "Không có ghi chú"}
+                      </p>
+                      {group.decisionNote ? (
+                        <p className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)]">
+                          {group.decisionNote}
+                        </p>
+                      ) : null}
+                    </div>
+                    <p className="shrink-0 text-xs tabular-nums text-[var(--text-muted)]">
+                      Gửi lúc: {formatVnDateTime(group.createdAt)}
+                    </p>
+                  </div>
+
+                  <ul className="mt-3 divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+                    {group.items.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex flex-col gap-1 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-medium text-[var(--text-primary)]">
+                            {item.assignmentTitle}
+                          </span>
+                          {item.courseTitle ? (
+                            <span className="text-[var(--text-muted)]"> · {item.courseTitle}</span>
+                          ) : null}
+                        </div>
+                        <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
+                          {item.dailyGoalId ? (
+                            "Miễn trừ mục tiêu ngày"
+                          ) : (
+                            <>
+                              {formatVnDateTime(item.currentDueAt)} →{" "}
+                              <strong className="font-semibold text-[var(--accent-primary)]">
+                                {formatVnDateTime(item.grantedDueAt || item.requestedDueAt)}
+                              </strong>
+                            </>
+                          )}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </article>
+              );
+            })}
+          </div>
+        </QueryState>
+
         {extensionsQuery.data && extensionsQuery.data.totalPages > 1 ? (
           <Pagination
             page={extensionsQuery.data.page}
@@ -571,7 +1101,7 @@ export default function StudentExtensionsPage() {
   return (
     <Suspense
       fallback={
-        <div className="lms-card text-sm text-slate-600">
+        <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-sm text-[var(--text-secondary)]">
           Đang tải trang gia hạn...
         </div>
       }
@@ -580,4 +1110,3 @@ export default function StudentExtensionsPage() {
     </Suspense>
   );
 }
-
