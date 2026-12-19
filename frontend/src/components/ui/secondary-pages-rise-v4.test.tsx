@@ -13,6 +13,7 @@ import StudentNotificationsPage from "@/app/student/notifications/page";
 import StudentProfilePage from "@/app/student/profile/page";
 import TeacherNotificationsPage from "@/app/teacher/notifications/page";
 import TeacherProfilePage from "@/app/teacher/profile/page";
+import { coursesApi } from "@/lib/api/endpoints";
 import { resetMockStore } from "@/lib/api/mocks/router";
 
 vi.mock("next/navigation", () => ({
@@ -152,11 +153,38 @@ describe("Secondary Pages RISE 4.0 Alignment (3-Theme Tokens & Zero-Radius Geome
     expectNoLegacyCardRounding(users.container);
     users.unmount();
 
+    const coursesListSpy = vi.spyOn(coursesApi, "list").mockResolvedValueOnce({
+      items: [
+        {
+          id: "crs-pending-01",
+          code: "CRS-PEND-01",
+          title: "IELTS Pending Approval",
+          courseType: "group",
+          teacherId: "tch-01",
+          teacherName: "Lê Mạnh Hùng",
+          status: "pending_approval",
+          timezone: "Asia/Ho_Chi_Minh",
+          studentCount: 0,
+        },
+      ],
+      page: 1,
+      limit: 15,
+      total: 1,
+      totalPages: 1,
+    });
     const courses = renderWithQuery(<AdminCoursesPage />);
     expect(await screen.findByRole("table")).toBeInTheDocument();
+    const approveBtn = await screen.findByRole("button", { name: "Phê duyệt khóa CRS-PEND-01" });
+    expect(approveBtn.className).toContain("rise-chamfer-btn");
+    expect(approveBtn.className).toContain("rise-chamfer-btn--pass");
+    expect(approveBtn.className).toContain("rise-chamfer-8");
+    for (const btn of courses.container.querySelectorAll("button.rise-chamfer-8")) {
+      expect(btn.classList.contains("rise-chamfer-btn")).toBe(true);
+    }
     expect(courses.container.innerHTML).toContain("var(--semantic-info)");
     expectNoLegacyCardRounding(courses.container);
     courses.unmount();
+    coursesListSpy.mockRestore();
 
     const feedbacks = renderWithQuery(<AdminFeedbacksPage />);
     const feedbackArticles = await screen.findAllByRole("article");

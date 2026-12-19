@@ -424,6 +424,24 @@ html.eye .rise-chamfer-btn--outline {
   color: #ffffff;
 }
 
+.rise-chamfer-btn--pass {
+  --btn-bg: var(--semantic-pass);
+  --btn-bg-hover: #08573e;
+  color: #ffffff;
+}
+
+html.dark .rise-chamfer-btn--pass {
+  --btn-bg: var(--semantic-pass);
+  --btn-bg-hover: #7fe0ba;
+  color: #0e0d12;
+}
+
+html.eye .rise-chamfer-btn--pass {
+  --btn-bg: var(--semantic-pass);
+  --btn-bg-hover: #144931;
+  color: #faf4e6;
+}
+
 .rise-chamfer-btn--white {
   --btn-bg: #ffffff;
   --btn-bg-hover: #ece9fd;

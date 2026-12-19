@@ -164,7 +164,7 @@ export default function AdminCoursesPage() {
               disabled={approveMutation.isPending && approveMutation.variables === row.id}
               onClick={() => approveMutation.mutate(row.id)}
               aria-label={`Phê duyệt khóa ${row.code}`}
-              className="rise-chamfer-8 inline-flex min-h-9 items-center gap-1 rounded-none bg-[var(--semantic-pass)] px-3 py-1 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60 dark:text-[var(--surface-page)]"
+              className="rise-chamfer-btn rise-chamfer-btn--pass rise-chamfer-8 inline-flex min-h-9 items-center gap-1 rounded-none px-3 py-1 text-xs font-semibold whitespace-nowrap select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] disabled:cursor-not-allowed"
             >
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden={true} />
               Phê duyệt
