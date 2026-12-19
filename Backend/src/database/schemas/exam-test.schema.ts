@@ -5,6 +5,7 @@ import {
   ExamMode,
   ExamDifficulty,
   ExamPreset,
+  ExamTestPurpose,
   ExamTestStatus,
   ExamQuestionType,
   PartType,
@@ -201,6 +202,46 @@ export class ExamPart {
 
 export const ExamPartSchema = SchemaFactory.createForClass(ExamPart);
 
+// ─── Draft & Version Snapshot Shapes ──────────────────────────────────────────
+
+export interface ExamTestDraftSnapshot {
+  title?: string;
+  subtitle?: string;
+  description?: string;
+  difficulty?: string;
+  tags?: string[];
+  examPreset?: ExamPreset;
+  allowedModes?: ExamMode[];
+  passScore?: number;
+  fullDurationSeconds?: number;
+  translationEnabled?: boolean;
+  purpose?: ExamTestPurpose;
+  forecastQuarter?: string;
+  forecastImageUrls?: string[];
+  parts?: ExamPart[];
+  draftVersion?: number;
+  updatedAt?: Date;
+}
+
+export interface ExamTestVersionSnapshot {
+  version: number;
+  title?: string;
+  subtitle?: string;
+  description?: string;
+  difficulty?: string;
+  tags?: string[];
+  examPreset?: ExamPreset;
+  allowedModes?: ExamMode[];
+  passScore?: number;
+  fullDurationSeconds?: number;
+  translationEnabled?: boolean;
+  purpose?: ExamTestPurpose;
+  forecastQuarter?: string;
+  forecastImageUrls?: string[];
+  parts: ExamPart[];
+  archivedAt?: Date;
+}
+
 // ─── Root: ExamTest ───────────────────────────────────────────────────────────
 
 export type ExamTestDocument = ExamTest & Document;
@@ -270,9 +311,34 @@ export class ExamTest {
   })
   status: ExamTestStatus;
 
+  @Prop({
+    type: String,
+    enum: Object.values(ExamTestPurpose),
+    default: ExamTestPurpose.PRACTICE,
+  })
+  purpose: ExamTestPurpose;
+
+  @Prop({ trim: true })
+  forecastQuarter?: string;
+
+  @Prop({ type: [String], default: [] })
+  forecastImageUrls: string[];
+
   /** Incremented on every published change; ties to ExamAttempt.exerciseVersion */
   @Prop({ required: true, default: 1, min: 1 })
   version: number;
+
+  /** Incremented on every teacher authoring edit (including draft saves on PUBLISHED tests) */
+  @Prop({ required: true, default: 1, min: 1 })
+  editRevision: number;
+
+  /** Working draft overlay for edits made to a PUBLISHED test prior to re-publishing */
+  @Prop({ type: Object, default: undefined })
+  draft?: ExamTestDraftSnapshot;
+
+  /** Immutable snapshots of prior published versions keyed by version number */
+  @Prop({ type: [Object], default: [] })
+  versionSnapshots?: ExamTestVersionSnapshot[];
 
   @Prop({ type: Types.ObjectId, ref: 'User', required: true })
   createdBy: Types.ObjectId;
@@ -290,4 +356,5 @@ ExamTestSchema.index({ createdBy: 1, status: 1 });
 ExamTestSchema.index({ skill: 1, status: 1 });
 ExamTestSchema.index({ allowedModes: 1, status: 1 });
 ExamTestSchema.index({ difficulty: 1, status: 1 });
+ExamTestSchema.index({ purpose: 1, status: 1 });
 ExamTestSchema.index({ 'parts._id': 1 });

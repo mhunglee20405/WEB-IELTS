@@ -1082,5 +1082,129 @@ describe('ExamTestsService', () => {
       );
     });
   });
+
+  describe('Task 7: ExamTest Purpose (MOCK_EXAM) & Draft Versioning', () => {
+    it('PATCH on PUBLISHED v3 test writes to draft without mutating live student view; publish promotes to v4, archives v3 snapshot, and clears draft', async () => {
+      const partId = new Types.ObjectId();
+      const groupId = new Types.ObjectId();
+      const testDoc: any = {
+        _id: new Types.ObjectId(),
+        title: 'Live Reading v3',
+        subtitle: 'Old subtitle',
+        skill: ExamSkill.READING,
+        status: ExamTestStatus.PUBLISHED,
+        purpose: 'PRACTICE',
+        version: 3,
+        editRevision: 5,
+        passScore: 70,
+        createdBy: teacherAId,
+        versionSnapshots: [],
+        parts: [
+          {
+            _id: partId,
+            ordinal: 1,
+            type: PartType.PASSAGE,
+            title: 'Passage 1',
+            contentHtml: '<p>Live v3 passage</p>',
+            questionGroups: [
+              {
+                _id: groupId,
+                type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+                order: 1,
+                questions: [
+                  {
+                    number: 1,
+                    prompt: 'Q1',
+                    type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+                    points: 1,
+                    grading: { acceptedKeys: ['TRUE'] },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        markModified: jest.fn(),
+        toObject() {
+          return { ...this };
+        },
+        save: jest.fn().mockImplementation(async function (this: any) {
+          return this;
+        }),
+      };
+
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(testDoc),
+      });
+
+      const teacherAfterPatch: any = await service.update(
+        testDoc._id.toHexString(),
+        { title: 'Working Draft v4 Title', subtitle: 'Updated draft subtitle' },
+        teacherA,
+      );
+
+      // Teacher authoring view sees draft + versioning metadata
+      expect(teacherAfterPatch.title).toBe('Working Draft v4 Title');
+      expect(teacherAfterPatch.activeVersion).toBe(3);
+      expect(teacherAfterPatch.hasDraft).toBe(true);
+      expect(teacherAfterPatch.draftVersion).toBe(4);
+      expect(testDoc.editRevision).toBe(6);
+      expect(testDoc.version).toBe(3);
+      expect(testDoc.title).toBe('Live Reading v3');
+      expect(testDoc.draft).toBeDefined();
+
+      // Student view STILL reads untouched live v3 content
+      const studentBeforePublish: any = await service.findByIdStudent(
+        testDoc._id.toHexString(),
+        student,
+      );
+      expect(studentBeforePublish.title).toBe('Live Reading v3');
+      expect(studentBeforePublish.version).toBe(3);
+
+      // Publish promotes draft to live v4, archives v3 snapshot, and clears draft
+      const publishedV4: any = await service.publish(testDoc._id.toHexString(), teacherA);
+      expect(publishedV4.title).toBe('Working Draft v4 Title');
+      expect(publishedV4.version).toBe(4);
+      expect(publishedV4.activeVersion).toBe(4);
+      expect(publishedV4.hasDraft).toBe(false);
+      expect(publishedV4.draftVersion).toBeNull();
+      expect(testDoc.draft).toBeUndefined();
+      expect(testDoc.versionSnapshots).toHaveLength(1);
+      expect(testDoc.versionSnapshots[0].version).toBe(3);
+      expect(testDoc.versionSnapshots[0].title).toBe('Live Reading v3');
+
+      // Student view now sees v4
+      const studentAfterPublish: any = await service.findByIdStudent(
+        testDoc._id.toHexString(),
+        student,
+      );
+      expect(studentAfterPublish.title).toBe('Working Draft v4 Title');
+      expect(studentAfterPublish.version).toBe(4);
+    });
+
+    it('excludes MOCK_EXAM tests from student findAllPublished free-practice queries', async () => {
+      const mockQueryChain = {
+        sort: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue([]),
+      };
+      examTestModel.find.mockReturnValue(mockQueryChain);
+      examTestModel.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(0),
+      });
+
+      await service.findAllPublished({ page: 1, limit: 20, purpose: 'MOCK_EXAM' as any });
+
+      expect(examTestModel.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          $and: expect.arrayContaining([
+            { status: ExamTestStatus.PUBLISHED },
+            { purpose: { $ne: 'MOCK_EXAM' } },
+          ]),
+        }),
+      );
+    });
+  });
 });
 

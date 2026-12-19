@@ -115,13 +115,14 @@ describe('ExamAttemptsService', () => {
 
   beforeEach(async () => {
     function mockDoc(obj: any) {
+      const id = obj._id || new Types.ObjectId();
       return {
         ...obj,
-        _id: obj._id || new Types.ObjectId(),
+        _id: id,
         save: jest.fn().mockImplementation(function (this: any) {
           return Promise.resolve(this);
         }),
-        toObject: jest.fn().mockReturnValue(obj),
+        toObject: jest.fn().mockReturnValue({ ...obj, _id: id }),
       };
     }
 
@@ -2236,6 +2237,508 @@ describe('ExamAttemptsService', () => {
         student,
       );
       expect(futureOpenRes.assignmentInfo.canRetake).toBe(false);
+    });
+  });
+
+  describe('Task 7: Overdue Late Retakes (Cách A), Wrong-Only Retry, Untimed, Ordinal, MOCK_EXAM & Version Snapshots', () => {
+    const build40QTest = (version = 1, keyOverride?: Record<number, string>) => {
+      const p1 = new Types.ObjectId();
+      const questions = Array.from({ length: 40 }, (_, i) => {
+        const num = i + 1;
+        const accepted = keyOverride?.[num] ?? (num % 2 === 0 ? 'FALSE' : 'TRUE');
+        return {
+          number: num,
+          prompt: `Q${num}`,
+          type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+          points: 1,
+          grading: { acceptedKeys: [accepted] },
+        };
+      });
+      return {
+        _id: new Types.ObjectId(),
+        title: `40Q Test v${version}`,
+        skill: ExamSkill.READING,
+        status: ExamTestStatus.PUBLISHED,
+        allowedModes: [ExamMode.PART, ExamMode.FULL],
+        passScore: 70,
+        version,
+        fullDurationSeconds: 3600,
+        createdBy: teacherOwnerId,
+        parts: [
+          {
+            _id: p1,
+            ordinal: 1,
+            type: PartType.PASSAGE,
+            title: 'Passage 1',
+            durationSeconds: 1200,
+            questionGroups: [
+              {
+                _id: new Types.ObjectId(),
+                type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+                order: 1,
+                questions,
+              },
+            ],
+          },
+        ],
+      };
+    };
+
+    it('Cách A: starts OVERDUE homework with full durationSeconds (unclamped expiresAt), passes on 30/40 without reversing penalty, and sets assignmentInfo.canRetake=true while keeping CLOSED blocked', async () => {
+      const test40 = build40QTest(1);
+      const asgId = new Types.ObjectId();
+      const saId = new Types.ObjectId();
+      const pastDeadline = new Date(Date.now() - 2 * 3600_000);
+      const penaltyDoc = {
+        _id: new Types.ObjectId(),
+        studentAssignmentId: saId,
+        deltaPoints: 1,
+        isReversed: false,
+      };
+      const saDoc: any = {
+        _id: saId,
+        assignmentId: asgId,
+        studentId,
+        status: StudentAssignmentStatus.OVERDUE,
+        effectiveDeadlineAt: pastDeadline,
+        attemptsCount: 1,
+        bestScore: 45,
+        isTargetAchieved: false,
+        penaltyAppliedAt: new Date(Date.now() - 3600_000),
+        save: jest.fn().mockResolvedValue(true),
+      };
+
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(test40),
+      });
+      studentAssignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(saDoc),
+      });
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: asgId,
+          examTestId: test40._id,
+          status: 'published',
+          allowRetake: true,
+          maxAttempts: 5,
+          openAt: new Date(Date.now() - 26 * 3600_000),
+          deadlineAt: pastDeadline,
+          targetScorePercent: 70,
+        }),
+      });
+      examAttemptModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+      examAttemptModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: new Types.ObjectId(),
+              studentId,
+              studentAssignmentId: saId,
+              testId: test40._id,
+              mode: ExamMode.FULL,
+              partId: null,
+              status: AttemptStatus.SUBMITTED,
+              passed: false,
+              startedAt: new Date(Date.now() - 5 * 3600_000),
+              submittedAt: new Date(Date.now() - 4 * 3600_000),
+            },
+          ]),
+        }),
+      });
+
+      const beforeStartMs = Date.now();
+      const started: any = await service.createAttempt(
+        {
+          studentAssignmentId: saId.toHexString(),
+          mode: ExamMode.FULL,
+        },
+        student,
+      );
+
+      expect(started.isLateAttempt).toBe(true);
+      expect(started.durationSeconds).toBe(3600);
+      expect(started.attemptOrdinal).toBe(2);
+      const expiresMs = Date.parse(started.expiresAt);
+      const startedMs = Date.parse(started.startedAt);
+      expect(startedMs).toBeGreaterThanOrEqual(beforeStartMs - 1000);
+      expect(expiresMs - startedMs).toBe(3600 * 1000);
+      expect(expiresMs).toBeGreaterThan(Date.now() + 3500_000);
+
+      // Submit 30/40 (75% >= 70%) -> transitions SA to PASSED and preserves penaltyDoc.isReversed === false
+      const answers30: Record<string, string> = {};
+      for (let i = 1; i <= 40; i++) {
+        answers30[String(i)] = i <= 30 ? (i % 2 === 0 ? 'FALSE' : 'TRUE') : 'NOT GIVEN';
+      }
+      const createdAttemptDoc: any = {
+        _id: new Types.ObjectId(started.attemptId),
+        studentId,
+        testId: test40._id,
+        assignmentId: asgId,
+        studentAssignmentId: saId,
+        exerciseVersion: 1,
+        skill: ExamSkill.READING,
+        mode: ExamMode.FULL,
+        partId: null,
+        status: AttemptStatus.IN_PROGRESS,
+        startedAt: new Date(started.startedAt),
+        expiresAt: new Date(started.expiresAt),
+        durationSeconds: 3600,
+        isLateAttempt: true,
+        scopeQuestionIds: Array.from({ length: 40 }, (_, i) => String(i + 1)),
+        savedAnswers: new Map(),
+      };
+      examAttemptModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(createdAttemptDoc),
+      });
+      examAttemptModel.findOneAndUpdate.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          ...createdAttemptDoc,
+          status: AttemptStatus.SUBMITTED,
+          submittedAt: new Date(),
+          scorePercent: 75,
+          passed: true,
+        }),
+      });
+
+      const result: any = await service.submitAttempt(
+        started.attemptId,
+        { answers: answers30 },
+        student,
+      );
+
+      expect(result.correctCount).toBe(30);
+      expect(result.scorePercent).toBe(75);
+      expect(result.passed).toBe(true);
+      expect(result.assignmentInfo.canRetake).toBe(true);
+      expect(saDoc.status).toBe(StudentAssignmentStatus.PASSED);
+      expect(saDoc.isTargetAchieved).toBe(true);
+      expect(penaltyDoc.isReversed).toBe(false);
+
+      // CLOSED assignment remains strictly blocked
+      assignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: asgId,
+          examTestId: test40._id,
+          status: 'closed',
+          allowRetake: true,
+          openAt: new Date(Date.now() - 26 * 3600_000),
+          deadlineAt: pastDeadline,
+        }),
+      });
+      await expect(
+        service.createAttempt(
+          { studentAssignmentId: saId.toHexString(), mode: ExamMode.FULL },
+          student,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('retryWrongOnly: locks 18/40 correct answers without leaking wrong keys, blocks overwrite in saveAnswers/submit, grades all 40, isolates scope, and resets on version bump', async () => {
+      const test40 = build40QTest(1);
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(test40),
+      });
+      examAttemptModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+
+      // Prior failed standalone attempt: 1-18 correct, 19-30 wrong, 31-40 blank
+      const priorSaved = new Map<string, string>();
+      for (let i = 1; i <= 18; i++) {
+        priorSaved.set(String(i), i % 2 === 0 ? 'FALSE' : 'TRUE');
+      }
+      for (let i = 19; i <= 30; i++) {
+        priorSaved.set(String(i), 'NOT GIVEN');
+      }
+      const priorAttemptId = new Types.ObjectId();
+      const priorStandalone = {
+        _id: priorAttemptId,
+        studentId,
+        studentAssignmentId: null,
+        testId: test40._id,
+        exerciseVersion: 1,
+        skill: ExamSkill.READING,
+        mode: ExamMode.FULL,
+        partId: null,
+        status: AttemptStatus.SUBMITTED,
+        passed: false,
+        scorePercent: 45,
+        scopeQuestionIds: Array.from({ length: 40 }, (_, i) => String(i + 1)),
+        savedAnswers: priorSaved,
+        startedAt: new Date(Date.now() - 7200_000),
+        submittedAt: new Date(Date.now() - 3600_000),
+      };
+
+      examAttemptModel.find.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([priorStandalone]),
+        }),
+      });
+
+      const retryAttempt: any = await service.createAttempt(
+        {
+          testId: test40._id.toHexString(),
+          mode: ExamMode.FULL,
+          retryWrongOnly: true,
+        },
+        student,
+      );
+
+      expect(retryAttempt.attemptOrdinal).toBe(2);
+      expect(retryAttempt.retryFromAttemptId).toBe(priorAttemptId.toHexString());
+      expect(retryAttempt.lockedCorrectQuestionIds).toHaveLength(18);
+      expect(Object.keys(retryAttempt.savedAnswers)).toHaveLength(18);
+      expect(retryAttempt.savedAnswers['1']).toBe('TRUE');
+      expect(retryAttempt.savedAnswers['19']).toBeUndefined();
+      expect(retryAttempt.savedAnswers['31']).toBeUndefined();
+
+      // Tamper test in saveAnswers: trying to overwrite locked Q1 and answer unlocked Q19
+      const inProgressRetry: any = {
+        _id: new Types.ObjectId(retryAttempt.attemptId),
+        studentId,
+        testId: test40._id,
+        exerciseVersion: 1,
+        skill: ExamSkill.READING,
+        mode: ExamMode.FULL,
+        partId: null,
+        status: AttemptStatus.IN_PROGRESS,
+        answersRevision: 0,
+        scopeQuestionIds: Array.from({ length: 40 }, (_, i) => String(i + 1)),
+        lockedCorrectQuestionIds: retryAttempt.lockedCorrectQuestionIds,
+        savedAnswers: new Map(Object.entries(retryAttempt.savedAnswers)),
+        expiresAt: new Date(Date.now() + 3600_000),
+      };
+      examAttemptModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(inProgressRetry),
+      });
+      let capturedUpdateSet: any;
+      examAttemptModel.findOneAndUpdate.mockImplementationOnce((_filter: any, update: any) => {
+        capturedUpdateSet = update.$set;
+        return {
+          exec: jest.fn().mockResolvedValue({
+            ...inProgressRetry,
+            savedAnswers: update.$set.savedAnswers,
+            answersRevision: 1,
+          }),
+        };
+      });
+
+      await service.saveAnswers(
+        retryAttempt.attemptId,
+        {
+          baseRevision: 0,
+          answers: [
+            { questionId: '1', value: 'NOT GIVEN' }, // locked -> must be ignored!
+            { questionId: '19', value: 'TRUE' }, // unlocked & correct
+          ],
+        },
+        student,
+      );
+      expect(capturedUpdateSet.savedAnswers.get('1')).toBe('TRUE');
+      expect(capturedUpdateSet.savedAnswers.get('19')).toBe('TRUE');
+
+      // Submit grades all 40 questions and ignores locked overwrite attempt on Q1
+      inProgressRetry.savedAnswers = capturedUpdateSet.savedAnswers;
+      examAttemptModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(inProgressRetry),
+      });
+      const submitMerge: Record<string, string> = { '1': 'WRONG' };
+      for (let i = 20; i <= 30; i++) {
+        submitMerge[String(i)] = i % 2 === 0 ? 'FALSE' : 'TRUE';
+      }
+      examAttemptModel.findOneAndUpdate.mockImplementationOnce((_f: any, update: any) => ({
+        exec: jest.fn().mockResolvedValue({
+          ...inProgressRetry,
+          ...update.$set,
+          status: AttemptStatus.SUBMITTED,
+        }),
+      }));
+      const retryRes: any = await service.submitAttempt(
+        retryAttempt.attemptId,
+        { answers: submitMerge },
+        student,
+      );
+      // 18 locked + 12 newly right (19..30) = 30/40 = 75%
+      expect(retryRes.correctCount).toBe(30);
+      expect(retryRes.scorePercent).toBe(75);
+      expect(retryRes.passed).toBe(true);
+
+      // Version bump safety: test bumped to v2 -> retryWrongOnly falls back to fresh unlocked attempt
+      const test40v2 = build40QTest(2);
+      examTestModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(test40v2),
+      });
+      examAttemptModel.find.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([priorStandalone]), // exerciseVersion 1 != 2
+        }),
+      });
+      const freshV2: any = await service.createAttempt(
+        {
+          testId: test40v2._id.toHexString(),
+          mode: ExamMode.FULL,
+          retryWrongOnly: true,
+        },
+        student,
+      );
+      expect(freshV2.lockedCorrectQuestionIds).toEqual([]);
+      expect(freshV2.savedAnswers).toEqual({});
+      expect(freshV2.retryFromAttemptId).toBeNull();
+      expect(freshV2.exerciseVersion).toBe(2);
+
+      // Scope isolation: standalone retryWrongOnly ignores failed homework attempts
+      const hwPrior = {
+        ...priorStandalone,
+        studentAssignmentId: new Types.ObjectId(),
+      };
+      examTestModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(test40),
+      });
+      examAttemptModel.find.mockImplementationOnce((filter: any) => {
+        expect(filter).toHaveProperty('studentAssignmentId', null);
+        return {
+          sort: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([hwPrior]),
+          }),
+        };
+      });
+      const isolatedAttempt: any = await service.createAttempt(
+        {
+          testId: test40._id.toHexString(),
+          mode: ExamMode.FULL,
+          retryWrongOnly: true,
+        },
+        student,
+      );
+      expect(isolatedAttempt.lockedCorrectQuestionIds).toEqual([]);
+      expect(isolatedAttempt.attemptOrdinal).toBe(1);
+    });
+
+    it('supports untimed: true on standalone practice, ignores it on strictExamMode, blocks unlinked MOCK_EXAM, and grades against versionSnapshots', async () => {
+      examAttemptModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+      examAttemptModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([]),
+        }),
+      });
+
+      // 1. untimed: true on standalone practice
+      const untimedAttempt: any = await service.createAttempt(
+        {
+          testId: testId.toHexString(),
+          mode: ExamMode.PART,
+          partId: part1Id.toHexString(),
+          untimed: true,
+        },
+        student,
+      );
+      expect(untimedAttempt.durationSeconds).toBe(0);
+      expect(untimedAttempt.expiresAt).toBeNull();
+      expect(untimedAttempt.attemptOrdinal).toBe(1);
+
+      // 2. untimed: true ignored on strictExamMode assignment
+      const strictAsgId = new Types.ObjectId();
+      const strictSaId = new Types.ObjectId();
+      studentAssignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: strictSaId,
+          assignmentId: strictAsgId,
+          studentId,
+          status: StudentAssignmentStatus.NOT_STARTED,
+          attemptsCount: 0,
+        }),
+      });
+      assignmentModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          _id: strictAsgId,
+          examTestId: testId,
+          status: 'published',
+          strictExamMode: true,
+          openAt: new Date(Date.now() - 3600_000),
+          deadlineAt: new Date(Date.now() + 86400_000),
+        }),
+      });
+      const strictAttempt: any = await service.createAttempt(
+        {
+          studentAssignmentId: strictSaId.toHexString(),
+          mode: ExamMode.PART,
+          partId: part1Id.toHexString(),
+          untimed: true,
+        },
+        student,
+      );
+      expect(strictAttempt.durationSeconds).toBe(1200);
+      expect(strictAttempt.expiresAt).not.toBeNull();
+
+      // 3. Rejects unlinked standalone attempt on MOCK_EXAM
+      const mockExamDoc = {
+        ...sampleTestDoc,
+        _id: new Types.ObjectId(),
+        purpose: 'MOCK_EXAM',
+      };
+      examTestModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(mockExamDoc),
+      });
+      await expect(
+        service.createAttempt(
+          {
+            testId: mockExamDoc._id.toHexString(),
+            mode: ExamMode.FULL,
+          },
+          student,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 4. Grades in-flight exerciseVersion === 3 attempt against v3 versionSnapshots after publish bumped live to v4
+      const snapV3 = build40QTest(3, { 1: 'TRUE' });
+      const liveV4: any = {
+        ...build40QTest(4, { 1: 'FALSE' }),
+        _id: snapV3._id,
+        versionSnapshots: [
+          {
+            version: 3,
+            title: snapV3.title,
+            parts: snapV3.parts,
+          },
+        ],
+      };
+      examTestModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(liveV4),
+      });
+      const inFlightV3: any = {
+        _id: new Types.ObjectId(),
+        studentId,
+        testId: liveV4._id,
+        exerciseVersion: 3,
+        skill: ExamSkill.READING,
+        mode: ExamMode.FULL,
+        partId: null,
+        status: AttemptStatus.IN_PROGRESS,
+        scopeQuestionIds: ['1'],
+        savedAnswers: new Map([['1', 'TRUE']]), // TRUE matches v3, FALSE matches v4
+      };
+      examAttemptModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(inFlightV3),
+      });
+      examAttemptModel.findOneAndUpdate.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({
+          ...inFlightV3,
+          status: AttemptStatus.SUBMITTED,
+          scorePercent: 100,
+          passed: true,
+        }),
+      });
+      const v3Res: any = await service.submitAttempt(
+        inFlightV3._id.toHexString(),
+        {},
+        student,
+      );
+      expect(v3Res.correctCount).toBe(1);
+      expect(v3Res.scorePercent).toBe(100);
     });
   });
 });

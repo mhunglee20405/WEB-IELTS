@@ -2,6 +2,7 @@ import {
   IsString,
   IsEnum,
   IsOptional,
+  IsBoolean,
   IsMongoId,
   IsArray,
   IsNumber,
@@ -49,6 +50,20 @@ export class CreateExamAttemptDto {
   @IsOptional()
   @IsString()
   idempotencyKey?: string;
+
+  @ApiPropertyOptional({
+    description: 'When true, pre-populate and lock correct answers from the latest failed attempt of matching version',
+  })
+  @IsOptional()
+  @IsBoolean()
+  retryWrongOnly?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'When true, start an untimed session (standalone practice or non-strict assignments)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  untimed?: boolean;
 }
 
 export class AnswerItemDto {

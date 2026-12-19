@@ -87,6 +87,22 @@ export class ExamAttempt {
   @Prop({ type: [String], default: [] })
   scopeQuestionIds: string[];
 
+  /** Question IDs carried forward & locked from a prior failed attempt during wrong-only retry */
+  @Prop({ type: [String], default: [] })
+  lockedCorrectQuestionIds: string[];
+
+  /** Prior failed attempt ID from which lockedCorrectQuestionIds were inherited */
+  @Prop({ type: String, default: null })
+  retryFromAttemptId?: string | null;
+
+  /** 1-based ordinal of this attempt within its scope (standalone test/mode/part or studentAssignment) */
+  @Prop({ type: Number, default: 1, min: 1 })
+  attemptOrdinal: number;
+
+  /** True when the attempt was started at or after the assignment deadline (Cách A late retake) */
+  @Prop({ type: Boolean, default: false })
+  isLateAttempt?: boolean;
+
   @Prop({ type: [String], default: [] })
   flaggedQuestionIds?: string[];
 

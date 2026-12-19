@@ -37,6 +37,7 @@ import {
   ExamMode,
   ExamSkill,
   AttemptStatus,
+  ExamTestPurpose,
   ExamTestStatus,
   UserRole,
   StudentAssignmentStatus,
@@ -204,6 +205,82 @@ export class ExamAttemptsService {
     }
   }
 
+  private resolveVersionedTest(
+    test: ExamTestDocument | null | undefined,
+    exerciseVersion?: number,
+  ): any {
+    if (
+      !test ||
+      exerciseVersion == null ||
+      test.version === exerciseVersion ||
+      !Array.isArray((test as any).versionSnapshots)
+    ) {
+      return test;
+    }
+    const snapshot = (test as any).versionSnapshots.find(
+      (s: any) => s?.version === exerciseVersion,
+    );
+    if (!snapshot) {
+      return test;
+    }
+    const raw = typeof (test as any).toObject === 'function' ? (test as any).toObject() : test;
+    return {
+      ...raw,
+      ...snapshot,
+      _id: test._id,
+      version: snapshot.version,
+      parts: snapshot.parts ?? raw.parts,
+    };
+  }
+
+  private async resolvePriorScopedAttempts(
+    studentId: Types.ObjectId,
+    testId: Types.ObjectId,
+    mode: ExamMode,
+    partId: string | null,
+    studentAssignmentId?: Types.ObjectId | null,
+  ): Promise<any[]> {
+    if (typeof this.examAttemptModel?.find !== 'function') {
+      return [];
+    }
+    const historyFilter: Record<string, any> = {
+      studentId,
+      status: { $in: [AttemptStatus.SUBMITTED, AttemptStatus.AUTO_SUBMITTED] },
+      ...(studentAssignmentId
+        ? { studentAssignmentId }
+        : {
+            studentAssignmentId: null,
+            testId,
+            mode,
+            partId: mode === ExamMode.PART ? partId : null,
+          }),
+    };
+    const rawQuery = this.examAttemptModel.find(historyFilter);
+    if (!rawQuery) {
+      return [];
+    }
+    const sortedQuery =
+      typeof rawQuery.sort === 'function'
+        ? rawQuery.sort({ submittedAt: -1, startedAt: -1, _id: -1 })
+        : rawQuery;
+    const rawDocs = await (typeof sortedQuery?.exec === 'function'
+      ? sortedQuery.exec()
+      : sortedQuery);
+    if (!Array.isArray(rawDocs) || rawDocs.length === 0) {
+      return [];
+    }
+    const targetSaId = studentAssignmentId ? extractObjectId(studentAssignmentId) : null;
+    const scopedDocs = targetSaId
+      ? rawDocs.filter((d) => d?.studentAssignmentId && extractObjectId(d.studentAssignmentId) === targetSaId)
+      : rawDocs.filter((d) => !d?.studentAssignmentId);
+    return scopedDocs.sort((a, b) => {
+      const aTime = new Date(a?.submittedAt || a?.startedAt || 0).getTime();
+      const bTime = new Date(b?.submittedAt || b?.startedAt || 0).getTime();
+      if (aTime !== bTime) return bTime - aTime;
+      return extractObjectId(b?._id).localeCompare(extractObjectId(a?._id));
+    });
+  }
+
   // Recheck the live assignment even for attempts started before a teacher edit.
   private async isExpired(attempt: ExamAttemptDocument, now: Date) {
     if (attempt.assignmentId || attempt.studentAssignmentId) {
@@ -227,8 +304,11 @@ export class ExamAttemptsService {
           throw new ForbiddenException('Your enrollment in this course is not active');
         }
       }
-      const deadline = sa?.effectiveDeadlineAt ?? assignment.deadlineAt;
-      if (deadline && now >= new Date(deadline)) return true;
+      // Cách A: only clamp on-time attempts to deadline; late attempts use their full timer.
+      if (!attempt.isLateAttempt) {
+        const deadline = sa?.effectiveDeadlineAt ?? assignment.deadlineAt;
+        if (deadline && now >= new Date(deadline)) return true;
+      }
     }
     return Boolean(attempt.expiresAt && now >= new Date(attempt.expiresAt));
   }
@@ -503,6 +583,7 @@ export class ExamAttemptsService {
       status: AttemptStatus.IN_PROGRESS,
     }).session(session);
     for (const attempt of active) {
+      if (attempt.isLateAttempt) continue;
       const deadline = deadlines.get(String(attempt.studentAssignmentId));
       if (!deadline) continue;
       if (attempt.durationSeconds == null) {
@@ -616,8 +697,7 @@ export class ExamAttemptsService {
       }
 
       if (linkedAssignment) this.assertOpenAssignment(linkedAssignment);
-      if (linkedStudentAssignment?.status === StudentAssignmentStatus.COMPLETED ||
-          linkedStudentAssignment?.status === StudentAssignmentStatus.OVERDUE) {
+      if (linkedStudentAssignment?.status === StudentAssignmentStatus.COMPLETED) {
         throw new ForbiddenException('This assignment is no longer available');
       }
       const rawAssignedTestId = linkedAssignment?.examTestId || linkedAssignment?.exerciseId;
@@ -670,6 +750,20 @@ export class ExamAttemptsService {
     }
 
     if (!linkedAssignment) {
+      if (
+        test.purpose === ExamTestPurpose.MOCK_EXAM &&
+        !isAdminActor(student) &&
+        !(
+          hasRole(student, UserRole.TEACHER) &&
+          test.createdBy &&
+          extractObjectId(test.createdBy) === extractObjectId(student._id)
+        )
+      ) {
+        throw new ForbiddenException({
+          code: 'MOCK_EXAM_REQUIRES_ASSIGNMENT',
+          message: 'Đề thi thử (MOCK_EXAM) chỉ có thể làm khi được giáo viên giao bài.',
+        });
+      }
       await this.assertStandalonePracticeNotLocked(test, student);
     }
 
@@ -706,8 +800,9 @@ export class ExamAttemptsService {
       }
     }
 
+    const now = new Date();
+    let isLateAttempt = false;
     if (linkedAssignment) {
-      const now = new Date();
       if (
         linkedAssignment.openAt &&
         now.getTime() < new Date(linkedAssignment.openAt).getTime()
@@ -722,16 +817,12 @@ export class ExamAttemptsService {
         });
       }
       const effectiveDeadline = linkedStudentAssignment?.effectiveDeadlineAt || linkedAssignment.deadlineAt;
-      if (effectiveDeadline && now.getTime() >= new Date(effectiveDeadline).getTime()) {
-        throw new BadRequestException({
-          statusCode: 400,
-          error: 'BadRequest',
-          code: 'ASSIGNMENT_EXPIRED',
-          message: 'Assignment deadline has passed',
-          deadlineAt: effectiveDeadline,
-          deadlineAtVn: formatVnDateTime(effectiveDeadline),
-        });
-      }
+      const isDeadlinePassed = Boolean(
+        effectiveDeadline && now.getTime() >= new Date(effectiveDeadline).getTime(),
+      );
+      isLateAttempt = Boolean(
+        isDeadlinePassed || linkedStudentAssignment?.status === StudentAssignmentStatus.OVERDUE,
+      );
 
       if (linkedAssignment.requiredScope && linkedAssignment.requiredScope !== dto.mode) {
         throw new ForbiddenException({
@@ -817,14 +908,69 @@ export class ExamAttemptsService {
     }
 
     // Determine scope question numbers applying assignment group filters/overrides
-    const { scopeQuestionIds } = this.collectTargetQuestions(
+    const { scopeQuestionIds, questionMap } = this.collectTargetQuestions(
       test,
       dto.mode,
       dto.partId,
       linkedAssignment,
     );
 
+    // Compute attemptOrdinal & resolve optional wrong-only retry locked answers (isolated by scope & version)
+    const priorScopedAttempts = await this.resolvePriorScopedAttempts(
+      student._id,
+      test._id,
+      dto.mode,
+      dto.mode === ExamMode.PART ? dto.partId ?? null : null,
+      linkedStudentAssignment?._id ?? null,
+    );
+    const attemptOrdinal =
+      Math.max(priorScopedAttempts.length, linkedStudentAssignment?.attemptsCount ?? 0) + 1;
+
+    const lockedCorrectQuestionIds: string[] = [];
+    const initialSavedAnswers = new Map<string, unknown>();
+    let retryFromAttemptId: string | null = null;
+
+    if (dto.retryWrongOnly) {
+      const latestPrior = priorScopedAttempts[0];
+      let priorFailed = false;
+      if (latestPrior) {
+        if (typeof latestPrior.passed === 'boolean') {
+          priorFailed = latestPrior.passed === false;
+        } else {
+          const priorCorrect = this.countAttemptCorrectAnswers(latestPrior, questionMap);
+          const passThreshold =
+            linkedAssignment?.targetScorePercent ??
+            test.passScore ??
+            getRuntimeAcademicSettings().passScorePercent;
+          const totalQ = Math.max(1, scopeQuestionIds.length);
+          priorFailed = (priorCorrect / totalQ) * 100 < passThreshold;
+        }
+      }
+      if (latestPrior && priorFailed && latestPrior.exerciseVersion === test.version) {
+        const priorMap =
+          latestPrior.savedAnswers instanceof Map
+            ? latestPrior.savedAnswers
+            : new Map(Object.entries(latestPrior.savedAnswers || {}));
+        for (const qNum of scopeQuestionIds) {
+          const q = questionMap.get(qNum);
+          if (!q) continue;
+          const val = priorMap.get(qNum);
+          const gradeRes = gradeQuestion(q.type || q.groupType, val, q.grading, q.points ?? 1);
+          if (gradeRes.isCorrect) {
+            lockedCorrectQuestionIds.push(qNum);
+            initialSavedAnswers.set(qNum, Array.isArray(val) ? [...val] : val);
+          }
+        }
+        if (lockedCorrectQuestionIds.length > 0) {
+          retryFromAttemptId = extractObjectId(latestPrior._id);
+        }
+      }
+    }
+
     // Calculate duration (0 = unlimited / untimed quiz)
+    const allowUntimedToggle = Boolean(
+      dto.untimed && (!linkedAssignment || !linkedAssignment.strictExamMode),
+    );
     const configuredDuration = this.resolveConfiguredDurationSeconds(
       test,
       dto.mode,
@@ -832,7 +978,9 @@ export class ExamAttemptsService {
       linkedAssignment,
     );
     let durationSeconds = 3600;
-    if (configuredDuration !== undefined) {
+    if (allowUntimedToggle) {
+      durationSeconds = 0;
+    } else if (configuredDuration !== undefined) {
       durationSeconds = configuredDuration;
     } else if (dto.mode === ExamMode.PART) {
       durationSeconds =
@@ -852,7 +1000,12 @@ export class ExamAttemptsService {
 
     const startedAt = new Date();
     const effectiveDeadline = linkedStudentAssignment?.effectiveDeadlineAt || linkedAssignment?.deadlineAt;
-    const expiresAt = this.expiry(startedAt, durationSeconds, effectiveDeadline);
+    const expiresAt =
+      allowUntimedToggle
+        ? undefined
+        : isLateAttempt
+          ? this.expiry(startedAt, durationSeconds, undefined)
+          : this.expiry(startedAt, durationSeconds, effectiveDeadline);
 
     const attempt = new this.examAttemptModel({
       studentId: student._id,
@@ -869,7 +1022,11 @@ export class ExamAttemptsService {
       durationSeconds,
       answersRevision: 0,
       scopeQuestionIds,
-      savedAnswers: new Map(),
+      lockedCorrectQuestionIds,
+      retryFromAttemptId,
+      attemptOrdinal,
+      isLateAttempt,
+      savedAnswers: initialSavedAnswers,
       idempotencyKey: dto.idempotencyKey,
     });
 
@@ -995,8 +1152,9 @@ export class ExamAttemptsService {
       });
     }
 
-    // Merge answers into a fresh Map copy (only accept question numbers in scope)
+    // Merge answers into a fresh Map copy (only accept question numbers in scope and not locked from prior retry)
     const validScope = new Set(attempt.scopeQuestionIds || []);
+    const lockedSet = new Set(attempt.lockedCorrectQuestionIds || []);
     const currentMap =
       attempt.savedAnswers instanceof Map
         ? new Map(attempt.savedAnswers)
@@ -1007,8 +1165,9 @@ export class ExamAttemptsService {
       : Object.entries(dto.answers || {}).map(([questionId, value]) => ({ questionId, value }));
 
     for (const ans of answersList) {
-      if (ans && ans.questionId && validScope.has(ans.questionId.toString())) {
-        currentMap.set(ans.questionId.toString(), ans.value);
+      const qKey = ans?.questionId?.toString();
+      if (qKey && validScope.has(qKey) && !lockedSet.has(qKey)) {
+        currentMap.set(qKey, ans.value);
       }
     }
 
@@ -1101,6 +1260,7 @@ export class ExamAttemptsService {
 
     const scopeIds = attempt.scopeQuestionIds || [];
     const validScope = new Set(scopeIds);
+    const lockedSet = new Set(attempt.lockedCorrectQuestionIds || []);
     const workingAnswers =
       attempt.savedAnswers instanceof Map
         ? new Map(attempt.savedAnswers)
@@ -1114,18 +1274,19 @@ export class ExamAttemptsService {
       for (const ans of answersList) {
         if (ans && ans.questionId !== undefined) {
           const qKey = ans.questionId.toString();
-          if (validScope.size === 0 || validScope.has(qKey)) {
+          if ((validScope.size === 0 || validScope.has(qKey)) && !lockedSet.has(qKey)) {
             workingAnswers.set(qKey, ans.value);
           }
         }
       }
     }
 
+    const gradingTest = this.resolveVersionedTest(test, attempt.exerciseVersion);
     const linkedAsn = await this.resolveLinkedAssignment(attempt);
 
     // Collect questions in attempt scope (respecting assignment customQuestionGroups / selectedQuestionGroupIds)
     const { questionMap } = this.collectTargetQuestions(
-      test,
+      gradingTest,
       attempt.mode,
       attempt.partId ? extractObjectId(attempt.partId) : null,
       linkedAsn,
@@ -1479,9 +1640,10 @@ export class ExamAttemptsService {
     }
 
     // Assemble review questions scoped strictly to attempt mode/partId & linked assignment
+    const versionedTest = this.resolveVersionedTest(test, attempt.exerciseVersion);
     const linkedAsn = await this.resolveLinkedAssignment(attempt);
     const { questionMap, partOrdinalMap, playableParts } = this.collectTargetQuestions(
-      test,
+      versionedTest,
       attempt.mode,
       attempt.partId ? extractObjectId(attempt.partId) : null,
       linkedAsn,
@@ -1694,8 +1856,9 @@ export class ExamAttemptsService {
         getRuntimeAcademicSettings().passScorePercent;
     }
 
+    const versionedTest = this.resolveVersionedTest(test, attempt.exerciseVersion);
     const { questionMap, partOrdinalMap, playableParts } = this.collectTargetQuestions(
-      test,
+      versionedTest,
       attempt.mode,
       attempt.partId ? extractObjectId(attempt.partId) : null,
       linkedAsn,
@@ -1886,12 +2049,9 @@ export class ExamAttemptsService {
         String(linkedAsn.status || '').toLowerCase() as AssignmentStatus,
       );
       const isOpened = !isBeforeOpening(linkedAsn, nowMs);
-      const notExpired =
-        !rawDeadline || nowMs < new Date(rawDeadline).getTime();
       const notBlockedSa =
         linkedSa?.status !== StudentAssignmentStatus.EXCUSED &&
-        linkedSa?.status !== StudentAssignmentStatus.COMPLETED &&
-        linkedSa?.status !== StudentAssignmentStatus.OVERDUE;
+        linkedSa?.status !== StudentAssignmentStatus.COMPLETED;
       const hasQuota =
         allowRetake && (maxAttempts === null || attemptsCount < maxAttempts);
 
@@ -1903,7 +2063,7 @@ export class ExamAttemptsService {
         maxAttempts,
         attemptsCount,
         canRetake: Boolean(
-          isOpenStatus && isOpened && notExpired && notBlockedSa && hasQuota,
+          isOpenStatus && isOpened && notBlockedSa && hasQuota,
         ),
       };
     }
@@ -2142,9 +2302,10 @@ export class ExamAttemptsService {
     let partsSummary: any[] = [];
     let publicParts: any[] = [];
 
-    if (test && test.parts) {
+    const versionedTest = this.resolveVersionedTest(test, raw.exerciseVersion);
+    if (versionedTest && versionedTest.parts) {
       const filteredParts = this.buildPlayableStructure(
-        test,
+        versionedTest,
         attempt.mode,
         attempt.partId ? extractObjectId(attempt.partId) : null,
         linkedAssignment,
@@ -2220,6 +2381,12 @@ export class ExamAttemptsService {
       savedAnswers: savedAnswersObj,
       flaggedQuestionIds: raw.flaggedQuestionIds || [],
       scopeQuestionIds: raw.scopeQuestionIds || [],
+      lockedCorrectQuestionIds: Array.isArray(raw.lockedCorrectQuestionIds)
+        ? raw.lockedCorrectQuestionIds
+        : [],
+      retryFromAttemptId: raw.retryFromAttemptId ?? null,
+      attemptOrdinal: raw.attemptOrdinal ?? 1,
+      isLateAttempt: Boolean(raw.isLateAttempt),
       totalQuestions,
       answeredCount,
       submittedAt: raw.submittedAt

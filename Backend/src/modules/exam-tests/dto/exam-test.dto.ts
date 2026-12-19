@@ -17,6 +17,7 @@ import {
   ExamMode,
   ExamDifficulty,
   ExamPreset,
+  ExamTestPurpose,
   ExamTestStatus,
   PartType,
   ExamQuestionType,
@@ -175,6 +176,22 @@ export class CreateExamTestDto {
   @IsOptional()
   @IsBoolean()
   translationEnabled?: boolean;
+
+  @ApiPropertyOptional({ enum: ExamTestPurpose, default: ExamTestPurpose.PRACTICE })
+  @IsOptional()
+  @IsEnum(ExamTestPurpose)
+  purpose?: ExamTestPurpose;
+
+  @ApiPropertyOptional({ example: 'Q1-2027' })
+  @IsOptional()
+  @IsString()
+  forecastQuarter?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  forecastImageUrls?: string[];
 }
 
 export class UpdateExamTestDto {
@@ -232,6 +249,22 @@ export class UpdateExamTestDto {
   @IsOptional()
   @IsBoolean()
   translationEnabled?: boolean;
+
+  @ApiPropertyOptional({ enum: ExamTestPurpose })
+  @IsOptional()
+  @IsEnum(ExamTestPurpose)
+  purpose?: ExamTestPurpose;
+
+  @ApiPropertyOptional({ example: 'Q1-2027' })
+  @IsOptional()
+  @IsString()
+  forecastQuarter?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  forecastImageUrls?: string[];
 }
 
 export class CreateExamPartDto {
@@ -535,6 +568,11 @@ export class ExamTestQueryDto {
   @IsOptional()
   @IsEnum(ExamTestStatus)
   status?: ExamTestStatus;
+
+  @ApiPropertyOptional({ enum: ExamTestPurpose })
+  @IsOptional()
+  @IsEnum(ExamTestPurpose)
+  purpose?: ExamTestPurpose;
 
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()

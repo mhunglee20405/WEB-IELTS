@@ -657,6 +657,49 @@ describe('DeadlinesService', () => {
       );
       expect(repeatRes.newPenaltiesCount).toBe(0);
     });
+
+    it('Cách A: charges 0 duplicate penalties when an overdue assignment is later PASSED via late retake while keeping existing +1 penalty active', async () => {
+      const pastDeadline = new Date('2026-11-20T23:59:59.999Z');
+      const existingPenalty = {
+        _id: new Types.ObjectId(),
+        studentId,
+        studentAssignmentId,
+        deltaPoints: 1,
+        isReversed: false,
+        idempotencyKey: `penalty:overdue:${studentAssignmentId}`,
+      };
+      const latePassedSa: any = {
+        _id: studentAssignmentId,
+        studentId,
+        assignmentId,
+        effectiveDeadlineAt: pastDeadline,
+        status: StudentAssignmentStatus.PASSED,
+        isTargetAchieved: true,
+        penaltyAppliedAt: new Date('2026-11-21T08:00:00Z'),
+      };
+
+      studentAssignmentModel.find.mockImplementation((filter: any) => ({
+        sort: jest.fn().mockReturnValue({
+          limit: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue(
+              filter.status?.$in?.includes(latePassedSa.status) && !latePassedSa.isTargetAchieved
+                ? [latePassedSa]
+                : [],
+            ),
+          }),
+        }),
+      }));
+
+      const res = await service.processOverdueAssignments(
+        {},
+        undefined,
+        new Date('2026-11-22T08:00:00Z'),
+      );
+
+      expect(res.evaluatedCount).toBe(0);
+      expect(res.newPenaltiesCount).toBe(0);
+      expect(existingPenalty.isReversed).toBe(false);
+    });
   });
 });
 

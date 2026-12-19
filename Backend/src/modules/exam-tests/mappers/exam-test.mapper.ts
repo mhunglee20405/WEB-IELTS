@@ -67,11 +67,10 @@ export class ExamTestMapper {
       description: raw.description,
       version: raw.version,
       status: raw.status,
+      purpose: raw.purpose || 'PRACTICE',
+      forecastQuarter: raw.forecastQuarter,
+      forecastImageUrls: Array.isArray(raw.forecastImageUrls) ? raw.forecastImageUrls : [],
       allowedModes: raw.allowedModes || ['PART', 'FULL'],
-      passScore: raw.passScore ?? 70,
-      fullDurationSeconds: duration,
-      totalDurationSeconds: duration,
-      partCount: partsSummary.length,
       totalQuestions,
       parts: partsSummary,
       tags: raw.tags || [],
@@ -113,6 +112,9 @@ export class ExamTestMapper {
       description: raw.description,
       version: raw.version,
       status: raw.status,
+      purpose: raw.purpose || 'PRACTICE',
+      forecastQuarter: raw.forecastQuarter,
+      forecastImageUrls: Array.isArray(raw.forecastImageUrls) ? raw.forecastImageUrls : [],
       allowedModes: raw.allowedModes || ['PART', 'FULL'],
       passScore: raw.passScore ?? 70,
       fullDurationSeconds: duration,
@@ -230,9 +232,14 @@ export class ExamTestMapper {
 
   static toTeacherDetailedTest(test: ExamTestDocument) {
     const raw = typeof test.toObject === 'function' ? test.toObject() : test;
-    
+    const draft = raw.draft && typeof raw.draft === 'object' ? raw.draft : null;
+    const working: any = draft ? { ...raw, ...draft, _id: raw._id, version: raw.version, status: raw.status } : raw;
+    const activeVersion = raw.version || 1;
+    const hasDraft = Boolean(draft);
+    const draftVersion = hasDraft ? (draft.draftVersion ?? activeVersion + 1) : null;
+
     let totalQuestions = 0;
-    const parts = (raw.parts || []).map((p: any) => {
+    const parts = (working.parts || []).map((p: any) => {
       let partQCount = 0;
       let qMin = Infinity;
       let qMax = -Infinity;
@@ -323,37 +330,44 @@ export class ExamTestMapper {
     });
 
     const duration =
-      raw.fullDurationSeconds !== undefined && raw.fullDurationSeconds !== null
-        ? raw.fullDurationSeconds
-        : raw.skill === 'READING'
+      working.fullDurationSeconds !== undefined && working.fullDurationSeconds !== null
+        ? working.fullDurationSeconds
+        : working.skill === 'READING'
           ? 3600
-          : raw.skill === 'LISTENING'
+          : working.skill === 'LISTENING'
             ? 1800
             : 900;
 
     return {
       id: extractObjectId(raw._id),
-      title: raw.title,
-      subtitle: raw.subtitle,
-      skill: raw.skill,
-      description: raw.description,
-      examPreset: raw.examPreset,
-      allowedModes: raw.allowedModes || ['PART', 'FULL'],
-      passScore: raw.passScore ?? 70,
+      title: working.title,
+      subtitle: working.subtitle,
+      skill: working.skill,
+      description: working.description,
+      examPreset: working.examPreset,
+      allowedModes: working.allowedModes || ['PART', 'FULL'],
+      passScore: working.passScore ?? 70,
       fullDurationSeconds: duration,
       totalDurationSeconds: duration,
-      translationEnabled: raw.translationEnabled,
+      translationEnabled: working.translationEnabled,
       status: raw.status,
-      version: raw.version,
+      purpose: working.purpose || 'PRACTICE',
+      forecastQuarter: working.forecastQuarter,
+      forecastImageUrls: Array.isArray(working.forecastImageUrls) ? working.forecastImageUrls : [],
+      version: activeVersion,
+      activeVersion,
+      hasDraft,
+      draftVersion,
+      editRevision: raw.editRevision || 1,
       partCount: parts.length,
       totalQuestions,
       parts,
-      difficulty: raw.difficulty || 'TARGET_65',
-      tags: raw.tags || [],
+      difficulty: working.difficulty || 'TARGET_65',
+      tags: working.tags || [],
       createdBy: extractObjectId(raw.createdBy),
       publishedAt: raw.publishedAt,
       createdAt: raw.createdAt,
-      updatedAt: raw.updatedAt,
+      updatedAt: draft?.updatedAt ?? raw.updatedAt,
     };
   }
 }

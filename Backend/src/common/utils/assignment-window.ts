@@ -61,12 +61,11 @@ export function canAttemptAssignment(
   assignment: { status: AssignmentStatus; openAt: Date; allowRetake?: boolean; maxAttempts?: number },
   status: StudentAssignmentStatus,
   attempts: number,
-  dueAt: Date,
+  _dueAt: Date,
   nowMs: number,
 ): boolean {
-  if (!OPENABLE_STATUSES.includes(assignment.status) || isBeforeOpening(assignment, nowMs) ||
-      !(nowMs < new Date(dueAt).getTime())) return false;
-  if ([StudentAssignmentStatus.COMPLETED, StudentAssignmentStatus.EXCUSED, StudentAssignmentStatus.OVERDUE].includes(status)) return false;
+  if (!OPENABLE_STATUSES.includes(assignment.status) || isBeforeOpening(assignment, nowMs)) return false;
+  if ([StudentAssignmentStatus.COMPLETED, StudentAssignmentStatus.EXCUSED].includes(status)) return false;
   return hasAttemptsLeft(assignment, status, attempts);
 }
 

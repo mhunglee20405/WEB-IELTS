@@ -13,6 +13,8 @@ import { Model, Types } from 'mongoose';
 import {
   ExamTest,
   ExamTestDocument,
+  ExamTestDraftSnapshot,
+  ExamTestVersionSnapshot,
   ExamPart,
   QuestionGroup,
 } from 'src/database/schemas/exam-test.schema';
@@ -33,6 +35,7 @@ import {
   ExamSkill,
   ExamMode,
   ExamDifficulty,
+  ExamTestPurpose,
   ExamTestStatus,
   StudentAssignmentStatus,
   ExamQuestionType,
@@ -227,7 +230,11 @@ export class ExamTestsService {
           : defaultDuration,
       translationEnabled: isQuizSkill ? false : Boolean(dto.translationEnabled),
       status: ExamTestStatus.DRAFT,
+      purpose: dto.purpose ?? ExamTestPurpose.PRACTICE,
+      forecastQuarter: dto.forecastQuarter,
+      forecastImageUrls: dto.forecastImageUrls || [],
       version: 1,
+      editRevision: 1,
       parts: [],
       createdBy: actor._id,
     });
@@ -250,6 +257,9 @@ export class ExamTestsService {
     }
     if (query.status) {
       conditions.push({ status: query.status });
+    }
+    if (query.purpose) {
+      conditions.push({ purpose: query.purpose });
     }
     if (query.mode) {
       conditions.push({ allowedModes: query.mode });
@@ -299,7 +309,13 @@ export class ExamTestsService {
   }
 
   async findAllPublished(query: ExamTestQueryDto) {
-    const conditions: Record<string, any>[] = [{ status: ExamTestStatus.PUBLISHED }];
+    const conditions: Record<string, any>[] = [
+      { status: ExamTestStatus.PUBLISHED },
+      { purpose: { $ne: ExamTestPurpose.MOCK_EXAM } },
+    ];
+    if (query.purpose && query.purpose !== ExamTestPurpose.MOCK_EXAM) {
+      conditions.push({ purpose: query.purpose });
+    }
     if (query.skill) {
       conditions.push({ skill: query.skill });
     }
@@ -427,6 +443,41 @@ export class ExamTestsService {
       throw new BadRequestException('Archived tests cannot be modified.');
     }
 
+    if (test.status === ExamTestStatus.PUBLISHED) {
+      const existingDraft: ExamTestDraftSnapshot =
+        test.draft && typeof test.draft === 'object' ? { ...test.draft } : {};
+      if (dto.title !== undefined) existingDraft.title = dto.title;
+      if (dto.subtitle !== undefined) existingDraft.subtitle = dto.subtitle;
+      if (dto.description !== undefined) existingDraft.description = dto.description;
+      if (dto.difficulty !== undefined) existingDraft.difficulty = dto.difficulty;
+      if (dto.tags !== undefined) existingDraft.tags = dto.tags;
+      if (dto.examPreset !== undefined) existingDraft.examPreset = dto.examPreset;
+      if (dto.allowedModes !== undefined) existingDraft.allowedModes = dto.allowedModes;
+      if (dto.passScore !== undefined) existingDraft.passScore = dto.passScore;
+      if (dto.fullDurationSeconds !== undefined) {
+        existingDraft.fullDurationSeconds = dto.fullDurationSeconds;
+      }
+      if (dto.translationEnabled !== undefined) {
+        existingDraft.translationEnabled = dto.translationEnabled;
+      }
+      if (dto.purpose !== undefined) existingDraft.purpose = dto.purpose;
+      if (dto.forecastQuarter !== undefined) {
+        existingDraft.forecastQuarter = dto.forecastQuarter;
+      }
+      if (dto.forecastImageUrls !== undefined) {
+        existingDraft.forecastImageUrls = dto.forecastImageUrls;
+      }
+      existingDraft.draftVersion = (test.version || 1) + 1;
+      existingDraft.updatedAt = new Date();
+      test.draft = existingDraft;
+      test.editRevision = (test.editRevision || 1) + 1;
+      if (typeof (test as any).markModified === 'function') {
+        (test as any).markModified('draft');
+      }
+      const savedDraft = await test.save();
+      return ExamTestMapper.toTeacherDetailedTest(savedDraft);
+    }
+
     if (this.examAttemptModel && typeof this.examAttemptModel.countDocuments === 'function') {
       const attemptCount = await this.execOptionalQuery<number>(
         this.examAttemptModel.countDocuments({ testId: test._id }),
@@ -472,6 +523,10 @@ export class ExamTestsService {
     if (dto.passScore !== undefined) test.passScore = dto.passScore;
     if (dto.fullDurationSeconds !== undefined) test.fullDurationSeconds = dto.fullDurationSeconds;
     if (dto.translationEnabled !== undefined) test.translationEnabled = dto.translationEnabled;
+    if (dto.purpose !== undefined) test.purpose = dto.purpose;
+    if (dto.forecastQuarter !== undefined) test.forecastQuarter = dto.forecastQuarter;
+    if (dto.forecastImageUrls !== undefined) test.forecastImageUrls = dto.forecastImageUrls;
+    test.editRevision = (test.editRevision || 1) + 1;
 
     const saved = await test.save();
     return ExamTestMapper.toTeacherDetailedTest(saved);
@@ -986,12 +1041,93 @@ export class ExamTestsService {
           'Published exam structure must retain at least one part and one question.',
         );
       }
+      const snapshot = this.buildVersionSnapshot(test);
+      const existingSnapshots = Array.isArray(test.versionSnapshots) ? test.versionSnapshots : [];
+      test.versionSnapshots = [
+        ...existingSnapshots.filter((s: any) => s?.version !== snapshot.version),
+        snapshot,
+      ];
+      if (typeof (test as any).markModified === 'function') {
+        (test as any).markModified('versionSnapshots');
+      }
       test.version = (test.version || 1) + 1;
     }
 
     test.parts = nextParts as any;
+    test.editRevision = (test.editRevision || 1) + 1;
     const saved = await test.save();
     return ExamTestMapper.toTeacherDetailedTest(saved);
+  }
+
+  private clonePartsSnapshot(parts: any[]): ExamPart[] {
+    return (parts || []).map((p: any) => {
+      const rawP = typeof p?.toObject === 'function' ? p.toObject() : p;
+      return {
+        ...rawP,
+        questionGroups: (rawP.questionGroups || []).map((g: any) => {
+          const rawG = typeof g?.toObject === 'function' ? g.toObject() : g;
+          return {
+            ...rawG,
+            sharedOptions: Array.isArray(rawG.sharedOptions)
+              ? rawG.sharedOptions.map((o: any) => ({ ...(typeof o?.toObject === 'function' ? o.toObject() : o) }))
+              : rawG.sharedOptions,
+            questions: (rawG.questions || []).map((q: any) => {
+              const rawQ = typeof q?.toObject === 'function' ? q.toObject() : q;
+              return {
+                ...rawQ,
+                options: Array.isArray(rawQ.options)
+                  ? rawQ.options.map((o: any) => ({ ...(typeof o?.toObject === 'function' ? o.toObject() : o) }))
+                  : rawQ.options,
+                grading: rawQ.grading
+                  ? {
+                      ...rawQ.grading,
+                      acceptedKeys: Array.isArray(rawQ.grading.acceptedKeys)
+                        ? [...rawQ.grading.acceptedKeys]
+                        : [],
+                    }
+                  : rawQ.grading,
+              };
+            }),
+          };
+        }),
+      };
+    });
+  }
+
+  private buildVersionSnapshot(test: ExamTestDocument): ExamTestVersionSnapshot {
+    return {
+      version: test.version || 1,
+      title: test.title,
+      subtitle: test.subtitle,
+      description: test.description,
+      difficulty: test.difficulty,
+      tags: Array.isArray(test.tags) ? [...test.tags] : [],
+      examPreset: test.examPreset,
+      allowedModes: Array.isArray(test.allowedModes) ? [...test.allowedModes] : [],
+      passScore: test.passScore,
+      fullDurationSeconds: test.fullDurationSeconds,
+      translationEnabled: test.translationEnabled,
+      purpose: test.purpose ?? ExamTestPurpose.PRACTICE,
+      forecastQuarter: test.forecastQuarter,
+      forecastImageUrls: Array.isArray(test.forecastImageUrls) ? [...test.forecastImageUrls] : [],
+      parts: this.clonePartsSnapshot(test.parts || []),
+      archivedAt: new Date(),
+    };
+  }
+
+  private mergeDraftView(test: ExamTestDocument): any {
+    if (!test.draft || typeof test.draft !== 'object') {
+      return test;
+    }
+    const raw = typeof (test as any).toObject === 'function' ? (test as any).toObject() : test;
+    return {
+      ...raw,
+      ...test.draft,
+      _id: test._id,
+      version: test.version,
+      status: test.status,
+      parts: test.draft.parts ?? raw.parts,
+    };
   }
 
   async archiveTest(testId: string, actor: UserDocument) {
@@ -1019,8 +1155,9 @@ export class ExamTestsService {
     }
     this.checkTeacherOwnership(test, actor);
 
+    const effectiveTest = this.mergeDraftView(test);
     const errors: string[] = [];
-    if (!test.parts || test.parts.length === 0) {
+    if (!effectiveTest.parts || effectiveTest.parts.length === 0) {
       errors.push('Đề thi cần có ít nhất 1 phần thi (Passage hoặc Section) trước khi xuất bản.');
     }
 
@@ -1028,22 +1165,22 @@ export class ExamTestsService {
     let totalQuestions = 0;
 
     const isQuizSkill =
-      test.skill === ExamSkill.VOCABULARY || test.skill === ExamSkill.GRAMMAR;
-    const hasMultipleParts = (test.parts || []).length > 1;
+      effectiveTest.skill === ExamSkill.VOCABULARY || effectiveTest.skill === ExamSkill.GRAMMAR;
+    const hasMultipleParts = (effectiveTest.parts || []).length > 1;
 
-    for (const p of test.parts || []) {
+    for (const p of effectiveTest.parts || []) {
       const defaultPartName =
-        test.skill === ExamSkill.READING
+        effectiveTest.skill === ExamSkill.READING
           ? `Passage ${p.ordinal}`
-          : test.skill === ExamSkill.LISTENING
+          : effectiveTest.skill === ExamSkill.LISTENING
             ? `Section ${p.ordinal}`
             : `Phần ${p.ordinal}`;
       const partLabel = p.title?.trim() || defaultPartName;
 
-      if (test.skill === ExamSkill.READING && !p.contentHtml?.trim()) {
+      if (effectiveTest.skill === ExamSkill.READING && !p.contentHtml?.trim()) {
         errors.push(`${partLabel}: Vui lòng nhập nội dung bài đọc.`);
       }
-      if (test.skill === ExamSkill.LISTENING && !p.audioAssetId && !p.audioPlaybackUrl) {
+      if (effectiveTest.skill === ExamSkill.LISTENING && !p.audioAssetId && !p.audioPlaybackUrl) {
         errors.push(`${partLabel}: Vui lòng tải lên hoặc gắn tệp âm thanh (Audio) cho phần nghe.`);
       }
 
@@ -1089,7 +1226,7 @@ export class ExamTestsService {
       }
     }
 
-    if (totalQuestions === 0 && test.parts && test.parts.length > 0) {
+    if (totalQuestions === 0 && effectiveTest.parts && effectiveTest.parts.length > 0) {
       errors.push('Đề thi hiện chưa có câu hỏi nào. Vui lòng thêm ít nhất 1 câu hỏi.');
     }
 
@@ -1147,7 +1284,48 @@ export class ExamTestsService {
       });
     }
 
+    if (test.status === ExamTestStatus.PUBLISHED) {
+      if (test.draft && typeof test.draft === 'object') {
+        const snapshot = this.buildVersionSnapshot(test);
+        const existingSnapshots = Array.isArray(test.versionSnapshots) ? test.versionSnapshots : [];
+        test.versionSnapshots = [
+          ...existingSnapshots.filter((s: any) => s?.version !== snapshot.version),
+          snapshot,
+        ];
+
+        const d = test.draft;
+        if (d.title !== undefined) test.title = d.title;
+        if (d.subtitle !== undefined) test.subtitle = d.subtitle;
+        if (d.description !== undefined) test.description = d.description;
+        if (d.difficulty !== undefined) test.difficulty = d.difficulty;
+        if (d.tags !== undefined) test.tags = d.tags;
+        if (d.examPreset !== undefined) test.examPreset = d.examPreset;
+        if (d.allowedModes !== undefined) test.allowedModes = d.allowedModes;
+        if (d.passScore !== undefined) test.passScore = d.passScore;
+        if (d.fullDurationSeconds !== undefined) test.fullDurationSeconds = d.fullDurationSeconds;
+        if (d.translationEnabled !== undefined) test.translationEnabled = d.translationEnabled;
+        if (d.purpose !== undefined) test.purpose = d.purpose;
+        if (d.forecastQuarter !== undefined) test.forecastQuarter = d.forecastQuarter;
+        if (d.forecastImageUrls !== undefined) test.forecastImageUrls = d.forecastImageUrls;
+        if (d.parts !== undefined) test.parts = d.parts as any;
+
+        test.version = (test.version || 1) + 1;
+        test.editRevision = (test.editRevision || 1) + 1;
+        test.draft = undefined;
+        if (typeof (test as any).markModified === 'function') {
+          (test as any).markModified('versionSnapshots');
+          (test as any).markModified('draft');
+        }
+      }
+      if (!test.publishedAt) {
+        test.publishedAt = new Date();
+      }
+      const saved = await test.save();
+      return ExamTestMapper.toTeacherDetailedTest(saved);
+    }
+
     test.status = ExamTestStatus.PUBLISHED;
+    test.draft = undefined;
     if (!test.publishedAt) {
       test.publishedAt = new Date();
     }

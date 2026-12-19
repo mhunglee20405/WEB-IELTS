@@ -369,18 +369,6 @@ export class SubmissionsService {
       });
     }
 
-    const effectiveDeadline = studentAssignment.effectiveDeadlineAt || assignment.deadlineAt;
-    if (effectiveDeadline && nowMs >= new Date(effectiveDeadline).getTime()) {
-      throw new BadRequestException({
-        statusCode: 400,
-        error: 'BadRequest',
-        code: 'ASSIGNMENT_EXPIRED',
-        message: `Thời hạn làm bài tập đã kết thúc vào ${formatVnDateTime(effectiveDeadline)} (06:00 AM hôm sau).`,
-        deadlineAt: effectiveDeadline,
-        deadlineAtVn: formatVnDateTime(effectiveDeadline),
-      });
-    }
-
     // Check existing submissions count
     const existingSubmissions = await leanIfAvailable(
       this.submissionModel
@@ -515,7 +503,7 @@ export class SubmissionsService {
           if (!studentAssignment.passedAt) {
             studentAssignment.passedAt = now;
           }
-        } else {
+        } else if (studentAssignment.status !== StudentAssignmentStatus.OVERDUE) {
           studentAssignment.status = StudentAssignmentStatus.SUBMITTED;
         }
 

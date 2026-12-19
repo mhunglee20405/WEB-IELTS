@@ -16,6 +16,7 @@ import type {
   ExamQuestionType,
   ExamTestDetailAuthoring,
   ExamTestDetailStudent,
+  ExamTestPurpose,
   ExamTestStatus,
   ExamTestSummary,
   PaginatedResponse,
@@ -33,6 +34,7 @@ import { mediaApi } from "./media";
 export interface ListTeacherExamTestsQuery {
   skill?: ExamSkill;
   status?: ExamTestStatus;
+  purpose?: ExamTestPurpose;
   mode?: ExamMode;
   difficulty?: string;
   search?: string;
@@ -228,7 +230,14 @@ interface RawExamTestPayload {
   instructions?: string;
   skill?: ExamSkill;
   status?: ExamTestStatus;
+  purpose?: ExamTestPurpose;
+  forecastQuarter?: string;
+  forecastImageUrls?: string[];
   version?: number;
+  activeVersion?: number;
+  hasDraft?: boolean;
+  draftVersion?: number | null;
+  editRevision?: number;
   partCount?: number;
   totalQuestions?: number;
   totalDurationSeconds?: number;
@@ -354,6 +363,9 @@ export function normalizeStudentTestDetail(rawInput: unknown): ExamTestDetailStu
     subtitle: raw.subtitle,
     skill: raw.skill as ExamSkill,
     status: raw.status || "DRAFT",
+    purpose: raw.purpose,
+    forecastQuarter: raw.forecastQuarter,
+    forecastImageUrls: Array.isArray(raw.forecastImageUrls) ? raw.forecastImageUrls : undefined,
     version: raw.version || 1,
     partCount: raw.partCount ?? parts.length,
     totalQuestions:
@@ -493,7 +505,14 @@ export function normalizeTeacherTestDetail(rawInput: unknown): ExamTestDetailAut
     subtitle: raw.subtitle,
     skill: raw.skill as ExamSkill,
     status: raw.status || "DRAFT",
+    purpose: raw.purpose,
+    forecastQuarter: raw.forecastQuarter,
+    forecastImageUrls: Array.isArray(raw.forecastImageUrls) ? raw.forecastImageUrls : undefined,
     version: raw.version || 1,
+    activeVersion: raw.activeVersion ?? raw.version ?? 1,
+    hasDraft: Boolean(raw.hasDraft),
+    draftVersion: raw.draftVersion ?? null,
+    editRevision: raw.editRevision ?? 1,
     partCount: raw.partCount ?? parts.length,
     totalQuestions:
       raw.totalQuestions ?? parts.reduce((acc, p) => acc + (p.questionCount || 0), 0),

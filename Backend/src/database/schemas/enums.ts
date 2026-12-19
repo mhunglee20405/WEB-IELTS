@@ -158,6 +158,13 @@ export enum ExamTestStatus {
   ARCHIVED = 'ARCHIVED',
 }
 
+export enum ExamTestPurpose {
+  ASSIGNMENT = 'ASSIGNMENT',
+  PRACTICE = 'PRACTICE',
+  FORECAST = 'FORECAST',
+  MOCK_EXAM = 'MOCK_EXAM',
+}
+
 export enum ExamPreset {
   IELTS_ACADEMIC = 'IELTS_ACADEMIC',
   CUSTOM = 'CUSTOM',

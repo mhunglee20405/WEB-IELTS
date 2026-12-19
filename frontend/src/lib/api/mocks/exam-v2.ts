@@ -64,6 +64,11 @@ export interface StoredMockExamAttempt {
   partsAuthoring: ExamPartAuthoring[];
   answers: Record<string, ExamAnswerValue>;
   flaggedQuestionIds: string[];
+  lockedCorrectQuestionIds?: string[];
+  retryFromAttemptId?: string | null;
+  attemptOrdinal?: number;
+  isLateAttempt?: boolean;
+  exerciseVersion?: number;
   submittedAt: string | null;
   result?: ExamResultResponse;
   reviewItems?: ExamQuestionReviewItem[];
@@ -98,6 +103,8 @@ export interface StoredMockPassageTranslation {
 
 export interface ExamV2MockState {
   tests: ExamTestDetailAuthoring[];
+  drafts?: Record<string, Partial<ExamTestDetailAuthoring>>;
+  versionSnapshots?: Record<string, Array<Partial<ExamTestDetailAuthoring> & { version: number; archivedAt: string }>>;
   attempts: Record<string, StoredMockExamAttempt>;
   unlockedPassagesByStudent: Record<string, Record<string, string>>;
   passageTranslations: Record<string, StoredMockPassageTranslation>;
@@ -1828,16 +1835,14 @@ function finalizeMockAttemptSubmission(
         : null;
     const attemptsCount = Math.max(linkedSa.attemptsCount ?? 0, attemptNumber);
     const isOpenStatus = linkedAsg
-      ? ["active", "published"].includes(
+      ? ["active", "published", "available", "scheduled"].includes(
           String(linkedAsg.status || "").toLowerCase(),
         )
       : true;
     const isOpened = !linkedAsg?.openAt || nowMs >= Date.parse(linkedAsg.openAt);
-    const notExpired = !Number.isFinite(deadlineMs) || nowMs < deadlineMs;
     const notBlockedSa =
       linkedSa.status !== "excused" &&
-      linkedSa.status !== "completed" &&
-      linkedSa.status !== "overdue";
+      linkedSa.status !== "completed";
     const hasQuota =
       allowRetake && (maxAttempts === null || attemptsCount < maxAttempts);
 
@@ -1849,7 +1854,7 @@ function finalizeMockAttemptSubmission(
       maxAttempts,
       attemptsCount,
       canRetake: Boolean(
-        isOpenStatus && isOpened && notExpired && notBlockedSa && hasQuota,
+        isOpenStatus && isOpened && notBlockedSa && hasQuota,
       ),
     };
   }
@@ -1939,6 +1944,10 @@ function toAttemptDetail(attempt: StoredMockExamAttempt): ExamAttemptDetail {
     parts: attempt.partsAuthoring.map(stripPartForStudent),
     answers: { ...attempt.answers },
     flaggedQuestionIds: [...attempt.flaggedQuestionIds],
+    lockedCorrectQuestionIds: [...(attempt.lockedCorrectQuestionIds ?? [])],
+    retryFromAttemptId: attempt.retryFromAttemptId ?? null,
+    attemptOrdinal: attempt.attemptOrdinal ?? 1,
+    isLateAttempt: Boolean(attempt.isLateAttempt),
     totalQuestions: attempt.partsAuthoring.reduce((s, p) => s + p.questionCount, 0),
     answeredCount: Object.values(attempt.answers).filter((v) =>
       Array.isArray(v) ? v.length > 0 : String(v ?? "").trim().length > 0,
@@ -2274,10 +2283,16 @@ export function dispatchExamV2MockRequest<T>(
   if (method === "GET" && pathname === "/exam-tests") {
     const skill = sp.get("skill") as ExamSkill | null;
     const mode = sp.get("mode") as ExamMode | null;
+    const purpose = sp.get("purpose");
     const difficulty = sp.get("difficulty");
     const search = sp.get("search")?.trim().toLowerCase();
 
-    let items = state.tests.filter((t) => t.status === "PUBLISHED");
+    let items = state.tests.filter(
+      (t) => t.status === "PUBLISHED" && t.purpose !== "MOCK_EXAM",
+    );
+    if (purpose && purpose !== "MOCK_EXAM") {
+      items = items.filter((t) => (t.purpose ?? "PRACTICE") === purpose);
+    }
     if (skill) items = items.filter((t) => t.skill === skill);
     if (mode) {
       items = items.filter((t) => {
@@ -2381,6 +2396,16 @@ export function dispatchExamV2MockRequest<T>(
     const req = body as StartExamAttemptRequest;
     const test = state.tests.find((t) => t.id === req.testId && t.status === "PUBLISHED");
     if (!test) mockNotFound("Không tìm thấy đề thi đã xuất bản.");
+    const isTeacherOrAdmin = Boolean(
+      currentUser.roles?.some((r) => r === "teacher" || r === "admin"),
+    );
+    if (!req.studentAssignmentId && test.purpose === "MOCK_EXAM" && !isTeacherOrAdmin) {
+      throw new ApiError({
+        statusCode: 403,
+        code: "MOCK_EXAM_REQUIRES_ASSIGNMENT",
+        message: "Đề thi thử (MOCK_EXAM) chỉ có thể làm khi được giáo viên giao bài.",
+      });
+    }
     if (!test.allowedModes.includes(req.mode)) {
       throw new ApiError({
         statusCode: 400,
@@ -2416,11 +2441,70 @@ export function dispatchExamV2MockRequest<T>(
       return { handled: true, data: toAttemptDetail(existing) as T };
     }
 
-    const durationSeconds =
-      req.mode === "PART"
+    const linkedSa = req.studentAssignmentId
+      ? ctx.studentAssignments?.find((sa) => sa.studentAssignmentId === req.studentAssignmentId)
+      : undefined;
+    const isStrictHomework = req.studentAssignmentId
+      ? Boolean(ctx.strictExamModeByStudentAssignmentId?.[req.studentAssignmentId])
+      : false;
+    const nowMs = Date.now();
+    const isLateAttempt = Boolean(
+      linkedSa &&
+        (linkedSa.status === "overdue" ||
+          (linkedSa.effectiveDueAt && nowMs >= Date.parse(linkedSa.effectiveDueAt))),
+    );
+    const priorSubmitted = Object.values(state.attempts)
+      .filter(
+        (a) =>
+          a.studentId === currentUser.id &&
+          (a.status === "SUBMITTED" || a.status === "EXPIRED") &&
+          (req.studentAssignmentId
+            ? a.studentAssignmentId === req.studentAssignmentId
+            : !a.studentAssignmentId &&
+              a.testId === test.id &&
+              a.mode === req.mode &&
+              (a.partId ?? null) === (req.partId ?? null)),
+      )
+      .sort(
+        (a, b) =>
+          Date.parse(b.submittedAt ?? b.startedAt) -
+          Date.parse(a.submittedAt ?? a.startedAt),
+      );
+    const attemptOrdinal = priorSubmitted.length + 1;
+
+    const lockedCorrectQuestionIds: string[] = [];
+    const initialAnswers: Record<string, ExamAnswerValue> = {};
+    let retryFromAttemptId: string | null = null;
+    if (req.retryWrongOnly) {
+      const latestPrior = priorSubmitted[0];
+      if (
+        latestPrior &&
+        latestPrior.result?.passed === false &&
+        (latestPrior.exerciseVersion ?? test.version) === test.version
+      ) {
+        for (const p of selectedParts) {
+          for (const g of p.questionGroups) {
+            for (const q of g.questions) {
+              const priorVal = latestPrior.answers[q.id];
+              if (gradeQuestion(q, priorVal)) {
+                lockedCorrectQuestionIds.push(q.id);
+                initialAnswers[q.id] = Array.isArray(priorVal) ? [...priorVal] : priorVal!;
+              }
+            }
+          }
+        }
+        if (lockedCorrectQuestionIds.length > 0) {
+          retryFromAttemptId = latestPrior.attemptId;
+        }
+      }
+    }
+
+    const allowUntimed = Boolean(req.untimed && (!req.studentAssignmentId || !isStrictHomework));
+    const durationSeconds = allowUntimed
+      ? 0
+      : req.mode === "PART"
         ? (selectedParts[0]?.durationSeconds ?? Math.round(test.totalDurationSeconds / Math.max(1, test.parts.length)))
         : test.totalDurationSeconds;
-    const nowMs = Date.now();
     const attemptId = `att-${nowMs}-${Math.random().toString(36).slice(2, 6)}`;
     const attempt: StoredMockExamAttempt = {
       attemptId,
@@ -2432,16 +2516,19 @@ export function dispatchExamV2MockRequest<T>(
       status: "IN_PROGRESS",
       partId: req.mode === "PART" ? (req.partId ?? null) : null,
       studentAssignmentId: req.studentAssignmentId ?? null,
-      strictExamMode: req.studentAssignmentId
-        ? Boolean(ctx.strictExamModeByStudentAssignmentId?.[req.studentAssignmentId])
-        : false,
+      strictExamMode: isStrictHomework,
       revision: 1,
       startedAt: new Date(nowMs).toISOString(),
       expiresAt: durationSeconds > 0 ? new Date(nowMs + durationSeconds * 1000).toISOString() : null,
       durationSeconds,
       partsAuthoring: selectedParts,
-      answers: {},
+      answers: initialAnswers,
       flaggedQuestionIds: [],
+      lockedCorrectQuestionIds,
+      retryFromAttemptId,
+      attemptOrdinal,
+      isLateAttempt,
+      exerciseVersion: test.version,
       submittedAt: null,
       submitIdempotencyKeys: {},
     };
@@ -2485,7 +2572,14 @@ export function dispatchExamV2MockRequest<T>(
           message: "Dữ liệu làm bài đã thay đổi từ một phiên mới hơn.",
         });
       }
-      attempt.answers = { ...attempt.answers, ...req.answers };
+      const lockedSet = new Set(attempt.lockedCorrectQuestionIds ?? []);
+      const filteredAnswers: Record<string, ExamAnswerValue> = {};
+      for (const [k, v] of Object.entries(req.answers ?? {})) {
+        if (!lockedSet.has(k)) {
+          filteredAnswers[k] = v;
+        }
+      }
+      attempt.answers = { ...attempt.answers, ...filteredAnswers };
       if (req.flaggedQuestionIds) {
         attempt.flaggedQuestionIds = [...req.flaggedQuestionIds];
       }
@@ -2516,7 +2610,14 @@ export function dispatchExamV2MockRequest<T>(
       }
       const req = (body ?? {}) as SubmitExamAttemptRequest;
       if (req.answers) {
-        attempt.answers = { ...attempt.answers, ...req.answers };
+        const lockedSet = new Set(attempt.lockedCorrectQuestionIds ?? []);
+        const filteredAnswers: Record<string, ExamAnswerValue> = {};
+        for (const [k, v] of Object.entries(req.answers)) {
+          if (!lockedSet.has(k)) {
+            filteredAnswers[k] = v;
+          }
+        }
+        attempt.answers = { ...attempt.answers, ...filteredAnswers };
       }
       if (req.flaggedQuestionIds) {
         attempt.flaggedQuestionIds = [...req.flaggedQuestionIds];
@@ -2868,10 +2969,31 @@ export function dispatchExamV2MockRequest<T>(
   if (method === "GET" && pathname === "/teacher/exam-tests") {
     const skill = sp.get("skill");
     const status = sp.get("status");
+    const purpose = sp.get("purpose");
     const search = sp.get("search")?.trim().toLowerCase();
-    let list = [...state.tests];
+    let list = state.tests.map((t) => {
+      const draft = state.drafts?.[t.id];
+      return draft
+        ? {
+            ...t,
+            ...draft,
+            version: t.version,
+            activeVersion: t.version,
+            hasDraft: true,
+            draftVersion: t.version + 1,
+            editRevision: t.editRevision ?? 1,
+          }
+        : {
+            ...t,
+            activeVersion: t.version,
+            hasDraft: false,
+            draftVersion: null,
+            editRevision: t.editRevision ?? 1,
+          };
+    });
     if (skill) list = list.filter((t) => t.skill === skill);
     if (status) list = list.filter((t) => t.status === status);
+    if (purpose) list = list.filter((t) => (t.purpose ?? "PRACTICE") === purpose);
     if (search) {
       list = list.filter(
         (t) =>
@@ -2892,7 +3014,14 @@ export function dispatchExamV2MockRequest<T>(
       subtitle: req.subtitle,
       skill: req.skill,
       status: "DRAFT",
+      purpose: req.purpose ?? "PRACTICE",
+      forecastQuarter: req.forecastQuarter,
+      forecastImageUrls: req.forecastImageUrls ?? [],
       version: 1,
+      activeVersion: 1,
+      hasDraft: false,
+      draftVersion: null,
+      editRevision: 1,
       partCount: 0,
       totalQuestions: 0,
       totalDurationSeconds: req.totalDurationSeconds ?? (req.skill === "READING" ? 3600 : 1800),
@@ -3282,13 +3411,32 @@ export function dispatchExamV2MockRequest<T>(
     const action = teacherActionMatch[2];
 
     if (!action && method === "GET") {
-      return { handled: true, data: test as T };
+      const draft = state.drafts?.[test.id];
+      const working: ExamTestDetailAuthoring = draft
+        ? {
+            ...test,
+            ...draft,
+            version: test.version,
+            activeVersion: test.version,
+            hasDraft: true,
+            draftVersion: test.version + 1,
+            editRevision: test.editRevision ?? 1,
+          }
+        : {
+            ...test,
+            activeVersion: test.version,
+            hasDraft: false,
+            draftVersion: null,
+            editRevision: test.editRevision ?? 1,
+          };
+      return { handled: true, data: working as T };
     }
     if (!action && method === "DELETE") {
       const idx = state.tests.findIndex((t) => t.id === teacherActionMatch[1]);
       if (idx !== -1) {
         state.tests.splice(idx, 1);
       }
+      if (state.drafts) delete state.drafts[test.id];
       return { handled: true, data: { ok: true, message: "Đã xóa đề thi thành công" } as T };
     }
     if (!action && method === "PATCH") {
@@ -3300,8 +3448,37 @@ export function dispatchExamV2MockRequest<T>(
         });
       }
       const patch = body as UpdateTeacherExamTestRequest;
-      Object.assign(test, patch, { updatedAt: new Date().toISOString() });
-      return { handled: true, data: test as T };
+      const nowIso = new Date().toISOString();
+      if (test.status === "PUBLISHED") {
+        state.drafts ??= {};
+        const nextDraft = { ...(state.drafts[test.id] ?? {}), ...patch, updatedAt: nowIso };
+        state.drafts[test.id] = nextDraft;
+        test.editRevision = (test.editRevision ?? 1) + 1;
+        const working: ExamTestDetailAuthoring = {
+          ...test,
+          ...nextDraft,
+          version: test.version,
+          activeVersion: test.version,
+          hasDraft: true,
+          draftVersion: test.version + 1,
+          editRevision: test.editRevision,
+        };
+        return { handled: true, data: working as T };
+      }
+      Object.assign(test, patch, {
+        updatedAt: nowIso,
+        editRevision: (test.editRevision ?? 1) + 1,
+      });
+      return {
+        handled: true,
+        data: {
+          ...test,
+          activeVersion: test.version,
+          hasDraft: false,
+          draftVersion: null,
+          editRevision: test.editRevision,
+        } as T,
+      };
     }
     if (action === "validate" && method === "POST") {
       return { handled: true, data: validateAuthoringTest(test) as T };
@@ -3316,7 +3493,9 @@ export function dispatchExamV2MockRequest<T>(
       return { handled: true, data: preview as T };
     }
     if (action === "publish" && method === "POST") {
-      const check = validateAuthoringTest(test);
+      const draft = state.drafts?.[test.id];
+      const targetForCheck: ExamTestDetailAuthoring = draft ? { ...test, ...draft } : test;
+      const check = validateAuthoringTest(targetForCheck);
       if (!check.valid) {
         const errorMessages = check.errors.map((e) => e.message);
         throw new ApiError({
@@ -3329,12 +3508,40 @@ export function dispatchExamV2MockRequest<T>(
           details: errorMessages,
         });
       }
-      test.status = "PUBLISHED";
-      if (!test.publishedAt) {
-        test.publishedAt = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      if (test.status === "PUBLISHED" && draft) {
+        state.versionSnapshots ??= {};
+        const list = state.versionSnapshots[test.id] ?? [];
+        list.push({
+          ...structuredClone(test),
+          version: test.version,
+          archivedAt: nowIso,
+        });
+        state.versionSnapshots[test.id] = list;
+        Object.assign(test, draft, {
+          version: test.version + 1,
+          editRevision: (test.editRevision ?? 1) + 1,
+          updatedAt: nowIso,
+        });
+        delete state.drafts![test.id];
+      } else {
+        test.status = "PUBLISHED";
+        if (state.drafts) delete state.drafts[test.id];
       }
-      test.updatedAt = new Date().toISOString();
-      return { handled: true, data: test as T };
+      if (!test.publishedAt) {
+        test.publishedAt = nowIso;
+      }
+      test.updatedAt = nowIso;
+      return {
+        handled: true,
+        data: {
+          ...test,
+          activeVersion: test.version,
+          hasDraft: false,
+          draftVersion: null,
+          editRevision: test.editRevision ?? 1,
+        } as T,
+      };
     }
     if (action === "new-version" && method === "POST") {
       const baseId = test.id.replace(/-v\d+$/, "");

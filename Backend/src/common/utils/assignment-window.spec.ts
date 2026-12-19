@@ -29,10 +29,38 @@ describe('assignment windows', () => {
     );
     expect(canStart(99, 1)).toBe(false);
     expect(canStart(100, 1)).toBe(true);
-    expect(canStart(200, 1)).toBe(false);
+    // Cách A: past effective deadline remains attemptable when open and attempts remain
+    expect(canStart(200, 1)).toBe(true);
     expect(canStart(150, 2)).toBe(false);
+    expect(
+      canAttemptAssignment(
+        assignment,
+        StudentAssignmentStatus.OVERDUE,
+        1,
+        new Date(200),
+        250,
+      ),
+    ).toBe(true);
+    expect(
+      canAttemptAssignment(
+        { ...assignment, status: AssignmentStatus.CLOSED },
+        StudentAssignmentStatus.OVERDUE,
+        1,
+        new Date(200),
+        250,
+      ),
+    ).toBe(false);
     assignment.allowRetake = false;
     expect(canStart(150, 1)).toBe(false);
+    expect(
+      canAttemptAssignment(
+        assignment,
+        StudentAssignmentStatus.OVERDUE,
+        1,
+        new Date(200),
+        250,
+      ),
+    ).toBe(false);
   });
 
   it('uses the dashboard estimate at the 90% boundary', () => {

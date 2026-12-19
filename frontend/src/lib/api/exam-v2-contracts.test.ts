@@ -284,5 +284,104 @@ describe("Phase 9 Exam Modes v2 Contracts, Security & State Machine", () => {
       "Passage 1: Vui lòng nhập nội dung bài đọc.",
     );
   });
+
+  it("supports Task 7 mock parity: retryWrongOnly locking, untimed toggle, attemptOrdinal, draft versioning, and MOCK_EXAM guard", async () => {
+    // 1. Draft versioning on PUBLISHED test keeps student view untouched until publish
+    const patched = await dispatchMockRequest<ExamTestDetailAuthoring>({
+      method: "PATCH",
+      path: "/teacher/exam-tests/exam-read-full-01",
+      body: { title: "Draft v2 Title" },
+    });
+    expect(patched.title).toBe("Draft v2 Title");
+    expect(patched.activeVersion).toBe(1);
+    expect(patched.hasDraft).toBe(true);
+    expect(patched.draftVersion).toBe(2);
+
+    const studentBefore = await dispatchMockRequest<{ title: string; version: number }>({
+      method: "GET",
+      path: "/exam-tests/exam-read-full-01",
+    });
+    expect(studentBefore.version).toBe(1);
+    expect(studentBefore.title).not.toBe("Draft v2 Title");
+
+    const published = await dispatchMockRequest<ExamTestDetailAuthoring>({
+      method: "POST",
+      path: "/teacher/exam-tests/exam-read-full-01/publish",
+    });
+    expect(published.version).toBe(2);
+    expect(published.activeVersion).toBe(2);
+    expect(published.hasDraft).toBe(false);
+    expect(published.draftVersion).toBeNull();
+    expect(published.title).toBe("Draft v2 Title");
+
+    // 2. Untimed standalone attempt + attemptOrdinal + retryWrongOnly tamper protection
+    const first = await dispatchMockRequest<ExamAttemptDetail>({
+      method: "POST",
+      path: "/exam-attempts",
+      body: { testId: "exam-read-full-01", mode: "PART", partId: "part-r1-p2", untimed: true },
+    });
+    expect(first.durationSeconds).toBe(0);
+    expect(first.expiresAt).toBeNull();
+    expect(first.attemptOrdinal).toBe(1);
+    await dispatchMockRequest<ExamResultResponse>({
+      method: "POST",
+      path: `/exam-attempts/${first.attemptId}/submit`,
+      body: { expectedRevision: 1, answers: { "q-r1-6": "i", "q-r1-7": "wrong" } },
+    });
+
+    const retry = await dispatchMockRequest<ExamAttemptDetail>({
+      method: "POST",
+      path: "/exam-attempts",
+      body: {
+        testId: "exam-read-full-01",
+        mode: "PART",
+        partId: "part-r1-p2",
+        retryWrongOnly: true,
+      },
+    });
+    expect(retry.attemptOrdinal).toBe(2);
+    expect(retry.retryFromAttemptId).toBe(first.attemptId);
+    expect(retry.lockedCorrectQuestionIds).toEqual(["q-r1-6"]);
+    expect(retry.answers).toEqual({ "q-r1-6": "i" });
+
+    // Trying to overwrite locked q-r1-6 in PUT /answers is ignored
+    await dispatchMockRequest({
+      method: "PUT",
+      path: `/exam-attempts/${retry.attemptId}/answers`,
+      body: { baseRevision: 1, answers: { "q-r1-6": "iv", "q-r1-7": "iii" } },
+    });
+    const afterPut = await dispatchMockRequest<ExamAttemptDetail>({
+      method: "GET",
+      path: `/exam-attempts/${retry.attemptId}`,
+    });
+    expect(afterPut.answers["q-r1-6"]).toBe("i");
+    expect(afterPut.answers["q-r1-7"]).toBe("iii");
+
+    // 3. MOCK_EXAM excluded from student catalog and blocked for standalone attempts
+    await dispatchMockRequest({
+      method: "PATCH",
+      path: "/teacher/exam-tests/exam-read-full-01",
+      body: { purpose: "MOCK_EXAM" },
+    });
+    await dispatchMockRequest({
+      method: "POST",
+      path: "/teacher/exam-tests/exam-read-full-01/publish",
+    });
+    const catalog = await dispatchMockRequest<{ items: Array<{ id: string }> }>({
+      method: "GET",
+      path: "/exam-tests?purpose=MOCK_EXAM",
+    });
+    expect(catalog.items.some((t) => t.id === "exam-read-full-01")).toBe(false);
+    await expect(
+      dispatchMockRequest({
+        method: "POST",
+        path: "/exam-attempts",
+        body: { testId: "exam-read-full-01", mode: "PART", partId: "part-r1-p2" },
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: "MOCK_EXAM_REQUIRES_ASSIGNMENT",
+    });
+  });
 });
 

@@ -8,6 +8,7 @@ import type {
   ExamPartPublic,
   ExamSkill,
   ExamTestDetailStudent,
+  ExamTestPurpose,
   ExamTestSummary,
   PaginatedResponse,
 } from "../types";
@@ -15,6 +16,7 @@ import type {
 export interface ListStudentExamTestsQuery {
   skill?: ExamSkill;
   mode?: ExamMode;
+  purpose?: ExamTestPurpose;
   difficulty?: string;
   search?: string;
   page?: number;

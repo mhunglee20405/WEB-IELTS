@@ -1029,6 +1029,7 @@ export interface HealthStatus {
 export type ExamSkill = "READING" | "LISTENING" | "VOCABULARY" | "GRAMMAR";
 export type ExamMode = "PART" | "FULL";
 export type ExamTestStatus = "DRAFT" | "PUBLISHED" | "ARCHIVED";
+export type ExamTestPurpose = "ASSIGNMENT" | "PRACTICE" | "FORECAST" | "MOCK_EXAM";
 export type ExamPartType = "PASSAGE" | "SECTION" | "QUIZ";
 export type ExamAttemptStatus = "IN_PROGRESS" | "SUBMITTED" | "AUTO_SUBMITTED" | "EXPIRED" | "ABANDONED";
 export type ExamDifficulty = "FOUNDATION" | "INTERMEDIATE" | "TARGET_65" | "TARGET_75_PLUS";
@@ -1172,6 +1173,9 @@ export interface ExamTestSummary {
   subtitle?: string;
   skill: ExamSkill;
   status: ExamTestStatus;
+  purpose?: ExamTestPurpose;
+  forecastQuarter?: string;
+  forecastImageUrls?: string[];
   version: number;
   partCount: number;
   totalQuestions: number;
@@ -1193,6 +1197,10 @@ export interface ExamTestDetailStudent extends Omit<ExamTestSummary, "parts"> {
 
 export interface ExamTestDetailAuthoring extends Omit<ExamTestSummary, "parts"> {
   instructions?: string;
+  activeVersion?: number;
+  hasDraft?: boolean;
+  draftVersion?: number | null;
+  editRevision?: number;
   parts: ExamPartAuthoring[];
 }
 
@@ -1201,6 +1209,8 @@ export interface StartExamAttemptRequest {
   mode: ExamMode;
   partId?: string | null;
   studentAssignmentId?: string | null;
+  retryWrongOnly?: boolean;
+  untimed?: boolean;
 }
 
 export interface ExamAttemptDetail {
@@ -1222,6 +1232,10 @@ export interface ExamAttemptDetail {
   parts: ExamPartPublic[];
   answers: Record<string, ExamAnswerValue>;
   flaggedQuestionIds?: string[];
+  lockedCorrectQuestionIds?: string[];
+  retryFromAttemptId?: string | null;
+  attemptOrdinal?: number;
+  isLateAttempt?: boolean;
   totalQuestions: number;
   answeredCount: number;
   submittedAt?: string | null;
@@ -1492,6 +1506,9 @@ export interface CreateTeacherExamTestRequest {
   tags?: string[];
   totalDurationSeconds?: number;
   instructions?: string;
+  purpose?: ExamTestPurpose;
+  forecastQuarter?: string;
+  forecastImageUrls?: string[];
 }
 
 export interface UpdateTeacherExamTestRequest {
@@ -1506,6 +1523,9 @@ export interface UpdateTeacherExamTestRequest {
   tags?: string[];
   totalDurationSeconds?: number;
   instructions?: string;
+  purpose?: ExamTestPurpose;
+  forecastQuarter?: string;
+  forecastImageUrls?: string[];
 }
 
 export interface UpsertExamQuestionInput {

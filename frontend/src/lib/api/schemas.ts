@@ -1074,6 +1074,7 @@ export const TranslationReviewFormSchema = z.object({
 export const ExamSkillSchema = z.enum(["READING", "LISTENING", "VOCABULARY", "GRAMMAR"]);
 export const ExamModeSchema = z.enum(["PART", "FULL"]);
 export const ExamTestStatusSchema = z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]);
+export const ExamTestPurposeSchema = z.enum(["ASSIGNMENT", "PRACTICE", "FORECAST", "MOCK_EXAM"]);
 export const ExamPartTypeSchema = z.enum(["PASSAGE", "SECTION", "QUIZ"]);
 export const ExamAttemptStatusSchema = z.enum([
   "IN_PROGRESS",
@@ -1206,6 +1207,9 @@ export const ExamTestSummarySchema = z.object({
   subtitle: z.string().optional(),
   skill: ExamSkillSchema,
   status: ExamTestStatusSchema,
+  purpose: ExamTestPurposeSchema.optional(),
+  forecastQuarter: z.string().optional(),
+  forecastImageUrls: z.array(z.string()).optional(),
   version: z.number(),
   partCount: z.number(),
   totalQuestions: z.number(),
@@ -1264,6 +1268,10 @@ export const ExamAttemptDetailSchema = z
     parts: z.array(ExamPartPublicSchema),
     answers: z.record(z.string(), ExamAnswerValueSchema),
     flaggedQuestionIds: z.array(z.string()).optional(),
+    lockedCorrectQuestionIds: z.array(z.string()).optional(),
+    retryFromAttemptId: z.string().nullable().optional(),
+    attemptOrdinal: z.number().int().min(1).optional(),
+    isLateAttempt: z.boolean().optional(),
     totalQuestions: z.number(),
     answeredCount: z.number(),
     submittedAt: z.string().nullable().optional(),
@@ -1400,6 +1408,9 @@ export const TeacherExamTestFormSchema = z.object({
     .array(ExamModeSchema)
     .min(1, "Chọn ít nhất 1 chế độ thi (PART hoặc FULL)."),
   instructions: z.string().trim().max(2000).optional(),
+  purpose: ExamTestPurposeSchema.optional(),
+  forecastQuarter: z.string().trim().max(40).optional(),
+  forecastImageUrls: z.array(z.string().trim()).optional(),
 });
 
 // ---------------------------------------------------------------------------
