@@ -8,7 +8,7 @@ export default function TeacherCreateExamTestPage() {
     <div className="space-y-4">
       <PageHeader
         title="Tạo đề thi mới"
-        subtitle="Chọn kỹ năng (Reading, Listening, Vocabulary, Grammar), soạn nội dung và xuất bản."
+        subtitle="Chọn kỹ năng (Reading, Listening, Vocabulary, Grammar), mục đích đề (Bài tập / Đề luyện tập / Đề dự đoán / Đề thi thử), soạn nội dung và xuất bản."
       />
       <ExamTestBuilder />
     </div>

@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useParams, useRouter } from "next/navigation";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { BookOpen } from "lucide-react";
 import {
   ReadingAnnotationPopover,
@@ -21,6 +21,7 @@ import { ExamResultBreakdowns } from "@/components/exam/result/exam-result-break
 import { ExamResultHero } from "@/components/exam/result/exam-result-hero";
 import { QueryState, SafeHtml } from "@/components/ui";
 import { examAttemptsApi, readingTranslationsApi } from "@/lib/api/endpoints";
+import { getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
 import type { ExamQuestionReviewItem } from "@/lib/api/types";
 import {
@@ -88,6 +89,7 @@ function resolveCorrectAnswerText(item: ExamQuestionReviewItem): {
 
 export default function StudentExamResultPage() {
   const params = useParams<{ attemptId: string }>();
+  const router = useRouter();
   const attemptId = decodeURIComponent(params.attemptId);
 
   const [reviewFilter, setReviewFilter] = useState<"ALL" | "WRONG_ONLY">("ALL");
@@ -117,6 +119,24 @@ export default function StudentExamResultPage() {
   });
 
   const result = resultQuery.data;
+
+  const retryWrongOnlyMutation = useMutation({
+    mutationFn: () => {
+      if (!result) {
+        return Promise.reject(new Error("Chưa tải xong kết quả bài thi."));
+      }
+      return examAttemptsApi.start({
+        testId: result.testId,
+        mode: result.mode,
+        partId: result.partId ?? undefined,
+        studentAssignmentId: result.studentAssignmentId ?? undefined,
+        retryWrongOnly: true,
+      });
+    },
+    onSuccess: (newAttempt) => {
+      router.push(`/student/exam/${encodeURIComponent(newAttempt.attemptId)}`);
+    },
+  });
 
   const reviewQuery = useQuery({
     queryKey: examKeys.attemptReview(attemptId),
@@ -257,6 +277,10 @@ export default function StudentExamResultPage() {
     ? `${practiceDetailHref}?mode=${encodeURIComponent(result.mode)}${result.partId ? `&partId=${encodeURIComponent(result.partId)}` : ""}&studentAssignmentId=${encodeURIComponent(result.studentAssignmentId)}`
     : practiceDetailHref;
 
+  const reviewInRoomHref = result?.answerReviewAvailable
+    ? `/student/exam/${encodeURIComponent(result.attemptId)}?view=review`
+    : null;
+
   return (
     <div className="mx-auto max-w-[1200px] space-y-6 pb-10">
       <QueryState
@@ -270,6 +294,15 @@ export default function StudentExamResultPage() {
       >
         {result && (
           <>
+            {retryWrongOnlyMutation.isError && (
+              <div
+                role="alert"
+                className="border border-[var(--semantic-error)] bg-[var(--semantic-error-bg)] px-4 py-2.5 text-sm font-medium text-[var(--semantic-error)]"
+              >
+                {getFriendlyErrorMessage(retryWrongOnlyMutation.error)}
+              </div>
+            )}
+
             {/* Block 1 & 2: RISE 4.0 Header, Dark Score Card & Action/Gap Card */}
             <ExamResultHero
               result={result}
@@ -279,6 +312,9 @@ export default function StudentExamResultPage() {
               backHref={practiceDetailHref}
               assignmentHref={assignmentHref}
               extensionHref={extensionHref}
+              reviewInRoomHref={reviewInRoomHref}
+              onRetryWrongOnly={() => retryWrongOnlyMutation.mutate()}
+              isRetryingWrongOnly={retryWrongOnlyMutation.isPending}
             />
 
             {/* Block 3 & 4: Type/Section Breakdowns & 40x40 Per-Question Matrix */}

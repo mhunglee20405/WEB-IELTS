@@ -6,8 +6,11 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   CloudOff,
+  Flag,
   Loader2,
   Moon,
   RefreshCw,
@@ -28,7 +31,11 @@ import type { ExamAutosaveStatus } from "@/lib/exam/use-exam-autosave";
 import { isAnsweredValue } from "@/lib/exam/question-meta";
 import { cn } from "@/lib/utils/cn";
 
-const ExamRoomThemeContext = createContext<{
+export type ExamRoomTheme = "light" | "dark" | "eye";
+
+export const ExamRoomThemeContext = createContext<{
+  roomTheme: ExamRoomTheme;
+  setRoomTheme: (theme: ExamRoomTheme) => void;
   examDark: boolean;
   toggleExamDark: () => void;
 } | null>(null);
@@ -283,17 +290,68 @@ export function QuestionNavigator({
   activePartId,
   answers,
   flaggedIds,
+  lockedQuestionIds,
   activeQuestionId,
+  onSelectPart,
   onSelectQuestion,
+  onToggleFlag,
+  readOnly = false,
 }: {
   parts: ExamPartPublic[];
   activePartId: string;
   answers: Record<string, ExamAnswerValue | undefined>;
   flaggedIds: Set<string>;
+  lockedQuestionIds?: Set<string>;
   activeQuestionId: string | null;
+  onSelectPart?: (partId: string) => void;
   onSelectQuestion: (partId: string, questionId: string) => void;
+  onToggleFlag?: (questionId: string) => void;
+  readOnly?: boolean;
 }) {
   const jumpSeqRef = useRef(0);
+
+  const flatQuestions = parts.flatMap((part) =>
+    part.questionGroups.flatMap((g) =>
+      g.questions.map((q) => ({
+        partId: part.id,
+        questionId: q.id,
+        questionNumber: q.questionNumber,
+        isLockedCorrect: Boolean(
+          lockedQuestionIds?.has(q.id) ||
+            lockedQuestionIds?.has(String(q.questionNumber)),
+        ),
+      })),
+    ),
+  );
+
+  const navigableQuestions =
+    lockedQuestionIds && lockedQuestionIds.size > 0
+      ? flatQuestions.filter((q) => !q.isLockedCorrect)
+      : flatQuestions;
+
+  const currentFlatIdx = flatQuestions.findIndex(
+    (q) => q.questionId === activeQuestionId,
+  );
+  const currentQuestion =
+    currentFlatIdx >= 0 ? flatQuestions[currentFlatIdx] : flatQuestions[0];
+
+  const handleStep = (direction: -1 | 1) => {
+    if (navigableQuestions.length === 0) return;
+    const navIdx = navigableQuestions.findIndex(
+      (q) => q.questionId === currentQuestion?.questionId,
+    );
+    const nextIdx =
+      navIdx === -1
+        ? direction === 1
+          ? 0
+          : navigableQuestions.length - 1
+        : (navIdx + direction + navigableQuestions.length) %
+          navigableQuestions.length;
+    const target = navigableQuestions[nextIdx];
+    if (target) {
+      void handleJump(target.partId, target.questionId);
+    }
+  };
 
   const handleJump = async (partId: string, questionId: string) => {
     const seq = ++jumpSeqRef.current;
@@ -333,63 +391,144 @@ export function QuestionNavigator({
     interactiveInput?.focus({ preventScroll: true });
   };
 
+  const activePart = parts.find((p) => p.id === activePartId) ?? parts[0];
+
   return (
     <nav
       aria-label="Điều hướng câu hỏi"
-      className="sticky bottom-0 z-20 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-2.5 text-[var(--text-primary)] sm:px-6"
+      className="sticky bottom-0 z-20 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-2 text-[var(--text-primary)] sm:px-6"
     >
-      <div className="flex w-full max-w-none flex-wrap items-center gap-2 overflow-x-auto pb-0.5">
-        {parts.map((part) => (
-          <div
-            key={part.id}
-            className={cn(
-              "flex items-center gap-1 rounded-md border px-2 py-1",
-              part.id === activePartId
-                ? "border-[var(--border-strong)] bg-[var(--surface-page)]"
-                : "border-[var(--border-subtle)] bg-[var(--surface-card)]",
-            )}
-          >
-            <span className="mr-1 text-[11px] font-bold tracking-[0.15em] text-[var(--text-primary)] uppercase">
-              {part.partType === "PASSAGE"
-                ? `P${part.partNumber}`
-                : part.partType === "QUIZ"
-                  ? "Câu"
-                  : `S${part.partNumber}`}
-            </span>
-            {part.questionGroups.flatMap((g) =>
-              g.questions.map((q) => {
-                const answered = isAnsweredValue(answers[q.id]);
-                const flagged = flaggedIds.has(q.id);
-                const current = activeQuestionId === q.id;
-                return (
+      <div className="flex w-full max-w-none flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 overflow-x-auto pb-0.5">
+          {parts.map((part) => {
+            const totalInPart = part.questionGroups.reduce(
+              (acc, g) => acc + g.questions.length,
+              0,
+            );
+            const answeredInPart = part.questionGroups.reduce(
+              (acc, g) =>
+                acc +
+                g.questions.filter((q) => isAnsweredValue(answers[q.id])).length,
+              0,
+            );
+            const isSelectedPart = part.id === activePart?.id;
+            const partShortLabel =
+              part.partType === "QUIZ"
+                ? "Câu"
+                : `Part ${part.partNumber}`;
+
+            return (
+              <div
+                key={part.id}
+                className={cn(
+                  "flex items-center gap-1 rounded-none border px-2 py-1",
+                  isSelectedPart
+                    ? "border-[var(--border-strong)] bg-[var(--surface-page)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-card)]",
+                )}
+              >
+                {onSelectPart ? (
                   <button
-                    key={q.id}
                     type="button"
-                    onClick={() => void handleJump(part.id, q.id)}
-                    aria-label={`Đi tới câu ${q.questionNumber}${answered ? ", đã trả lời" : ", chưa trả lời"}${flagged ? ", đã gắn cờ" : ""}`}
+                    onClick={() => onSelectPart(part.id)}
                     className={cn(
-                      "relative inline-flex h-8 min-w-8 items-center justify-center rounded-xs px-1.5 font-mono text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]",
-                      current
-                        ? "border-2 border-[var(--border-strong)]"
-                        : "border border-[var(--border-strong)]",
-                      answered
-                        ? "bg-[var(--text-primary)] text-[var(--surface-card)]"
-                        : "bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
+                      "mr-1 cursor-pointer border-0 bg-transparent px-1 text-[11px] font-bold tracking-[0.06em] whitespace-nowrap",
+                      isSelectedPart
+                        ? "text-[var(--text-primary)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
                     )}
                   >
-                    {q.questionNumber}
-                    {flagged && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-[var(--surface-card)] bg-[#D97706]"
-                      />
-                    )}
+                    {partShortLabel} {answeredInPart}/{totalInPart}
                   </button>
-                );
-              }),
-            )}
-          </div>
-        ))}
+                ) : (
+                  <span className="mr-1 text-[11px] font-bold tracking-[0.06em] text-[var(--text-primary)] whitespace-nowrap">
+                    {partShortLabel} {answeredInPart}/{totalInPart}
+                  </span>
+                )}
+                {part.questionGroups.flatMap((g) =>
+                  g.questions.map((q) => {
+                    const answered = isAnsweredValue(answers[q.id]);
+                    const flagged = flaggedIds.has(q.id);
+                    const current = activeQuestionId === q.id;
+                    const isLockedCorrect = Boolean(
+                      lockedQuestionIds?.has(q.id) ||
+                        lockedQuestionIds?.has(String(q.questionNumber)),
+                    );
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        data-locked-correct={isLockedCorrect ? "true" : undefined}
+                        onClick={() => void handleJump(part.id, q.id)}
+                        aria-label={`Đi tới câu ${q.questionNumber}${isLockedCorrect ? ", đã đúng ở lần trước" : ""}${answered ? ", đã trả lời" : ", chưa trả lời"}${flagged ? ", đã gắn cờ" : ""}`}
+                        className={cn(
+                          "rise-chamfer-6 relative inline-flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-none px-1.5 font-mono text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]",
+                          current
+                            ? "border-2 border-[var(--brand-primary)]"
+                            : "border border-[var(--border-strong)]",
+                          isLockedCorrect
+                            ? "border-[var(--semantic-pass)] bg-[var(--semantic-pass-bg)] text-[var(--semantic-pass)]"
+                            : answered
+                              ? "bg-[var(--text-primary)] text-[var(--surface-card)]"
+                              : "bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
+                        )}
+                      >
+                        {q.questionNumber}
+                        {flagged && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 border border-[var(--surface-card)] bg-[#D97706]"
+                          />
+                        )}
+                      </button>
+                    );
+                  }),
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!readOnly && onToggleFlag && currentQuestion && !currentQuestion.isLockedCorrect && (
+            <button
+              type="button"
+              onClick={() => onToggleFlag(currentQuestion.questionId)}
+              aria-pressed={flaggedIds.has(currentQuestion.questionId)}
+              className={cn(
+                "rise-chamfer-6 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-none border px-2.5 text-xs font-semibold transition-colors",
+                flaggedIds.has(currentQuestion.questionId)
+                  ? "border-[#D97706] bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)]"
+                  : "border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]",
+              )}
+            >
+              <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                Đánh dấu câu {currentQuestion.questionNumber}
+              </span>
+            </button>
+          )}
+          {navigableQuestions.length > 0 && (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Câu trước"
+                onClick={() => handleStep(-1)}
+                className="rise-chamfer-6 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Câu sau"
+                onClick={() => handleStep(1)}
+                className="rise-chamfer-6 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </nav>
   );
@@ -560,23 +699,28 @@ export function ExamShell({
   children: React.ReactNode;
   backHref?: string;
 }) {
-  const [examDark, setExamDark] = useState(false);
+  const [roomTheme, setRoomTheme] = useState<ExamRoomTheme>("light");
+  const roomClass =
+    roomTheme === "dark"
+      ? "exam-dark-room bg-[#0E0D12] text-[#F3F2F7]"
+      : roomTheme === "eye"
+        ? "exam-eye-room bg-[#F1E8D3] text-[#2E2418]"
+        : "exam-light-room bg-[#F5F5F5] text-[#000000]";
 
   return (
     <ExamErrorBoundary backHref={backHref}>
       <ExamRoomThemeContext.Provider
         value={{
-          examDark,
-          toggleExamDark: () => setExamDark((prev) => !prev),
+          roomTheme,
+          setRoomTheme,
+          examDark: roomTheme === "dark",
+          toggleExamDark: () =>
+            setRoomTheme((prev) => (prev === "dark" ? "light" : "dark")),
         }}
       >
         <div
-          className={cn(
-            "flex min-h-dvh w-full flex-col",
-            examDark
-              ? "exam-dark-room bg-[#0A0A0A] text-white"
-              : "exam-light-room bg-[#F5F5F5] text-[#0A0A0A]",
-          )}
+          data-exam-theme={roomTheme}
+          className={cn("flex min-h-dvh w-full flex-col", roomClass)}
         >
           {children}
         </div>

@@ -605,6 +605,13 @@ export const teacherExamTestsApi = {
     if (payload.subtitle) body.subtitle = payload.subtitle;
     if (payload.difficulty) body.difficulty = payload.difficulty;
     if (payload.tags) body.tags = payload.tags;
+    if (payload.purpose !== undefined) body.purpose = payload.purpose;
+    if (payload.forecastQuarter !== undefined) {
+      body.forecastQuarter = payload.forecastQuarter;
+    }
+    if (payload.forecastImageUrls !== undefined) {
+      body.forecastImageUrls = payload.forecastImageUrls;
+    }
 
     if (isMock) {
       if (payload.totalDurationSeconds !== undefined) {
@@ -652,6 +659,13 @@ export const teacherExamTestsApi = {
     if (payload.subtitle !== undefined) body.subtitle = payload.subtitle;
     if (payload.difficulty) body.difficulty = payload.difficulty;
     if (payload.tags) body.tags = payload.tags;
+    if (payload.purpose !== undefined) body.purpose = payload.purpose;
+    if (payload.forecastQuarter !== undefined) {
+      body.forecastQuarter = payload.forecastQuarter;
+    }
+    if (payload.forecastImageUrls !== undefined) {
+      body.forecastImageUrls = payload.forecastImageUrls;
+    }
 
     if (isMock) {
       if (payload.totalDurationSeconds !== undefined) {

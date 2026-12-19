@@ -1,12 +1,15 @@
 "use client";
 
 import { Card } from "@/components/ui";
-import type { ExamSkill } from "@/lib/api/types";
+import type { ExamSkill, ExamTestPurpose } from "@/lib/api/types";
 
 export interface ExamMetadataSectionProps {
   title: string;
   subtitle: string;
   skill: ExamSkill;
+  purpose: ExamTestPurpose;
+  forecastQuarter: string;
+  forecastImageUrlsText: string;
   difficulty: string;
   tagsText: string;
   durationMinutes: number;
@@ -19,6 +22,9 @@ export interface ExamMetadataSectionProps {
   onTitleChange: (value: string) => void;
   onSubtitleChange: (value: string) => void;
   onSkillChange: (nextSkill: ExamSkill) => void;
+  onPurposeChange: (value: ExamTestPurpose) => void;
+  onForecastQuarterChange: (value: string) => void;
+  onForecastImageUrlsTextChange: (value: string) => void;
   onDifficultyChange: (value: string) => void;
   onTagsTextChange: (value: string) => void;
   onDurationMinutesChange: (value: number) => void;
@@ -31,6 +37,9 @@ export function ExamMetadataSection({
   title,
   subtitle,
   skill,
+  purpose,
+  forecastQuarter,
+  forecastImageUrlsText,
   difficulty,
   tagsText,
   durationMinutes,
@@ -43,6 +52,9 @@ export function ExamMetadataSection({
   onTitleChange,
   onSubtitleChange,
   onSkillChange,
+  onPurposeChange,
+  onForecastQuarterChange,
+  onForecastImageUrlsTextChange,
   onDifficultyChange,
   onTagsTextChange,
   onDurationMinutesChange,
@@ -81,7 +93,7 @@ export function ExamMetadataSection({
                 ? "VD: Academic Vocabulary — Environment & Climate"
                 : "VD: IELTS Reading Practice — Marine Biology"
             }
-            className="lms-input h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"
+            className="lms-input h-10 w-full rounded-none border border-[var(--border-input)] px-3 text-sm"
           />
         </div>
 
@@ -97,7 +109,7 @@ export function ExamMetadataSection({
             disabled={isPublishedLocked || isEditingExisting}
             value={skill}
             onChange={(e) => onSkillChange(e.target.value as ExamSkill)}
-            className="lms-input h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+            className="lms-input h-10 w-full rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] px-3 text-sm"
           >
             <option value="READING">IELTS Reading (Passage)</option>
             <option value="LISTENING">IELTS Listening (Section + Audio)</option>
@@ -128,9 +140,72 @@ export function ExamMetadataSection({
                 isQuizSkill ? Math.max(0, Number.isFinite(raw) ? raw : 0) : raw || 20,
               );
             }}
-            className="lms-input h-10 w-full rounded-lg border border-slate-300 px-3 text-sm tabular-nums"
+            className="lms-input h-10 w-full rounded-none border border-[var(--border-input)] px-3 text-sm tabular-nums"
           />
         </div>
+      </div>
+
+      {/* Purpose & Forecast Metadata */}
+      <div className="grid gap-3 border-t border-[var(--border-subtle)] pt-3 md:grid-cols-12">
+        <div className="md:col-span-4">
+          <label
+            className="mb-1 block text-xs font-semibold text-[var(--text-primary)]"
+            htmlFor="exam-purpose-select"
+          >
+            Mục đích đề thi
+          </label>
+          <select
+            id="exam-purpose-select"
+            disabled={isPublishedLocked}
+            value={purpose}
+            onChange={(e) => onPurposeChange(e.target.value as ExamTestPurpose)}
+            className="lms-input h-10 w-full rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] px-3 text-sm"
+          >
+            <option value="ASSIGNMENT">Bài tập</option>
+            <option value="PRACTICE">Đề luyện tập</option>
+            <option value="FORECAST">Đề dự đoán</option>
+            <option value="MOCK_EXAM">Đề thi thử</option>
+          </select>
+        </div>
+
+        {purpose === "FORECAST" && (
+          <>
+            <div className="md:col-span-3">
+              <label
+                className="mb-1 block text-xs font-semibold text-[var(--text-primary)]"
+                htmlFor="exam-forecast-quarter-input"
+              >
+                Quý dự đoán
+              </label>
+              <input
+                id="exam-forecast-quarter-input"
+                disabled={isPublishedLocked}
+                value={forecastQuarter}
+                onChange={(e) => onForecastQuarterChange(e.target.value)}
+                placeholder="VD: Q1 2026"
+                className="lms-input h-10 w-full rounded-none border border-[var(--border-input)] px-3 text-sm"
+              />
+            </div>
+
+            <div className="md:col-span-5">
+              <label
+                className="mb-1 block text-xs font-semibold text-[var(--text-primary)]"
+                htmlFor="exam-forecast-images-input"
+              >
+                Ảnh đề dự đoán (URL, cách nhau dấu phẩy hoặc xuống dòng)
+              </label>
+              <textarea
+                id="exam-forecast-images-input"
+                rows={2}
+                disabled={isPublishedLocked}
+                value={forecastImageUrlsText}
+                onChange={(e) => onForecastImageUrlsTextChange(e.target.value)}
+                placeholder="https://.../page-1.png&#10;https://.../page-2.png"
+                className="lms-input w-full rounded-none border border-[var(--border-input)] px-3 py-2 text-xs"
+              />
+            </div>
+          </>
+        )}
       </div>
 
       <details className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40">

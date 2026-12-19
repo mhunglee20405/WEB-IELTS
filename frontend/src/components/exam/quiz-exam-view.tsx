@@ -1,7 +1,13 @@
 "use client";
 
 import { Flag } from "lucide-react";
-import type { ExamAnswerValue, ExamPartPublic, ExamSkill } from "@/lib/api/types";
+import { InlineQuestionReviewBar } from "./question-renderer-v2";
+import type {
+  ExamAnswerValue,
+  ExamPartPublic,
+  ExamQuestionReviewItem,
+  ExamSkill,
+} from "@/lib/api/types";
 import { cn } from "@/lib/utils/cn";
 
 export interface QuizExamViewProps {
@@ -9,6 +15,8 @@ export interface QuizExamViewProps {
   parts: ExamPartPublic[];
   answers: Record<string, ExamAnswerValue | undefined>;
   flaggedIds: Set<string>;
+  lockedQuestionIds?: Set<string>;
+  reviewItemsByQuestionId?: Record<string, ExamQuestionReviewItem>;
   activeQuestionId: string | null;
   disabled?: boolean;
   readOnly?: boolean;
@@ -21,6 +29,8 @@ export function QuizExamView({
   parts,
   answers,
   flaggedIds,
+  lockedQuestionIds,
+  reviewItemsByQuestionId,
   activeQuestionId,
   disabled = false,
   readOnly = false,
@@ -48,12 +58,22 @@ export function QuizExamView({
           const selectedValue = typeof answers[q.id] === "string" ? (answers[q.id] as string) : "";
           const isFlagged = flaggedIds.has(q.id);
           const isActive = activeQuestionId === q.id;
+          const isLockedCorrect = Boolean(
+            !reviewItemsByQuestionId &&
+              (lockedQuestionIds?.has(q.id) ||
+                lockedQuestionIds?.has(String(q.questionNumber))),
+          );
+          const qLocked = locked || isLockedCorrect;
+          const reviewItem =
+            reviewItemsByQuestionId?.[q.id] ??
+            reviewItemsByQuestionId?.[String(q.questionNumber)];
           const options = q.options ?? [];
 
           return (
             <section
               key={q.id}
               id={`exam-question-${q.id}`}
+              data-testid={`exam-question-${q.questionNumber}`}
               tabIndex={-1}
               className={cn(
                 "scroll-mt-24 rounded-2xl border bg-white p-5 shadow-2xs transition-colors focus:outline-hidden",
@@ -65,15 +85,25 @@ export function QuizExamView({
                   <span className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 px-2 text-xs font-bold text-white tabular-nums">
                     {q.questionNumber}
                   </span>
-                  <p className="whitespace-pre-line text-sm sm:text-[15px] font-semibold leading-relaxed text-slate-900">
-                    {q.prompt}
-                  </p>
+                  <div className="space-y-1">
+                    <p className="whitespace-pre-line text-sm sm:text-[15px] font-semibold leading-relaxed text-slate-900">
+                      {q.prompt}
+                    </p>
+                    {isLockedCorrect && (
+                      <span
+                        data-testid={`locked-correct-badge-${q.questionNumber}`}
+                        className="rise-chamfer-6 inline-flex items-center bg-[var(--semantic-pass-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--semantic-pass)]"
+                      >
+                        Đã đúng ở lần trước
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {onToggleFlag && (
                   <button
                     type="button"
-                    disabled={locked}
+                    disabled={qLocked}
                     aria-label={`Gắn cờ câu ${q.questionNumber}`}
                     onClick={() => onToggleFlag(q.id)}
                     className={cn(
@@ -96,7 +126,7 @@ export function QuizExamView({
                       key={opt.key}
                       className={cn(
                         "flex cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition-colors",
-                        locked && "cursor-not-allowed opacity-75",
+                        qLocked && "cursor-not-allowed opacity-75",
                         isChecked
                           ? "border-blue-600 bg-blue-50/70 text-slate-950 ring-1 ring-blue-500/30"
                           : "border-slate-200 bg-slate-50/40 text-slate-800 hover:border-slate-300 hover:bg-slate-50",
@@ -106,7 +136,7 @@ export function QuizExamView({
                         type="radio"
                         name={`quiz-q-${q.id}`}
                         value={opt.key}
-                        disabled={locked}
+                        disabled={qLocked}
                         checked={isChecked}
                         onChange={() => onAnswerChange(q.id, opt.key)}
                         className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
@@ -126,6 +156,7 @@ export function QuizExamView({
                   );
                 })}
               </div>
+              {reviewItem && <InlineQuestionReviewBar reviewItem={reviewItem} />}
             </section>
           );
         })}

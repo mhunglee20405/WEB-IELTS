@@ -5,12 +5,14 @@ import { Bookmark, Flag, Highlighter, Info, RotateCcw, X, ZoomIn } from "lucide-
 import { ModalDialog } from "@/components/ui/modal-dialog";
 import { SafeHtml } from "@/components/ui/safe-html";
 import { ExamListeningPlayer } from "./exam-listening-player";
+import { InlineQuestionReviewBar } from "./question-renderer-v2";
 import type {
   ExamAnswerValue,
   ExamPartPublic,
   ExamQuestionGroupPublic,
   ExamQuestionOption,
   ExamQuestionPublic,
+  ExamQuestionReviewItem,
 } from "@/lib/api/types";
 import {
   COMPLETION_QUESTION_TYPES,
@@ -29,9 +31,14 @@ export interface ListeningExamViewProps {
   onSelectPart: (partId: string) => void;
   answers: Record<string, ExamAnswerValue | undefined>;
   flaggedIds: Set<string>;
+  lockedQuestionIds?: Set<string>;
+  reviewItemsByQuestionId?: Record<string, ExamQuestionReviewItem>;
   activeQuestionId: string | null;
   disabled?: boolean;
   readOnly?: boolean;
+  attemptOrdinal?: number;
+  strictExamMode?: boolean;
+  isReviewMode?: boolean;
   onAnswerChange: (questionId: string, value: ExamAnswerValue) => void;
   onToggleFlag?: (questionId: string) => void;
 }
@@ -123,9 +130,14 @@ export function ListeningExamView({
   onSelectPart,
   answers,
   flaggedIds,
+  lockedQuestionIds,
+  reviewItemsByQuestionId,
   activeQuestionId,
   disabled = false,
   readOnly = false,
+  attemptOrdinal,
+  strictExamMode,
+  isReviewMode = false,
   onAnswerChange,
   onToggleFlag,
 }: ListeningExamViewProps) {
@@ -280,8 +292,11 @@ export function ListeningExamView({
                   attemptId={attemptId}
                   sectionTitle={part.title}
                   audioAsset={part.audioAsset}
-                  disabled={disabled || !isCurrent}
+                  disabled={!isCurrent || (disabled && !isReviewMode)}
                   isActive={isCurrent}
+                  attemptOrdinal={attemptOrdinal}
+                  strictExamMode={strictExamMode}
+                  isReviewMode={isReviewMode}
                   compact
                 />
               </div>
@@ -316,6 +331,8 @@ export function ListeningExamView({
                     group={group}
                     answers={answers}
                     flaggedIds={flaggedIds}
+                    lockedQuestionIds={lockedQuestionIds}
+                    reviewItemsByQuestionId={reviewItemsByQuestionId}
                     activeQuestionId={activeQuestionId}
                     highlightEnabled={highlightEnabled}
                     disabled={disabled}
@@ -375,6 +392,8 @@ interface ListeningSplitGroupBlockProps {
   group: ExamQuestionGroupPublic;
   answers: Record<string, ExamAnswerValue | undefined>;
   flaggedIds: Set<string>;
+  lockedQuestionIds?: Set<string>;
+  reviewItemsByQuestionId?: Record<string, ExamQuestionReviewItem>;
   activeQuestionId: string | null;
   highlightEnabled: boolean;
   disabled: boolean;
@@ -388,6 +407,8 @@ function ListeningSplitGroupBlock({
   group,
   answers,
   flaggedIds,
+  lockedQuestionIds,
+  reviewItemsByQuestionId,
   activeQuestionId,
   highlightEnabled,
   disabled,
@@ -524,20 +545,32 @@ function ListeningSplitGroupBlock({
           <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
             Câu trả lời của bạn ({group.questions.length} câu)
           </p>
-          {group.questions.map((q) => (
-            <ListeningRightAnswerRow
-              key={q.id}
-              group={group}
-              question={q}
-              value={answers[q.id]}
-              isFlagged={flaggedIds.has(q.id)}
-              isHighlighted={activeQuestionId === q.id}
-              locked={locked}
-              showPromptPreview={false}
-              onChange={(val) => onAnswerChange(q.id, val)}
-              onToggleFlag={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
-            />
-          ))}
+          {group.questions.map((q) => {
+            const isLockedCorrect = Boolean(
+              !reviewItemsByQuestionId &&
+                (lockedQuestionIds?.has(q.id) ||
+                  lockedQuestionIds?.has(String(q.questionNumber))),
+            );
+            const reviewItem =
+              reviewItemsByQuestionId?.[q.id] ??
+              reviewItemsByQuestionId?.[String(q.questionNumber)];
+            return (
+              <ListeningRightAnswerRow
+                key={q.id}
+                group={group}
+                question={q}
+                value={answers[q.id]}
+                isFlagged={flaggedIds.has(q.id)}
+                isHighlighted={activeQuestionId === q.id}
+                isLockedCorrect={isLockedCorrect}
+                reviewItem={reviewItem}
+                locked={locked || isLockedCorrect}
+                showPromptPreview={false}
+                onChange={(val) => onAnswerChange(q.id, val)}
+                onToggleFlag={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
+              />
+            );
+          })}
         </div>
       </div>
     );
@@ -687,20 +720,32 @@ function ListeningSplitGroupBlock({
         </div>
 
         <div className="space-y-2.5">
-          {group.questions.map((q) => (
-            <ListeningRightAnswerRow
-              key={q.id}
-              group={group}
-              question={q}
-              value={answers[q.id]}
-              isFlagged={flaggedIds.has(q.id)}
-              isHighlighted={activeQuestionId === q.id}
-              locked={locked}
-              showPromptPreview={false}
-              onChange={(val) => onAnswerChange(q.id, val)}
-              onToggleFlag={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
-            />
-          ))}
+          {group.questions.map((q) => {
+            const isLockedCorrect = Boolean(
+              !reviewItemsByQuestionId &&
+                (lockedQuestionIds?.has(q.id) ||
+                  lockedQuestionIds?.has(String(q.questionNumber))),
+            );
+            const reviewItem =
+              reviewItemsByQuestionId?.[q.id] ??
+              reviewItemsByQuestionId?.[String(q.questionNumber)];
+            return (
+              <ListeningRightAnswerRow
+                key={q.id}
+                group={group}
+                question={q}
+                value={answers[q.id]}
+                isFlagged={flaggedIds.has(q.id)}
+                isHighlighted={activeQuestionId === q.id}
+                isLockedCorrect={isLockedCorrect}
+                reviewItem={reviewItem}
+                locked={locked || isLockedCorrect}
+                showPromptPreview={false}
+                onChange={(val) => onAnswerChange(q.id, val)}
+                onToggleFlag={onToggleFlag ? () => onToggleFlag(q.id) : undefined}
+              />
+            );
+          })}
         </div>
       </div>
     </div>
@@ -713,6 +758,8 @@ interface ListeningRightAnswerRowProps {
   value: ExamAnswerValue | undefined;
   isFlagged: boolean;
   isHighlighted: boolean;
+  isLockedCorrect: boolean;
+  reviewItem?: ExamQuestionReviewItem;
   locked: boolean;
   showPromptPreview: boolean;
   onChange: (value: ExamAnswerValue) => void;
@@ -725,6 +772,8 @@ function ListeningRightAnswerRow({
   value,
   isFlagged,
   isHighlighted,
+  isLockedCorrect,
+  reviewItem,
   locked,
   onChange,
   onToggleFlag,
@@ -926,11 +975,23 @@ function ListeningRightAnswerRow({
         )}
       </div>
 
+      {isLockedCorrect && (
+        <div className="mb-1.5 pl-10">
+          <span
+            data-testid={`locked-correct-badge-${question.questionNumber}`}
+            className="rise-chamfer-6 inline-flex items-center bg-[var(--semantic-pass-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--semantic-pass)]"
+          >
+            Đã đúng ở lần trước
+          </span>
+        </div>
+      )}
+
       {exceedsWordLimit && (
         <p className="mt-1 pl-10 text-[11px] font-semibold text-rose-700">
           Vượt giới hạn {effectiveMaxWords} từ ({words} từ)
         </p>
       )}
+      {reviewItem && <InlineQuestionReviewBar reviewItem={reviewItem} />}
     </div>
   );
 }

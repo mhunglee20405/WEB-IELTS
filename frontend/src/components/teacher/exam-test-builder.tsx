@@ -24,6 +24,7 @@ import type {
   ExamMode,
   ExamSkill,
   ExamTestDetailAuthoring,
+  ExamTestPurpose,
   ValidateExamTestResponse,
 } from "@/lib/api/types";
 import {
@@ -55,6 +56,15 @@ export function ExamTestBuilder({
   const [title, setTitle] = useState(initialTest?.title ?? "");
   const [subtitle, setSubtitle] = useState(initialTest?.subtitle ?? "");
   const [skill, setSkill] = useState<ExamSkill>(initialTest?.skill ?? "READING");
+  const [purpose, setPurpose] = useState<ExamTestPurpose>(
+    initialTest?.purpose ?? "PRACTICE",
+  );
+  const [forecastQuarter, setForecastQuarter] = useState(
+    initialTest?.forecastQuarter ?? "",
+  );
+  const [forecastImageUrlsText, setForecastImageUrlsText] = useState(
+    (initialTest?.forecastImageUrls ?? []).join("\n"),
+  );
   const [difficulty, setDifficulty] = useState<string>(
     initialTest?.difficulty ?? "TARGET_65",
   );
@@ -181,6 +191,15 @@ export function ExamTestBuilder({
         .split(",")
         .map((t) => t.trim())
         .filter(Boolean);
+      const parsedForecastImages =
+        purpose === "FORECAST"
+          ? forecastImageUrlsText
+              .split(/[\n,]+/)
+              .map((u) => u.trim())
+              .filter(Boolean)
+          : undefined;
+      const resolvedForecastQuarter =
+        purpose === "FORECAST" ? forecastQuarter.trim() || undefined : undefined;
 
       let testId = initialTest?.id;
       if (!testId) {
@@ -188,6 +207,9 @@ export function ExamTestBuilder({
           title: title.trim(),
           subtitle: subtitle.trim() || undefined,
           skill,
+          purpose,
+          forecastQuarter: resolvedForecastQuarter,
+          forecastImageUrls: parsedForecastImages,
           difficulty: difficulty as ExamDifficulty,
           tags: parsedTags,
           totalDurationSeconds: durationMinutes * 60,
@@ -205,6 +227,9 @@ export function ExamTestBuilder({
         await teacherExamTestsApi.update(testId, {
           title: title.trim(),
           subtitle: subtitle.trim() || undefined,
+          purpose,
+          forecastQuarter: resolvedForecastQuarter,
+          forecastImageUrls: parsedForecastImages,
           difficulty,
           tags: parsedTags,
           totalDurationSeconds: durationMinutes * 60,
@@ -450,10 +475,12 @@ export function ExamTestBuilder({
       </div>
 
       {initialTest?.status === "PUBLISHED" && (
-        <Card className="border-blue-200 bg-blue-50/60 py-2.5">
+        <Card className="rounded-none border-[var(--brand-primary)]/40 bg-[var(--semantic-info-bg)] py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-blue-900">
-              Đề thi đang ở trạng thái Xuất bản (v{initialTest.version}). Mọi chỉnh sửa được lưu sẽ tăng phiên bản trực tiếp, hoặc bạn có thể nhân bản sang bản nháp mới độc lập.
+            <p className="text-xs font-semibold text-[var(--semantic-info)]">
+              {initialTest.hasDraft && initialTest.draftVersion
+                ? `Đang dùng phiên bản v${initialTest.activeVersion ?? initialTest.version} · có nháp v${initialTest.draftVersion}. Nhấn "Lưu bản nháp" để tiếp tục soạn nháp, hoặc "Xuất bản phiên bản mới" để áp dụng ngay.`
+                : `Đề thi đang ở trạng thái Xuất bản (v${initialTest.activeVersion ?? initialTest.version} đang dùng). Nhấn "Lưu bản nháp" để lưu tạm trước khi "Xuất bản phiên bản mới", hoặc nhân bản sang bản nháp mới độc lập.`}
             </p>
             <Button
               size="sm"
@@ -467,7 +494,7 @@ export function ExamTestBuilder({
                 void runCreateNewVersion(false);
               }}
             >
-              Tạo phiên bản nháp mới (v{initialTest.version + 1})
+              Tạo phiên bản nháp mới (v{(initialTest.activeVersion ?? initialTest.version) + 1})
             </Button>
           </div>
         </Card>
@@ -520,6 +547,9 @@ export function ExamTestBuilder({
         title={title}
         subtitle={subtitle}
         skill={skill}
+        purpose={purpose}
+        forecastQuarter={forecastQuarter}
+        forecastImageUrlsText={forecastImageUrlsText}
         difficulty={difficulty}
         tagsText={tagsText}
         durationMinutes={durationMinutes}
@@ -547,6 +577,18 @@ export function ExamTestBuilder({
             setAllowFullMode(true);
             setAllowPartMode(false);
           }
+          markDirty();
+        }}
+        onPurposeChange={(v) => {
+          setPurpose(v);
+          markDirty();
+        }}
+        onForecastQuarterChange={(v) => {
+          setForecastQuarter(v);
+          markDirty();
+        }}
+        onForecastImageUrlsTextChange={(v) => {
+          setForecastImageUrlsText(v);
           markDirty();
         }}
         onDifficultyChange={(v) => {
@@ -685,7 +727,7 @@ export function ExamTestBuilder({
           data-testid="teacher-publish-exam-btn"
         >
           <CheckCircle2 className="h-4 w-4" />
-          {initialTest?.status === "PUBLISHED" ? "Lưu cập nhật đề thi" : "Xuất bản đề thi"}
+          {initialTest?.status === "PUBLISHED" ? "Xuất bản phiên bản mới" : "Xuất bản đề thi"}
         </Button>
       </div>
 

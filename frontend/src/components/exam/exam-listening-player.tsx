@@ -9,6 +9,8 @@ import {
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   Settings,
   Square,
   Volume1,
@@ -32,6 +34,9 @@ export interface ExamListeningPlayerProps {
   disabled?: boolean;
   compact?: boolean;
   isActive?: boolean;
+  attemptOrdinal?: number;
+  strictExamMode?: boolean;
+  isReviewMode?: boolean;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5] as const;
@@ -104,6 +109,9 @@ export function ExamListeningPlayer({
   disabled = false,
   compact = false,
   isActive = true,
+  attemptOrdinal,
+  strictExamMode,
+  isReviewMode = false,
 }: ExamListeningPlayerProps) {
   const assetId = audioAsset?.assetId ?? "";
   const scopeKey = `${attemptId || "preview"}:${assetId}`;
@@ -154,9 +162,24 @@ export function ExamListeningPlayer({
     rawStreamUrl && isSafeAudioStreamUrl(rawStreamUrl, isMockApiMode()) ? rawStreamUrl : "";
   const hasUnsafeUrl = Boolean(rawStreamUrl && !resolvedUrl);
   const hasStreamElementError = streamErrorScope === scopeKey;
+  const hasAttemptPolicy =
+    attemptOrdinal !== undefined || strictExamMode !== undefined || isReviewMode;
+  const isStrictFirstAttempt =
+    hasAttemptPolicy &&
+    !isReviewMode &&
+    (attemptOrdinal ?? 1) === 1 &&
+    (Boolean(strictExamMode) || audioAsset?.allowSeek === false);
+  const canSeekAndSkip = hasAttemptPolicy
+    ? !isStrictFirstAttempt
+    : audioAsset?.allowSeek ?? true;
+  const showSkipControls = hasAttemptPolicy && canSeekAndSkip;
+  const hideScrubSlider = isStrictFirstAttempt;
   const allowPause = audioAsset?.allowPause ?? true;
-  const allowSeek = audioAsset?.allowSeek ?? true;
-  const maxPlayCount = audioAsset?.maxPlayCount ?? null;
+  const allowSeek = canSeekAndSkip;
+  const maxPlayCount =
+    hasAttemptPolicy && ((attemptOrdinal ?? 1) >= 2 || isReviewMode)
+      ? null
+      : audioAsset?.maxPlayCount ?? null;
   const isPlayLimitReached =
     maxPlayCount !== null && maxPlayCount > 0 && playCount >= maxPlayCount;
 
@@ -217,10 +240,12 @@ export function ExamListeningPlayer({
       setPlaybackNotice("Phần thi này không cho phép tua audio.");
       return;
     }
-    el.currentTime = nextTime;
-    lastAllowedTimeRef.current = nextTime;
-    setCurrentTime(nextTime);
-    writeListeningProgress(attemptId, assetId, { playCount, currentTime: nextTime });
+    const clamped =
+      totalDuration > 0 ? Math.min(totalDuration, Math.max(0, nextTime)) : Math.max(0, nextTime);
+    el.currentTime = clamped;
+    lastAllowedTimeRef.current = clamped;
+    setCurrentTime(clamped);
+    writeListeningProgress(attemptId, assetId, { playCount, currentTime: clamped });
   };
 
   const handleVolumeChange = (newVal: number) => {
@@ -459,6 +484,20 @@ export function ExamListeningPlayer({
         </div>
       ) : (
         <div className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-2xs">
+          {/* -5s Skip Back (2nd+ attempt / practice / review only) */}
+          {showSkipControls && (
+            <button
+              type="button"
+              onClick={() => handleScrub(currentTime - 5)}
+              disabled={disabled || !resolvedUrl || playbackQuery.isError}
+              aria-label="Lùi 5 giây"
+              className="rise-chamfer-6 inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 border border-[var(--border-input)] bg-[var(--surface-card)] px-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>-5s</span>
+            </button>
+          )}
+
           {/* Play / Pause Button */}
           <button
             type="button"
@@ -474,26 +513,52 @@ export function ExamListeningPlayer({
             )}
           </button>
 
-          {/* Progress Slider occupying majority of horizontal width */}
+          {/* +5s Skip Forward (2nd+ attempt / practice / review only) */}
+          {showSkipControls && (
+            <button
+              type="button"
+              onClick={() => handleScrub(currentTime + 5)}
+              disabled={disabled || !resolvedUrl || playbackQuery.isError}
+              aria-label="Tới 5 giây"
+              className="rise-chamfer-6 inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 border border-[var(--border-input)] bg-[var(--surface-card)] px-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50"
+            >
+              <span>+5s</span>
+              <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+
+          {/* Progress Bar / Slider occupying majority of horizontal width */}
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <div className="relative flex flex-1 items-center">
-              <input
-                type="range"
-                min={0}
-                max={totalDuration > 0 ? totalDuration : 100}
-                step={0.5}
-                value={totalDuration > 0 ? currentTime : 0}
-                disabled={disabled || !resolvedUrl || !allowSeek}
-                onChange={(e) => handleScrub(parseFloat(e.target.value))}
-                aria-label={`Tiến độ phát ${sectionTitle}`}
-                style={{
-                  background: `linear-gradient(to right, #2563eb ${progressPercent}%, #e2e8f0 ${progressPercent}%)`,
-                }}
-                className={cn(
-                  "h-1.5 w-full appearance-none rounded-full accent-blue-600 focus:outline-hidden",
-                  allowSeek ? "cursor-pointer" : "cursor-not-allowed opacity-85",
-                )}
-              />
+              {hideScrubSlider ? (
+                <div
+                  aria-label={`Tiến độ phát ${sectionTitle} (phát liên tục)`}
+                  className="h-1.5 w-full overflow-hidden bg-[var(--border-subtle)]"
+                >
+                  <div
+                    style={{ width: `${progressPercent}%` }}
+                    className="h-full bg-[var(--brand-primary)] transition-[width] duration-150"
+                  />
+                </div>
+              ) : (
+                <input
+                  type="range"
+                  min={0}
+                  max={totalDuration > 0 ? totalDuration : 100}
+                  step={0.5}
+                  value={totalDuration > 0 ? currentTime : 0}
+                  disabled={disabled || !resolvedUrl || !allowSeek}
+                  onChange={(e) => handleScrub(parseFloat(e.target.value))}
+                  aria-label={`Tiến độ phát ${sectionTitle}`}
+                  style={{
+                    background: `linear-gradient(to right, #2563eb ${progressPercent}%, #e2e8f0 ${progressPercent}%)`,
+                  }}
+                  className={cn(
+                    "h-1.5 w-full appearance-none rounded-full accent-blue-600 focus:outline-hidden",
+                    allowSeek ? "cursor-pointer" : "cursor-not-allowed opacity-85",
+                  )}
+                />
+              )}
             </div>
 
             {/* Time Display */}

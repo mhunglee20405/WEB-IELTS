@@ -972,8 +972,12 @@ export function useReadingPassageAnnotations(
     (id: string, noteText: string) => {
       const cleanNote = noteText.trim();
       const draft = draftNoteRef.current;
+      const owningPassageFromStore = Object.keys(annotationsRef.current).find((pid) =>
+        (annotationsRef.current[pid] ?? []).some((item) => item.id === id),
+      );
       const targetPassage =
-        (draft?.id === id ? draft.passageId : activePopover?.passageId) ?? passageId;
+        (draft?.id === id ? draft.passageId : activePopover?.id === id ? activePopover.passageId : owningPassageFromStore) ??
+        passageId;
 
       if (!cleanNote && (draft?.id === id || activePopover?.isDraftNew)) {
         clearDraftOverlayAndRestoreDom();
@@ -1015,8 +1019,7 @@ export function useReadingPassageAnnotations(
       setActivePopover(null);
     },
     [
-      activePopover?.isDraftNew,
-      activePopover?.passageId,
+      activePopover,
       clearDraftOverlayAndRestoreDom,
       commitAnnotationsForPassage,
       passageId,
@@ -1285,11 +1288,25 @@ export function useReadingPassageAnnotations(
     [activePopover, dismissPopover, syncPassage],
   );
 
+  const scrollToAnnotation = useCallback(
+    (id: string, targetPassageId?: string) => {
+      const pid = targetPassageId ?? passageId;
+      const scopeEl = resolvePassageScopeElement(containerRef.current, pid);
+      const marks = findMarksById(scopeEl, id);
+      const mark = marks[0] ?? null;
+      if (mark && typeof mark.scrollIntoView === "function") {
+        mark.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    },
+    [containerRef, passageId],
+  );
+
   return {
     selectionMenu,
     activePopover,
     setActivePopover: handlePopoverChange,
     annotations,
+    annotationsByPassage,
     notes,
     highlightCount,
     captureSelection,
@@ -1304,6 +1321,7 @@ export function useReadingPassageAnnotations(
     clearHighlightsOnly,
     handlePassageClick,
     openNoteEditorById,
+    scrollToAnnotation,
   };
 }
 

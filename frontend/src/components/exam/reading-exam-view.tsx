@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { BookOpen, Columns2, HelpCircle, Type } from "lucide-react";
 import { SafeHtml } from "@/components/ui/safe-html";
+import { MatchingHeadingsPassage } from "./matching-headings-passage";
 import { ExamQuestionGroupRenderer } from "./question-renderer-v2";
 import {
   ReadingAnnotationPopover,
@@ -10,15 +11,26 @@ import {
   ReadingSelectionMenu,
   useReadingPassageAnnotations,
   type MarkWordFromPassagePayload,
+  type ReadingAnnotationItem,
 } from "./reading-annotations";
 import {
   ReadingVocabToolbarButton,
   ReadingVocabWorkspace,
   type MarkWordRequest,
 } from "./reading-vocab-workspace";
-import type { ExamAnswerValue, ExamPartPublic } from "@/lib/api/types";
+import type {
+  ExamAnswerValue,
+  ExamPartPublic,
+  ExamQuestionReviewItem,
+} from "@/lib/api/types";
 import { isAnsweredValue } from "@/lib/exam/question-meta";
 import { cn } from "@/lib/utils/cn";
+
+export interface ReadingNotesControlHandle {
+  saveNote: (id: string, note: string) => void;
+  removeAnnotation: (id: string) => void;
+  scrollToAnnotation: (id: string, passageId?: string) => void;
+}
 
 export interface ReadingExamViewProps {
   parts: ExamPartPublic[];
@@ -26,6 +38,8 @@ export interface ReadingExamViewProps {
   onSelectPart: (partId: string) => void;
   answers: Record<string, ExamAnswerValue | undefined>;
   flaggedIds: Set<string>;
+  lockedQuestionIds?: Set<string>;
+  reviewItemsByQuestionId?: Record<string, ExamQuestionReviewItem>;
   activeQuestionId: string | null;
   disabled?: boolean;
   readOnly?: boolean;
@@ -35,6 +49,8 @@ export interface ReadingExamViewProps {
   testTitle?: string;
   onAnswerChange: (questionId: string, value: ExamAnswerValue) => void;
   onToggleFlag?: (questionId: string) => void;
+  onAnnotationsSnapshot?: (byPassage: Record<string, ReadingAnnotationItem[]>) => void;
+  notesControlRef?: MutableRefObject<ReadingNotesControlHandle | null>;
 }
 
 type SplitRatio = "50/50" | "45/55" | "60/40";
@@ -52,6 +68,8 @@ export function ReadingExamView({
   onSelectPart,
   answers,
   flaggedIds,
+  lockedQuestionIds,
+  reviewItemsByQuestionId,
   activeQuestionId,
   disabled = false,
   readOnly = false,
@@ -60,6 +78,8 @@ export function ReadingExamView({
   testTitle,
   onAnswerChange,
   onToggleFlag,
+  onAnnotationsSnapshot,
+  notesControlRef,
 }: ReadingExamViewProps) {
   const [splitRatio, setSplitRatio] = useState<SplitRatio>("50/50");
   const [largeFont, setLargeFont] = useState(false);
@@ -85,6 +105,22 @@ export function ReadingExamView({
     enabled: Boolean(activePart?.id),
     onMarkWord: enableVocabNotebook ? handleMarkWord : undefined,
   });
+
+  useEffect(() => {
+    onAnnotationsSnapshot?.(ann.annotationsByPassage);
+  }, [ann.annotationsByPassage, onAnnotationsSnapshot]);
+
+  useEffect(() => {
+    if (!notesControlRef) return;
+    notesControlRef.current = {
+      saveNote: ann.saveNote,
+      removeAnnotation: ann.removeAnnotation,
+      scrollToAnnotation: ann.scrollToAnnotation,
+    };
+    return () => {
+      notesControlRef.current = null;
+    };
+  }, [ann.removeAnnotation, ann.saveNote, ann.scrollToAnnotation, notesControlRef]);
 
   if (!activePart) return null;
 
@@ -259,6 +295,11 @@ export function ReadingExamView({
           <div ref={passageContainerRef}>
             {parts.map((part) => {
               const isCurrentPart = part.id === activePart.id;
+              const matchingHeadingsGroup = part.questionGroups.find(
+                (g) =>
+                  g.questionType === "MATCHING_HEADINGS" ||
+                  g.questions.some((q) => q.questionType === "MATCHING_HEADINGS"),
+              );
               return (
                 <div
                   key={part.id}
@@ -272,7 +313,18 @@ export function ReadingExamView({
                     largeFont ? "!text-[18px] !leading-[1.75]" : "",
                   )}
                 >
-                  {part.paragraphs && part.paragraphs.length > 0 ? (
+                  {matchingHeadingsGroup ? (
+                    <MatchingHeadingsPassage
+                      part={part}
+                      group={matchingHeadingsGroup}
+                      answers={answers}
+                      lockedQuestionIds={reviewItemsByQuestionId ? undefined : lockedQuestionIds}
+                      disabled={disabled}
+                      readOnly={readOnly}
+                      largeFont={largeFont}
+                      onAnswerChange={onAnswerChange}
+                    />
+                  ) : part.paragraphs && part.paragraphs.length > 0 ? (
                     part.paragraphs.map((para) => (
                       <div key={para.label} className="flex items-start gap-3">
                         <span
@@ -312,6 +364,8 @@ export function ReadingExamView({
               group={group}
               answers={answers}
               flaggedIds={flaggedIds}
+              lockedQuestionIds={lockedQuestionIds}
+              reviewItemsByQuestionId={reviewItemsByQuestionId}
               disabled={disabled}
               readOnly={readOnly}
               onAnswerChange={onAnswerChange}

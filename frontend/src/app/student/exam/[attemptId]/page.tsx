@@ -1,45 +1,277 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, Clock, Lock, Send, StickyNote } from "lucide-react";
+import { AuthContext } from "@/components/auth/auth-provider";
+import { CbtNotesDrawer, type CbtNoteDrawerItem } from "@/components/exam/cbt-notes-drawer";
+import { CbtScoreRingPopover } from "@/components/exam/cbt-score-ring-popover";
 import {
   AutosaveIndicator,
-  ExamHeader,
-  ExamProgress,
+  ExamRoomThemeContext,
   ExamShell,
-  ExamTimer,
   QuestionNavigator,
   SubmitConfirmationDialog,
+  type ExamRoomTheme,
 } from "@/components/exam/exam-shell";
 import { ListeningExamView } from "@/components/exam/listening-exam-view";
 import { QuizExamView } from "@/components/exam/quiz-exam-view";
-import { ReadingExamView } from "@/components/exam/reading-exam-view";
-import { Badge, Button, QueryState } from "@/components/ui";
+import type { ReadingAnnotationItem } from "@/components/exam/reading-annotations";
+import {
+  ReadingExamView,
+  type ReadingNotesControlHandle,
+} from "@/components/exam/reading-exam-view";
+import { Button, QueryState, RiseLogo } from "@/components/ui";
 import { createIdempotencyKey } from "@/lib/api/client";
 import { examAttemptsApi } from "@/lib/api/endpoints/exam-attempts";
 import { getFriendlyErrorMessage, normalizeApiError } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
-import type { ExamAttemptDetail } from "@/lib/api/types";
+import type {
+  ExamAnswerValue,
+  ExamAttemptDetail,
+  ExamPartPublic,
+  ExamQuestionReviewItem,
+  ExamResultResponse,
+  ExamReviewPart,
+  ExamReviewResponse,
+} from "@/lib/api/types";
 import { countAnsweredQuestions, serializeAttemptAnswers } from "@/lib/exam/question-meta";
 import { clearCachedExamDraft, useExamAutosave } from "@/lib/exam/use-exam-autosave";
 import { useExamTimer } from "@/lib/exam/use-exam-timer";
+import { cn } from "@/lib/utils/cn";
+
+const THEME_OPTIONS: ReadonlyArray<{ id: ExamRoomTheme; label: string }> = [
+  { id: "light", label: "Sáng" },
+  { id: "dark", label: "Tối" },
+  { id: "eye", label: "Bảo vệ mắt" },
+];
+
+function buildPartsFromReview(review: ExamReviewResponse): ExamPartPublic[] {
+  const byPartId = new Map<string, ExamQuestionReviewItem[]>();
+  for (const item of review.items) {
+    const pid = item.partId || `part-${item.partNumber || 1}`;
+    const list = byPartId.get(pid) ?? [];
+    list.push(item);
+    byPartId.set(pid, list);
+  }
+
+  const sourceParts: ExamReviewPart[] =
+    review.parts && review.parts.length > 0
+      ? review.parts
+      : Array.from(byPartId.keys()).map((pid, idx) => ({
+          id: pid,
+          partNumber: idx + 1,
+          title: review.skill === "READING" ? `Passage ${idx + 1}` : `Section ${idx + 1}`,
+        }));
+
+  return sourceParts.map((part, idx) => {
+    const items = (byPartId.get(part.id) ?? []).sort(
+      (a, b) => a.questionNumber - b.questionNumber,
+    );
+    const numbers = items.map((i) => i.questionNumber);
+    const qMin = numbers.length > 0 ? Math.min(...numbers) : 1;
+    const qMax = numbers.length > 0 ? Math.max(...numbers) : Math.max(1, items.length);
+    const groupType = items[0]?.questionType ?? "MULTIPLE_CHOICE_SINGLE";
+    return {
+      id: part.id,
+      partNumber: part.partNumber ?? idx + 1,
+      partType:
+        review.skill === "READING"
+          ? "PASSAGE"
+          : review.skill === "LISTENING"
+            ? "SECTION"
+            : "QUIZ",
+      title: part.title,
+      passageTitle: part.passageTitle ?? part.title,
+      passageHtml: part.passageHtml ?? "",
+      audioAsset: part.audioAsset,
+      questionCount: items.length,
+      questionNumberRange: { start: qMin, end: qMax },
+      questionGroups:
+        items.length > 0
+          ? [
+              {
+                id: `rev-grp-${part.id}`,
+                partId: part.id,
+                groupNumber: 1,
+                instructionHtml: "",
+                questionType: groupType,
+                questionNumberStart: qMin,
+                questionNumberEnd: qMax,
+                questions: items.map((item) => ({
+                  id: item.questionId,
+                  groupId: `rev-grp-${part.id}`,
+                  questionNumber: item.questionNumber,
+                  prompt: item.prompt,
+                  questionType: item.questionType,
+                  options: item.options,
+                })),
+              },
+            ]
+          : [],
+    };
+  });
+}
+
+function buildSyntheticAttemptFromReview(
+  result: ExamResultResponse,
+  review: ExamReviewResponse,
+): ExamAttemptDetail {
+  const answers: Record<string, ExamAnswerValue> = {};
+  for (const item of review.items) {
+    if (item.studentAnswer !== null && item.studentAnswer !== undefined) {
+      answers[item.questionId] = item.studentAnswer;
+    }
+  }
+  return {
+    attemptId: result.attemptId,
+    testId: result.testId,
+    testTitle: result.testTitle,
+    skill: result.skill,
+    mode: result.mode,
+    partId: result.partId ?? null,
+    studentAssignmentId: result.studentAssignmentId ?? null,
+    strictExamMode: result.strictExamMode,
+    status: result.status,
+    revision: 1,
+    startedAt: result.submittedAt,
+    expiresAt: null,
+    serverTime: result.submittedAt,
+    remainingSeconds: 0,
+    durationSeconds: 0,
+    parts: buildPartsFromReview(review),
+    answers,
+    flaggedQuestionIds: [],
+    lockedCorrectQuestionIds: [],
+    attemptOrdinal: result.attemptNumber ?? 1,
+    totalQuestions: result.totalQuestions,
+    answeredCount: Object.keys(answers).length,
+    submittedAt: result.submittedAt,
+  };
+}
 
 export default function StudentExamAttemptPage() {
   const params = useParams<{ attemptId: string }>();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const queryClient = useQueryClient();
   const attemptId = decodeURIComponent(params.attemptId);
+  const isReviewMode = searchParams.get("view") === "review";
 
   const attemptQuery = useQuery({
     queryKey: examKeys.attemptDetail(attemptId),
     queryFn: () => examAttemptsApi.getById(attemptId),
     staleTime: 0,
     refetchInterval: ({ state }) =>
-      state.data?.studentAssignmentId && state.data.status === "IN_PROGRESS" ? 15000 : false,
+      !isReviewMode &&
+      state.data?.studentAssignmentId &&
+      state.data.status === "IN_PROGRESS"
+        ? 15000
+        : false,
   });
+
+  const resultQuery = useQuery({
+    queryKey: examKeys.attemptResult(attemptId),
+    queryFn: () => examAttemptsApi.getResult(attemptId),
+    enabled: isReviewMode,
+    staleTime: 0,
+  });
+
+  const reviewQuery = useQuery({
+    queryKey: examKeys.attemptReview(attemptId),
+    queryFn: () => examAttemptsApi.getReview(attemptId),
+    enabled:
+      isReviewMode &&
+      (!resultQuery.data || resultQuery.data.answerReviewAvailable),
+    retry: false,
+    staleTime: 0,
+  });
+
+  if (isReviewMode) {
+    const isLockedReview =
+      (resultQuery.data !== undefined && !resultQuery.data.answerReviewAvailable) ||
+      reviewQuery.isError;
+
+    const isLoadingReview =
+      (resultQuery.isLoading && !reviewQuery.data) ||
+      (reviewQuery.isLoading && !isLockedReview);
+
+    if (isLockedReview) {
+      const errorStatus = reviewQuery.error
+        ? normalizeApiError(reviewQuery.error).statusCode
+        : null;
+      return (
+        <ExamShell backHref={`/student/exam/${encodeURIComponent(attemptId)}/result`}>
+          <div className="flex min-h-dvh items-center justify-center p-6">
+            <div className="rise-chamfer-16 max-w-lg border border-[var(--border-strong)] bg-[var(--surface-card)] p-8 text-center text-[var(--text-primary)]">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center bg-[var(--surface-muted)] text-[var(--brand-primary)]">
+                <Lock className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <h1 className="mt-4 text-xl font-semibold tracking-tight">
+                Chưa mở khóa xem lại bài làm
+              </h1>
+              <p className="mt-2 text-sm text-[var(--text-secondary)]">
+                {resultQuery.data?.answerReviewLockedReason ||
+                  (errorStatus === 403
+                    ? "Đáp án và giải thích chỉ mở khóa sau khi bạn đạt ngưỡng yêu cầu của bài tập."
+                    : reviewQuery.error
+                      ? getFriendlyErrorMessage(reviewQuery.error)
+                      : "Bạn chưa được cấp quyền xem lại đáp án chi tiết cho lượt thi này.")}
+              </p>
+              <div className="mt-6 flex justify-center">
+                <Link
+                  href={`/student/exam/${encodeURIComponent(attemptId)}/result`}
+                  className="rise-chamfer-8 inline-flex min-h-11 items-center bg-[var(--brand-primary)] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[var(--brand-primary-hover)]"
+                >
+                  Về trang kết quả
+                </Link>
+              </div>
+            </div>
+          </div>
+        </ExamShell>
+      );
+    }
+
+    const reviewData = reviewQuery.data;
+    const resultData = resultQuery.data;
+    const resolvedAttempt =
+      attemptQuery.data ??
+      (resultData && reviewData
+        ? buildSyntheticAttemptFromReview(resultData, reviewData)
+        : undefined);
+
+    return (
+      <ExamShell backHref={`/student/exam/${encodeURIComponent(attemptId)}/result`}>
+        <QueryState
+          isLoading={isLoadingReview}
+          isError={resultQuery.isError && !reviewData}
+          error={resultQuery.error}
+          isEmpty={!resolvedAttempt || !reviewData}
+          emptyTitle="Không tìm thấy dữ liệu xem lại bài làm"
+          emptyDescription="Vui lòng quay lại trang kết quả và thử lại."
+          onRetry={() => {
+            void resultQuery.refetch();
+            void reviewQuery.refetch();
+          }}
+        >
+          {resolvedAttempt && reviewData && (
+            <ActiveExamWorkspace
+              attempt={resolvedAttempt}
+              isReviewMode
+              reviewResult={resultData ?? null}
+              reviewData={reviewData}
+              refreshAttempt={async () => (await attemptQuery.refetch()).data}
+              onCompleted={() => {
+                router.replace(`/student/exam/${encodeURIComponent(attemptId)}/result`);
+              }}
+            />
+          )}
+        </QueryState>
+      </ExamShell>
+    );
+  }
 
   return (
     <ExamShell backHref="/student/practice">
@@ -55,6 +287,9 @@ export default function StudentExamAttemptPage() {
         {attemptQuery.data && (
           <ActiveExamWorkspace
             attempt={attemptQuery.data}
+            isReviewMode={false}
+            reviewResult={null}
+            reviewData={null}
             refreshAttempt={async () => (await attemptQuery.refetch()).data}
             onCompleted={() => {
               void queryClient.invalidateQueries({ queryKey: examKeys.attemptsRoot });
@@ -69,13 +304,24 @@ export default function StudentExamAttemptPage() {
 
 function ActiveExamWorkspace({
   attempt,
+  isReviewMode,
+  reviewResult,
+  reviewData,
   refreshAttempt,
   onCompleted,
 }: {
   attempt: ExamAttemptDetail;
+  isReviewMode: boolean;
+  reviewResult: ExamResultResponse | null;
+  reviewData: ExamReviewResponse | null;
   refreshAttempt: () => Promise<ExamAttemptDetail | undefined>;
   onCompleted: () => void;
 }) {
+  const router = useRouter();
+  const auth = useContext(AuthContext);
+  const roomThemeCtx = useContext(ExamRoomThemeContext);
+  const studentName = auth?.user?.fullName?.trim() || "Học viên RISE";
+
   const [selectedPartId, setSelectedPartId] = useState<string>(attempt.parts[0]?.id ?? "");
   const activePartId = attempt.parts.some((p) => p.id === selectedPartId)
     ? selectedPartId
@@ -83,14 +329,40 @@ function ActiveExamWorkspace({
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [isSubmitPending, setIsSubmitPending] = useState(false);
+  const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
+  const [annotationsByPassage, setAnnotationsByPassage] = useState<
+    Record<string, ReadingAnnotationItem[]>
+  >({});
+  const [pendingJumpAnn, setPendingJumpAnn] = useState<{
+    id: string;
+    passageId: string;
+  } | null>(null);
   const [serverLocked, setServerLocked] = useState(
-    attempt.status === "SUBMITTED" || attempt.status === "EXPIRED",
+    isReviewMode || attempt.status === "SUBMITTED" || attempt.status === "EXPIRED",
   );
+
+  const notesControlRef = useRef<ReadingNotesControlHandle | null>(null);
   const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
   const autoExpiredRef = useRef(false);
 
-  const isLocked = serverLocked || attempt.status !== "IN_PROGRESS";
+  const isLocked = isReviewMode || serverLocked || attempt.status !== "IN_PROGRESS";
   const isUntimed = attempt.durationSeconds <= 0;
+  const attemptOrdinal = attempt.attemptOrdinal ?? 1;
+
+  const lockedCorrectQuestionIds = useMemo(
+    () => new Set(isReviewMode ? [] : (attempt.lockedCorrectQuestionIds ?? [])),
+    [attempt.lockedCorrectQuestionIds, isReviewMode],
+  );
+
+  const reviewItemsByQuestionId = useMemo(() => {
+    if (!isReviewMode || !reviewData) return undefined;
+    const map: Record<string, ExamQuestionReviewItem> = {};
+    for (const item of reviewData.items) {
+      map[item.questionId] = item;
+      map[String(item.questionNumber)] = item;
+    }
+    return map;
+  }, [isReviewMode, reviewData]);
 
   const timer = useExamTimer({
     expiresAt: attempt.expiresAt,
@@ -98,10 +370,9 @@ function ActiveExamWorkspace({
     initialRemainingSeconds: attempt.remainingSeconds,
     active: !isLocked && !isUntimed,
     onExpire: () => {
-      if (isUntimed || autoExpiredRef.current) return;
+      if (isReviewMode || isUntimed || autoExpiredRef.current) return;
       autoExpiredRef.current = true;
       void (async () => {
-        // The teacher may have extended the deadline since our last clock sync.
         if (attempt.studentAssignmentId) {
           const latest = await refreshAttempt();
           if (latest?.status === "IN_PROGRESS" && latest.remainingSeconds > 0) {
@@ -181,48 +452,254 @@ function ActiveExamWorkspace({
     }
   }, [attempt.attemptId, onCompleted, submitMutation]);
 
+  const handleSaveAndExit = async () => {
+    if (!isLocked) {
+      try {
+        await autosave.flushBeforeSubmit();
+      } catch {
+        // Best effort save before leaving
+      }
+    }
+    router.push(`/student/practice/${encodeURIComponent(attempt.testId)}`);
+  };
+
+  useEffect(() => {
+    if (!pendingJumpAnn) return;
+    if (activePartId !== pendingJumpAnn.passageId) return;
+    const raf =
+      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(() => {
+            notesControlRef.current?.scrollToAnnotation(
+              pendingJumpAnn.id,
+              pendingJumpAnn.passageId,
+            );
+            setPendingJumpAnn(null);
+          })
+        : null;
+    if (raf === null) {
+      notesControlRef.current?.scrollToAnnotation(
+        pendingJumpAnn.id,
+        pendingJumpAnn.passageId,
+      );
+    }
+    return () => {
+      if (raf !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(raf);
+      }
+    };
+  }, [activePartId, pendingJumpAnn]);
+
+  const handleAnnotationsSnapshot = useCallback(
+    (byPassage: Record<string, ReadingAnnotationItem[]>) => {
+      setAnnotationsByPassage(byPassage);
+    },
+    [],
+  );
+
+  const drawerItems = useMemo<CbtNoteDrawerItem[]>(() => {
+    const labelById = new Map<string, string>();
+    for (const part of attempt.parts) {
+      labelById.set(
+        part.id,
+        part.partType === "PASSAGE"
+          ? `Passage ${part.partNumber}`
+          : `Part ${part.partNumber}`,
+      );
+    }
+    const flat: CbtNoteDrawerItem[] = [];
+    for (const [pid, list] of Object.entries(annotationsByPassage)) {
+      const passageLabel = labelById.get(pid);
+      for (const item of list) {
+        flat.push({ ...item, passageLabel });
+      }
+    }
+    return flat;
+  }, [annotationsByPassage, attempt.parts]);
+
+  const handleJumpToNote = (item: CbtNoteDrawerItem) => {
+    if (item.passageId && attempt.parts.some((p) => p.id === item.passageId)) {
+      setSelectedPartId(item.passageId);
+      setPendingJumpAnn({ id: item.id, passageId: item.passageId });
+    } else {
+      notesControlRef.current?.scrollToAnnotation(item.id, item.passageId);
+    }
+  };
+
   const flaggedSet = useMemo(() => new Set(autosave.flaggedIds), [autosave.flaggedIds]);
   const answeredCount = countAnsweredQuestions(autosave.answers);
+  const strictListening =
+    Boolean(attempt.studentAssignmentId) || Boolean(attempt.strictExamMode);
+  const currentRoomTheme = roomThemeCtx?.roomTheme ?? "light";
 
   return (
-    <div className="flex h-screen h-dvh max-h-dvh w-full flex-col overflow-hidden bg-slate-50">
-      <ExamHeader
-        title={attempt.testTitle}
-        skill={attempt.skill}
-        mode={attempt.mode}
-        backHref={`/student/practice/${encodeURIComponent(attempt.testId)}`}
-        isSubmitting={submitMutation.isPending}
-        isLocked={isLocked || (!isUntimed && timer.isExpired)}
-        onRequestSubmit={() => setSubmitOpen(true)}
-        autosaveNode={
-          <AutosaveIndicator
-            status={autosave.syncStatus}
-            lastSavedAt={autosave.lastSavedAt}
-            errorMessage={autosave.errorMessage}
-            onRetry={() => void autosave.retrySave()}
-          />
-        }
-        progressNode={
-          <ExamProgress
-            answeredCount={answeredCount}
-            totalQuestions={attempt.totalQuestions}
-          />
-        }
-        timerNode={
-          isUntimed ? (
-            <Badge variant="neutral">Không giới hạn thời gian</Badge>
-          ) : (
-            <ExamTimer
-              formatted={timer.formatted}
-              isWarningLow={timer.isWarningLow}
-              isCritical={timer.isCritical}
-              isExpired={timer.isExpired || attempt.status === "EXPIRED"}
-            />
-          )
-        }
-      />
+    <div className="flex h-screen h-dvh max-h-dvh w-full flex-col overflow-hidden bg-[var(--surface-page)] text-[var(--text-primary)]">
+      {/* RISE 4.0 Black Header (#000000 / --sidebar-bg) */}
+      <header className="sticky top-0 z-30 shrink-0 border-b border-white/15 bg-[var(--sidebar-bg)] text-white">
+        <div className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+          {/* Left: RiseLogo + Test Title + Student Name & Attempt Ordinal */}
+          <div className="flex min-w-0 items-center gap-3">
+            <RiseLogo tone="light" size="sm" className="shrink-0" />
+            <div className="h-6 w-px bg-white/20" aria-hidden="true" />
+            <div className="min-w-0">
+              <h1 className="m-0 truncate text-sm font-semibold tracking-tight text-white sm:text-base">
+                {attempt.testTitle}
+              </h1>
+              <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-[#C9C7D1]">
+                <span className="truncate">{studentName}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-[#A998FF]">
+                  {isReviewMode ? "Xem lại bài đã đạt" : `Lần ${attemptOrdinal}`}
+                </span>
+                {!isReviewMode && (
+                  <>
+                    <span aria-hidden="true" className="hidden sm:inline">
+                      ·
+                    </span>
+                    <span className="hidden font-mono tabular-nums sm:inline">
+                      {answeredCount}/{attempt.totalQuestions} câu
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
 
-      {isLocked && (
+          {/* Center: Countdown Timer OR Score Ring Popover (?view=review) */}
+          <div className="flex items-center justify-center">
+            {isReviewMode && reviewResult ? (
+              <CbtScoreRingPopover
+                result={reviewResult}
+                attemptOrdinal={attemptOrdinal}
+              />
+            ) : isUntimed ? (
+              <span
+                data-testid="exam-timer"
+                className="inline-flex min-h-9 items-center gap-1.5 border border-white/20 bg-[#17161C] px-3 text-xs font-semibold text-white"
+              >
+                <Clock className="h-3.5 w-3.5 text-[#A998FF]" aria-hidden="true" />
+                Không giới hạn giờ
+              </span>
+            ) : (
+              <div
+                data-testid="exam-timer"
+                className={cn(
+                  "inline-flex min-h-9 items-center gap-2 border px-3 py-1 font-mono text-xs font-bold tabular-nums",
+                  timer.isExpired || attempt.status === "EXPIRED" || timer.isCritical
+                    ? "lms-timer-urgent border-[#FF9389] bg-[#361515] text-[#FF9389]"
+                    : timer.isWarningLow
+                      ? "border-[#F2BD55] bg-[#33240C] text-[#F2BD55]"
+                      : "border-white/20 bg-[#17161C] text-white",
+                )}
+              >
+                <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {timer.isExpired || attempt.status === "EXPIRED"
+                    ? "00:00 (Hết giờ)"
+                    : `${timer.formatted} còn lại`}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Right: 3-way Theme Switcher, Save/Exit or Back, Ghi chú [N], Nộp bài */}
+          <div className="flex flex-wrap items-center gap-2">
+            {roomThemeCtx && (
+              <div
+                role="group"
+                aria-label="Chế độ hiển thị phòng thi"
+                data-testid="exam-theme-switcher"
+                className="inline-flex items-center border border-white/20 bg-[#17161C] p-0.5"
+              >
+                {THEME_OPTIONS.map((opt) => {
+                  const active = currentRoomTheme === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => roomThemeCtx.setRoomTheme(opt.id)}
+                      className={cn(
+                        "cursor-pointer border-0 px-2 py-1 text-[11px] font-semibold transition-colors",
+                        active
+                          ? "bg-white text-black"
+                          : "bg-transparent text-[#C9C7D1] hover:text-white",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              data-testid="cbt-notes-drawer-toggle"
+              aria-expanded={notesDrawerOpen}
+              onClick={() => setNotesDrawerOpen((v) => !v)}
+              className={cn(
+                "rise-chamfer-6 inline-flex min-h-9 cursor-pointer items-center gap-1.5 border px-2.5 text-xs font-semibold transition-colors",
+                notesDrawerOpen
+                  ? "border-[#A998FF] bg-[#5538EE] text-white"
+                  : "border-white/25 bg-[#17161C] text-white hover:border-white",
+              )}
+            >
+              <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Ghi chú [{drawerItems.length}]</span>
+            </button>
+
+            {isReviewMode ? (
+              <Link
+                href={`/student/exam/${encodeURIComponent(attempt.attemptId)}/result`}
+                className="rise-chamfer-6 inline-flex min-h-9 items-center border border-white/25 bg-[#17161C] px-3 text-xs font-semibold text-white transition-colors hover:border-white"
+              >
+                Về trang kết quả
+              </Link>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveAndExit()}
+                  className="rise-chamfer-6 inline-flex min-h-9 cursor-pointer items-center border border-white/25 bg-[#17161C] px-3 text-xs font-semibold text-white transition-colors hover:border-white"
+                >
+                  Lưu và thoát
+                </button>
+                <button
+                  type="button"
+                  disabled={isLocked || (!isUntimed && timer.isExpired) || submitMutation.isPending}
+                  onClick={() => setSubmitOpen(true)}
+                  data-testid="exam-submit-open-btn"
+                  className="rise-chamfer-8 inline-flex min-h-9 cursor-pointer items-center gap-1.5 border-0 bg-[#5538EE] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#4328D6] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                  Nộp bài
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Subtle autosave status strip inside header during active attempt */}
+        {!isReviewMode && (
+          <div className="flex items-center justify-between border-t border-white/10 bg-[#17161C] px-4 py-1 text-[11px] sm:px-6">
+            <span className="text-[#C9C7D1]">
+              {lockedCorrectQuestionIds.size > 0
+                ? `Chế độ làm lại câu sai · ${lockedCorrectQuestionIds.size} câu đã đúng được khóa`
+                : `${attempt.skill} · ${attempt.mode === "FULL" ? "Full Test" : "Part Practice"}`}
+            </span>
+            <div className="[&_span]:text-[#E2E0E8]">
+              <AutosaveIndicator
+                status={autosave.syncStatus}
+                lastSavedAt={autosave.lastSavedAt}
+                errorMessage={autosave.errorMessage}
+                onRetry={() => void autosave.retrySave()}
+              />
+            </div>
+          </div>
+        )}
+      </header>
+
+      {!isReviewMode && isLocked && (
         <div
           role="status"
           className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-sm font-medium text-amber-950"
@@ -232,7 +709,7 @@ function ActiveExamWorkspace({
             : "Lượt làm bài này đã được nộp."}{" "}
           <Link
             href={`/student/exam/${encodeURIComponent(attempt.attemptId)}/result`}
-            className="ml-2 font-bold text-blue-700 underline"
+            className="ml-2 font-bold text-[#3A22C4] underline"
           >
             Xem kết quả ngay
           </Link>
@@ -240,7 +717,7 @@ function ActiveExamWorkspace({
       )}
 
       {submitMutation.isError && (
-        <div className="mx-auto mt-3 flex max-w-3xl items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-800">
+        <div className="mx-auto mt-3 flex max-w-3xl items-center gap-2 border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-800">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{getFriendlyErrorMessage(submitMutation.error)}</span>
           <Button
@@ -253,72 +730,105 @@ function ActiveExamWorkspace({
         </div>
       )}
 
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {attempt.skill === "READING" ? (
-          <ReadingExamView
-            parts={attempt.parts}
-            activePartId={activePartId}
-            onSelectPart={setSelectedPartId}
-            answers={autosave.answers}
-            flaggedIds={flaggedSet}
-            activeQuestionId={activeQuestionId}
-            disabled={isLocked || (!isUntimed && timer.isExpired)}
-            enableVocabNotebook={
-              isLocked || (Boolean(attempt.studentAssignmentId) && !attempt.strictExamMode)
-            }
-            testId={attempt.testId}
-            testTitle={attempt.testTitle}
-            onAnswerChange={autosave.setAnswer}
-            onToggleFlag={autosave.toggleFlag}
-          />
-        ) : attempt.skill === "LISTENING" ? (
-          <ListeningExamView
-            attemptId={attempt.attemptId}
-            parts={attempt.parts}
-            activePartId={activePartId}
-            onSelectPart={setSelectedPartId}
-            answers={autosave.answers}
-            flaggedIds={flaggedSet}
-            activeQuestionId={activeQuestionId}
-            disabled={isLocked || (!isUntimed && timer.isExpired)}
-            onAnswerChange={autosave.setAnswer}
-            onToggleFlag={autosave.toggleFlag}
-          />
-        ) : (
-          <QuizExamView
-            skill={attempt.skill}
-            parts={attempt.parts}
-            answers={autosave.answers}
-            flaggedIds={flaggedSet}
-            activeQuestionId={activeQuestionId}
-            disabled={isLocked || (!isUntimed && timer.isExpired)}
-            onAnswerChange={autosave.setAnswer}
-            onToggleFlag={autosave.toggleFlag}
-          />
-        )}
-      </main>
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {attempt.skill === "READING" ? (
+            <ReadingExamView
+              parts={attempt.parts}
+              activePartId={activePartId}
+              onSelectPart={setSelectedPartId}
+              answers={autosave.answers}
+              flaggedIds={flaggedSet}
+              lockedQuestionIds={lockedCorrectQuestionIds}
+              reviewItemsByQuestionId={reviewItemsByQuestionId}
+              activeQuestionId={activeQuestionId}
+              disabled={isLocked || (!isUntimed && timer.isExpired)}
+              readOnly={isReviewMode}
+              enableVocabNotebook={
+                isReviewMode ||
+                isLocked ||
+                (Boolean(attempt.studentAssignmentId) && !attempt.strictExamMode)
+              }
+              testId={attempt.testId}
+              testTitle={attempt.testTitle}
+              onAnswerChange={autosave.setAnswer}
+              onToggleFlag={isReviewMode ? undefined : autosave.toggleFlag}
+              onAnnotationsSnapshot={handleAnnotationsSnapshot}
+              notesControlRef={notesControlRef}
+            />
+          ) : attempt.skill === "LISTENING" ? (
+            <ListeningExamView
+              attemptId={attempt.attemptId}
+              parts={attempt.parts}
+              activePartId={activePartId}
+              onSelectPart={setSelectedPartId}
+              answers={autosave.answers}
+              flaggedIds={flaggedSet}
+              lockedQuestionIds={lockedCorrectQuestionIds}
+              reviewItemsByQuestionId={reviewItemsByQuestionId}
+              activeQuestionId={activeQuestionId}
+              disabled={isLocked || (!isUntimed && timer.isExpired)}
+              readOnly={isReviewMode}
+              attemptOrdinal={attemptOrdinal}
+              strictExamMode={strictListening}
+              isReviewMode={isReviewMode}
+              onAnswerChange={autosave.setAnswer}
+              onToggleFlag={isReviewMode ? undefined : autosave.toggleFlag}
+            />
+          ) : (
+            <QuizExamView
+              skill={attempt.skill}
+              parts={attempt.parts}
+              answers={autosave.answers}
+              flaggedIds={flaggedSet}
+              lockedQuestionIds={lockedCorrectQuestionIds}
+              reviewItemsByQuestionId={reviewItemsByQuestionId}
+              activeQuestionId={activeQuestionId}
+              disabled={isLocked || (!isUntimed && timer.isExpired)}
+              readOnly={isReviewMode}
+              onAnswerChange={autosave.setAnswer}
+              onToggleFlag={isReviewMode ? undefined : autosave.toggleFlag}
+            />
+          )}
+        </main>
+
+        <CbtNotesDrawer
+          open={notesDrawerOpen}
+          onClose={() => setNotesDrawerOpen(false)}
+          items={drawerItems}
+          onJumpTo={handleJumpToNote}
+          onSaveEdit={(id, note) => notesControlRef.current?.saveNote(id, note)}
+          onDelete={(id) => notesControlRef.current?.removeAnnotation(id)}
+        />
+      </div>
 
       <QuestionNavigator
         parts={attempt.parts}
         activePartId={activePartId}
         answers={autosave.answers}
         flaggedIds={flaggedSet}
+        lockedQuestionIds={lockedCorrectQuestionIds}
         activeQuestionId={activeQuestionId}
+        readOnly={isReviewMode || isLocked}
+        onSelectPart={setSelectedPartId}
+        onToggleFlag={isReviewMode ? undefined : autosave.toggleFlag}
         onSelectQuestion={(partId, questionId) => {
           setSelectedPartId(partId);
           setActiveQuestionId(questionId);
         }}
       />
 
-      <SubmitConfirmationDialog
-        open={submitOpen}
-        answeredCount={answeredCount}
-        totalQuestions={attempt.totalQuestions}
-        flaggedCount={autosave.flaggedIds.length}
-        isSubmitting={submitMutation.isPending}
-        onClose={() => setSubmitOpen(false)}
-        onConfirm={() => void executeSubmit()}
-      />
+      {!isReviewMode && (
+        <SubmitConfirmationDialog
+          open={submitOpen}
+          answeredCount={answeredCount}
+          totalQuestions={attempt.totalQuestions}
+          flaggedCount={autosave.flaggedIds.length}
+          isSubmitting={submitMutation.isPending}
+          onClose={() => setSubmitOpen(false)}
+          onConfirm={() => void executeSubmit()}
+        />
+      )}
     </div>
   );
 }

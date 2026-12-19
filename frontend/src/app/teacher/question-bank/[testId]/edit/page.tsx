@@ -20,7 +20,7 @@ export default function TeacherEditExamTestPage() {
     <div className="space-y-6">
       <PageHeader
         title="Biên soạn & Cập nhật đề thi IELTS"
-        subtitle="Chỉnh sửa Passage/Section, kiểm tra hợp lệ, xem trước góc nhìn học viên hoặc xuất bản phiên bản mới."
+        subtitle="Cập nhật mục đích đề, quý dự đoán, Passage/Section — chọn Lưu bản nháp hoặc Xuất bản phiên bản mới."
       />
 
       <QueryState

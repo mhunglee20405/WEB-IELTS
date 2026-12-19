@@ -1,7 +1,7 @@
 "use client";
 
-import { useId } from "react";
-import { Flag } from "lucide-react";
+import { useId, useState } from "react";
+import { ChevronDown, Flag } from "lucide-react";
 import { SafeHtml } from "@/components/ui/safe-html";
 import { resolveBackendMediaUrl } from "@/lib/api/client";
 import { isSafeMediaOrDiagramUrl } from "@/lib/sanitize/html";
@@ -10,12 +10,15 @@ import {
   EXAM_QUESTION_TYPE_LABELS,
   MATCHING_QUESTION_TYPES,
   countWords,
+  formatReviewChoiceDisplay,
+  isAnsweredValue,
 } from "@/lib/exam/question-meta";
 import type {
   ExamAnswerValue,
   ExamQuestionGroupPublic,
   ExamQuestionOption,
   ExamQuestionPublic,
+  ExamQuestionReviewItem,
 } from "@/lib/api/types";
 import { cn } from "@/lib/utils/cn";
 
@@ -23,11 +26,95 @@ export interface ExamQuestionGroupRendererProps {
   group: ExamQuestionGroupPublic;
   answers: Record<string, ExamAnswerValue | undefined>;
   flaggedIds: Set<string>;
+  lockedQuestionIds?: Set<string>;
+  reviewItemsByQuestionId?: Record<string, ExamQuestionReviewItem>;
   disabled?: boolean;
   readOnly?: boolean;
   onAnswerChange: (questionId: string, value: ExamAnswerValue) => void;
   onToggleFlag?: (questionId: string) => void;
   activeQuestionId?: string | null;
+}
+
+export function InlineQuestionReviewBar({
+  reviewItem,
+}: {
+  reviewItem: ExamQuestionReviewItem;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const isBlank = !reviewItem.isCorrect && !isAnsweredValue(reviewItem.studentAnswer);
+  const stuDisplay = formatReviewChoiceDisplay(
+    reviewItem.studentAnswer,
+    reviewItem.options,
+    "(bỏ trống)",
+  );
+  const corrRaw =
+    reviewItem.acceptedAnswers && reviewItem.acceptedAnswers.length > 0 && reviewItem.questionType !== "MULTIPLE_CHOICE_MULTIPLE"
+      ? reviewItem.acceptedAnswers[0]
+      : reviewItem.correctAnswer;
+  const corrDisplay = formatReviewChoiceDisplay(corrRaw ?? null, reviewItem.options, "—");
+
+  return (
+    <div
+      data-testid={`inline-review-${reviewItem.questionNumber}`}
+      className="mt-3 space-y-2 border-t border-[var(--border-subtle)] bg-[var(--surface-page)] p-3 text-xs"
+    >
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        <span
+          className={cn(
+            "rise-chamfer-6 inline-flex items-center px-2 py-0.5 text-[11px] font-bold",
+            reviewItem.isCorrect
+              ? "bg-[var(--semantic-pass-bg)] text-[var(--semantic-pass)]"
+              : isBlank
+                ? "bg-[var(--surface-subtle)] text-[var(--text-secondary)]"
+                : "bg-[var(--semantic-error-bg)] text-[var(--semantic-error)]",
+          )}
+        >
+          {reviewItem.isCorrect ? "Đúng" : isBlank ? "Bỏ trống" : "Sai"}
+        </span>
+
+        {!reviewItem.isCorrect && !isBlank && (
+          <span className="text-[var(--text-secondary)]">
+            Bạn chọn:{" "}
+            <span className="font-semibold text-[var(--semantic-error)] line-through">
+              {stuDisplay}
+            </span>
+          </span>
+        )}
+
+        <span className="text-[var(--text-secondary)]">
+          Đáp án đúng:{" "}
+          <strong className="font-bold text-[var(--brand-primary)]">
+            {corrDisplay}
+          </strong>
+        </span>
+      </div>
+
+      {reviewItem.explanation && (
+        <div>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-xs font-semibold text-[var(--brand-primary)] hover:underline"
+          >
+            <span>Giải thích</span>
+            <ChevronDown
+              className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")}
+              aria-hidden="true"
+            />
+          </button>
+          {expanded && (
+            <p
+              data-testid={`explanation-${reviewItem.questionNumber}`}
+              className="mt-1.5 border-l-2 border-[var(--brand-primary)] pl-2.5 text-xs leading-relaxed text-[var(--text-secondary)]"
+            >
+              {reviewItem.explanation}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 const TRUE_FALSE_OPTIONS: ExamQuestionOption[] = [
@@ -73,6 +160,8 @@ export function ExamQuestionGroupRenderer({
   group,
   answers,
   flaggedIds,
+  lockedQuestionIds,
+  reviewItemsByQuestionId,
   disabled = false,
   readOnly = false,
   onAnswerChange,
@@ -156,19 +245,31 @@ export function ExamQuestionGroupRenderer({
       </header>
 
       <div className="space-y-4">
-        {group.questions.map((question) => (
-          <ExamSingleQuestionItem
-            key={question.id}
-            group={group}
-            question={question}
-            value={answers[question.id]}
-            isFlagged={flaggedIds.has(question.id)}
-            isHighlighted={activeQuestionId === question.id}
-            locked={locked}
-            onChange={(val) => onAnswerChange(question.id, val)}
-            onToggleFlag={onToggleFlag ? () => onToggleFlag(question.id) : undefined}
-          />
-        ))}
+        {group.questions.map((question) => {
+          const isLockedCorrect = Boolean(
+            !reviewItemsByQuestionId &&
+              (lockedQuestionIds?.has(question.id) ||
+                lockedQuestionIds?.has(String(question.questionNumber))),
+          );
+          const reviewItem =
+            reviewItemsByQuestionId?.[question.id] ??
+            reviewItemsByQuestionId?.[String(question.questionNumber)];
+          return (
+            <ExamSingleQuestionItem
+              key={question.id}
+              group={group}
+              question={question}
+              value={answers[question.id]}
+              isFlagged={flaggedIds.has(question.id)}
+              isHighlighted={activeQuestionId === question.id}
+              isLockedCorrect={isLockedCorrect}
+              reviewItem={reviewItem}
+              locked={locked || isLockedCorrect}
+              onChange={(val) => onAnswerChange(question.id, val)}
+              onToggleFlag={onToggleFlag ? () => onToggleFlag(question.id) : undefined}
+            />
+          );
+        })}
       </div>
     </section>
   );
@@ -180,6 +281,8 @@ interface ExamSingleQuestionItemProps {
   value: ExamAnswerValue | undefined;
   isFlagged: boolean;
   isHighlighted: boolean;
+  isLockedCorrect: boolean;
+  reviewItem?: ExamQuestionReviewItem;
   locked: boolean;
   onChange: (value: ExamAnswerValue) => void;
   onToggleFlag?: () => void;
@@ -191,6 +294,8 @@ function ExamSingleQuestionItem({
   value,
   isFlagged,
   isHighlighted,
+  isLockedCorrect,
+  reviewItem,
   locked,
   onChange,
   onToggleFlag,
@@ -221,9 +326,19 @@ function ExamSingleQuestionItem({
             {question.questionNumber}
           </span>
           <div className="space-y-1">
-            <p className="text-base leading-relaxed font-normal whitespace-pre-line text-[var(--text-primary)]">
-              {question.prompt}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-base leading-relaxed font-normal whitespace-pre-line text-[var(--text-primary)]">
+                {question.prompt}
+              </p>
+              {isLockedCorrect && (
+                <span
+                  data-testid={`locked-correct-badge-${question.questionNumber}`}
+                  className="rise-chamfer-6 inline-flex items-center bg-[var(--semantic-pass-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--semantic-pass)]"
+                >
+                  Đã đúng ở lần trước
+                </span>
+              )}
+            </div>
             {(question.blankLabel || effectiveMaxWords) && (
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                 {question.blankLabel && (
@@ -376,6 +491,7 @@ function ExamSingleQuestionItem({
       {question.note && (
         <p className="mt-2 text-xs text-slate-500">Gợi ý: {question.note}</p>
       )}
+      {reviewItem && <InlineQuestionReviewBar reviewItem={reviewItem} />}
     </div>
   );
 }

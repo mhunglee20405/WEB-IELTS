@@ -27,6 +27,9 @@ export interface ExamResultHeroProps {
   backHref: string;
   assignmentHref?: string | null;
   extensionHref?: string | null;
+  reviewInRoomHref?: string | null;
+  onRetryWrongOnly?: () => void;
+  isRetryingWrongOnly?: boolean;
   nowMs?: number;
 }
 
@@ -80,6 +83,9 @@ export function ExamResultHero({
   backHref,
   assignmentHref,
   extensionHref,
+  reviewInRoomHref,
+  onRetryWrongOnly,
+  isRetryingWrongOnly = false,
   nowMs,
 }: ExamResultHeroProps) {
   const auth = useContext(AuthContext);
@@ -478,6 +484,30 @@ export function ExamResultHero({
 
             {/* Secondary Contextual Links */}
             <div className="flex flex-wrap items-center gap-4 text-sm font-semibold">
+              {!result.passed && canRetake && onRetryWrongOnly && (
+                <button
+                  type="button"
+                  disabled={isRetryingWrongOnly}
+                  onClick={onRetryWrongOnly}
+                  data-testid="result-retry-wrong-only-btn"
+                  className={cn(
+                    "inline-flex min-h-9 cursor-pointer items-center gap-1.5 border border-[#5538EE] bg-[#ECE9FD] px-3 py-1.5 text-xs font-semibold text-[#3A22C4] transition-colors hover:bg-[#DFD9FC] disabled:opacity-60 dark:border-[#A998FF] dark:bg-[#5538EE]/20 dark:text-[#A998FF]",
+                    CHAMFER_6,
+                  )}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{isRetryingWrongOnly ? "Đang tạo lượt thi..." : "Làm lại câu sai"}</span>
+                </button>
+              )}
+              {result.answerReviewAvailable && reviewInRoomHref && (
+                <Link
+                  href={reviewInRoomHref}
+                  data-testid="result-review-in-room-link"
+                  className="text-[#3A22C4] hover:underline dark:text-[#A998FF]"
+                >
+                  Xem lại bài làm
+                </Link>
+              )}
               {!result.passed && extensionHref && result.studentAssignmentId && (
                 <Link
                   href={extensionHref}

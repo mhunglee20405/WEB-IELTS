@@ -1177,6 +1177,10 @@ export interface ExamTestSummary {
   forecastQuarter?: string;
   forecastImageUrls?: string[];
   version: number;
+  activeVersion?: number;
+  hasDraft?: boolean;
+  draftVersion?: number | null;
+  editRevision?: number;
   partCount: number;
   totalQuestions: number;
   totalDurationSeconds: number;

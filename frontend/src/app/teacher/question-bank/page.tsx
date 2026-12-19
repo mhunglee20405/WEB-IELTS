@@ -33,12 +33,40 @@ import { extractApiErrorDetails, getFriendlyErrorMessage } from "@/lib/api/error
 import { examKeys } from "@/lib/api/query-keys";
 import type {
   ExamSkill,
+  ExamTestPurpose,
   ExamTestStatus,
   ExamTestSummary,
   ValidateExamTestResponse,
 } from "@/lib/api/types";
 
 type BankSkillTab = "ALL" | ExamSkill;
+type BankPurposeTab = "ALL" | ExamTestPurpose;
+
+const PURPOSE_BADGE_MAP: Record<
+  ExamTestPurpose,
+  { label: string; className: string }
+> = {
+  ASSIGNMENT: {
+    label: "Bài tập",
+    className:
+      "bg-[var(--semantic-info-bg)] text-[var(--semantic-info)] border border-[var(--brand-primary)]/25",
+  },
+  PRACTICE: {
+    label: "Đề luyện tập",
+    className:
+      "bg-[var(--surface-page)] text-[var(--text-primary)] border border-[var(--border-subtle)]",
+  },
+  FORECAST: {
+    label: "Đề dự đoán",
+    className:
+      "bg-[var(--semantic-warn-bg)] text-[var(--semantic-warn)] border border-[var(--semantic-warn)]/30",
+  },
+  MOCK_EXAM: {
+    label: "Đề thi thử",
+    className:
+      "bg-[#17161C] text-white border border-[#17161C] dark:bg-white dark:text-black",
+  },
+};
 
 const SKILL_BADGE_MAP: Record<
   ExamSkill,
@@ -86,6 +114,7 @@ export default function TeacherQuestionBankPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [skillTab, setSkillTab] = useState<BankSkillTab>("ALL");
+  const [purposeTab, setPurposeTab] = useState<BankPurposeTab>("ALL");
   const [statusFilter, setStatusFilter] = useState<"" | ExamTestStatus>("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -96,14 +125,22 @@ export default function TeacherQuestionBankPage() {
   } | null>(null);
 
   const skillParam = skillTab === "ALL" ? undefined : skillTab;
+  const purposeParam = purposeTab === "ALL" ? undefined : purposeTab;
   const statusParam = statusFilter || undefined;
   const searchParam = search.trim() || undefined;
 
   const listQuery = useQuery({
-    queryKey: examKeys.teacherBankList(skillParam, statusParam, searchParam, page),
+    queryKey: examKeys.teacherBankList(
+      skillParam,
+      statusParam,
+      searchParam,
+      page,
+      purposeParam ?? "ALL",
+    ),
     queryFn: () =>
       teacherExamTestsApi.list({
         skill: skillParam,
+        purpose: purposeParam,
         status: statusParam,
         search: searchParam,
         page,
@@ -213,50 +250,71 @@ export default function TeacherQuestionBankPage() {
         }
       />
 
-      <FilterToolbar
-        tabs={
+      <div className="space-y-3">
+        <div className="overflow-x-auto border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-2">
           <Tabs
-            ariaLabel="Lọc kho đề theo kỹ năng IELTS"
+            ariaLabel="Lọc kho đề theo mục đích sử dụng"
             items={[
               { id: "ALL", label: "Tất cả" },
-              { id: "READING", label: "Reading" },
-              { id: "LISTENING", label: "Listening" },
-              { id: "VOCABULARY", label: "Vocabulary" },
-              { id: "GRAMMAR", label: "Grammar" },
+              { id: "ASSIGNMENT", label: "Bài tập" },
+              { id: "PRACTICE", label: "Đề luyện tập" },
+              { id: "FORECAST", label: "Đề dự đoán" },
+              { id: "MOCK_EXAM", label: "Đề thi thử" },
             ]}
-            value={skillTab}
+            value={purposeTab}
             hasPanels={false}
             onChange={(id) => {
-              setSkillTab(id as BankSkillTab);
+              setPurposeTab(id as BankPurposeTab);
               setPage(1);
             }}
           />
-        }
-      >
-        <SearchInput
-          value={search}
-          onChange={(next) => {
-            setSearch(next);
-            setPage(1);
-          }}
-          placeholder="Tìm tên đề, chủ đề..."
-          className="sm:w-64"
-        />
-        <select
-          aria-label="Lọc trạng thái xuất bản"
-          value={statusFilter}
-          onChange={(e) => {
-            setStatusFilter(e.target.value as "" | ExamTestStatus);
-            setPage(1);
-          }}
-          className="lms-input h-11 w-full text-sm sm:w-44"
+        </div>
+
+        <FilterToolbar
+          tabs={
+            <Tabs
+              ariaLabel="Lọc kho đề theo kỹ năng IELTS"
+              items={[
+                { id: "ALL", label: "Tất cả" },
+                { id: "LISTENING", label: "Listening" },
+                { id: "READING", label: "Reading" },
+                { id: "VOCABULARY", label: "Vocabulary" },
+                { id: "GRAMMAR", label: "Grammar" },
+              ]}
+              value={skillTab}
+              hasPanels={false}
+              onChange={(id) => {
+                setSkillTab(id as BankSkillTab);
+                setPage(1);
+              }}
+            />
+          }
         >
-          <option value="">Tất cả trạng thái</option>
-          <option value="DRAFT">Nháp</option>
-          <option value="PUBLISHED">Đã xuất bản</option>
-          <option value="ARCHIVED">Lưu trữ</option>
-        </select>
-      </FilterToolbar>
+          <SearchInput
+            value={search}
+            onChange={(next) => {
+              setSearch(next);
+              setPage(1);
+            }}
+            placeholder="Tìm tên đề, chủ đề..."
+            className="sm:w-64"
+          />
+          <select
+            aria-label="Lọc trạng thái xuất bản"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as "" | ExamTestStatus);
+              setPage(1);
+            }}
+            className="lms-input h-11 w-full text-sm sm:w-44"
+          >
+            <option value="">Tất cả trạng thái</option>
+            <option value="DRAFT">Nháp</option>
+            <option value="PUBLISHED">Đã xuất bản</option>
+            <option value="ARCHIVED">Lưu trữ</option>
+          </select>
+        </FilterToolbar>
+      </div>
 
       {feedback && (
         <div
@@ -316,15 +374,36 @@ export default function TeacherQuestionBankPage() {
                   key={test.id}
                   className="flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-[#F5F5F5]/75 dark:hover:bg-[#22202B]/70 lg:flex-row lg:items-center lg:justify-between"
                 >
-                  {/* Left: Skill badge + Title + Inline compact metadata */}
+                  {/* Left: Skill badge + Purpose badge + Version badge + Title */}
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[11px] font-semibold ${skillBadge.className}`}
+                        className={`inline-flex items-center gap-1 rounded-none px-2 py-0.5 text-[11px] font-semibold ${skillBadge.className}`}
                       >
                         {renderSkillIcon(test.skill)}
                         {skillBadge.label}
-                        <span className="tabular-nums">v{test.version}</span>
+                      </span>
+                      {(() => {
+                        const purposeKey = test.purpose ?? "PRACTICE";
+                        const purposeBadge = PURPOSE_BADGE_MAP[purposeKey];
+                        return (
+                          <span
+                            className={`rise-chamfer-6 inline-flex items-center px-2 py-0.5 text-[11px] font-semibold ${purposeBadge.className}`}
+                          >
+                            {purposeBadge.label}
+                            {purposeKey === "FORECAST" && test.forecastQuarter
+                              ? ` · ${test.forecastQuarter}`
+                              : ""}
+                          </span>
+                        );
+                      })()}
+                      <span
+                        data-testid={`version-badge-${test.id}`}
+                        className="inline-flex items-center border border-[var(--border-subtle)] bg-[var(--surface-page)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--text-primary)] tabular-nums"
+                      >
+                        {test.hasDraft && test.draftVersion
+                          ? `v${test.activeVersion ?? test.version} đang dùng · có nháp v${test.draftVersion}`
+                          : `v${test.activeVersion ?? test.version} đang dùng`}
                       </span>
                       <Badge variant={badge.variant}>{badge.label}</Badge>
                       <Link
