@@ -36,6 +36,7 @@ import {
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import { hasRole, isAdminActor } from 'src/common/utils/role.util';
+import { formatVnDateTime } from 'src/common/utils/timezone.util';
 import { extractObjectId } from 'src/modules/exam-tests/mappers/exam-test.mapper';
 import {
   BulkSaveUserVocabDto,
@@ -859,7 +860,7 @@ export class VocabularyService {
       this.notebookModel.countDocuments(filter).exec(),
       this.notebookModel
         .find(baseFilter)
-        .select('passageId testId sourcePassageTitle sourceTestTitle status')
+        .select('passageId testId sourcePassageTitle sourceTestTitle status createdAt')
         .lean()
         .exec(),
     ]);
@@ -873,8 +874,10 @@ export class VocabularyService {
     );
     const metaMap = await this.resolveManyPassageMetadata(allPassageIds);
 
+    const todayDateVn = formatVnDateTime(new Date()).slice(0, 10);
     let learningCount = 0;
     let masteredCount = 0;
+    let savedTodayCount = 0;
     const sourceCounter = new Map<
       string,
       {
@@ -891,6 +894,13 @@ export class VocabularyService {
         masteredCount++;
       } else {
         learningCount++;
+      }
+
+      if (entry.createdAt) {
+        const createdTs = new Date(entry.createdAt);
+        if (!Number.isNaN(createdTs.getTime()) && formatVnDateTime(createdTs).slice(0, 10) === todayDateVn) {
+          savedTodayCount++;
+        }
       }
 
       if (entry.passageId) {
@@ -921,6 +931,12 @@ export class VocabularyService {
         total: allUserEntries.length,
         learningCount,
         masteredCount,
+      },
+      summary: {
+        totalCount: allUserEntries.length,
+        learningCount,
+        masteredCount,
+        savedTodayCount,
       },
       sources: Array.from(sourceCounter.values()),
     };

@@ -115,6 +115,7 @@ export class TranslationsController {
     const reviewDto: ReviewTranslationDto = {
       teacherComment: dto.teacherComment || dto.feedback || '',
       decision: dto.decision,
+      verdict: dto.verdict,
     };
     return this.translationsService.review(id, reviewDto, actor);
   }

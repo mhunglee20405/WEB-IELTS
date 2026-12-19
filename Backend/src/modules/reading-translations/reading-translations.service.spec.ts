@@ -1017,5 +1017,239 @@ describe('ReadingTranslationsService', () => {
       expect(elig.passages[0].unlocked).toBe(false);
     });
   });
+
+  describe('Task 13: Paragraph A-B-C Segmentation, Immediate Sample Unlock, RETRANSLATION Daily Goal & Teacher Verdict', () => {
+    const multiParagraphTestId = new Types.ObjectId();
+    const multiParagraphPassageId = new Types.ObjectId();
+    const multiParagraphTest = {
+      ...sampleReadingTest,
+      _id: multiParagraphTestId,
+      parts: [
+        {
+          _id: multiParagraphPassageId,
+          ordinal: 1,
+          type: PartType.PASSAGE,
+          title: 'Passage A-B-C',
+          contentHtml:
+            '<p>Paragraph alpha about coastal dunes.</p><p>Paragraph beta about mangrove roots.</p><p>Paragraph gamma about tidal lagoons.</p>',
+          sampleTranslationHtml:
+            '<p>Đoạn A về cồn cát ven biển.</p><p>Đoạn B về rễ rừng ngập mặn.</p><p>Đoạn C về đầm phá thủy triều.</p>',
+          minTranslationWords: 10,
+          questionGroups: [
+            {
+              _id: new Types.ObjectId(),
+              type: ExamQuestionType.TRUE_FALSE_NOT_GIVEN,
+              questions: [
+                { number: 1, prompt: 'Q1', points: 1, grading: { acceptedKeys: ['TRUE'] } },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    it('segments passage HTML into A, B, C and unlocks sampleTranslationHtml + segment.sampleHtml immediately on submit without waiting for teacher review', async () => {
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(multiParagraphTest),
+      });
+      examAttemptModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: new Types.ObjectId(),
+              studentId: studentAId,
+              testId: multiParagraphTestId,
+              mode: ExamMode.PART,
+              partId: multiParagraphPassageId.toHexString(),
+              status: AttemptStatus.SUBMITTED,
+              scopeQuestionIds: ['1'],
+              savedAnswers: new Map([['1', 'TRUE']]),
+            },
+          ]),
+        }),
+      });
+      translationModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+
+      const beforeSubmit = await service.getPassageTranslation(
+        multiParagraphPassageId.toHexString(),
+        multiParagraphTestId.toHexString(),
+        undefined,
+        studentA,
+      );
+      expect((beforeSubmit as any).segments.map((s: any) => s.key)).toEqual(['A', 'B', 'C']);
+      expect(beforeSubmit.sampleTranslationUnlocked).toBe(false);
+      expect(beforeSubmit.sampleTranslationHtml).toBeNull();
+      expect((beforeSubmit as any).segments[0].sampleHtml).toBeUndefined();
+
+      const submitRes = await service.submitTranslation(
+        multiParagraphPassageId.toHexString(),
+        {
+          testId: multiParagraphTestId.toHexString(),
+          segments: [
+            { key: 'A', translatedText: 'Đoạn alpha dịch sang tiếng Việt rất đầy đủ.' },
+            { key: 'B', translatedText: 'Đoạn beta dịch về rễ cây ngập mặn tự nhiên.' },
+            { key: 'C', translatedText: 'Đoạn gamma dịch về vùng đầm phá ven bờ.' },
+          ],
+        } as any,
+        studentA,
+      );
+
+      expect(submitRes.status).toBe('SUBMITTED');
+      expect(submitRes.sampleTranslationUnlocked).toBe(true);
+      expect(submitRes.sampleTranslationHtml).toContain('Đoạn A về cồn cát ven biển.');
+      expect((submitRes as any).segments).toHaveLength(3);
+      expect((submitRes as any).segments.map((s: any) => s.status)).toEqual([
+        'SUBMITTED',
+        'SUBMITTED',
+        'SUBMITTED',
+      ]);
+      expect((submitRes as any).segments[1].sampleHtml).toContain('Đoạn B về rễ rừng ngập mặn.');
+    });
+
+    it('authorizes enrolled student via active RETRANSLATION DailyGoal without passed Reading attempt and supports incremental Paragraph B submit keeping Paragraph C editable', async () => {
+      const courseId = new Types.ObjectId();
+      const dailyGoalModelMock = {
+        findOne: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            _id: new Types.ObjectId(),
+            courseId,
+            type: 'RETRANSLATION',
+            status: 'ACTIVE',
+            examTestId: multiParagraphTestId,
+            passageId: multiParagraphPassageId.toHexString(),
+          }),
+        }),
+      };
+      (service as any).dailyGoalModel = dailyGoalModelMock;
+
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(multiParagraphTest),
+      });
+      // ZERO passed Reading attempts!
+      examAttemptModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([]),
+        }),
+      });
+      enrollmentModel.find.mockReturnValue({
+        exec: jest.fn().mockResolvedValue([
+          { courseId, studentId: studentAId, status: 'active' },
+        ]),
+      });
+      translationModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+
+      const elig = await service.getEligibility(
+        multiParagraphTestId.toHexString(),
+        undefined,
+        studentA,
+      );
+      expect(elig.passages[0].unlocked).toBe(true);
+      expect((elig.passages[0] as any).isRetranslationGoal).toBe(true);
+
+      const opened = await service.getPassageTranslation(
+        multiParagraphPassageId.toHexString(),
+        multiParagraphTestId.toHexString(),
+        undefined,
+        studentA,
+      );
+      expect(opened.unlocked).toBe(true);
+      expect((opened as any).isRetranslationGoal).toBe(true);
+
+      // Submit ONLY Paragraph B incrementally
+      const incRes = await service.submitTranslation(
+        multiParagraphPassageId.toHexString(),
+        {
+          testId: multiParagraphTestId.toHexString(),
+          segmentKey: 'B',
+          textVi: 'Bản dịch riêng cho đoạn B về hệ thống rễ rừng ngập mặn.',
+        } as any,
+        studentA,
+      );
+
+      const segA = (incRes as any).segments.find((s: any) => s.key === 'A');
+      const segB = (incRes as any).segments.find((s: any) => s.key === 'B');
+      const segC = (incRes as any).segments.find((s: any) => s.key === 'C');
+
+      expect(segB.status).toBe('SUBMITTED');
+      expect(segB.submittedAt).toBeDefined();
+      expect(segB.sampleHtml).toContain('Đoạn B về rễ rừng ngập mặn.');
+      expect(segA.status).toBe('DRAFT');
+      expect(segA.sampleHtml).toBeUndefined();
+      expect(segC.status).toBe('DRAFT');
+      expect(segC.sampleHtml).toBeUndefined();
+      expect(incRes.status).toBe('DRAFT');
+      // Whole-passage sampleTranslationHtml stays null while Paragraph C is still DRAFT
+      expect(incRes.sampleTranslationHtml).toBeNull();
+    });
+
+    it('backfills submittedDatesVn from legacy submittedAt when resubmitting after NEEDS_REVISION verdict', async () => {
+      examTestModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(multiParagraphTest),
+      });
+      examAttemptModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            {
+              _id: new Types.ObjectId(),
+              studentId: studentAId,
+              testId: multiParagraphTestId,
+              mode: ExamMode.PART,
+              partId: multiParagraphPassageId.toHexString(),
+              status: AttemptStatus.SUBMITTED,
+              scopeQuestionIds: ['1'],
+              savedAnswers: new Map([['1', 'TRUE']]),
+            },
+          ]),
+        }),
+      });
+
+      const legacySub: any = {
+        _id: new Types.ObjectId(),
+        studentId: studentAId,
+        testId: multiParagraphTestId,
+        passageId: multiParagraphPassageId.toHexString(),
+        translatedText: 'Old translation submitted yesterday.',
+        status: TranslationSubmissionStatus.SUBMITTED,
+        submittedAt: new Date('2026-12-10T05:00:00.000Z'), // 2026-12-10 VN
+        submittedDatesVn: [],
+        save: jest.fn().mockImplementation(function (this: any) {
+          return Promise.resolve(this);
+        }),
+      };
+      translationModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(legacySub),
+      });
+
+      const reviewRes = await service.reviewTranslation(
+        legacySub._id.toHexString(),
+        { verdict: 'NEEDS_REVISION', teacherComment: 'Cần dịch sát nghĩa đoạn B hơn.' } as any,
+        teacher,
+      );
+      expect((reviewRes as any).verdict).toBe('NEEDS_REVISION');
+      expect(reviewRes.status).toBe('DRAFT');
+      expect(legacySub.verdict).toBe('NEEDS_REVISION');
+
+      // Student resubmits now -> legacy date 2026-12-10 must be backfilled into submittedDatesVn
+      translationModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(legacySub),
+      });
+      const resubmitRes = await service.submitTranslation(
+        multiParagraphPassageId.toHexString(),
+        {
+          testId: multiParagraphTestId.toHexString(),
+          textVi: 'Bản dịch mới đã chỉnh sửa hoàn chỉnh toàn bộ đoạn văn để đủ độ dài.',
+        },
+        studentA,
+      );
+      expect(resubmitRes.status).toBe('SUBMITTED');
+      expect(legacySub.submittedDatesVn).toContain('2026-12-10');
+      expect(legacySub.submittedDatesVn.length).toBeGreaterThanOrEqual(2);
+      expect(legacySub.verdict).toBeUndefined();
+    });
+  });
 });
 

@@ -1,4 +1,9 @@
 import { estimateBandFromPercent as estimateBand } from "../../estimate-band";
+import { getZonedDateParts } from "@/lib/time/vn-time";
+import {
+  buildClientTranslationSegments,
+  joinClientSegmentsText,
+} from "@/lib/exam/translation-segments";
 import { ApiError } from "../error";
 import {
   PASS_SCORE_THRESHOLD,
@@ -35,6 +40,8 @@ import {
   type SubmitExamAttemptRequest,
   type SubmitReadingTranslationRequest,
   type TeacherReadingTranslationItem,
+  type TranslationSegment,
+  type TranslationVerdict,
   type UpdateTeacherExamTestRequest,
   type UpdateUserVocabRequest,
   type UpsertExamPartInput,
@@ -87,8 +94,11 @@ export interface StoredMockPassageTranslation {
   partNumber: number;
   passageTitle: string;
   passageHtml: string;
+  sampleTranslationHtml?: string | null;
   paragraphs?: ExamPartAuthoring["paragraphs"];
+  segments?: TranslationSegment[];
   status: "DRAFT" | "SUBMITTED" | "REVIEWED";
+  verdict?: TranslationVerdict;
   revision: number;
   textVi: string;
   teacherFeedback: string | null;
@@ -2999,7 +3009,15 @@ export function dispatchExamV2MockRequest<T>(
         partNumber: ownerPart.partNumber,
         passageTitle: ownerPart.passageTitle ?? ownerPart.title,
         passageHtml: ownerPart.passageHtml ?? "",
+        sampleTranslationHtml: ownerPart.sampleTranslationHtml ?? null,
         paragraphs: ownerPart.paragraphs,
+        segments: buildClientTranslationSegments({
+          passageHtml: ownerPart.passageHtml,
+          paragraphs: ownerPart.paragraphs,
+          sampleTranslationHtml: ownerPart.sampleTranslationHtml ?? null,
+          translatedText: "",
+          isCompleted: false,
+        }),
         status: "DRAFT",
         revision: 1,
         textVi: "",
@@ -3016,7 +3034,18 @@ export function dispatchExamV2MockRequest<T>(
       state.passageTranslations[key] = record;
     }
 
+    const sampleSource = record.sampleTranslationHtml ?? ownerPart.sampleTranslationHtml ?? null;
+    const isCompletedStatus = record.status === "SUBMITTED" || record.status === "REVIEWED";
+
     if (!action && method === "GET") {
+      const segments = buildClientTranslationSegments({
+        passageHtml: record.passageHtml,
+        paragraphs: record.paragraphs,
+        sampleTranslationHtml: sampleSource,
+        translatedText: record.textVi,
+        serverSegments: record.segments,
+        isCompleted: isCompletedStatus,
+      });
       const detail: ReadingTranslationDetail = {
         id: record.translationId,
         testId: record.testId,
@@ -3026,9 +3055,15 @@ export function dispatchExamV2MockRequest<T>(
         passageTitle: record.passageTitle,
         passageHtml: record.passageHtml,
         paragraphs: record.paragraphs,
+        segments,
         status: record.status,
+        verdict: record.verdict,
         revision: record.revision,
         textVi: record.textVi,
+        minTranslationWords: ownerPart.minTranslationWords ?? 30,
+        sampleTranslationUnlocked:
+          isCompletedStatus || segments.some((s) => s.status === "SUBMITTED"),
+        sampleTranslationHtml: isCompletedStatus ? sampleSource : null,
         teacherFeedback: record.teacherFeedback,
         reviewedBy: record.reviewedBy,
         reviewedAt: record.reviewedAt,
@@ -3040,7 +3075,10 @@ export function dispatchExamV2MockRequest<T>(
     }
 
     if (action === "draft" && method === "PUT") {
-      if (record.status === "SUBMITTED" || record.status === "REVIEWED") {
+      if (
+        (record.status === "SUBMITTED" || record.status === "REVIEWED") &&
+        record.verdict !== "NEEDS_REVISION"
+      ) {
         throw new ApiError({
           statusCode: 409,
           code: "ATTEMPT_ALREADY_SUBMITTED",
@@ -3048,10 +3086,42 @@ export function dispatchExamV2MockRequest<T>(
         });
       }
       const req = body as SaveReadingTranslationDraftRequest;
-      record.textVi = req.textVi;
+      const workingSegments = buildClientTranslationSegments({
+        passageHtml: record.passageHtml,
+        paragraphs: record.paragraphs,
+        sampleTranslationHtml: null,
+        translatedText: record.textVi,
+        serverSegments: record.segments,
+        isCompleted: false,
+      });
+      if (Array.isArray(req.segments) && req.segments.length > 0) {
+        for (const inc of req.segments) {
+          const hit = workingSegments.find((s) => s.key.toUpperCase() === inc.key.toUpperCase());
+          if (hit) hit.translatedText = inc.translatedText;
+        }
+        record.textVi = joinClientSegmentsText(workingSegments);
+        record.segments = workingSegments;
+      } else if (req.segmentKey && req.textVi !== undefined) {
+        const hit = workingSegments.find(
+          (s) => s.key.toUpperCase() === req.segmentKey!.toUpperCase(),
+        );
+        if (hit) hit.translatedText = req.textVi;
+        record.textVi = joinClientSegmentsText(workingSegments);
+        record.segments = workingSegments;
+      } else {
+        record.textVi = req.textVi ?? record.textVi;
+      }
       record.revision = (req.revision ?? record.revision) + 1;
       record.status = "DRAFT";
       record.updatedAt = new Date().toISOString();
+      const responseSegments = buildClientTranslationSegments({
+        passageHtml: record.passageHtml,
+        paragraphs: record.paragraphs,
+        sampleTranslationHtml: sampleSource,
+        translatedText: record.textVi,
+        serverSegments: record.segments,
+        isCompleted: false,
+      });
       return {
         handled: true,
         data: {
@@ -3063,9 +3133,14 @@ export function dispatchExamV2MockRequest<T>(
           passageTitle: record.passageTitle,
           passageHtml: record.passageHtml,
           paragraphs: record.paragraphs,
+          segments: responseSegments,
           status: record.status,
+          verdict: record.verdict,
           revision: record.revision,
           textVi: record.textVi,
+          minTranslationWords: ownerPart.minTranslationWords ?? 30,
+          sampleTranslationUnlocked: responseSegments.some((s) => s.status === "SUBMITTED"),
+          sampleTranslationHtml: null,
           teacherFeedback: record.teacherFeedback,
           reviewedBy: record.reviewedBy,
           reviewedAt: record.reviewedAt,
@@ -3077,11 +3152,61 @@ export function dispatchExamV2MockRequest<T>(
 
     if (action === "submit" && method === "POST") {
       const req = body as SubmitReadingTranslationRequest;
-      record.textVi = req.textVi;
-      record.status = "SUBMITTED";
+      const nowIso = new Date().toISOString();
+      const workingSegments = buildClientTranslationSegments({
+        passageHtml: record.passageHtml,
+        paragraphs: record.paragraphs,
+        sampleTranslationHtml: null,
+        translatedText: record.textVi,
+        serverSegments: record.segments,
+        isCompleted: false,
+      });
+      if (Array.isArray(req.segments) && req.segments.length > 0) {
+        for (const inc of req.segments) {
+          const hit = workingSegments.find((s) => s.key.toUpperCase() === inc.key.toUpperCase());
+          if (hit) hit.translatedText = inc.translatedText;
+        }
+      }
+      if (req.segmentKey) {
+        const hit = workingSegments.find(
+          (s) => s.key.toUpperCase() === req.segmentKey!.toUpperCase(),
+        );
+        if (hit) {
+          if (req.textVi !== undefined) hit.translatedText = req.textVi;
+          hit.status = "SUBMITTED";
+          hit.submittedAt = nowIso;
+        }
+        const allDone = workingSegments.every((s) => s.status === "SUBMITTED");
+        record.segments = workingSegments;
+        record.textVi = joinClientSegmentsText(workingSegments);
+        record.status = allDone ? "SUBMITTED" : "DRAFT";
+        if (allDone) record.verdict = undefined;
+      } else {
+        const nextText =
+          Array.isArray(req.segments) && req.segments.length > 0
+            ? joinClientSegmentsText(workingSegments)
+            : (req.textVi ?? record.textVi);
+        record.textVi = nextText;
+        record.segments = workingSegments.map((s) => ({
+          ...s,
+          status: "SUBMITTED" as const,
+          submittedAt: s.submittedAt ?? nowIso,
+        }));
+        record.status = "SUBMITTED";
+        record.verdict = undefined;
+      }
       record.revision += 1;
-      record.submittedAt = new Date().toISOString();
-      record.updatedAt = record.submittedAt;
+      record.submittedAt = nowIso;
+      record.updatedAt = nowIso;
+      const allCompleted = record.status === "SUBMITTED";
+      const responseSegments = buildClientTranslationSegments({
+        passageHtml: record.passageHtml,
+        paragraphs: record.paragraphs,
+        sampleTranslationHtml: sampleSource,
+        translatedText: record.textVi,
+        serverSegments: record.segments,
+        isCompleted: allCompleted,
+      });
       return {
         handled: true,
         data: {
@@ -3093,9 +3218,14 @@ export function dispatchExamV2MockRequest<T>(
           passageTitle: record.passageTitle,
           passageHtml: record.passageHtml,
           paragraphs: record.paragraphs,
+          segments: responseSegments,
           status: record.status,
+          verdict: record.verdict,
           revision: record.revision,
           textVi: record.textVi,
+          minTranslationWords: ownerPart.minTranslationWords ?? 30,
+          sampleTranslationUnlocked: responseSegments.some((s) => s.status === "SUBMITTED"),
+          sampleTranslationHtml: allCompleted ? sampleSource : null,
           teacherFeedback: record.teacherFeedback,
           reviewedBy: record.reviewedBy,
           reviewedAt: record.reviewedAt,
@@ -3110,28 +3240,46 @@ export function dispatchExamV2MockRequest<T>(
     const statusFilter = sp.get("status");
     const testIdFilter = sp.get("testId");
     let items: TeacherReadingTranslationItem[] = Object.values(state.passageTranslations).map(
-      (r) => ({
-        translationId: r.translationId,
-        studentId: r.studentId,
-        studentName: r.studentName,
-        studentEmail: r.studentEmail,
-        testId: r.testId,
-        testTitle: r.testTitle,
-        passageId: r.passageId,
-        partNumber: r.partNumber,
-        passageTitle: r.passageTitle,
-        passageHtml: r.passageHtml,
-        paragraphs: r.paragraphs,
-        status: r.status,
-        textVi: r.textVi,
-        teacherFeedback: r.teacherFeedback,
-        reviewedBy: r.reviewedBy,
-        reviewedAt: r.reviewedAt,
-        submittedAt: r.submittedAt,
-        unlockedByAttemptId: r.unlockedByAttemptId,
-        assignmentTitle: r.assignmentTitle,
-        courseTitle: r.courseTitle,
-      }),
+      (r) => {
+        const ownerTest = state.tests.find((t) => t.id === r.testId);
+        const ownerPart = ownerTest?.parts.find((p) => p.id === r.passageId);
+        const sampleSource = r.sampleTranslationHtml ?? ownerPart?.sampleTranslationHtml ?? null;
+        const resolvedStatus: TeacherReadingTranslationItem["status"] =
+          r.verdict === "NEEDS_REVISION" ? "NEEDS_REVISION" : r.status;
+        return {
+          translationId: r.translationId,
+          studentId: r.studentId,
+          studentName: r.studentName,
+          studentEmail: r.studentEmail,
+          testId: r.testId,
+          testTitle: r.testTitle,
+          passageId: r.passageId,
+          partNumber: r.partNumber,
+          passageTitle: r.passageTitle,
+          passageHtml: r.passageHtml,
+          sampleTranslationHtml: sampleSource,
+          paragraphs: r.paragraphs,
+          segments: buildClientTranslationSegments({
+            passageHtml: r.passageHtml,
+            paragraphs: r.paragraphs,
+            sampleTranslationHtml: sampleSource,
+            translatedText: r.textVi,
+            serverSegments: r.segments,
+            isCompleted: r.status === "SUBMITTED" || r.status === "REVIEWED",
+            includeAllSamples: true,
+          }),
+          status: resolvedStatus,
+          verdict: r.verdict,
+          textVi: r.textVi,
+          teacherFeedback: r.teacherFeedback,
+          reviewedBy: r.reviewedBy,
+          reviewedAt: r.reviewedAt,
+          submittedAt: r.submittedAt,
+          unlockedByAttemptId: r.unlockedByAttemptId,
+          assignmentTitle: r.assignmentTitle,
+          courseTitle: r.courseTitle,
+        };
+      },
     );
     if (statusFilter) {
       items = items.filter((item) => item.status === statusFilter);
@@ -3152,8 +3300,11 @@ export function dispatchExamV2MockRequest<T>(
     );
     if (!record) mockNotFound("Không tìm thấy bài dịch của học viên.");
     const req = body as ReviewReadingTranslationRequest;
-    record.status = req.decision === "NEEDS_REVISION" ? "DRAFT" : "REVIEWED";
-    record.teacherFeedback = req.feedback;
+    const isNeedsRevision =
+      req.verdict === "NEEDS_REVISION" || req.decision === "NEEDS_REVISION";
+    record.verdict = isNeedsRevision ? "NEEDS_REVISION" : "APPROVED";
+    record.status = isNeedsRevision ? "DRAFT" : "REVIEWED";
+    record.teacherFeedback = req.feedback ?? "";
     record.reviewedBy = currentUser.fullName;
     record.reviewedAt = new Date().toISOString();
     return {
@@ -3171,6 +3322,7 @@ export function dispatchExamV2MockRequest<T>(
         passageHtml: record.passageHtml,
         paragraphs: record.paragraphs,
         status: record.status,
+        verdict: record.verdict,
         textVi: record.textVi,
         teacherFeedback: record.teacherFeedback,
         reviewedBy: record.reviewedBy,
@@ -3972,6 +4124,18 @@ export function dispatchExamV2MockRequest<T>(
       }
     });
 
+    const todayKeyVn = getZonedDateParts(new Date(), "Asia/Ho_Chi_Minh").dateKey;
+    const savedTodayCount = mine.filter((n) => {
+      if (!n.createdAt) return false;
+      try {
+        return getZonedDateParts(n.createdAt, "Asia/Ho_Chi_Minh").dateKey === todayKeyVn;
+      } catch {
+        return false;
+      }
+    }).length;
+    const learningCount = mine.filter((n) => n.status === "learning").length;
+    const masteredCount = mine.filter((n) => n.status === "mastered").length;
+
     const pageData = paginate(filtered, sp);
     return {
       handled: true,
@@ -3979,8 +4143,14 @@ export function dispatchExamV2MockRequest<T>(
         ...pageData,
         stats: {
           total: mine.length,
-          learningCount: mine.filter((n) => n.status === "learning").length,
-          masteredCount: mine.filter((n) => n.status === "mastered").length,
+          learningCount,
+          masteredCount,
+        },
+        summary: {
+          totalCount: mine.length,
+          learningCount,
+          masteredCount,
+          savedTodayCount,
         },
         sources: Array.from(sourcesMap.values()),
       } as T,

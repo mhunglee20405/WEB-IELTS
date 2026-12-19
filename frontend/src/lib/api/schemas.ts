@@ -1164,13 +1164,33 @@ export const ExtensionDecisionFormSchema = z.object({
     .max(500),
 });
 
+export const TranslationVerdictSchema = z.enum(["APPROVED", "NEEDS_REVISION"]);
+
+export const TranslationSegmentSchema = z.object({
+  key: z.string().min(1),
+  sourceHtml: z.string(),
+  translatedText: z.string(),
+  sampleHtml: z.string().optional(),
+  status: z.enum(["DRAFT", "SUBMITTED"]),
+  submittedAt: z.string().optional(),
+});
+
+export const UserVocabNotebookSummarySchema = z.object({
+  totalCount: z.number().int().min(0),
+  learningCount: z.number().int().min(0),
+  masteredCount: z.number().int().min(0),
+  savedTodayCount: z.number().int().min(0),
+});
+
 export const TranslationReviewFormSchema = z.object({
   decision: z.enum(["approved", "needs_revision"]),
+  verdict: TranslationVerdictSchema.optional(),
   feedback: z
     .string()
     .trim()
-    .min(5, "Vui lòng nhập nhận xét chi tiết cho bản dịch (tối thiểu 5 ký tự).")
-    .max(1000),
+    .max(1000, "Nhận xét không vượt quá 1.000 ký tự.")
+    .optional()
+    .default(""),
 });
 
 // ---------------------------------------------------------------------------
@@ -1496,11 +1516,13 @@ export const ReadingTranslationDraftSchema = z.object({
 
 export const ReadingTranslationReviewSchema = z.object({
   decision: z.enum(["REVIEWED", "NEEDS_REVISION"]),
+  verdict: TranslationVerdictSchema.optional(),
   feedback: z
     .string()
     .trim()
-    .min(5, "Vui lòng nhập nhận xét chi tiết cho bản dịch (tối thiểu 5 ký tự).")
-    .max(2000),
+    .max(2000, "Nhận xét không vượt quá 2.000 ký tự.")
+    .optional()
+    .default(""),
 });
 
 export const TeacherExamTestFormSchema = z.object({

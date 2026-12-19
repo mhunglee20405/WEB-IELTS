@@ -104,28 +104,31 @@ export function countCompletedRetranslationParagraphsOnDate(
   let count = 0;
   for (const sub of submissions || []) {
     const status = String(sub?.status || '').toLowerCase();
-    if (status !== 'submitted' && status !== 'reviewed') continue;
+    const isSubmittedOrReviewed = status === 'submitted' || status === 'reviewed';
 
-    // Never fall back to updatedAt (teacher grading mutates updatedAt).
-    const matchesSubmittedDates =
-      Array.isArray(sub?.submittedDatesVn) && sub.submittedDatesVn.includes(dateVn);
+    if (isSubmittedOrReviewed) {
+      // Never fall back to updatedAt (teacher grading mutates updatedAt).
+      const matchesSubmittedDates =
+        Array.isArray(sub?.submittedDatesVn) && sub.submittedDatesVn.includes(dateVn);
 
-    let matchesSubmittedAt = false;
-    if (sub?.submittedAt) {
-      const ts = new Date(sub.submittedAt);
-      if (!Number.isNaN(ts.getTime()) && formatVnDateTime(ts).slice(0, 10) === dateVn) {
-        matchesSubmittedAt = true;
+      let matchesSubmittedAt = false;
+      if (sub?.submittedAt) {
+        const ts = new Date(sub.submittedAt);
+        if (!Number.isNaN(ts.getTime()) && formatVnDateTime(ts).slice(0, 10) === dateVn) {
+          matchesSubmittedAt = true;
+        }
       }
-    }
 
-    if (matchesSubmittedDates || matchesSubmittedAt) {
-      count += Math.max(1, countParagraphsInText(sub?.translatedText));
-      continue;
+      if (matchesSubmittedDates || matchesSubmittedAt) {
+        count += Math.max(1, countParagraphsInText(sub?.translatedText));
+        continue;
+      }
     }
 
     if (Array.isArray(sub?.segments) && sub.segments.length > 0) {
       const matchedSegments = sub.segments.filter((seg: any) => {
         if (!seg?.submittedAt) return false;
+        if (seg?.status && String(seg.status).toUpperCase() !== 'SUBMITTED') return false;
         const ts = new Date(seg.submittedAt);
         return !Number.isNaN(ts.getTime()) && formatVnDateTime(ts).slice(0, 10) === dateVn;
       });

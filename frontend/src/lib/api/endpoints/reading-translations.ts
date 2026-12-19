@@ -76,10 +76,15 @@ export const readingTranslationsApi = {
     translationId: string,
     payload: ReviewReadingTranslationRequest,
   ): Promise<TeacherReadingTranslationItem> {
+    const feedback = payload.feedback ?? "";
+    const verdict =
+      payload.verdict ??
+      (payload.decision === "NEEDS_REVISION" ? "NEEDS_REVISION" : "APPROVED");
     const body = {
       decision: payload.decision,
-      feedback: payload.feedback,
-      teacherComment: payload.feedback,
+      verdict,
+      feedback,
+      teacherComment: feedback,
     };
     return apiRequest<TeacherReadingTranslationItem, typeof body>({
       method: "POST",

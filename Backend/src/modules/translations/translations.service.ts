@@ -26,10 +26,15 @@ import {
   ExerciseType,
   StudentAssignmentStatus,
   TranslationSubmissionStatus,
+  TranslationVerdict,
   UserRole,
 } from 'src/database/schemas/enums';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import {
+  appendSubmittedDateVn,
+  buildTranslationSegments,
+} from 'src/common/utils/translation-segments.util';
 import { hasRole, isAdminActor } from 'src/common/utils/role.util';
 import { SubmitTranslationDto } from './dto/submit-translation.dto';
 import { ReviewTranslationDto } from './dto/review-translation.dto';
@@ -455,6 +460,25 @@ export class TranslationsService {
           ? new Date(sub.reviewedAt).toISOString()
           : undefined;
         const translatedText = sub.translatedText || '';
+        const segments = buildTranslationSegments({
+          sourceHtml: passageHtml,
+          sourceParagraphs: matchedPart?.paragraphs,
+          sampleTranslationHtml,
+          translatedText,
+          storedSegments: sub.segments,
+          isCompleted:
+            effectiveStatus === 'submitted' ||
+            effectiveStatus === 'reviewed' ||
+            effectiveStatus === 'approved',
+          includeAllSamples: true,
+        });
+        const resolvedVerdict =
+          sub.verdict ||
+          (effectiveStatus === 'needs_revision'
+            ? TranslationVerdict.NEEDS_REVISION
+            : effectiveStatus === 'reviewed' || effectiveStatus === 'approved'
+              ? TranslationVerdict.APPROVED
+              : undefined);
 
         const resolvedTitle =
           assignment.title || snapshot?.title || examTest?.title || 'Reading Assignment';
@@ -509,7 +533,9 @@ export class TranslationsService {
             passageHtml,
             sampleTranslationHtml,
             sampleTranslationUnlocked: true,
+            segments,
             status: effectiveStatus,
+            ...(resolvedVerdict ? { verdict: resolvedVerdict } : {}),
             draftText: translatedText,
             submittedText:
               sub.submittedAt || effectiveStatus !== 'draft' ? translatedText : undefined,
@@ -645,8 +671,9 @@ export class TranslationsService {
     if (existing) {
       const normalizedStatus = String(existing.status || '').toLowerCase();
       if (
-        normalizedStatus === TranslationSubmissionStatus.SUBMITTED ||
-        normalizedStatus === TranslationSubmissionStatus.REVIEWED
+        existing.verdict !== TranslationVerdict.NEEDS_REVISION &&
+        (normalizedStatus === TranslationSubmissionStatus.SUBMITTED ||
+          normalizedStatus === TranslationSubmissionStatus.REVIEWED)
       ) {
         throw new BadRequestException('Cannot edit a submitted or reviewed translation');
       }
@@ -656,16 +683,16 @@ export class TranslationsService {
       if (isSubmitted) {
         const submittedAt = new Date();
         const submittedDateVn = formatVnDateTime(submittedAt).slice(0, 10);
+        appendSubmittedDateVn(existing, submittedDateVn);
         existing.submittedAt = submittedAt;
-        const existingDates = Array.isArray(existing.submittedDatesVn)
-          ? existing.submittedDatesVn
-          : [];
-        if (!existingDates.includes(submittedDateVn)) {
-          existing.submittedDatesVn = [...existingDates, submittedDateVn];
-        }
+        existing.verdict = undefined;
       }
       await existing.save();
-      return this.formatTranslation(existing, snapshot?.passage);
+      return this.formatTranslation(
+        existing,
+        snapshot?.passage,
+        (snapshot as any)?.sampleTranslationHtml ?? null,
+      );
     }
 
     const submittedAt = isSubmitted ? new Date() : undefined;
@@ -683,7 +710,11 @@ export class TranslationsService {
     });
 
     await created.save();
-    return this.formatTranslation(created, snapshot?.passage);
+    return this.formatTranslation(
+      created,
+      snapshot?.passage,
+      (snapshot as any)?.sampleTranslationHtml ?? null,
+    );
   }
 
   async findMine(assignmentId: string, student: UserDocument) {
@@ -719,6 +750,9 @@ export class TranslationsService {
     const isBeforeOpen =
       Boolean(assignment.openAt) && Date.now() < new Date(assignment.openAt).getTime();
     const passage = isBeforeOpen ? undefined : assignment.exerciseSnapshot?.passage;
+    const sampleTranslationHtml = isBeforeOpen
+      ? null
+      : ((assignment.exerciseSnapshot as any)?.sampleTranslationHtml ?? null);
 
     if (!submission) {
       return {
@@ -728,7 +762,7 @@ export class TranslationsService {
       };
     }
 
-    return this.formatTranslation(submission, passage);
+    return this.formatTranslation(submission, passage, sampleTranslationHtml);
   }
 
   async findAllForAssignment(
@@ -859,8 +893,13 @@ export class TranslationsService {
     submission.reviewedAt = new Date();
 
     const isNeedsRevision =
+      dto.verdict === TranslationVerdict.NEEDS_REVISION ||
       dto.decision === 'needs_revision' ||
       dto.decision === 'NEEDS_REVISION';
+
+    submission.verdict = isNeedsRevision
+      ? TranslationVerdict.NEEDS_REVISION
+      : TranslationVerdict.APPROVED;
 
     if (isNeedsRevision) {
       submission.status = TranslationSubmissionStatus.DRAFT;
@@ -873,8 +912,26 @@ export class TranslationsService {
     return this.formatTranslation(submission);
   }
 
-  private formatTranslation(doc: TranslationSubmissionDocument, originalPassage?: string) {
+  private formatTranslation(
+    doc: TranslationSubmissionDocument,
+    originalPassage?: string,
+    sampleTranslationHtml?: string | null,
+  ) {
     const raw = typeof doc.toObject === 'function' ? doc.toObject() : doc;
+    const normalizedStatus = String(raw.status || '').toLowerCase();
+    const isCompleted =
+      normalizedStatus === TranslationSubmissionStatus.SUBMITTED ||
+      normalizedStatus === TranslationSubmissionStatus.REVIEWED;
+    const segments = originalPassage
+      ? buildTranslationSegments({
+          sourceHtml: originalPassage,
+          sampleTranslationHtml: sampleTranslationHtml ?? null,
+          translatedText: raw.translatedText,
+          storedSegments: raw.segments,
+          isCompleted,
+        })
+      : [];
+
     const res: any = {
       id: extractObjectId(raw._id),
       studentAssignmentId: extractObjectId(raw.studentAssignmentId),
@@ -883,6 +940,10 @@ export class TranslationsService {
       student: raw.studentId && typeof raw.studentId === 'object' ? raw.studentId : undefined,
       translatedText: raw.translatedText,
       status: raw.status,
+      ...(raw.verdict ? { verdict: raw.verdict } : {}),
+      sampleTranslationUnlocked: isCompleted,
+      sampleTranslationHtml: isCompleted ? (sampleTranslationHtml ?? null) : null,
+      segments,
       submittedAt: raw.submittedAt,
       reviewedBy: raw.reviewedBy ? extractObjectId(raw.reviewedBy) : undefined,
       teacherComment: raw.teacherComment,

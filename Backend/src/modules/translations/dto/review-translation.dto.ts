@@ -1,5 +1,6 @@
-import { IsString, IsOptional, MaxLength } from 'class-validator';
+import { IsString, IsOptional, MaxLength, IsEnum } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { TranslationVerdict } from 'src/database/schemas/enums';
 
 export class ReviewTranslationDto {
   @ApiPropertyOptional({
@@ -26,5 +27,13 @@ export class ReviewTranslationDto {
   @IsOptional()
   @IsString()
   decision?: string;
+
+  @ApiPropertyOptional({
+    example: 'APPROVED',
+    enum: Object.values(TranslationVerdict),
+  })
+  @IsOptional()
+  @IsEnum(TranslationVerdict)
+  verdict?: TranslationVerdict;
 }
 

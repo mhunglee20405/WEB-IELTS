@@ -879,5 +879,82 @@ describe('TranslationsService', () => {
       expect(filteredRes.items[0].workspace.translationId).toBe(trNeedsRevisionId.toHexString());
     });
   });
+
+  describe('Task 13: review verdict & immediate sample unlock + bilingual segments', () => {
+    it('records verdict APPROVED and NEEDS_REVISION alongside teacherComment and allows resubmission after NEEDS_REVISION with submittedDatesVn backfill', async () => {
+      const mockDoc: any = {
+        _id: translationId,
+        assignmentId,
+        studentAssignmentId,
+        studentId,
+        translatedText: VALID_LONG_TRANSLATION,
+        status: TranslationSubmissionStatus.SUBMITTED,
+        submittedAt: new Date('2026-12-11T03:00:00.000Z'), // 2026-12-11 VN
+        submittedDatesVn: [],
+        save: jest.fn().mockImplementation(function (this: any) {
+          return Promise.resolve(this);
+        }),
+        toObject: function () {
+          return { ...this };
+        },
+      };
+
+      translationModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(mockDoc),
+      });
+      assignmentModel.findById.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            ...sampleReadingAssignment,
+            exerciseSnapshot: {
+              ...sampleReadingAssignment.exerciseSnapshot,
+              passage: '<p>First English paragraph.</p><p>Second English paragraph.</p>',
+              sampleTranslationHtml: '<p>Đoạn mẫu 1.</p><p>Đoạn mẫu 2.</p>',
+            },
+          }),
+        }),
+        exec: jest.fn().mockResolvedValue(sampleReadingAssignment),
+      });
+      courseModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: courseId, teacherId }),
+      });
+
+      const needsRev = await service.review(
+        translationId.toHexString(),
+        { verdict: 'NEEDS_REVISION', teacherComment: 'Xem lại câu 2.' } as any,
+        teacherActor,
+      );
+      expect(needsRev.verdict).toBe('NEEDS_REVISION');
+      expect(needsRev.status).toBe(TranslationSubmissionStatus.DRAFT);
+      expect(needsRev.teacherComment).toBe('Xem lại câu 2.');
+
+      // Student can resubmit and immediately gets sampleTranslationHtml unlocked + backfills 2026-12-11
+      studentAssignmentModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(sampleStudentAssignment),
+      });
+      translationModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(mockDoc),
+      });
+      const resubmitted = await service.submit(
+        assignmentId.toHexString(),
+        { translatedText: VALID_LONG_TRANSLATION },
+        studentActor,
+      );
+      expect(resubmitted.status).toBe(TranslationSubmissionStatus.SUBMITTED);
+      expect(resubmitted.sampleTranslationUnlocked).toBe(true);
+      expect(resubmitted.sampleTranslationHtml).toContain('Đoạn mẫu 1.');
+      expect(resubmitted.segments.map((s: any) => s.key)).toEqual(['A', 'B']);
+      expect(mockDoc.submittedDatesVn).toContain('2026-12-11');
+
+      // Teacher approves with verdict: 'APPROVED'
+      const approved = await service.review(
+        translationId.toHexString(),
+        { verdict: 'APPROVED', teacherComment: 'Đạt chuẩn!' } as any,
+        teacherActor,
+      );
+      expect(approved.verdict).toBe('APPROVED');
+      expect(approved.status).toBe(TranslationSubmissionStatus.REVIEWED);
+    });
+  });
 });
 

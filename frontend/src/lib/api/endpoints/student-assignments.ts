@@ -88,10 +88,15 @@ export const studentAssignmentsApi = {
     translationId: string,
     payload: ReviewTranslationRequest,
   ): Promise<TranslationWorkspace> {
+    const feedback = payload.feedback ?? "";
+    const verdict =
+      payload.verdict ??
+      (payload.decision === "needs_revision" ? "NEEDS_REVISION" : "APPROVED");
     const body = {
       decision: payload.decision,
-      feedback: payload.feedback,
-      teacherComment: payload.feedback,
+      verdict,
+      feedback,
+      teacherComment: feedback,
     };
     return apiRequest<TranslationWorkspace, typeof body>({
       method: "PATCH",

@@ -13,6 +13,7 @@ import {
   StudentAssignmentSchema,
 } from 'src/database/schemas/student-assignment.schema';
 import { Enrollment, EnrollmentSchema } from 'src/database/schemas/enrollment.schema';
+import { DailyGoal, DailyGoalSchema } from 'src/database/schemas/daily-goal.schema';
 import {
   ReadingTranslationsController,
   TeacherReadingTranslationsController,
@@ -29,6 +30,7 @@ import { ReadingTranslationsService } from './reading-translations.service';
       { name: Assignment.name, schema: AssignmentSchema },
       { name: StudentAssignment.name, schema: StudentAssignmentSchema },
       { name: Enrollment.name, schema: EnrollmentSchema },
+      { name: DailyGoal.name, schema: DailyGoalSchema },
     ]),
   ],
   controllers: [

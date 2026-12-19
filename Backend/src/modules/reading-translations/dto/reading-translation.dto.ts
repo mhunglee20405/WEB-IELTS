@@ -6,10 +6,25 @@ import {
   Min,
   Max,
   IsEnum,
+  IsArray,
+  ValidateNested,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { TranslationSubmissionStatus } from 'src/database/schemas/enums';
+import {
+  TranslationSubmissionStatus,
+  TranslationVerdict,
+} from 'src/database/schemas/enums';
+
+export class TranslationSegmentInputDto {
+  @ApiProperty({ example: 'A' })
+  @IsString()
+  key: string;
+
+  @ApiProperty({ example: 'Bản dịch tiếng Việt của đoạn A...' })
+  @IsString()
+  translatedText: string;
+}
 
 export class TranslationEligibilityQueryDto {
   @ApiProperty({ description: 'ExamTest ObjectId' })
@@ -38,9 +53,22 @@ export class SaveTranslationDraftDto {
   @IsNumber()
   exerciseVersion?: number;
 
-  @ApiProperty({ example: 'Bản dịch tiếng Việt của bài đọc...' })
+  @ApiPropertyOptional({ example: 'Bản dịch tiếng Việt của bài đọc...' })
+  @IsOptional()
   @IsString()
-  textVi: string;
+  textVi?: string;
+
+  @ApiPropertyOptional({ example: 'B' })
+  @IsOptional()
+  @IsString()
+  segmentKey?: string;
+
+  @ApiPropertyOptional({ type: [TranslationSegmentInputDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => TranslationSegmentInputDto)
+  segments?: TranslationSegmentInputDto[];
 
   @ApiPropertyOptional({ example: 1 })
   @IsOptional()
@@ -69,6 +97,18 @@ export class SubmitReadingTranslationDto {
   @IsString()
   textVi?: string;
 
+  @ApiPropertyOptional({ example: 'B' })
+  @IsOptional()
+  @IsString()
+  segmentKey?: string;
+
+  @ApiPropertyOptional({ type: [TranslationSegmentInputDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => TranslationSegmentInputDto)
+  segments?: TranslationSegmentInputDto[];
+
   @ApiPropertyOptional({ example: 1 })
   @IsOptional()
   @IsNumber()
@@ -90,6 +130,11 @@ export class ReviewReadingTranslationDto {
   @IsOptional()
   @IsString()
   decision?: string;
+
+  @ApiPropertyOptional({ example: 'APPROVED', enum: Object.values(TranslationVerdict) })
+  @IsOptional()
+  @IsEnum(TranslationVerdict)
+  verdict?: TranslationVerdict;
 }
 
 export class TeacherTranslationQueryDto {

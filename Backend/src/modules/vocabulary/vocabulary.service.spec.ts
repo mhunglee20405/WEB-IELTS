@@ -1100,5 +1100,59 @@ describe('VocabularyService', () => {
         }),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it('Task 13: returns summary with totalCount, learningCount, masteredCount, and savedTodayCount in Asia/Ho_Chi_Minh', async () => {
+      const nowIso = new Date();
+      const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+      const passageId = new Types.ObjectId().toHexString();
+      const pageDocs = [
+        {
+          _id: new Types.ObjectId(),
+          userId: student._id,
+          passageId,
+          word: 'microclimate',
+          partOfSpeech: VocabPartOfSpeech.NOUN,
+          meaningVi: 'vi khí hậu',
+          status: VocabReviewStatus.LEARNING,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ];
+      const allEntries = [
+        {
+          passageId,
+          status: VocabReviewStatus.LEARNING,
+          createdAt: nowIso,
+        },
+        {
+          passageId,
+          status: VocabReviewStatus.MASTERED,
+          createdAt: nowIso,
+        },
+        {
+          passageId,
+          status: VocabReviewStatus.MASTERED,
+          createdAt: twoDaysAgo,
+        },
+      ];
+
+      notebookModel.find
+        .mockReturnValueOnce(mockExecQuery(pageDocs))
+        .mockReturnValueOnce(mockExecQuery(allEntries));
+      notebookModel.countDocuments.mockReturnValueOnce(mockExecQuery(1));
+
+      const res = await service.listStudentNotebook(student, { page: 1, limit: 15 });
+      expect((res as any).summary).toEqual({
+        totalCount: 3,
+        learningCount: 1,
+        masteredCount: 2,
+        savedTodayCount: 2,
+      });
+      expect(res.stats).toEqual({
+        total: 3,
+        learningCount: 1,
+        masteredCount: 2,
+      });
+    });
   });
 });

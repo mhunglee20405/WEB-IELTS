@@ -26,8 +26,11 @@ import {
   StudentAssignmentDocument,
 } from 'src/database/schemas/student-assignment.schema';
 import { Enrollment, EnrollmentDocument } from 'src/database/schemas/enrollment.schema';
+import { DailyGoal, DailyGoalDocument } from 'src/database/schemas/daily-goal.schema';
 import { UserDocument } from 'src/database/schemas/user.schema';
 import {
+  DailyGoalStatus,
+  DailyGoalType,
   ExamSkill,
   ExamMode,
   ExamTestStatus,
@@ -35,6 +38,7 @@ import {
   EnrollmentStatus,
   StudentAssignmentStatus,
   TranslationSubmissionStatus,
+  TranslationVerdict,
   UserRole,
 } from 'src/database/schemas/enums';
 import {
@@ -49,6 +53,11 @@ import { gradeQuestion } from 'src/common/utils/exam-grading.util';
 import { leanIfAvailable } from 'src/common/utils/mongoose.util';
 import { getRuntimeAcademicSettings } from 'src/common/constants';
 import { formatVnDateTime } from 'src/common/utils/timezone.util';
+import {
+  appendSubmittedDateVn,
+  buildTranslationSegments,
+  joinSegmentsText,
+} from 'src/common/utils/translation-segments.util';
 
 @Injectable()
 export class ReadingTranslationsService {
@@ -71,6 +80,9 @@ export class ReadingTranslationsService {
     @Optional()
     @InjectModel(StudentAssignment.name)
     private studentAssignmentModel?: Model<StudentAssignmentDocument>,
+    @Optional()
+    @InjectModel(DailyGoal.name)
+    private dailyGoalModel?: Model<DailyGoalDocument>,
   ) { }
 
   private async execQuery<T>(query: any): Promise<T> {
@@ -91,14 +103,70 @@ export class ReadingTranslationsService {
       .filter(Boolean).length;
   }
 
-  private assertTranslationEditable(sub: TranslationSubmissionDocument): void {
+  private assertTranslationEditable(
+    sub: TranslationSubmissionDocument,
+    options?: { segmentKey?: string },
+  ): void {
     const normalizedStatus = String(sub.status || '').toLowerCase();
+    if (sub.verdict === TranslationVerdict.NEEDS_REVISION) {
+      return;
+    }
     if (
       normalizedStatus === TranslationSubmissionStatus.SUBMITTED ||
       normalizedStatus === TranslationSubmissionStatus.REVIEWED
     ) {
+      if (options?.segmentKey && Array.isArray(sub.segments) && sub.segments.length > 0) {
+        const target = sub.segments.find(
+          (seg) => seg.key?.toUpperCase() === options.segmentKey!.toUpperCase(),
+        );
+        if (target && target.status !== 'SUBMITTED') {
+          return;
+        }
+      }
       throw new BadRequestException('Cannot edit a submitted or reviewed translation');
     }
+  }
+
+  private async hasActiveRetranslationGoal(
+    studentId: Types.ObjectId,
+    testId: Types.ObjectId,
+    passageId: string,
+  ): Promise<boolean> {
+    if (!this.dailyGoalModel || !this.enrollmentModel) {
+      return false;
+    }
+    const enrollments = await this.execQuery<any[]>(
+      leanIfAvailable(
+        this.enrollmentModel.find({
+          studentId,
+          status: EnrollmentStatus.ACTIVE,
+        }),
+      ),
+    );
+    const courseIds = (enrollments || [])
+      .map((e) => e?.courseId)
+      .filter(Boolean);
+    if (courseIds.length === 0) {
+      return false;
+    }
+
+    const goal = await this.execQuery<any>(
+      leanIfAvailable(
+        this.dailyGoalModel.findOne({
+          courseId: { $in: courseIds },
+          type: DailyGoalType.RETRANSLATION,
+          status: DailyGoalStatus.ACTIVE,
+          examTestId: testId,
+          $or: [
+            { passageId },
+            { passageId: { $exists: false } },
+            { passageId: null },
+            { passageId: '' },
+          ],
+        }),
+      ),
+    );
+    return Boolean(goal);
   }
 
   private async resolvePassThreshold(
@@ -363,7 +431,7 @@ export class ReadingTranslationsService {
     passageId: string,
     studentAssignmentId?: string,
     resolvedPassScore?: number,
-  ): Promise<{ unlocked: boolean; sourceAttemptId: string | null }> {
+  ): Promise<{ unlocked: boolean; sourceAttemptId: string | null; isRetranslationGoal?: boolean }> {
     const passScore =
       resolvedPassScore ??
       (await this.resolvePassThreshold(studentId, test, studentAssignmentId));
@@ -502,7 +570,16 @@ export class ReadingTranslationsService {
       }
     }
 
-    return { unlocked: false, sourceAttemptId: null };
+    const isRetranslationGoal = await this.hasActiveRetranslationGoal(
+      studentId,
+      test._id as Types.ObjectId,
+      passageId,
+    );
+    if (isRetranslationGoal) {
+      return { unlocked: true, sourceAttemptId: null, isRetranslationGoal: true };
+    }
+
+    return { unlocked: false, sourceAttemptId: null, isRetranslationGoal: false };
   }
 
   async getEligibility(testId: string, studentAssignmentId: string | undefined, student: UserDocument) {
@@ -561,6 +638,7 @@ export class ReadingTranslationsService {
           passageTitle: part.title,
           unlocked: unlockInfo.unlocked,
           eligible: unlockInfo.unlocked,
+          isRetranslationGoal: Boolean(unlockInfo.isRetranslationGoal),
           sourceAttemptId: unlockInfo.sourceAttemptId,
           unlockedByAttemptId: unlockInfo.sourceAttemptId,
           status,
@@ -637,6 +715,17 @@ export class ReadingTranslationsService {
     const minTranslationWords = this.resolveMinTranslationWords(part);
 
     const canReadLockedPassage = this.isPrivilegedTestReader(student, test) || unlockInfo.unlocked;
+    const segments = canReadLockedPassage
+      ? buildTranslationSegments({
+          sourceHtml: part.contentHtml || '',
+          sourceParagraphs: part.paragraphs,
+          sampleTranslationHtml: part.sampleTranslationHtml || null,
+          translatedText: existing?.translatedText || '',
+          storedSegments: existing?.segments,
+          isCompleted,
+        })
+      : [];
+    const anySegmentSubmitted = segments.some((s) => s.status === 'SUBMITTED');
 
     return {
       id,
@@ -649,13 +738,16 @@ export class ReadingTranslationsService {
       title: part.title,
       passageHtml: canReadLockedPassage ? part.contentHtml || '' : '',
       sourceContentHtml: canReadLockedPassage ? part.contentHtml || '' : '',
+      segments,
       unlocked: unlockInfo.unlocked,
+      isRetranslationGoal: Boolean(unlockInfo.isRetranslationGoal),
       status,
+      verdict: existing?.verdict || undefined,
       revision: (existing as any)?.version || (existing as any)?.__v || 1,
       textVi: existing?.translatedText || '',
       translatedText: existing?.translatedText || '',
       minTranslationWords,
-      sampleTranslationUnlocked: isCompleted,
+      sampleTranslationUnlocked: isCompleted || anySegmentSubmitted,
       sampleTranslationHtml: isCompleted ? (part.sampleTranslationHtml || null) : null,
       teacherFeedback: existing?.teacherComment || null,
       teacherComment: existing?.teacherComment || null,
@@ -668,7 +760,7 @@ export class ReadingTranslationsService {
   }
 
   async saveDraft(passageId: string, dto: SaveTranslationDraftDto, student: UserDocument) {
-    const { test } = await this.resolveTestAndPassage(passageId, dto.testId);
+    const { test, part } = await this.resolveTestAndPassage(passageId, dto.testId);
     if (!this.isPrivilegedTestReader(student, test) && test.status !== ExamTestStatus.PUBLISHED) {
       throw new ForbiddenException('This exam test is not published');
     }
@@ -720,8 +812,56 @@ export class ReadingTranslationsService {
     let sub = existingSub;
 
     if (sub) {
-      this.assertTranslationEditable(sub);
-      sub.translatedText = dto.textVi;
+      this.assertTranslationEditable(sub, { segmentKey: dto.segmentKey });
+    }
+
+    const baseSegments = buildTranslationSegments({
+      sourceHtml: part.contentHtml || '',
+      sourceParagraphs: part.paragraphs,
+      sampleTranslationHtml: null,
+      translatedText: sub?.translatedText || '',
+      storedSegments: sub?.segments,
+      isCompleted: false,
+    });
+
+    const mergedSegments = baseSegments.map((seg) => ({
+      key: seg.key,
+      sourceHtml: seg.sourceHtml,
+      translatedText: seg.translatedText,
+      status: seg.status as 'DRAFT' | 'SUBMITTED',
+      ...(seg.submittedAt ? { submittedAt: new Date(seg.submittedAt) } : {}),
+    }));
+
+    if (Array.isArray(dto.segments) && dto.segments.length > 0) {
+      for (const incoming of dto.segments) {
+        const match = mergedSegments.find(
+          (s) => s.key.toUpperCase() === String(incoming.key || '').trim().toUpperCase(),
+        );
+        if (match && (match.status !== 'SUBMITTED' || sub?.verdict === TranslationVerdict.NEEDS_REVISION)) {
+          match.translatedText = incoming.translatedText;
+        }
+      }
+    } else if (dto.segmentKey && dto.textVi !== undefined) {
+      const match = mergedSegments.find(
+        (s) => s.key.toUpperCase() === dto.segmentKey!.trim().toUpperCase(),
+      );
+      if (match) {
+        match.translatedText = dto.textVi;
+      }
+    }
+
+    const resolvedTextVi =
+      dto.textVi !== undefined && !dto.segmentKey && (!dto.segments || dto.segments.length === 0)
+        ? dto.textVi
+        : (dto.segments && dto.segments.length > 0) || dto.segmentKey
+          ? joinSegmentsText(mergedSegments)
+          : (sub?.translatedText ?? '');
+
+    if (sub) {
+      sub.translatedText = resolvedTextVi;
+      if ((dto.segments && dto.segments.length > 0) || dto.segmentKey) {
+        sub.segments = mergedSegments;
+      }
       sub.status = TranslationSubmissionStatus.DRAFT;
       sub.testId = test._id as Types.ObjectId;
       sub.passageId = passageId;
@@ -743,19 +883,40 @@ export class ReadingTranslationsService {
           ? (linkedContext.assignment._id as Types.ObjectId)
           : undefined,
         sourceAttemptId: unlockInfo.sourceAttemptId ? new Types.ObjectId(unlockInfo.sourceAttemptId) : undefined,
-        translatedText: dto.textVi,
+        translatedText: resolvedTextVi,
+        segments: (dto.segments && dto.segments.length > 0) || dto.segmentKey ? mergedSegments : [],
         status: TranslationSubmissionStatus.DRAFT,
       });
       await sub.save();
     }
 
     const id = extractObjectId(sub._id);
+    const responseSegments = buildTranslationSegments({
+      sourceHtml: part.contentHtml || '',
+      sourceParagraphs: part.paragraphs,
+      sampleTranslationHtml: part.sampleTranslationHtml || null,
+      translatedText: sub.translatedText,
+      storedSegments: sub.segments,
+      isCompleted: false,
+    });
     return {
       id,
+      testId: extractObjectId(test._id),
+      testTitle: test.title,
       passageId,
+      partNumber: part.ordinal,
+      passageTitle: part.title,
+      passageHtml: part.contentHtml || '',
+      segments: responseSegments,
+      unlocked: true,
+      isRetranslationGoal: Boolean(unlockInfo.isRetranslationGoal),
       status: sub.status.toUpperCase(),
+      verdict: sub.verdict || undefined,
       textVi: sub.translatedText,
       translatedText: sub.translatedText,
+      minTranslationWords: this.resolveMinTranslationWords(part),
+      sampleTranslationUnlocked: responseSegments.some((s) => s.status === 'SUBMITTED'),
+      sampleTranslationHtml: null,
       updatedAt: sub.updatedAt ? sub.updatedAt.toISOString() : new Date().toISOString(),
       revision: (sub as any).version || (sub as any).__v || 1,
     };
@@ -816,8 +977,161 @@ export class ReadingTranslationsService {
     const submittedAt = new Date();
     const submittedDateVn = formatVnDateTime(submittedAt).slice(0, 10);
     const minTranslationWords = this.resolveMinTranslationWords(part);
-    const finalText = dto.textVi !== undefined ? dto.textVi : sub?.translatedText || '';
+
+    const baseSegments = buildTranslationSegments({
+      sourceHtml: part.contentHtml || '',
+      sourceParagraphs: part.paragraphs,
+      sampleTranslationHtml: null,
+      translatedText: sub?.translatedText || '',
+      storedSegments: sub?.segments,
+      isCompleted: false,
+    });
+    const mergedSegments = baseSegments.map((seg) => ({
+      key: seg.key,
+      sourceHtml: seg.sourceHtml,
+      translatedText: seg.translatedText,
+      status: seg.status as 'DRAFT' | 'SUBMITTED',
+      ...(seg.submittedAt ? { submittedAt: new Date(seg.submittedAt) } : {}),
+    }));
+
+    if (Array.isArray(dto.segments) && dto.segments.length > 0) {
+      for (const incoming of dto.segments) {
+        const match = mergedSegments.find(
+          (s) => s.key.toUpperCase() === String(incoming.key || '').trim().toUpperCase(),
+        );
+        if (match) {
+          match.translatedText = incoming.translatedText;
+        }
+      }
+    }
+
+    // Incremental single-paragraph submission (e.g., RETRANSLATION Daily Goal)
+    if (dto.segmentKey && dto.segmentKey.trim()) {
+      const targetKey = dto.segmentKey.trim().toUpperCase();
+      if (sub) {
+        this.assertTranslationEditable(sub, { segmentKey: targetKey });
+      }
+      const targetSeg = mergedSegments.find((s) => s.key.toUpperCase() === targetKey);
+      if (!targetSeg) {
+        throw new BadRequestException(`Không tìm thấy đoạn văn "${targetKey}" trong bài đọc.`);
+      }
+      if (dto.textVi !== undefined) {
+        targetSeg.translatedText = dto.textVi;
+      }
+      if (this.countWords(targetSeg.translatedText) < 1) {
+        throw new BadRequestException(`Bản dịch cho đoạn ${targetKey} không được để trống.`);
+      }
+      targetSeg.status = 'SUBMITTED';
+      targetSeg.submittedAt = submittedAt;
+
+      const allSubmitted = mergedSegments.every((s) => s.status === 'SUBMITTED');
+      const combinedText = joinSegmentsText(mergedSegments);
+
+      if (sub) {
+        sub.translatedText = combinedText;
+        sub.segments = mergedSegments;
+        sub.status = allSubmitted
+          ? TranslationSubmissionStatus.SUBMITTED
+          : TranslationSubmissionStatus.DRAFT;
+        if (allSubmitted) {
+          sub.verdict = undefined;
+        }
+        appendSubmittedDateVn(sub, submittedDateVn);
+        sub.submittedAt = submittedAt;
+        sub.testId = test._id as Types.ObjectId;
+        sub.passageId = passageId;
+        if (linkedContext) {
+          sub.studentAssignmentId = linkedContext.sa._id as Types.ObjectId;
+          sub.assignmentId = linkedContext.assignment._id as Types.ObjectId;
+        }
+        await sub.save();
+      } else {
+        sub = new this.translationModel({
+          studentId: student._id,
+          testId: test._id,
+          passageId,
+          exerciseVersion: dto.exerciseVersion || test.version,
+          studentAssignmentId: linkedContext
+            ? (linkedContext.sa._id as Types.ObjectId)
+            : undefined,
+          assignmentId: linkedContext
+            ? (linkedContext.assignment._id as Types.ObjectId)
+            : undefined,
+          sourceAttemptId: unlockInfo.sourceAttemptId
+            ? new Types.ObjectId(unlockInfo.sourceAttemptId)
+            : undefined,
+          translatedText: combinedText,
+          segments: mergedSegments,
+          status: allSubmitted
+            ? TranslationSubmissionStatus.SUBMITTED
+            : TranslationSubmissionStatus.DRAFT,
+          submittedAt,
+          submittedDatesVn: [submittedDateVn],
+        });
+        await sub.save();
+      }
+
+      const responseSegments = buildTranslationSegments({
+        sourceHtml: part.contentHtml || '',
+        sourceParagraphs: part.paragraphs,
+        sampleTranslationHtml: part.sampleTranslationHtml || null,
+        translatedText: sub.translatedText,
+        storedSegments: sub.segments,
+        isCompleted: allSubmitted,
+      });
+
+      return {
+        id: extractObjectId(sub._id),
+        testId: extractObjectId(test._id),
+        testTitle: test.title,
+        passageId,
+        partNumber: part.ordinal,
+        passageTitle: part.title,
+        passageHtml: part.contentHtml || '',
+        segments: responseSegments,
+        unlocked: true,
+        isRetranslationGoal: Boolean(unlockInfo.isRetranslationGoal),
+        status: sub.status.toUpperCase(),
+        verdict: sub.verdict || undefined,
+        textVi: sub.translatedText,
+        translatedText: sub.translatedText,
+        minTranslationWords,
+        sampleTranslationUnlocked: responseSegments.some((s) => s.status === 'SUBMITTED'),
+        sampleTranslationHtml: allSubmitted ? (part.sampleTranslationHtml || null) : null,
+        submittedAt: sub.submittedAt ? sub.submittedAt.toISOString() : submittedAt.toISOString(),
+        revision: (sub as any).version || (sub as any).__v || 1,
+      };
+    }
+
+    // Full-passage submission
+    const hasIncomingSegments = Array.isArray(dto.segments) && dto.segments.length > 0;
+    const finalText = hasIncomingSegments
+      ? joinSegmentsText(mergedSegments)
+      : dto.textVi !== undefined
+        ? dto.textVi
+        : sub?.translatedText || '';
     const wordCount = this.countWords(finalText);
+
+    const finalizedSegments = hasIncomingSegments
+      ? mergedSegments.map((s) => ({
+          ...s,
+          status: 'SUBMITTED' as const,
+          submittedAt: s.submittedAt ?? submittedAt,
+        }))
+      : buildTranslationSegments({
+          sourceHtml: part.contentHtml || '',
+          sourceParagraphs: part.paragraphs,
+          sampleTranslationHtml: null,
+          translatedText: finalText,
+          storedSegments: sub?.segments,
+          isCompleted: true,
+        }).map((s) => ({
+          key: s.key,
+          sourceHtml: s.sourceHtml,
+          translatedText: s.translatedText,
+          status: 'SUBMITTED' as const,
+          submittedAt: s.submittedAt ? new Date(s.submittedAt) : submittedAt,
+        }));
 
     if (sub) {
       this.assertTranslationEditable(sub);
@@ -826,15 +1140,12 @@ export class ReadingTranslationsService {
           `Bài dịch cần tối thiểu ${minTranslationWords} từ để hoàn thành và mở bài dịch mẫu (hiện có ${wordCount} từ).`,
         );
       }
-      if (dto.textVi !== undefined) {
-        sub.translatedText = dto.textVi;
-      }
+      sub.translatedText = finalText;
+      sub.segments = finalizedSegments;
       sub.status = TranslationSubmissionStatus.SUBMITTED;
+      sub.verdict = undefined;
+      appendSubmittedDateVn(sub, submittedDateVn);
       sub.submittedAt = submittedAt;
-      const existingDates = Array.isArray(sub.submittedDatesVn) ? sub.submittedDatesVn : [];
-      if (!existingDates.includes(submittedDateVn)) {
-        sub.submittedDatesVn = [...existingDates, submittedDateVn];
-      }
       sub.testId = test._id as Types.ObjectId;
       sub.passageId = passageId;
       if (linkedContext) {
@@ -843,7 +1154,7 @@ export class ReadingTranslationsService {
       }
       await sub.save();
     } else {
-      if (!dto.textVi) {
+      if (!finalText) {
         throw new BadRequestException('translatedText is required when submitting a translation');
       }
       if (wordCount < minTranslationWords) {
@@ -863,7 +1174,8 @@ export class ReadingTranslationsService {
           ? (linkedContext.assignment._id as Types.ObjectId)
           : undefined,
         sourceAttemptId: unlockInfo.sourceAttemptId ? new Types.ObjectId(unlockInfo.sourceAttemptId) : undefined,
-        translatedText: dto.textVi,
+        translatedText: finalText,
+        segments: finalizedSegments,
         status: TranslationSubmissionStatus.SUBMITTED,
         submittedAt,
         submittedDatesVn: [submittedDateVn],
@@ -872,10 +1184,27 @@ export class ReadingTranslationsService {
     }
 
     const id = extractObjectId(sub._id);
+    const responseSegments = buildTranslationSegments({
+      sourceHtml: part.contentHtml || '',
+      sourceParagraphs: part.paragraphs,
+      sampleTranslationHtml: part.sampleTranslationHtml || null,
+      translatedText: sub.translatedText,
+      storedSegments: sub.segments,
+      isCompleted: true,
+    });
     return {
       id,
+      testId: extractObjectId(test._id),
+      testTitle: test.title,
       passageId,
+      partNumber: part.ordinal,
+      passageTitle: part.title,
+      passageHtml: part.contentHtml || '',
+      segments: responseSegments,
+      unlocked: true,
+      isRetranslationGoal: Boolean(unlockInfo.isRetranslationGoal),
       status: sub.status.toUpperCase(),
+      verdict: sub.verdict || undefined,
       textVi: sub.translatedText,
       translatedText: sub.translatedText,
       minTranslationWords,
@@ -1051,6 +1380,24 @@ export class ReadingTranslationsService {
       const passageHtml = part?.contentHtml || '';
 
       const studentName = d.studentId?.fullName || d.studentId?.name || 'Học viên';
+      const segments = buildTranslationSegments({
+        sourceHtml: passageHtml,
+        sourceParagraphs: part?.paragraphs,
+        sampleTranslationHtml: part?.sampleTranslationHtml || null,
+        translatedText: d.translatedText,
+        storedSegments: d.segments,
+        isCompleted:
+          String(d.status || '').toLowerCase() === 'submitted' ||
+          String(d.status || '').toLowerCase() === 'reviewed',
+        includeAllSamples: true,
+      });
+
+      const resolvedStatus =
+        d.verdict === TranslationVerdict.NEEDS_REVISION ||
+        (String(d.status || '').toLowerCase() === 'draft' &&
+          Boolean(d.reviewedAt || d.teacherComment))
+          ? 'NEEDS_REVISION'
+          : (d.status || '').toUpperCase();
 
       return {
         id: extractObjectId(d._id),
@@ -1064,8 +1411,17 @@ export class ReadingTranslationsService {
         partNumber,
         passageTitle,
         passageHtml,
-        paragraphs: [],
-        status: (d.status || '').toUpperCase(),
+        sampleTranslationHtml: part?.sampleTranslationHtml || null,
+        paragraphs: part?.paragraphs || [],
+        segments,
+        status: resolvedStatus,
+        verdict:
+          d.verdict ||
+          (resolvedStatus === 'NEEDS_REVISION'
+            ? TranslationVerdict.NEEDS_REVISION
+            : resolvedStatus === 'REVIEWED'
+              ? TranslationVerdict.APPROVED
+              : undefined),
         textVi: d.translatedText,
         translatedText: d.translatedText,
         submittedAt: d.submittedAt,
@@ -1113,8 +1469,13 @@ export class ReadingTranslationsService {
     sub.reviewedAt = new Date();
 
     const isNeedsRevision =
+      dto.verdict === TranslationVerdict.NEEDS_REVISION ||
       dto.decision === 'NEEDS_REVISION' ||
       dto.decision === 'needs_revision';
+
+    sub.verdict = isNeedsRevision
+      ? TranslationVerdict.NEEDS_REVISION
+      : TranslationVerdict.APPROVED;
 
     if (isNeedsRevision) {
       sub.status = TranslationSubmissionStatus.DRAFT;
@@ -1128,6 +1489,7 @@ export class ReadingTranslationsService {
       id: extractObjectId(sub._id),
       translationId: extractObjectId(sub._id),
       status: sub.status.toUpperCase(),
+      verdict: sub.verdict,
       teacherComment: sub.teacherComment,
       teacherFeedback: sub.teacherComment,
       reviewedAt: sub.reviewedAt,

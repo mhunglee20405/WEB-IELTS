@@ -3,7 +3,6 @@
 import { useId, useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Clock3, RotateCcw, User } from "lucide-react";
-import { ReadingSplitWorkspace } from "@/components/student/reading-split-workspace";
 import {
   Button,
   Card,
@@ -21,7 +20,12 @@ import { readingTranslationsApi, studentAssignmentsApi } from "@/lib/api/endpoin
 import { getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys, teacherKeys } from "@/lib/api/query-keys";
 import { ReadingTranslationReviewSchema, TranslationReviewFormSchema } from "@/lib/api/schemas";
-import type { TeacherReadingTranslationItem } from "@/lib/api/types";
+import type {
+  TeacherReadingTranslationItem,
+  TranslationSegment,
+  TranslationVerdict,
+} from "@/lib/api/types";
+import { buildClientTranslationSegments } from "@/lib/exam/translation-segments";
 import {
   fetchTeacherTranslationQueue,
   type TranslationQueueItem,
@@ -29,12 +33,77 @@ import {
 import { formatVnDateTime } from "@/lib/time/vn-time";
 import { cn } from "@/lib/utils/cn";
 
-type QueueFilter = "pending" | "all";
+type QueueFilter = "pending" | "reviewed";
 
 const FILTER_TABS: readonly TabItem<QueueFilter>[] = [
   { id: "pending", label: "Chờ chấm" },
-  { id: "all", label: "Tất cả bài dịch" },
+  { id: "reviewed", label: "Đã chấm" },
 ];
+
+function BilingualSegmentsTable({
+  segments,
+  passageTitle,
+}: {
+  segments: TranslationSegment[];
+  passageTitle?: string;
+}) {
+  return (
+    <section
+      aria-label="Bảng đối chiếu song ngữ theo đoạn"
+      className="border border-[var(--border-subtle)] bg-[var(--surface-card)]"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-page)] px-4 py-2.5">
+        <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+          Đối chiếu song ngữ A–B–C{passageTitle ? ` — ${passageTitle}` : ""}
+        </h2>
+        <span className="rounded-none bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-semibold text-[var(--semantic-info)] tabular-nums">
+          {segments.length} đoạn
+        </span>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="lms-table w-full min-w-[680px] table-fixed">
+          <colgroup>
+            <col className="w-[64px]" />
+            <col className="w-[46%]" />
+            <col className="w-[46%]" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col" className="text-center">
+                Đoạn
+              </th>
+              <th scope="col">Đoạn gốc</th>
+              <th scope="col">Bản dịch của học viên</th>
+            </tr>
+          </thead>
+          <tbody>
+            {segments.map((seg) => (
+              <tr key={seg.key} className="align-top">
+                <td className="text-center">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-none border border-[var(--border-input)] bg-[var(--surface-muted)] text-xs font-bold text-[var(--semantic-info)]">
+                    {seg.key}
+                  </span>
+                </td>
+                <td className="text-sm leading-relaxed text-[var(--text-primary)]">
+                  <SafeHtml html={seg.sourceHtml} lang="en" preset="richText" />
+                </td>
+                <td className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--text-primary)]">
+                  {seg.translatedText?.trim() ? (
+                    seg.translatedText
+                  ) : (
+                    <span className="italic text-[var(--text-muted)]">
+                      (Chưa nhập bản dịch cho đoạn {seg.key})
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
 
 function TranslationReviewPane({
   item,
@@ -45,12 +114,30 @@ function TranslationReviewPane({
 }) {
   const queryClient = useQueryClient();
   const [decision, setDecision] = useState<"approved" | "needs_revision">(() =>
-    item.workspace.status === "needs_revision" ? "needs_revision" : "approved",
+    item.workspace.status === "needs_revision" || item.workspace.verdict === "NEEDS_REVISION"
+      ? "needs_revision"
+      : "approved",
   );
   const [feedbackText, setFeedbackText] = useState(
     () => item.workspace.teacherFeedback ?? "",
   );
   const [fieldError, setFieldError] = useState<string | null>(null);
+
+  const segments = useMemo(
+    () =>
+      buildClientTranslationSegments({
+        passageHtml: item.workspace.passageHtml,
+        translatedText: item.workspace.draftText,
+        sampleTranslationHtml: item.workspace.sampleTranslationHtml ?? null,
+        serverSegments: item.workspace.segments,
+        isCompleted:
+          item.workspace.status === "submitted" ||
+          item.workspace.status === "approved" ||
+          item.workspace.status === "reviewed",
+        includeAllSamples: true,
+      }),
+    [item.workspace],
+  );
 
   const reviewMutation = useMutation({
     mutationFn: (payload: { decision: "approved" | "needs_revision"; feedback: string }) =>
@@ -77,33 +164,39 @@ function TranslationReviewPane({
       return;
     }
     setFieldError(null);
-    reviewMutation.mutate(parsed.data);
+    reviewMutation.mutate({
+      decision: parsed.data.decision,
+      feedback: parsed.data.feedback,
+    });
   };
 
   return (
     <div className="space-y-4">
-      {/* Persistent submission metadata header spanning full comparison width */}
-      <Card as="section" aria-label="Thông tin học viên và bài nộp" className="gap-3">
+      <Card
+        as="section"
+        aria-label="Thông tin học viên và bài nộp"
+        className="rise-chamfer-8 gap-3 rounded-none border-[var(--border-subtle)] bg-[var(--surface-card)]"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
-              className="rise-chamfer-sm flex h-10 w-10 shrink-0 items-center justify-center bg-[#ECE9FD] text-[#5538EE] dark:bg-[#231C4A] dark:text-[#A998FF]"
+              className="rise-chamfer-sm flex h-10 w-10 shrink-0 items-center justify-center bg-[var(--surface-muted)] text-[var(--accent-primary)]"
               aria-hidden={true}
             >
               <User className="h-5 w-5" />
             </span>
             <div className="space-y-0.5">
-              <p className="text-base font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+              <p className="text-base font-semibold text-[var(--text-primary)]">
                 Học viên: {item.summary.studentName ?? item.summary.studentId}
               </p>
-              <p className="text-sm text-[#47454F] dark:text-[#C9C7D1]">{item.summary.title}</p>
+              <p className="text-sm text-[var(--text-secondary)]">{item.summary.title}</p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             {item.workspace.submittedAt ? (
               <MetaTag variant="neutral">
-                <Clock3 className="h-3.5 w-3.5 text-slate-600" aria-hidden={true} />
+                <Clock3 className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden={true} />
                 Nộp lúc: {formatVnDateTime(item.workspace.submittedAt)}
               </MetaTag>
             ) : null}
@@ -112,36 +205,18 @@ function TranslationReviewPane({
         </div>
       </Card>
 
-      {/* Balanced side-by-side split comparison: Original Passage vs Student Translation */}
-      <ReadingSplitWorkspace
-        leftLabel="Bài đọc gốc"
-        rightLabel="Bản dịch học viên"
-        leftTitle={item.workspace.passageTitle}
-        leftContent={
-          <div className="prose prose-sm max-w-none text-slate-800">
-            <SafeHtml html={item.workspace.passageHtml} lang="en" preset="richText" />
-          </div>
-        }
-        rightContent={
-          <section
-            aria-label="Bản dịch tiếng Việt của học viên"
-            className="lms-card gap-3 lg:min-h-[260px]"
-          >
-            <h2 className="border-b border-[#E2E0E8] pb-2.5 text-lg font-bold text-[#17161C] dark:border-[#2B2936] dark:text-[#F5F5F5]">
-              Bản dịch tiếng Việt của học viên
-            </h2>
-            <div className="whitespace-pre-wrap rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] p-4 text-sm leading-relaxed text-[#17161C] dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#E2E0E8]">
-              {item.workspace.draftText || "(Học viên chưa nhập nội dung dịch)"}
-            </div>
-          </section>
-        }
-      />
+      <BilingualSegmentsTable segments={segments} passageTitle={item.workspace.passageTitle} />
 
-      {/* Docked full-width evaluation bar directly beneath the split comparison */}
-      <form onSubmit={handleSubmit} noValidate className="lms-card gap-4 p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E0E8] pb-3 dark:border-[#2B2936]">
-          <h2 className="text-base font-semibold text-[#17161C] dark:text-[#F5F5F5]">Đánh giá bản dịch</h2>
-          <p className="text-xs font-medium text-[#66636F] dark:text-[#A39FB0]">
+      <form
+        onSubmit={handleSubmit}
+        noValidate
+        className="rise-chamfer-8 space-y-4 border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+          <h2 className="text-base font-semibold text-[var(--text-primary)]">
+            Đánh giá bản dịch
+          </h2>
+          <p className="text-xs font-medium text-[var(--text-muted)]">
             Kết luận và nhận xét sẽ gửi trực tiếp đến học viên sau khi lưu.
           </p>
         </div>
@@ -149,18 +224,20 @@ function TranslationReviewPane({
         {reviewMutation.isError ? (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] p-3 text-sm text-[#B3261E] dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]"
+            className="flex items-start gap-2 rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] p-3 text-sm text-[var(--semantic-error)]"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
             <span>{getFriendlyErrorMessage(reviewMutation.error)}</span>
           </div>
         ) : null}
 
-        <div className="grid gap-5 lg:grid-cols-[minmax(260px,340px)_1fr] lg:items-start">
+        <div className="grid gap-5 lg:grid-cols-[minmax(240px,300px)_1fr] lg:items-start">
           <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-[#17161C] dark:text-[#E2E0E8]">Kết luận chấm bài</legend>
+            <legend className="text-sm font-medium text-[var(--text-primary)]">
+              Kết luận chấm bài
+            </legend>
             <div className="grid gap-2">
-              <label className="lms-choice-label">
+              <label className="lms-choice-label rounded-none">
                 <input
                   type="radio"
                   name={`decision-${item.workspace.translationId}`}
@@ -168,12 +245,10 @@ function TranslationReviewPane({
                   checked={decision === "approved"}
                   onChange={() => setDecision("approved")}
                 />
-                <span className="text-sm font-medium text-[#0B6E4F] dark:text-[#5FD3A6]">
-                  Đạt yêu cầu (Approved)
-                </span>
+                <span className="text-sm font-medium text-[var(--semantic-pass)]">Đạt</span>
               </label>
 
-              <label className="lms-choice-label">
+              <label className="lms-choice-label rounded-none">
                 <input
                   type="radio"
                   name={`decision-${item.workspace.translationId}`}
@@ -181,8 +256,8 @@ function TranslationReviewPane({
                   checked={decision === "needs_revision"}
                   onChange={() => setDecision("needs_revision")}
                 />
-                <span className="text-sm font-medium text-[#855400] dark:text-[#F2BD55]">
-                  Cần sửa lại (Needs revision)
+                <span className="text-sm font-medium text-[var(--semantic-warn)]">
+                  Cần dịch lại
                 </span>
               </label>
             </div>
@@ -191,13 +266,14 @@ function TranslationReviewPane({
           <div className="space-y-3">
             <div>
               <label
-                htmlFor="tr-feedback"
-                className="block text-sm font-medium text-[#17161C] dark:text-[#E2E0E8]"
+                htmlFor={`tr-feedback-${item.workspace.translationId}`}
+                className="block text-sm font-medium text-[var(--text-primary)]"
               >
-                Nhận xét sửa lỗi từ vựng / ngữ pháp <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
+                Nhận xét sửa lỗi từ vựng / ngữ pháp{" "}
+                <span className="text-xs font-normal text-[var(--text-muted)]">(tùy chọn)</span>
               </label>
               <textarea
-                id="tr-feedback"
+                id={`tr-feedback-${item.workspace.translationId}`}
                 rows={3}
                 value={feedbackText}
                 onChange={(e) => {
@@ -207,21 +283,17 @@ function TranslationReviewPane({
                 aria-invalid={Boolean(fieldError)}
                 aria-describedby={fieldError ? "tr-feedback-err" : undefined}
                 placeholder="Nhận xét các cụm thuật ngữ chuyên ngành cần trau chuốt hoặc câu dịch tốt..."
-                className="lms-input mt-1.5 min-h-[96px] text-sm"
+                className="lms-input mt-1.5 min-h-[96px] rounded-none text-sm"
               />
               {fieldError ? (
-                <p id="tr-feedback-err" className="mt-1 text-xs font-medium text-[#B3261E] dark:text-[#FF9389]">
+                <p id="tr-feedback-err" className="mt-1 text-xs font-medium text-[var(--semantic-error)]">
                   {fieldError}
                 </p>
               ) : null}
             </div>
 
             <div className="flex justify-end">
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={reviewMutation.isPending}
-              >
+              <Button type="submit" variant="primary" disabled={reviewMutation.isPending}>
                 {decision === "approved" ? (
                   <CheckCircle2 className="h-4 w-4" aria-hidden={true} />
                 ) : (
@@ -245,63 +317,100 @@ function PassageTranslationReviewPane({
   onReviewed: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const [decision, setDecision] = useState<"REVIEWED" | "NEEDS_REVISION">("REVIEWED");
-  const [feedback, setFeedback] = useState(item.teacherFeedback ?? "");
+  const [verdict, setVerdict] = useState<TranslationVerdict>(() =>
+    item.verdict === "NEEDS_REVISION" || item.status === "NEEDS_REVISION"
+      ? "NEEDS_REVISION"
+      : "APPROVED",
+  );
+  const [feedback, setFeedback] = useState(() => item.teacherFeedback ?? "");
   const [fieldError, setFieldError] = useState<string | null>(null);
 
   const partNumber = item.partNumber || 1;
   const passageTitle = item.passageTitle || `Passage ${partNumber}`;
   const studentDisplayName = item.studentName || "Học viên";
 
+  const segments = useMemo(
+    () =>
+      buildClientTranslationSegments({
+        passageHtml:
+          item.passageHtml ||
+          (item as TeacherReadingTranslationItem & { contentHtml?: string }).contentHtml ||
+          "",
+        paragraphs: item.paragraphs,
+        sampleTranslationHtml: item.sampleTranslationHtml ?? null,
+        translatedText: item.textVi,
+        serverSegments: item.segments,
+        isCompleted: item.status === "SUBMITTED" || item.status === "REVIEWED",
+        includeAllSamples: true,
+      }),
+    [item],
+  );
+
   const reviewMutation = useMutation({
-    mutationFn: (payload: { decision: "REVIEWED" | "NEEDS_REVISION"; feedback: string }) =>
-      readingTranslationsApi.reviewTranslation(item.translationId, payload),
+    mutationFn: (payload: {
+      decision: "REVIEWED" | "NEEDS_REVISION";
+      verdict: TranslationVerdict;
+      feedback: string;
+    }) => readingTranslationsApi.reviewTranslation(item.translationId, payload),
     onSuccess: async (_updated, vars) => {
       await queryClient.invalidateQueries({ queryKey: examKeys.teacherTranslationsRoot });
       await queryClient.invalidateQueries({ queryKey: teacherKeys.dashboard });
       onReviewed(
-        vars.decision === "REVIEWED"
-          ? `Đã chấm hoàn tất Passage ${partNumber} của ${studentDisplayName}.`
-          : `Đã trả lại bản dịch Passage ${partNumber} để ${studentDisplayName} chỉnh sửa.`,
+        vars.verdict === "APPROVED"
+          ? `Đã chấm Đạt cho Passage ${partNumber} của ${studentDisplayName}.`
+          : `Đã trả lại bản dịch Passage ${partNumber} để ${studentDisplayName} dịch lại.`,
       );
     },
   });
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const parsed = ReadingTranslationReviewSchema.safeParse({ decision, feedback });
+    const decision = verdict === "NEEDS_REVISION" ? "NEEDS_REVISION" : "REVIEWED";
+    const parsed = ReadingTranslationReviewSchema.safeParse({
+      decision,
+      verdict,
+      feedback,
+    });
     if (!parsed.success) {
       setFieldError(parsed.error.issues[0]?.message ?? "Nhận xét chưa hợp lệ.");
       return;
     }
     setFieldError(null);
-    reviewMutation.mutate(parsed.data);
+    reviewMutation.mutate({
+      decision,
+      verdict,
+      feedback: parsed.data.feedback,
+    });
   };
 
   return (
     <div className="space-y-4">
-      <Card as="section" aria-label="Thông tin bài dịch theo Passage" className="gap-3">
+      <Card
+        as="section"
+        aria-label="Thông tin bài dịch theo Passage"
+        className="rise-chamfer-8 gap-3 rounded-none border-[var(--border-subtle)] bg-[var(--surface-card)]"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-base font-semibold text-slate-950">
+            <p className="text-base font-semibold text-[var(--text-primary)]">
               Học viên: {studentDisplayName}
             </p>
-            <p className="text-sm text-slate-700">
+            <p className="text-sm text-[var(--text-secondary)]">
               {item.testTitle || "Đề thi"} · Passage {partNumber}: {passageTitle}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {item.submittedAt && (
+            {item.submittedAt ? (
               <MetaTag variant="neutral">
-                <Clock3 className="h-3.5 w-3.5 text-slate-600" aria-hidden={true} />
+                <Clock3 className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden={true} />
                 Nộp lúc: {formatVnDateTime(item.submittedAt)}
               </MetaTag>
-            )}
+            ) : null}
             <StatusBadge
               status={
-                item.status === "REVIEWED"
+                item.status === "REVIEWED" || item.verdict === "APPROVED"
                   ? "approved"
-                  : item.status === "NEEDS_REVISION"
+                  : item.status === "NEEDS_REVISION" || item.verdict === "NEEDS_REVISION"
                     ? "needs_revision"
                     : item.status === "DRAFT"
                       ? "draft"
@@ -312,102 +421,90 @@ function PassageTranslationReviewPane({
         </div>
       </Card>
 
-      <ReadingSplitWorkspace
-        leftLabel="Bài đọc gốc (Passage)"
-        rightLabel="Bản dịch tiếng Việt học viên"
-        leftTitle={`Passage ${partNumber}: ${passageTitle}`}
-        leftContent={
-          item.paragraphs && item.paragraphs.length > 0 ? (
-            <div className="space-y-3 text-sm leading-relaxed text-slate-800">
-              {item.paragraphs.map((p) => (
-                <p key={p.label}>
-                  <strong>[{p.label}]</strong> {p.text}
-                </p>
-              ))}
-            </div>
-          ) : (
-            <SafeHtml
-              html={
-                item.passageHtml ||
-                (item as TeacherReadingTranslationItem & { contentHtml?: string }).contentHtml ||
-                "<p>Nội dung đoạn văn đang được cập nhật...</p>"
-              }
-              lang="en"
-              preset="richText"
-            />
-          )
-        }
-        rightContent={
-          <section className="lms-card gap-3 lg:min-h-[240px]">
-            <h2 className="border-b border-[#E2E0E8] pb-2.5 text-lg font-bold text-[#17161C] dark:border-[#2B2936] dark:text-[#F5F5F5]">
-              Bản dịch tiếng Việt của học viên
-            </h2>
-            <div className="whitespace-pre-wrap rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] p-4 text-sm leading-relaxed text-[#17161C] dark:border-[#2B2936] dark:bg-[#22202B] dark:text-[#E2E0E8]">
-              {item.textVi || "(Chưa có nội dung)"}
-            </div>
-          </section>
-        }
+      <BilingualSegmentsTable
+        segments={segments}
+        passageTitle={`Passage ${partNumber}: ${passageTitle}`}
       />
 
-      <form onSubmit={handleSubmit} noValidate className="lms-card gap-4 p-6">
-        <h2 className="text-base font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+      <form
+        onSubmit={handleSubmit}
+        noValidate
+        className="rise-chamfer-8 space-y-4 border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6"
+      >
+        <h2 className="border-b border-[var(--border-subtle)] pb-3 text-base font-semibold text-[var(--text-primary)]">
           Chấm bài dịch theo Passage
         </h2>
-        {reviewMutation.isError && (
-          <div role="alert" className="rounded-[2px] border border-[#B3261E]/30 bg-[#FCE9E7] p-3 text-sm text-[#B3261E] dark:border-[#FF9389]/30 dark:bg-[#361515] dark:text-[#FF9389]">
+        {reviewMutation.isError ? (
+          <div
+            role="alert"
+            className="rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] p-3 text-sm text-[var(--semantic-error)]"
+          >
             {getFriendlyErrorMessage(reviewMutation.error)}
           </div>
-        )}
-        <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
+        ) : null}
+        <div className="grid gap-5 lg:grid-cols-[240px_1fr] lg:items-start">
           <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-[#17161C] dark:text-[#E2E0E8]">Quyết định</legend>
-            <label className="lms-choice-label">
+            <legend className="text-sm font-medium text-[var(--text-primary)]">
+              Kết luận chấm bài
+            </legend>
+            <label className="lms-choice-label rounded-none">
               <input
                 type="radio"
-                name={`v2-decision-${item.translationId}`}
-                value="REVIEWED"
-                checked={decision === "REVIEWED"}
-                onChange={() => setDecision("REVIEWED")}
+                name={`v2-verdict-${item.translationId}`}
+                value="APPROVED"
+                checked={verdict === "APPROVED"}
+                onChange={() => setVerdict("APPROVED")}
               />
-              <span className="text-sm font-medium text-[#0B6E4F] dark:text-[#5FD3A6]">
-                Đạt &amp; Hoàn tất (REVIEWED)
-              </span>
+              <span className="text-sm font-medium text-[var(--semantic-pass)]">Đạt</span>
             </label>
-            <label className="lms-choice-label">
+            <label className="lms-choice-label rounded-none">
               <input
                 type="radio"
-                name={`v2-decision-${item.translationId}`}
+                name={`v2-verdict-${item.translationId}`}
                 value="NEEDS_REVISION"
-                checked={decision === "NEEDS_REVISION"}
-                onChange={() => setDecision("NEEDS_REVISION")}
+                checked={verdict === "NEEDS_REVISION"}
+                onChange={() => setVerdict("NEEDS_REVISION")}
               />
-              <span className="text-sm font-medium text-[#855400] dark:text-[#F2BD55]">
-                Yêu cầu sửa thêm
+              <span className="text-sm font-medium text-[var(--semantic-warn)]">
+                Cần dịch lại
               </span>
             </label>
           </fieldset>
 
           <div className="space-y-3">
-            <label htmlFor="v2-tr-feedback" className="block text-sm font-medium text-[#17161C] dark:text-[#E2E0E8]">
-              Nhận xét cho học viên <span className="text-[#B3261E] dark:text-[#FF9389]">*</span>
-            </label>
-            <textarea
-              id="v2-tr-feedback"
-              rows={3}
-              value={feedback}
-              onChange={(e) => {
-                setFeedback(e.target.value);
-                setFieldError(null);
-              }}
-              className="lms-input min-h-[96px] text-sm"
-            />
-            {fieldError && (
-              <p className="text-xs font-medium text-[#B3261E] dark:text-[#FF9389]">{fieldError}</p>
-            )}
+            <div>
+              <label
+                htmlFor={`v2-tr-feedback-${item.translationId}`}
+                className="block text-sm font-medium text-[var(--text-primary)]"
+              >
+                Nhận xét cho học viên{" "}
+                <span className="text-xs font-normal text-[var(--text-muted)]">(tùy chọn)</span>
+              </label>
+              <textarea
+                id={`v2-tr-feedback-${item.translationId}`}
+                rows={3}
+                value={feedback}
+                onChange={(e) => {
+                  setFeedback(e.target.value);
+                  setFieldError(null);
+                }}
+                placeholder="Ghi chú sửa lỗi từ vựng, cấu trúc câu hoặc đoạn cần dịch lại..."
+                className="lms-input mt-1.5 min-h-[96px] rounded-none text-sm"
+              />
+              {fieldError ? (
+                <p className="mt-1 text-xs font-medium text-[var(--semantic-error)]">
+                  {fieldError}
+                </p>
+              ) : null}
+            </div>
             <div className="flex justify-end">
               <Button type="submit" variant="primary" disabled={reviewMutation.isPending}>
-                <CheckCircle2 className="h-4 w-4" aria-hidden={true} />
-                {reviewMutation.isPending ? "Đang lưu..." : "Lưu nhận xét Passage"}
+                {verdict === "APPROVED" ? (
+                  <CheckCircle2 className="h-4 w-4" aria-hidden={true} />
+                ) : (
+                  <RotateCcw className="h-4 w-4" aria-hidden={true} />
+                )}
+                {reviewMutation.isPending ? "Đang lưu..." : "Gửi kết quả chấm dịch"}
               </Button>
             </div>
           </div>
@@ -444,10 +541,20 @@ export default function TeacherTranslationsPage() {
       }),
   });
 
-  const passageItems = useMemo(
-    () => passageQueueQuery.data?.items ?? [],
-    [passageQueueQuery.data?.items],
-  );
+  const passageItems = useMemo(() => {
+    const raw = passageQueueQuery.data?.items ?? [];
+    if (filter === "pending") {
+      return raw.filter((p) => p.status === "SUBMITTED");
+    }
+    return raw.filter(
+      (p) =>
+        p.status === "REVIEWED" ||
+        p.status === "NEEDS_REVISION" ||
+        Boolean(p.verdict) ||
+        Boolean(p.reviewedAt),
+    );
+  }, [passageQueueQuery.data?.items, filter]);
+
   const activePassageItem =
     passageItems.find((p) => p.translationId === selectedPassageTransId) ??
     passageItems[0] ??
@@ -458,7 +565,12 @@ export default function TeacherTranslationsPage() {
     () =>
       filter === "pending"
         ? allItems.filter((item) => item.workspace.status === "submitted")
-        : allItems,
+        : allItems.filter(
+            (item) =>
+              item.workspace.status === "approved" ||
+              item.workspace.status === "reviewed" ||
+              item.workspace.status === "needs_revision",
+          ),
     [allItems, filter],
   );
 
@@ -483,17 +595,17 @@ export default function TeacherTranslationsPage() {
       <PageHeader
         lead="Chấm bài dịch"
         title="Reading"
-        subtitle="Đối chiếu đoạn văn gốc và bản dịch tiếng Việt của học viên đạt ngưỡng Reading (>=70%)."
+        subtitle="Đối chiếu từng đoạn song ngữ A–B–C giữa văn bản gốc và bản dịch tiếng Việt của học viên."
         actions={
-          <div className="inline-flex h-11 items-center rounded-[2px] border border-[#E2E0E8] bg-[#F5F5F5] p-1 text-xs font-semibold dark:border-[#2B2936] dark:bg-[#22202B]">
+          <div className="inline-flex h-11 items-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] p-1 text-xs font-semibold">
             <button
               type="button"
               onClick={() => setManualSourceMode("course")}
               className={cn(
-                "h-9 rounded-[2px] px-3 transition-colors",
+                "h-9 rounded-none px-3 transition-colors",
                 sourceMode === "course"
-                  ? "bg-white text-[#3A22C4] dark:bg-[#17161C] dark:text-[#A998FF]"
-                  : "text-[#66636F] hover:text-[#17161C] dark:text-[#A39FB0] dark:hover:text-[#F5F5F5]",
+                  ? "bg-[var(--surface-card)] text-[var(--accent-primary)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
               )}
             >
               Theo Bài tập khóa học ({visibleItems.length})
@@ -503,10 +615,10 @@ export default function TeacherTranslationsPage() {
               data-testid="switch-v2-passage-translations"
               onClick={() => setManualSourceMode("passage")}
               className={cn(
-                "h-9 rounded-[2px] px-3 transition-colors",
+                "h-9 rounded-none px-3 transition-colors",
                 sourceMode === "passage"
-                  ? "bg-white text-[#3A22C4] dark:bg-[#17161C] dark:text-[#A998FF]"
-                  : "text-[#66636F] hover:text-[#17161C] dark:text-[#A39FB0] dark:hover:text-[#F5F5F5]",
+                  ? "bg-[var(--surface-card)] text-[var(--accent-primary)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
               )}
             >
               Theo Passage IELTS v2 ({passageItems.length})
@@ -522,21 +634,23 @@ export default function TeacherTranslationsPage() {
             ariaLabel="Lọc hàng chờ bài dịch"
             items={FILTER_TABS}
             value={filter}
-            onChange={setFilter}
+            onChange={(next) => {
+              setFilter(next);
+              setSelectedSaId(null);
+              setSelectedPassageTransId(null);
+            }}
           />
         }
       >
         {activeQueueCount > 0 ? (
-          <MetaTag variant="neutral">
-            Hàng chờ: {activeQueueCount} bài dịch
-          </MetaTag>
+          <MetaTag variant="neutral">Hàng chờ: {activeQueueCount} bài dịch</MetaTag>
         ) : null}
       </Toolbar>
 
       {bannerFeedback ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-[2px] border border-[#0B6E4F]/30 bg-[#E3F3EC] px-4 py-3 text-sm font-medium text-[#0B6E4F] dark:border-[#5FD3A6]/30 dark:bg-[#0E2E24] dark:text-[#5FD3A6]"
+          className="flex items-center gap-2 rounded-none border border-[var(--semantic-pass)]/30 bg-[var(--semantic-pass-bg)] px-4 py-3 text-sm font-medium text-[var(--semantic-pass)]"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden={true} />
           <span>{bannerFeedback}</span>
@@ -556,62 +670,72 @@ export default function TeacherTranslationsPage() {
             }
             onRetry={() => void passageQueueQuery.refetch()}
             loadingLabel="Đang tải hàng chờ dịch Passage..."
-            emptyTitle="Chưa có bài dịch Passage nào"
-            emptyDescription="Các bản dịch được học viên nộp từ thư viện đề IELTS v2 sau khi đạt ≥ 70% sẽ hiển thị tại đây."
+            emptyTitle={
+              filter === "pending"
+                ? "Chưa có bài dịch Passage nào chờ chấm"
+                : "Chưa có bài dịch Passage nào đã chấm"
+            }
+            emptyDescription="Các bản dịch được học viên nộp từ thư viện đề IELTS v2 hoặc mục tiêu dịch hằng ngày sẽ hiển thị tại đây."
           >
-            <div className="space-y-4">
-              {passageItems.length > 1 ? (
-                <ul className="lms-queue-grid list-none p-0">
-                  {passageItems.map((entry) => {
-                    const isSelected =
-                      activePassageItem?.translationId === entry.translationId;
-                    return (
-                      <li key={entry.translationId} className="flex">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedPassageTransId(entry.translationId)}
-                          className={cn(
-                            "flex w-full flex-col gap-1.5 rounded-[2px] border p-4 text-left transition-colors",
-                            isSelected
-                              ? "border-[#5538EE] bg-[#ECE9FD]/75 ring-1 ring-[#5538EE] dark:border-[#A998FF] dark:bg-[#231C4A]/70 dark:ring-[#A998FF]"
-                              : "border-[#E2E0E8] bg-white hover:border-[#C9C7D1] hover:bg-[#F5F5F5] dark:border-[#2B2936] dark:bg-[#17161C] dark:hover:bg-[#22202B]",
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">
-                              {entry.studentName || "Học viên"}
-                            </span>
-                            <StatusBadge
-                              status={
-                                entry.status === "REVIEWED"
-                                  ? "approved"
-                                  : entry.status === "NEEDS_REVISION"
-                                    ? "needs_revision"
-                                    : entry.status === "DRAFT"
-                                      ? "draft"
-                                      : "submitted"
-                              }
-                            />
-                          </div>
-                          <p className="text-xs font-medium text-[#47454F] dark:text-[#C9C7D1]">
-                            {entry.testTitle || "Đề thi"} · Passage {entry.partNumber || 1}
-                          </p>
-                          <p className="truncate text-xs text-[#47454F] dark:text-[#C9C7D1]">
-                            {entry.passageTitle || `Passage ${entry.partNumber || 1}`}
-                          </p>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-              {activePassageItem ? (
-                <PassageTranslationReviewPane
-                  key={activePassageItem.translationId}
-                  item={activePassageItem}
-                  onReviewed={(msg) => setBannerFeedback(msg)}
-                />
-              ) : null}
+            <div className="grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)] lg:items-start">
+              <ul
+                aria-label="Hàng chờ bài dịch Passage"
+                className="flex max-h-[75vh] list-none flex-col gap-2 overflow-y-auto p-0"
+              >
+                {passageItems.map((entry) => {
+                  const isSelected =
+                    activePassageItem?.translationId === entry.translationId;
+                  return (
+                    <li key={entry.translationId}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPassageTransId(entry.translationId)}
+                        aria-pressed={isSelected}
+                        className={cn(
+                          "flex w-full flex-col gap-1.5 rounded-none border p-3.5 text-left transition-colors",
+                          isSelected
+                            ? "border-[var(--brand-primary)] bg-[var(--surface-muted)]"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-card)] hover:border-[var(--border-input)] hover:bg-[var(--surface-page)]",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                            {entry.studentName || "Học viên"}
+                          </span>
+                          <StatusBadge
+                            status={
+                              entry.status === "REVIEWED" || entry.verdict === "APPROVED"
+                                ? "approved"
+                                : entry.status === "NEEDS_REVISION" ||
+                                    entry.verdict === "NEEDS_REVISION"
+                                  ? "needs_revision"
+                                  : entry.status === "DRAFT"
+                                    ? "draft"
+                                    : "submitted"
+                            }
+                          />
+                        </div>
+                        <p className="truncate text-xs font-medium text-[var(--text-secondary)]">
+                          {entry.testTitle || "Đề thi"} · Passage {entry.partNumber || 1}
+                        </p>
+                        <p className="truncate text-xs text-[var(--text-muted)]">
+                          {entry.passageTitle || `Passage ${entry.partNumber || 1}`}
+                        </p>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <div className="min-w-0">
+                {activePassageItem ? (
+                  <PassageTranslationReviewPane
+                    key={`${activePassageItem.translationId}-${activePassageItem.status}-${activePassageItem.verdict ?? ""}`}
+                    item={activePassageItem}
+                    onReviewed={(msg) => setBannerFeedback(msg)}
+                  />
+                ) : null}
+              </div>
             </div>
           </QueryState>
         ) : (
@@ -623,44 +747,43 @@ export default function TeacherTranslationsPage() {
             onRetry={() => void query.refetch()}
             loadingLabel="Đang tải danh sách bài dịch..."
             emptyTitle={
-              filter === "pending" ? "Chưa có bài dịch nào chờ chấm" : "Chưa có bài dịch nào"
+              filter === "pending"
+                ? "Chưa có bài dịch nào chờ chấm"
+                : "Chưa có bài dịch nào đã chấm"
             }
-            emptyDescription="Các bản dịch được học viên nộp sau khi đạt >=70% bài Reading sẽ xuất hiện tại đây."
+            emptyDescription="Các bản dịch được học viên nộp sau khi hoàn thành Reading sẽ xuất hiện tại đây."
           >
-          <div className="space-y-4">
-            {visibleItems.length > 1 ? (
+            <div className="grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)] lg:items-start">
               <ul
                 aria-label="Danh sách bài dịch trong hàng chờ"
-                className="lms-queue-grid list-none p-0"
+                className="flex max-h-[75vh] list-none flex-col gap-2 overflow-y-auto p-0"
               >
                 {visibleItems.map((entry) => {
                   const isSelected =
                     activeItem?.summary.studentAssignmentId === entry.summary.studentAssignmentId;
                   return (
-                    <li key={entry.workspace.translationId} className="flex">
+                    <li key={entry.workspace.translationId}>
                       <button
                         type="button"
-                        onClick={() =>
-                          setSelectedSaId(entry.summary.studentAssignmentId)
-                        }
+                        onClick={() => setSelectedSaId(entry.summary.studentAssignmentId)}
                         aria-pressed={isSelected}
                         className={cn(
-                          "flex w-full flex-col gap-1.5 rounded-[2px] border p-4 text-left transition-colors",
+                          "flex w-full flex-col gap-1.5 rounded-none border p-3.5 text-left transition-colors",
                           isSelected
-                            ? "border-[#5538EE] bg-[#ECE9FD]/75 ring-1 ring-[#5538EE] dark:border-[#A998FF] dark:bg-[#231C4A]/70 dark:ring-[#A998FF]"
-                            : "border-[#E2E0E8] bg-white hover:border-[#C9C7D1] hover:bg-[#F5F5F5] dark:border-[#2B2936] dark:bg-[#17161C] dark:hover:bg-[#22202B]",
+                            ? "border-[var(--brand-primary)] bg-[var(--surface-muted)]"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-card)] hover:border-[var(--border-input)] hover:bg-[var(--surface-page)]",
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-[#17161C] dark:text-[#F5F5F5]">
+                          <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
                             {entry.summary.studentName ?? entry.summary.studentId}
                           </span>
                           <StatusBadge status={entry.workspace.status} />
                         </div>
-                        <p className="text-xs font-medium text-[#47454F] dark:text-[#C9C7D1]">
+                        <p className="truncate text-xs font-medium text-[var(--text-secondary)]">
                           {entry.summary.title}
                         </p>
-                        <p className="truncate text-xs text-[#47454F] dark:text-[#C9C7D1]">
+                        <p className="truncate text-xs text-[var(--text-muted)]">
                           {entry.workspace.passageTitle}
                         </p>
                       </button>
@@ -668,17 +791,18 @@ export default function TeacherTranslationsPage() {
                   );
                 })}
               </ul>
-            ) : null}
 
-            {activeItem ? (
-              <TranslationReviewPane
-                key={`${activeItem.workspace.translationId}-${activeItem.workspace.status}`}
-                item={activeItem}
-                onReviewed={(msg) => setBannerFeedback(msg)}
-              />
-            ) : null}
-          </div>
-        </QueryState>
+              <div className="min-w-0">
+                {activeItem ? (
+                  <TranslationReviewPane
+                    key={`${activeItem.workspace.translationId}-${activeItem.workspace.status}`}
+                    item={activeItem}
+                    onReviewed={(msg) => setBannerFeedback(msg)}
+                  />
+                ) : null}
+              </div>
+            </div>
+          </QueryState>
         )}
       </TabPanel>
     </div>

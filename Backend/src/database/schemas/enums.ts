@@ -95,6 +95,11 @@ export enum TranslationSubmissionStatus {
   REVIEWED = 'reviewed',
 }
 
+export enum TranslationVerdict {
+  APPROVED = 'APPROVED',
+  NEEDS_REVISION = 'NEEDS_REVISION',
+}
+
 export enum ExtensionRequestStatus {
   PENDING = 'pending',
   APPROVED = 'approved',

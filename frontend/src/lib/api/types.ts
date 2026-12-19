@@ -630,6 +630,17 @@ export type TranslationStatus =
   | "needs_revision"
   | "approved";
 
+export type TranslationVerdict = "APPROVED" | "NEEDS_REVISION";
+
+export interface TranslationSegment {
+  key: string;
+  sourceHtml: string;
+  translatedText: string;
+  sampleHtml?: string;
+  status: "DRAFT" | "SUBMITTED";
+  submittedAt?: string;
+}
+
 export interface TranslationWorkspace {
   translationId: string;
   studentAssignmentId: string;
@@ -640,11 +651,13 @@ export interface TranslationWorkspace {
   passageHtml: string;
   passages?: AssignmentReadingPassageContext[];
   passageVocabs?: PassageVocabItem[];
+  segments?: TranslationSegment[];
   draftText: string;
   minTranslationWords?: number;
   sampleTranslationUnlocked?: boolean;
   sampleTranslationHtml?: string | null;
   status: TranslationStatus;
+  verdict?: TranslationVerdict;
   teacherFeedback?: string;
   submittedAt?: string;
   reviewedAt?: string;
@@ -660,6 +673,7 @@ export interface SubmitTranslationRequest {
 
 export interface ReviewTranslationRequest {
   decision: "approved" | "needs_revision";
+  verdict?: TranslationVerdict;
   feedback?: string;
 }
 
@@ -1546,6 +1560,7 @@ export interface ReadingTranslationPassageEligibility {
   partNumber: number;
   passageTitle: string;
   eligible: boolean;
+  isRetranslationGoal?: boolean;
   unlockedByAttemptId?: string | null;
   unlockedAt?: string | null;
   status: ReadingTranslationEligibilityStatus;
@@ -1572,8 +1587,11 @@ export interface ReadingTranslationDetail {
   passageTitle: string;
   passageHtml: string;
   paragraphs?: ExamPassageParagraph[];
+  segments?: TranslationSegment[];
   unlocked?: boolean;
+  isRetranslationGoal?: boolean;
   status: ReadingTranslationEligibilityStatus;
+  verdict?: TranslationVerdict;
   revision: number;
   textVi: string;
   minTranslationWords?: number;
@@ -1591,7 +1609,9 @@ export interface SaveReadingTranslationDraftRequest {
   testId?: string;
   studentAssignmentId?: string;
   exerciseVersion?: number;
-  textVi: string;
+  textVi?: string;
+  segmentKey?: string;
+  segments?: Array<{ key: string; translatedText: string }>;
   revision: number;
 }
 
@@ -1599,7 +1619,9 @@ export interface SubmitReadingTranslationRequest {
   testId?: string;
   studentAssignmentId?: string;
   exerciseVersion?: number;
-  textVi: string;
+  textVi?: string;
+  segmentKey?: string;
+  segments?: Array<{ key: string; translatedText: string }>;
   revision?: number;
 }
 
@@ -1614,8 +1636,11 @@ export interface TeacherReadingTranslationItem {
   partNumber: number;
   passageTitle: string;
   passageHtml: string;
+  sampleTranslationHtml?: string | null;
   paragraphs?: ExamPassageParagraph[];
+  segments?: TranslationSegment[];
   status: "SUBMITTED" | "REVIEWED" | "NEEDS_REVISION" | "DRAFT";
+  verdict?: TranslationVerdict;
   textVi: string;
   teacherFeedback?: string | null;
   reviewedBy?: string | null;
@@ -1628,7 +1653,8 @@ export interface TeacherReadingTranslationItem {
 
 export interface ReviewReadingTranslationRequest {
   decision: "REVIEWED" | "NEEDS_REVISION";
-  feedback: string;
+  verdict?: TranslationVerdict;
+  feedback?: string;
 }
 
 export interface ValidateExamTestIssue {
@@ -1801,6 +1827,13 @@ export interface UserVocabSourceFilter {
   count: number;
 }
 
+export interface UserVocabNotebookSummary {
+  totalCount: number;
+  learningCount: number;
+  masteredCount: number;
+  savedTodayCount: number;
+}
+
 export interface UserVocabNotebookListResponse {
   items: UserVocabNotebookEntry[];
   total: number;
@@ -1812,6 +1845,7 @@ export interface UserVocabNotebookListResponse {
     learningCount: number;
     masteredCount: number;
   };
+  summary?: UserVocabNotebookSummary;
   sources: UserVocabSourceFilter[];
 }
 

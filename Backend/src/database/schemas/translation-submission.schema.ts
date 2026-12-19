@@ -1,6 +1,42 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
-import { TranslationSubmissionStatus } from './enums';
+import { TranslationSubmissionStatus, TranslationVerdict } from './enums';
+
+export { TranslationVerdict };
+
+export interface TranslationSegmentRecord {
+  key: string;
+  sourceHtml: string;
+  translatedText: string;
+  sampleHtml?: string;
+  status: 'DRAFT' | 'SUBMITTED';
+  submittedAt?: Date | string;
+}
+
+@Schema({ _id: false })
+export class TranslationSegmentSubdoc {
+  @Prop({ required: true })
+  key: string;
+
+  @Prop({ default: '' })
+  sourceHtml: string;
+
+  @Prop({ default: '' })
+  translatedText: string;
+
+  @Prop({ required: false })
+  sampleHtml?: string;
+
+  @Prop({ type: String, enum: ['DRAFT', 'SUBMITTED'], default: 'DRAFT' })
+  status: 'DRAFT' | 'SUBMITTED';
+
+  @Prop({ required: false })
+  submittedAt?: Date;
+}
+
+export const TranslationSegmentSubdocSchema = SchemaFactory.createForClass(
+  TranslationSegmentSubdoc,
+);
 
 export type TranslationSubmissionDocument = TranslationSubmission & Document;
 
@@ -33,12 +69,22 @@ export class TranslationSubmission {
   @Prop({ required: true })
   translatedText: string;
 
+  @Prop({ type: [TranslationSegmentSubdocSchema], default: [] })
+  segments?: TranslationSegmentRecord[];
+
   @Prop({
     type: String,
     enum: Object.values(TranslationSubmissionStatus),
     default: TranslationSubmissionStatus.DRAFT,
   })
   status: TranslationSubmissionStatus;
+
+  @Prop({
+    type: String,
+    enum: Object.values(TranslationVerdict),
+    required: false,
+  })
+  verdict?: TranslationVerdict;
 
   @Prop()
   submittedAt?: Date;

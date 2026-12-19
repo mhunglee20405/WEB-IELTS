@@ -1,11 +1,19 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import * as NextNavigation from "next/navigation";
 import { useParams, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, BookOpenCheck, CheckCircle2, Lock, Save, Send } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BookOpenCheck,
+  CheckCircle2,
+  Lock,
+  Save,
+  Send,
+} from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import {
   ReadingAnnotationPopover,
@@ -25,6 +33,11 @@ import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
 import { tokenStore } from "@/lib/api/token-store";
 import { countWords } from "@/lib/exam/question-meta";
+import {
+  buildClientTranslationSegments,
+  joinClientSegmentsText,
+} from "@/lib/exam/translation-segments";
+import { formatVnDateTime } from "@/lib/time/vn-time";
 import { cn } from "@/lib/utils/cn";
 
 function resolveCurrentUserId(
@@ -53,7 +66,7 @@ export default function StudentReadingTranslationWorkspacePage() {
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-sm text-slate-600" role="status">
+        <div className="p-6 text-sm text-[var(--text-muted)]" role="status">
           Đang tải không gian dịch bài đọc...
         </div>
       }
@@ -90,6 +103,8 @@ function StudentReadingTranslationWorkspaceInner({
       return {};
     }
   });
+  const [segmentDraftsByKey, setSegmentDraftsByKey] = useState<Record<string, string>>({});
+  const [submittingSegmentKey, setSubmittingSegmentKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [vocabDrawerOpen, setVocabDrawerOpen] = useState(false);
@@ -133,8 +148,27 @@ function StudentReadingTranslationWorkspaceInner({
   });
 
   const detail = detailQuery.data;
+  const isNeedsRevision = detail?.verdict === "NEEDS_REVISION";
   const isLockedSubmitted =
-    detail?.status === "SUBMITTED" || detail?.status === "REVIEWED";
+    !isNeedsRevision &&
+    (detail?.status === "SUBMITTED" || detail?.status === "REVIEWED");
+
+  const resolvedSegments = useMemo(() => {
+    if (!detail) return [];
+    const isCompleted =
+      detail.status === "SUBMITTED" || detail.status === "REVIEWED";
+    return buildClientTranslationSegments({
+      passageHtml: detail.passageHtml,
+      paragraphs: detail.paragraphs,
+      translatedText: detail.textVi,
+      sampleTranslationHtml: detail.sampleTranslationHtml ?? null,
+      serverSegments: detail.segments,
+      isCompleted,
+    });
+  }, [detail]);
+
+  const useParagraphBilingualMode =
+    resolvedSegments.length > 1 || Boolean(detail?.isRetranslationGoal);
 
   const persistedLocalDraft = (() => {
     if (Object.prototype.hasOwnProperty.call(draftByKey, localDraftKey)) {
@@ -149,9 +183,23 @@ function StudentReadingTranslationWorkspaceInner({
     }
   })();
 
-  const textVi = isLockedSubmitted
-    ? (detail?.textVi ?? "")
-    : (persistedLocalDraft ?? detail?.textVi ?? "");
+  const getSegmentValue = (segKey: string, fallbackText: string): string => {
+    if (Object.prototype.hasOwnProperty.call(segmentDraftsByKey, segKey)) {
+      return segmentDraftsByKey[segKey] ?? "";
+    }
+    return fallbackText;
+  };
+
+  const segmentsPayload = resolvedSegments.map((seg) => ({
+    key: seg.key,
+    translatedText: getSegmentValue(seg.key, seg.translatedText),
+  }));
+
+  const textVi = useParagraphBilingualMode
+    ? joinClientSegmentsText(segmentsPayload)
+    : isLockedSubmitted
+      ? (detail?.textVi ?? "")
+      : (persistedLocalDraft ?? detail?.textVi ?? "");
 
   const clearLocalDraft = () => {
     setDraftByKey((prev) => {
@@ -159,6 +207,7 @@ function StudentReadingTranslationWorkspaceInner({
       delete next[localDraftKey];
       return next;
     });
+    setSegmentDraftsByKey({});
     if (typeof window !== "undefined") {
       try {
         window.localStorage.removeItem(localDraftKey);
@@ -181,8 +230,9 @@ function StudentReadingTranslationWorkspaceInner({
 
   const hasUnsavedChanges =
     !isLockedSubmitted &&
-    persistedLocalDraft !== undefined &&
-    persistedLocalDraft !== (detail?.textVi ?? "");
+    (useParagraphBilingualMode
+      ? Object.keys(segmentDraftsByKey).length > 0
+      : persistedLocalDraft !== undefined && persistedLocalDraft !== (detail?.textVi ?? ""));
 
   useEffect(() => {
     if (!hasUnsavedChanges || typeof window === "undefined") return;
@@ -204,6 +254,7 @@ function StudentReadingTranslationWorkspaceInner({
         testId,
         ...(studentAssignmentId ? { studentAssignmentId } : {}),
         textVi,
+        ...(useParagraphBilingualMode ? { segments: segmentsPayload } : {}),
         revision: detail?.revision ?? 1,
       }),
     onMutate: () => {
@@ -229,19 +280,39 @@ function StudentReadingTranslationWorkspaceInner({
   });
 
   const submitMutation = useMutation({
-    mutationFn: () =>
-      readingTranslationsApi.submit(passageId, {
+    mutationFn: (opts?: { segmentKey?: string }) => {
+      const segKey = opts?.segmentKey;
+      setSubmittingSegmentKey(segKey ?? null);
+      const singleSegText = segKey
+        ? (segmentsPayload.find((s) => s.key === segKey)?.translatedText ?? "")
+        : textVi;
+      return readingTranslationsApi.submit(passageId, {
         testId,
         ...(studentAssignmentId ? { studentAssignmentId } : {}),
-        textVi,
+        textVi: singleSegText,
+        ...(segKey ? { segmentKey: segKey } : {}),
+        ...(useParagraphBilingualMode ? { segments: segmentsPayload } : {}),
         revision: detail?.revision,
-      }),
+      });
+    },
     onMutate: () => {
       setNotice(null);
       setErrorMessage(null);
     },
-    onSuccess: (updated) => {
-      clearLocalDraft();
+    onSuccess: (updated, opts) => {
+      if (opts?.segmentKey) {
+        setSegmentDraftsByKey((prev) => {
+          const next = { ...prev };
+          delete next[opts.segmentKey!];
+          return next;
+        });
+        setNotice(
+          `Đã nộp Đoạn ${opts.segmentKey}! Bản dịch mẫu tham khảo cho đoạn ${opts.segmentKey} đã được mở khóa ngay.`,
+        );
+      } else {
+        clearLocalDraft();
+        setNotice("Đã hoàn thành bài dịch! Bài dịch mẫu tham khảo đã được mở khóa ngay bên dưới.");
+      }
       queryClient.setQueryData(
         examKeys.translationPassage(passageId, testId, studentAssignmentId),
         updated,
@@ -250,12 +321,12 @@ function StudentReadingTranslationWorkspaceInner({
         queryKey: examKeys.translationEligibility(testId, studentAssignmentId),
       });
       setErrorMessage(null);
-      setNotice("Đã hoàn thành bài dịch! Bài dịch mẫu tham khảo đã được mở khóa bên dưới.");
     },
     onError: (err) => {
       setNotice(null);
       setErrorMessage(getFriendlyErrorMessage(err));
     },
+    onSettled: () => setSubmittingSegmentKey(null),
   });
 
   const is403Locked =
@@ -263,29 +334,36 @@ function StudentReadingTranslationWorkspaceInner({
   const isLocked =
     is403Locked || detail?.status === "LOCKED" || detail?.unlocked === false;
 
+  const isFullSampleUnlocked = Boolean(
+    detail &&
+      (detail.status === "SUBMITTED" ||
+        detail.status === "REVIEWED" ||
+        (detail.sampleTranslationUnlocked && Boolean(detail.sampleTranslationHtml))),
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           href={`/student/practice/${encodeURIComponent(testId)}`}
-          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-muted)]"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           Quay lại đề Reading
         </Link>
       </div>
 
       <PageHeader
-        title="Không gian dịch bài đọc IELTS Reading"
-        subtitle="Hoàn thiện bản dịch tiếng Việt cho các Passage đã đạt yêu cầu."
+        lead="Dịch song ngữ"
+        title="A–B–C"
+        subtitle="Hoàn thiện bản dịch tiếng Việt theo từng đoạn. Bản dịch mẫu tham khảo mở khóa ngay khi bạn nộp bài."
       />
 
-      {/* Dynamic Multi-Passage Selector from Backend Eligibility */}
-      {eligibilityQuery.data && (
+      {eligibilityQuery.data ? (
         <div
           role="navigation"
           aria-label="Chọn Passage dịch"
-          className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-3"
+          className="flex flex-wrap gap-2 border border-[var(--border-subtle)] bg-[var(--surface-card)] p-3"
         >
           {eligibilityQuery.data.passages.map((p) => {
             const active = p.passageId === passageId;
@@ -294,13 +372,18 @@ function StudentReadingTranslationWorkspaceInner({
                 key={p.passageId}
                 href={`/student/reading/${encodeURIComponent(testId)}/translate/${encodeURIComponent(p.passageId)}${studentAssignmentId ? `?studentAssignmentId=${encodeURIComponent(studentAssignmentId)}` : ""}`}
                 className={cn(
-                  "inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
+                  "inline-flex min-h-10 items-center gap-2 rounded-none border px-3 py-1.5 text-xs font-semibold transition-colors",
                   active
-                    ? "border-blue-600 bg-blue-600 text-white"
-                    : "border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100",
+                    ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-page)] text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
                 )}
               >
                 <span>Passage {p.partNumber}</span>
+                {p.isRetranslationGoal ? (
+                  <span className="rounded-none bg-[var(--semantic-info-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--semantic-info)]">
+                    Mục tiêu ngày
+                  </span>
+                ) : null}
                 <Badge variant={active ? "neutral" : p.status === "REVIEWED" ? "success" : "info"}>
                   {p.status}
                 </Badge>
@@ -310,29 +393,29 @@ function StudentReadingTranslationWorkspaceInner({
                 key={p.passageId}
                 aria-disabled="true"
                 title={p.lockReason ?? "Chưa đạt ngưỡng mở khóa dịch"}
-                className="inline-flex min-h-10 cursor-not-allowed items-center gap-2 rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-500"
+                className="inline-flex min-h-10 cursor-not-allowed items-center gap-2 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)]"
               >
-                <Lock className="h-3.5 w-3.5" />
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Passage {p.partNumber} (Khóa)</span>
               </span>
             );
           })}
         </div>
-      )}
+      ) : null}
 
       {isLocked ? (
-        <Card className="border-amber-200 bg-amber-50/50 text-center">
+        <Card className="rise-chamfer-16 rounded-none border-[var(--semantic-warn)]/40 bg-[var(--semantic-warn-bg)] text-center">
           <div className="mx-auto flex max-w-md flex-col items-center py-6">
-            <Lock className="h-9 w-9 text-amber-600" />
-            <h2 className="mt-3 text-base font-bold text-slate-900">
+            <Lock className="h-9 w-9 text-[var(--semantic-warn)]" aria-hidden="true" />
+            <h2 className="mt-3 text-base font-bold text-[var(--text-primary)]">
               Passage này chưa được mở khóa luyện dịch
             </h2>
-            <p className="mt-1.5 text-sm text-slate-700">
-              Bạn cần đạt ngưỡng yêu cầu của Passage này hoặc Full Test để mở khóa trình biên tập dịch.
+            <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
+              Bạn cần đạt ngưỡng yêu cầu của Passage này hoặc được giao mục tiêu dịch hằng ngày.
             </p>
             <Link
               href={`/student/practice/${encodeURIComponent(testId)}`}
-              className="mt-4 inline-flex min-h-10 items-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+              className="mt-4 inline-flex min-h-10 items-center rounded-none bg-[var(--brand-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
             >
               Luyện bài Reading ngay
             </Link>
@@ -348,67 +431,85 @@ function StudentReadingTranslationWorkspaceInner({
           emptyDescription="Passage không tồn tại trong hệ thống."
           onRetry={() => void detailQuery.refetch()}
         >
-          {detail && (
-            <div className="grid gap-5 lg:grid-cols-2">
-              {/* Left: Source Reading Passage */}
-              <Card className="space-y-4 lg:max-h-[75vh] lg:overflow-y-auto">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div>
-                    <p className="text-xs font-bold text-blue-700 uppercase">
-                      Passage {detail.partNumber} — Văn bản gốc
-                    </p>
-                    <h2 className="text-base font-bold text-slate-900">
-                      {detail.passageTitle}
-                    </h2>
-                  </div>
+          {detail ? (
+            <div className="space-y-5">
+              {/* Header Toolbar with Vocab & Annotation controls */}
+              <Card className="rise-chamfer-8 flex flex-wrap items-center justify-between gap-3 rounded-none border-[var(--border-subtle)] bg-[var(--surface-card)] p-4">
+                <div className="space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <ReadingAnnotationToolbarControls
-                      notes={ann.notes}
-                      highlightCount={ann.highlightCount}
-                      onOpenNote={ann.openNoteEditorById}
-                      onRemoveNote={ann.removeAnnotation}
-                      onClearHighlights={ann.clearHighlightsOnly}
-                    />
-                    <ReadingVocabToolbarButton
-                      passageId={passageId}
-                      enabled
-                      onClick={() => setVocabDrawerOpen(true)}
-                    />
-                    <Badge variant="neutral">Bản dịch #{detail.revision}</Badge>
+                    <span className="text-xs font-bold text-[var(--accent-primary)] uppercase">
+                      Passage {detail.partNumber}
+                    </span>
+                    {detail.isRetranslationGoal ? (
+                      <Badge variant="info">Mục tiêu dịch hằng ngày</Badge>
+                    ) : null}
+                    <Badge variant={isLockedSubmitted ? "success" : isNeedsRevision ? "warning" : "neutral"}>
+                      {isLockedSubmitted
+                        ? "Đã hoàn thành"
+                        : isNeedsRevision
+                          ? "Cần dịch lại"
+                          : "Đang dịch"}
+                    </Badge>
                   </div>
+                  <h2 className="text-base font-bold text-[var(--text-primary)]">
+                    {detail.passageTitle}
+                  </h2>
                 </div>
 
-                <div
-                  data-reading-passage-id={passageId}
-                  ref={passageRef}
-                  onMouseUp={ann.captureSelection}
-                  onTouchEnd={ann.captureSelection}
-                  onClick={ann.handlePassageClick}
-                  className="select-text"
-                >
-                  {detail.paragraphs && detail.paragraphs.length > 0 ? (
-                    <div className="font-reading reading-measure space-y-4">
-                      {detail.paragraphs.map((p) => (
-                        <div key={p.label} className="flex items-start gap-2.5">
-                          <span
-                            data-ielts-ignore-selection="true"
-                            className="mt-1 inline-flex h-6 min-w-6 shrink-0 select-none items-center justify-center rounded-xs border border-black/10 bg-[#F5F5F5] px-1.5 font-sans text-xs font-bold text-[#0A0A0A] dark:border-white/15 dark:bg-[#1C1C1C] dark:text-white"
-                          >
-                            {p.label}
-                          </span>
-                          <p className="flex-1">{p.text}</p>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <SafeHtml
-                      html={detail.passageHtml}
-                      preset="richText"
-                      className="font-reading reading-measure"
-                    />
-                  )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <ReadingAnnotationToolbarControls
+                    notes={ann.notes}
+                    highlightCount={ann.highlightCount}
+                    onOpenNote={ann.openNoteEditorById}
+                    onRemoveNote={ann.removeAnnotation}
+                    onClearHighlights={ann.clearHighlightsOnly}
+                  />
+                  <ReadingVocabToolbarButton
+                    passageId={passageId}
+                    enabled
+                    onClick={() => setVocabDrawerOpen(true)}
+                  />
+                  <Badge variant="neutral">Bản dịch #{detail.revision}</Badge>
                 </div>
               </Card>
+
+              {isNeedsRevision && detail.teacherFeedback ? (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 rounded-none border border-[var(--semantic-warn)]/40 bg-[var(--semantic-warn-bg)] p-4 text-sm text-[var(--text-primary)]"
+                >
+                  <AlertTriangle
+                    className="mt-0.5 h-5 w-5 shrink-0 text-[var(--semantic-warn)]"
+                    aria-hidden="true"
+                  />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-[var(--semantic-warn)]">
+                      Giảng viên yêu cầu dịch lại
+                    </p>
+                    <p className="text-[var(--text-secondary)]">{detail.teacherFeedback}</p>
+                  </div>
+                </div>
+              ) : null}
+
+              {notice ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-2 rounded-none border border-[var(--semantic-pass)]/40 bg-[var(--semantic-pass-bg)] px-4 py-3 text-sm font-medium text-[var(--semantic-pass)]"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{notice}</span>
+                </div>
+              ) : null}
+
+              {errorMessage ? (
+                <div
+                  role="alert"
+                  className="rounded-none border border-[var(--semantic-error)]/40 bg-[var(--semantic-error-bg)] px-4 py-3 text-sm text-[var(--semantic-error)]"
+                >
+                  {errorMessage}
+                </div>
+              ) : null}
 
               <ReadingSelectionMenu
                 selection={ann.selectionMenu}
@@ -439,133 +540,299 @@ function StudentReadingTranslationWorkspaceInner({
                 onMarkWordRollback={ann.rollbackMarkedAnnotation}
               />
 
-              {/* Right: Vietnamese Editor & Auto-Unlocked Sample Translation */}
-              <div className="space-y-4">
-                <Card className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-base font-bold text-slate-900">
-                      Bản dịch tiếng Việt của bạn
-                    </h2>
-                    <Badge
-                      variant={
-                        isLockedSubmitted ? "success" : "warning"
-                      }
+              {useParagraphBilingualMode ? (
+                <div className="space-y-4">
+                  <div
+                    data-reading-passage-id={passageId}
+                    ref={passageRef}
+                    onMouseUp={ann.captureSelection}
+                    onTouchEnd={ann.captureSelection}
+                    onClick={ann.handlePassageClick}
+                    className="select-text space-y-4"
+                  >
+                    {resolvedSegments.map((seg) => {
+                      const segText = getSegmentValue(seg.key, seg.translatedText);
+                      const segFrozen = !isNeedsRevision && seg.status === "SUBMITTED";
+                      const segSampleUnlocked = Boolean(
+                        seg.sampleHtml && (seg.status === "SUBMITTED" || isFullSampleUnlocked),
+                      );
+                      const isSegSubmitting =
+                        submitMutation.isPending && submittingSegmentKey === seg.key;
+
+                      return (
+                        <section
+                          key={seg.key}
+                          aria-label={`Đoạn ${seg.key}`}
+                          className="border border-[var(--border-subtle)] bg-[var(--surface-card)]"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-page)] px-4 py-2.5">
+                            <div className="flex items-center gap-2">
+                              <span
+                                data-ielts-ignore-selection="true"
+                                className="inline-flex h-6 w-6 items-center justify-center rounded-none border border-[var(--border-input)] bg-[var(--surface-muted)] text-xs font-bold text-[var(--semantic-info)]"
+                              >
+                                {seg.key}
+                              </span>
+                              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                Đoạn {seg.key}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {seg.submittedAt ? (
+                                <span className="text-[11px] text-[var(--text-muted)]">
+                                  Đã nộp: {formatVnDateTime(seg.submittedAt)}
+                                </span>
+                              ) : null}
+                              <Badge variant={seg.status === "SUBMITTED" ? "success" : "neutral"}>
+                                {seg.status === "SUBMITTED" ? "Đã nộp" : "Bản nháp"}
+                              </Badge>
+                            </div>
+                          </div>
+
+                          <div className="grid gap-4 p-4 lg:grid-cols-2">
+                            <div className="space-y-1.5">
+                              <p className="text-xs font-semibold text-[var(--text-muted)] uppercase">
+                                Đoạn gốc
+                              </p>
+                              <SafeHtml
+                                html={seg.sourceHtml}
+                                lang="en"
+                                preset="richText"
+                                className="font-reading reading-measure text-sm leading-relaxed text-[var(--text-primary)]"
+                              />
+                            </div>
+
+                            <div className="space-y-2.5">
+                              <label
+                                htmlFor={`translation-seg-${seg.key}`}
+                                className="block text-xs font-semibold text-[var(--text-muted)] uppercase"
+                              >
+                                Bản dịch đoạn {seg.key}
+                              </label>
+                              <textarea
+                                id={`translation-seg-${seg.key}`}
+                                rows={4}
+                                disabled={segFrozen}
+                                value={segText}
+                                onChange={(e) =>
+                                  setSegmentDraftsByKey((prev) => ({
+                                    ...prev,
+                                    [seg.key]: e.target.value,
+                                  }))
+                                }
+                                placeholder={`Nhập bản dịch tiếng Việt cho đoạn ${seg.key}...`}
+                                className="lms-input w-full rounded-none p-3 text-sm leading-relaxed disabled:opacity-75"
+                              />
+
+                              {!segFrozen ? (
+                                <div className="flex justify-end">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    loading={isSegSubmitting}
+                                    disabled={
+                                      segText.trim().length === 0 ||
+                                      saveDraftMutation.isPending ||
+                                      submitMutation.isPending
+                                    }
+                                    onClick={() => submitMutation.mutate({ segmentKey: seg.key })}
+                                  >
+                                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Nộp đoạn {seg.key}
+                                  </Button>
+                                </div>
+                              ) : null}
+
+                              {segSampleUnlocked && seg.sampleHtml ? (
+                                <div className="border border-[var(--semantic-pass)]/30 bg-[var(--semantic-pass-bg)] p-3">
+                                  <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--semantic-pass)]">
+                                    <BookOpenCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Bài dịch mẫu — Đoạn {seg.key}
+                                  </p>
+                                  <SafeHtml
+                                    html={seg.sampleHtml}
+                                    preset="richText"
+                                    className="mt-1.5 text-sm leading-relaxed text-[var(--text-primary)]"
+                                  />
+                                </div>
+                              ) : null}
+                            </div>
+                          </div>
+                        </section>
+                      );
+                    })}
+                  </div>
+
+                  {/* Sticky summary / full submission controls */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4">
+                    <div className="space-y-0.5 text-xs">
+                      <p
+                        className={cn(
+                          "font-semibold tabular-nums",
+                          meetsMinWords
+                            ? "text-[var(--semantic-pass)]"
+                            : "text-[var(--text-secondary)]",
+                        )}
+                      >
+                        Tổng số từ: {currentWordCount} / {minWords} từ tối thiểu
+                      </p>
+                      {!isLockedSubmitted && !meetsMinWords ? (
+                        <p className="text-[var(--semantic-warn)]">
+                          Cần thêm {Math.max(0, minWords - currentWordCount)} từ để nộp toàn bài (hoặc nộp lẻ từng đoạn bên trên).
+                        </p>
+                      ) : null}
+                    </div>
+
+                    {!isLockedSubmitted && !isLocked ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="secondary"
+                          loading={saveDraftMutation.isPending}
+                          disabled={textVi.trim().length < 1 || submitMutation.isPending}
+                          onClick={() => saveDraftMutation.mutate()}
+                        >
+                          <Save className="h-4 w-4" aria-hidden="true" />
+                          Lưu nháp
+                        </Button>
+                        <Button
+                          variant="primary"
+                          loading={submitMutation.isPending && submittingSegmentKey === null}
+                          disabled={!meetsMinWords || saveDraftMutation.isPending}
+                          onClick={() => submitMutation.mutate(undefined)}
+                          data-testid="translation-submit-btn"
+                        >
+                          <Send className="h-4 w-4" aria-hidden="true" />
+                          Hoàn thành &amp; Xem bài dịch mẫu
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid gap-5 lg:grid-cols-2">
+                  <Card className="space-y-4 rounded-none border-[var(--border-subtle)] bg-[var(--surface-card)] lg:max-h-[75vh] lg:overflow-y-auto">
+                    <div
+                      data-reading-passage-id={passageId}
+                      ref={passageRef}
+                      onMouseUp={ann.captureSelection}
+                      onTouchEnd={ann.captureSelection}
+                      onClick={ann.handlePassageClick}
+                      className="select-text"
                     >
-                      {isLockedSubmitted ? "Đã hoàn thành" : "Đang dịch"}
-                    </Badge>
+                      <SafeHtml
+                        html={detail.passageHtml}
+                        preset="richText"
+                        className="font-reading reading-measure"
+                      />
+                    </div>
+                  </Card>
+
+                  <div className="space-y-4">
+                    <Card className="space-y-4 rounded-none border-[var(--border-subtle)] bg-[var(--surface-card)]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-base font-bold text-[var(--text-primary)]">
+                          Bản dịch tiếng Việt của bạn
+                        </h2>
+                        <Badge variant={isLockedSubmitted ? "success" : "warning"}>
+                          {isLockedSubmitted ? "Đã hoàn thành" : "Đang dịch"}
+                        </Badge>
+                      </div>
+
+                      <label htmlFor="translation-vi-editor" className="sr-only">
+                        Nội dung dịch tiếng Việt
+                      </label>
+                      <textarea
+                        id="translation-vi-editor"
+                        rows={12}
+                        disabled={isLockedSubmitted}
+                        value={textVi}
+                        onChange={(e) => setTextVi(e.target.value)}
+                        placeholder="Dịch trung thực ý nghĩa học thuật của đoạn văn sang tiếng Việt mạch lạc..."
+                        className="lms-input writing-editor w-full rounded-none p-4 disabled:opacity-70"
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+                        <span
+                          className={cn(
+                            "tabular-nums",
+                            meetsMinWords
+                              ? "font-semibold text-[var(--semantic-pass)]"
+                              : "font-medium text-[var(--text-secondary)]",
+                          )}
+                        >
+                          Số từ: {currentWordCount} / {minWords} từ tối thiểu
+                        </span>
+                        {detail.updatedAt ? (
+                          <span>
+                            Cập nhật lần cuối: {formatVnDateTime(detail.updatedAt)}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {!isLockedSubmitted && !isLocked ? (
+                        <div className="flex flex-wrap justify-end gap-2">
+                          <Button
+                            variant="secondary"
+                            loading={saveDraftMutation.isPending}
+                            disabled={textVi.trim().length < 10 || submitMutation.isPending}
+                            onClick={() => saveDraftMutation.mutate()}
+                          >
+                            <Save className="h-4 w-4" aria-hidden="true" />
+                            Lưu nháp
+                          </Button>
+                          <Button
+                            variant="primary"
+                            loading={submitMutation.isPending}
+                            disabled={!meetsMinWords || saveDraftMutation.isPending}
+                            onClick={() => submitMutation.mutate(undefined)}
+                            data-testid="translation-submit-btn"
+                          >
+                            <Send className="h-4 w-4" aria-hidden="true" />
+                            Hoàn thành &amp; Xem bài dịch mẫu
+                          </Button>
+                        </div>
+                      ) : null}
+                    </Card>
                   </div>
+                </div>
+              )}
 
-                  <label htmlFor="translation-vi-editor" className="sr-only">
-                    Nội dung dịch tiếng Việt
-                  </label>
-                  <textarea
-                    id="translation-vi-editor"
-                    rows={12}
-                    disabled={isLockedSubmitted}
-                    value={textVi}
-                    onChange={(e) => setTextVi(e.target.value)}
-                    placeholder="Dịch trung thực ý nghĩa học thuật của các đoạn văn sang tiếng Việt mạch lạc..."
-                    className="lms-input writing-editor w-full rounded-lg p-4 disabled:opacity-70"
-                  />
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                    <span className={meetsMinWords ? "font-semibold text-emerald-700" : "font-medium text-slate-600"}>
-                      Số từ: {currentWordCount} / {minWords} từ tối thiểu
-                    </span>
-                    {detail.updatedAt && (
-                      <span>
-                        Cập nhật lần cuối:{" "}
-                        {new Date(detail.updatedAt).toLocaleString("vi-VN")}
-                      </span>
-                    )}
+              {/* Whole-passage Sample Translation — unlocked IMMEDIATELY upon submit (Rule #3) */}
+              {isFullSampleUnlocked ? (
+                <Card className="rise-chamfer-8 rounded-none border-[var(--semantic-pass)]/40 bg-[var(--semantic-pass-bg)] p-5">
+                  <div className="flex items-center gap-2 text-sm font-bold text-[var(--semantic-pass)]">
+                    <BookOpenCheck className="h-4 w-4" aria-hidden="true" />
+                    Bài dịch mẫu tham khảo
                   </div>
-
-                  {!isLockedSubmitted && !meetsMinWords && (
-                    <p className="text-xs text-amber-700">
-                      * Cần tối thiểu {minWords} từ để nộp bài và mở khóa bài dịch mẫu đối chiếu (còn thiếu {Math.max(0, minWords - currentWordCount)} từ).
+                  {detail.sampleTranslationHtml && detail.sampleTranslationHtml.trim() ? (
+                    /<[a-z][\s\S]*>/i.test(detail.sampleTranslationHtml) ? (
+                      <SafeHtml
+                        html={detail.sampleTranslationHtml}
+                        preset="richText"
+                        className="mt-2.5 text-sm leading-7 text-[var(--text-primary)]"
+                      />
+                    ) : (
+                      <p className="mt-2.5 whitespace-pre-wrap text-sm leading-7 text-[var(--text-primary)]">
+                        {detail.sampleTranslationHtml}
+                      </p>
+                    )
+                  ) : (
+                    <p className="mt-2 text-xs text-[var(--text-secondary)]">
+                      Giảng viên chưa cập nhật bài dịch mẫu cho Passage này.
                     </p>
                   )}
-
-                  {notice && (
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800"
-                    >
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      <span>{notice}</span>
-                    </div>
-                  )}
-
-                  {errorMessage && (
-                    <div
-                      role="alert"
-                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
-                    >
-                      {errorMessage}
-                    </div>
-                  )}
-
-                  {!isLockedSubmitted && !isLocked && (
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <Button
-                        variant="secondary"
-                        loading={saveDraftMutation.isPending}
-                        disabled={textVi.trim().length < 10 || submitMutation.isPending}
-                        onClick={() => saveDraftMutation.mutate()}
-                      >
-                        <Save className="h-4 w-4" />
-                        Lưu nháp
-                      </Button>
-                      <Button
-                        variant="primary"
-                        loading={submitMutation.isPending}
-                        disabled={!meetsMinWords || saveDraftMutation.isPending}
-                        onClick={() => submitMutation.mutate()}
-                        data-testid="translation-submit-btn"
-                      >
-                        <Send className="h-4 w-4" />
-                        Hoàn thành & Xem bài dịch mẫu
-                      </Button>
-                    </div>
-                  )}
                 </Card>
-
-                {isLockedSubmitted ? (
-                  <Card className="border-emerald-200 bg-emerald-50/40 dark:border-emerald-800/80 dark:bg-emerald-950/40">
-                    <div className="flex items-center gap-2 text-sm font-bold text-emerald-950 dark:text-emerald-200">
-                      <BookOpenCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
-                      Bài dịch mẫu tham khảo
-                    </div>
-                    {detail.sampleTranslationHtml && detail.sampleTranslationHtml.trim() ? (
-                      /<[a-z][\s\S]*>/i.test(detail.sampleTranslationHtml) ? (
-                        <SafeHtml
-                          html={detail.sampleTranslationHtml}
-                          preset="richText"
-                          className="mt-2.5 text-sm leading-7 text-slate-800 dark:text-slate-100"
-                        />
-                      ) : (
-                        <p className="mt-2.5 whitespace-pre-wrap text-sm leading-7 text-slate-800 dark:text-slate-100">
-                          {detail.sampleTranslationHtml}
-                        </p>
-                      )
-                    ) : (
-                      <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
-                        Giảng viên chưa cập nhật bài dịch mẫu cho Passage này.
-                      </p>
-                    )}
-                  </Card>
-                ) : (
-                  <Card className="border-slate-200 bg-slate-50/60">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                      <Lock className="h-3.5 w-3.5 text-slate-500" />
-                      Bài dịch mẫu đang bị khóa — hoàn thành tối thiểu {minWords} từ và bấm nộp để xem bài dịch mẫu đối chiếu.
-                    </div>
-                  </Card>
-                )}
-              </div>
+              ) : (
+                <Card className="rounded-none border-[var(--border-subtle)] bg-[var(--surface-page)] p-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
+                    <Lock className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+                    Bài dịch mẫu mở khóa ngay sau khi bạn nộp đoạn văn hoặc hoàn thành toàn bài (không cần chờ giảng viên chấm).
+                  </div>
+                </Card>
+              )}
             </div>
-          )}
+          ) : null}
         </QueryState>
       )}
     </div>

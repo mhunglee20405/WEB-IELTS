@@ -1,4 +1,5 @@
 import { canAttemptAssignment } from "@/lib/student/assignment-access";
+import { buildClientTranslationSegments } from "@/lib/exam/translation-segments";
 import type { AssignmentFilterTab } from "../types";
 import { estimateBandFromPercent as estimateBand } from "../../estimate-band";
 import {
@@ -2397,23 +2398,53 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
 
     if (subRoute?.startsWith("translation")) {
       const { workspace, sampleTranslationHtml } = getOrCreateMockTranslationWorkspace(sa);
+      const isCompleted =
+        workspace.status === "submitted" ||
+        workspace.status === "reviewed" ||
+        workspace.status === "approved";
       if (subRoute === "translation" && method === "GET") {
-        return workspace as T;
+        return {
+          ...workspace,
+          sampleTranslationUnlocked: isCompleted,
+          sampleTranslationHtml: isCompleted ? (workspace.sampleTranslationHtml ?? sampleTranslationHtml) : null,
+          segments: buildClientTranslationSegments({
+            passageHtml: workspace.passageHtml,
+            translatedText: workspace.draftText,
+            sampleTranslationHtml: isCompleted ? (workspace.sampleTranslationHtml ?? sampleTranslationHtml) : null,
+            serverSegments: workspace.segments,
+            isCompleted,
+          }),
+        } as T;
       }
       if (subRoute === "translation/draft" && method === "PUT") {
         const body = options.body as { translatedText: string };
         workspace.draftText = body.translatedText;
         workspace.status = "draft";
         sa.translationStatus = "draft";
-        return workspace as T;
+        return {
+          ...workspace,
+          segments: buildClientTranslationSegments({
+            passageHtml: workspace.passageHtml,
+            translatedText: workspace.draftText,
+            sampleTranslationHtml: null,
+            isCompleted: false,
+          }),
+        } as T;
       }
       if (subRoute === "translation/submit" && method === "POST") {
         const body = options.body as SubmitTranslationRequest;
         workspace.draftText = body.translatedText;
         workspace.status = "submitted";
+        workspace.verdict = undefined;
         workspace.submittedAt = new Date().toISOString();
         workspace.sampleTranslationUnlocked = true;
         workspace.sampleTranslationHtml = sampleTranslationHtml;
+        workspace.segments = buildClientTranslationSegments({
+          passageHtml: workspace.passageHtml,
+          translatedText: workspace.draftText,
+          sampleTranslationHtml,
+          isCompleted: true,
+        });
         sa.translationStatus = "submitted";
         return workspace as T;
       }
@@ -2547,10 +2578,26 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
           (!courseFilter || sa.courseId === courseFilter) &&
           (!assignmentFilter || sa.assignmentId === assignmentFilter),
       )
-      .map((summary) => ({
-        summary,
-        workspace: getOrCreateMockTranslationWorkspace(summary).workspace,
-      }))
+      .map((summary) => {
+        const { workspace, sampleTranslationHtml } = getOrCreateMockTranslationWorkspace(summary);
+        const enrichedWorkspace: TranslationWorkspace = {
+          ...workspace,
+          sampleTranslationHtml: workspace.sampleTranslationHtml ?? sampleTranslationHtml,
+          sampleTranslationUnlocked: true,
+          segments: buildClientTranslationSegments({
+            passageHtml: workspace.passageHtml,
+            translatedText: workspace.draftText,
+            sampleTranslationHtml: workspace.sampleTranslationHtml ?? sampleTranslationHtml,
+            serverSegments: workspace.segments,
+            isCompleted:
+              workspace.status === "submitted" ||
+              workspace.status === "reviewed" ||
+              workspace.status === "approved",
+            includeAllSamples: true,
+          }),
+        };
+        return { summary, workspace: enrichedWorkspace };
+      })
       .filter((entry) => (!statusFilter ? true : entry.workspace.status === statusFilter))
       .sort((a, b) => priorityOrder[a.workspace.status] - priorityOrder[b.workspace.status]);
 
@@ -2565,14 +2612,17 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     );
     if (!workspace) notFound("Không tìm thấy bài dịch.");
     const body = options.body as ReviewTranslationRequest;
-    workspace.status = body.decision;
-    workspace.teacherFeedback = body.feedback;
+    const isNeedsRevision =
+      body.verdict === "NEEDS_REVISION" || body.decision === "needs_revision";
+    workspace.verdict = isNeedsRevision ? "NEEDS_REVISION" : "APPROVED";
+    workspace.status = isNeedsRevision ? "needs_revision" : "approved";
+    workspace.teacherFeedback = body.feedback ?? "";
     workspace.reviewedAt = new Date().toISOString();
     const linkedSa = mockState.studentAssignments.find(
       (sa) => sa.studentAssignmentId === workspace.studentAssignmentId,
     );
     if (linkedSa) {
-      linkedSa.translationStatus = body.decision;
+      linkedSa.translationStatus = workspace.status;
     }
     return workspace as T;
   }
