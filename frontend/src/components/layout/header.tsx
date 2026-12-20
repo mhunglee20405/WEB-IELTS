@@ -174,8 +174,11 @@ export function Header({
         className,
       )}
     >
-      <div className="mx-auto flex h-full w-full max-w-[1640px] items-center justify-between gap-3 px-4 md:px-6 lg:px-8">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+      <div className="mx-auto flex h-full w-full max-w-[1640px] items-center justify-between gap-1 px-3 min-[360px]:gap-3 min-[360px]:px-4 md:px-6 lg:px-8">
+        <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-3.5">
+          <Link href="/" aria-label={brandLabel} className="flex min-h-11 shrink-0 items-center lg:hidden">
+            <RiseLogo decorative />
+          </Link>
           {onOpenDrawer ? (
             <button
               type="button"
@@ -205,14 +208,6 @@ export function Header({
               )}
             </button>
           ) : null}
-
-          <Link
-            href="/"
-            aria-label={brandLabel}
-            className="flex shrink-0 items-center text-[var(--text-primary)] no-underline lg:hidden"
-          >
-            <RiseLogo size="sm" tone="auto" />
-          </Link>
 
           <div
             ref={searchContainerRef}

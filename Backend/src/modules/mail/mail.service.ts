@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
+import { join } from 'node:path';
+
+const LOGO_CID = 'rise-logo@riseielts.com';
 
 export interface SendMailOptions {
   to: string;
@@ -85,6 +88,17 @@ export class MailService {
    * Render predefined templates with payload
    */
   renderTemplate(templateKey: string, payload: Record<string, any> = {}): RenderedEmail {
+    const content = this.renderContent(templateKey, payload);
+    return {
+      ...content,
+      html: `<div style="background:#fff;color:#111;padding:22px;text-align:left">
+        <img src="cid:${LOGO_CID}" alt="RISE IELTS" width="160" style="display:block;width:160px;height:auto;margin:0 0 22px">
+        ${content.html}
+      </div>`,
+    };
+  }
+
+  private renderContent(templateKey: string, payload: Record<string, any>): RenderedEmail {
     switch (templateKey) {
       case 'assignment-published': {
         const courseTitle = String(payload.courseTitle || 'Khóa học');
@@ -231,6 +245,14 @@ export class MailService {
         subject: options.subject,
         html: options.html,
         text: options.text,
+        attachments: options.html.includes(`src="cid:${LOGO_CID}"`)
+          ? [{
+              filename: 'rise-logo.png',
+              path: join(__dirname, 'rise-logo.png'),
+              cid: LOGO_CID,
+              contentDisposition: 'inline',
+            }]
+          : undefined,
       });
 
       return { messageId: info.messageId };

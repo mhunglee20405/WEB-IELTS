@@ -141,7 +141,7 @@ export default function TeacherDashboardPage() {
 
                 <div className="relative space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <RiseLogo size="sm" tone="light" />
+                    <RiseLogo variant="full-slogan" tone="white" className="max-w-[240px]" />
                     <span className="text-xs font-medium text-[#C9C7D1]">
                       {formatVnDate(nowMs, DEFAULT_TIMEZONE)} · GMT+7
                     </span>

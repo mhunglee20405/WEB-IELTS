@@ -32,7 +32,7 @@ export function ClickRippleListener() {
       if (!(origin instanceof Element)) return;
 
       const target = origin.closest<HTMLElement>(INTERACTIVE_SELECTOR);
-      if (!target) return;
+      if (!target || target.querySelector("[data-rise-logo]")) return;
 
       // Skip inline text links that have no box/padding so prose links stay clean
       const computed = window.getComputedStyle(target);

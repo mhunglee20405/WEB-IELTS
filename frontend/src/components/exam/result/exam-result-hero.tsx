@@ -288,8 +288,8 @@ export function ExamResultHero({
             </div>
           </div>
 
-          <div className="relative z-10 mt-auto flex items-end gap-6 pt-2">
-            <RiseLogo tone="light" size="sm" className="shrink-0" />
+          <div className="relative z-10 mt-auto flex items-end gap-6 pt-4">
+            <RiseLogo variant="main" tone="white" />
             <div className="min-w-0">
               <div className="truncate text-[15px] font-semibold text-white">
                 {resolvedStudentName}

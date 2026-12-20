@@ -1,5 +1,7 @@
 "use client";
 
+import { RiseLogo } from "@/components/ui/rise-logo";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
@@ -2558,7 +2560,10 @@ export function DictationWorkspace({
 
       {/* Compact Top Header Bar */}
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-2.5 sm:px-6">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3 sm:gap-3.5">
+          <Link href="/" aria-label="RISE IELTS" className="inline-flex min-h-11 shrink-0 items-center">
+            <RiseLogo decorative />
+          </Link>
           <Link
             href="/student/dictation"
             className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"

@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
+import { RiseLogo } from "@/components/ui/rise-logo";
 import { Button } from "@/components/ui/button";
 import type { UserRole } from "@/lib/api/types";
 import { canAccessRoles } from "@/lib/auth/roles";
@@ -60,6 +61,7 @@ export function RoleGuard({ allowedRoles, children }: RoleGuardProps) {
     return (
       <main id="main-content" className="flex min-h-dvh items-center justify-center bg-[var(--surface-muted)] p-4">
         <section className="w-full max-w-md space-y-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]">
+          <RiseLogo variant="main" />
           <div role="alert">
             <h1 className="text-xl font-semibold">Tạm thời chưa thể xác thực phiên làm việc</h1>
           </div>
@@ -82,11 +84,12 @@ export function RoleGuard({ allowedRoles, children }: RoleGuardProps) {
         aria-busy="true"
         className="flex min-h-screen items-center justify-center bg-zinc-50 p-6 dark:bg-zinc-950"
       >
-        <div className="w-full max-w-md space-y-3 rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
-          <span className="sr-only">Đang xác thực phiên làm việc...</span>
-          <div className="h-5 w-40 animate-pulse rounded bg-zinc-200 dark:bg-zinc-800" aria-hidden={true} />
-          <div className="h-16 w-full animate-pulse rounded-lg bg-zinc-200 dark:bg-zinc-800" aria-hidden={true} />
-          <div className="h-10 w-32 animate-pulse rounded-lg bg-zinc-200 dark:bg-zinc-800" aria-hidden={true} />
+        <div role="status" className="flex flex-col items-center gap-3 text-sm">
+          <RiseLogo variant="monogram" className="size-16" />
+          Đang xác thực phiên làm việc...
+          <div className="h-1 w-40 overflow-hidden bg-zinc-200 dark:bg-zinc-800" aria-hidden="true">
+            <div className="opt2-loadline h-full w-2/5 bg-[var(--brand-primary)]" />
+          </div>
         </div>
       </main>
     );

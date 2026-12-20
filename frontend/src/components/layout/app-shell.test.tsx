@@ -52,7 +52,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     ).toBeInTheDocument();
   });
 
-  it("omits Footer completely when showFooter is false (e.g. Admin portal)", () => {
+  it("omits Footer completely when showFooter is false", () => {
     render(
       <AppShell
         brandLabel="IELTS Academic LMS"
@@ -126,6 +126,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
 
   it("renders Footer with copyright and accessible contextual documentation links", () => {
     render(<Footer />);
+    expect(screen.getByRole("contentinfo").querySelector("img")).toHaveAttribute("src", "/brand/main-white.svg");
 
     expect(
       screen.getByText(/© 2026 RISE IELTS/i),
@@ -150,6 +151,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     expect(aside).not.toBeNull();
     expect(aside).toHaveAttribute("data-collapsed", "false");
     expect(aside?.className).toContain("w-[232px]");
+    expect(aside?.querySelector('a[href="/"] img')).toHaveAttribute("src", "/brand/wordmark-white.svg");
 
     // Collapse via Header button
     const headerCollapseBtn = screen.getByRole("button", {
@@ -159,6 +161,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
 
     expect(aside).toHaveAttribute("data-collapsed", "true");
     expect(aside?.className).toContain("w-16");
+    expect(aside?.querySelector('a[href="/"] img')).toHaveAttribute("src", "/brand/monogram-white.svg");
     expect(window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe("1");
 
     // Nav links remain accessible by name when collapsed

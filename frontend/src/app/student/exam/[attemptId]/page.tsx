@@ -472,7 +472,7 @@ function ActiveExamWorkspace({
     }
   }, [attempt.attemptId, onCompleted, submitMutation]);
 
-  const handleSaveAndExit = async () => {
+  const handleSaveAndExit = async (destination?: "/") => {
     if (!isLocked) {
       try {
         await autosave.flushBeforeSubmit();
@@ -480,7 +480,7 @@ function ActiveExamWorkspace({
         // Best effort save before leaving
       }
     }
-    router.push(`/student/practice/${encodeURIComponent(attempt.testId)}`);
+    router.push(destination ?? `/student/practice/${encodeURIComponent(attempt.testId)}`);
   };
 
   useEffect(() => {
@@ -557,8 +557,18 @@ function ActiveExamWorkspace({
       <header className="sticky top-0 z-30 shrink-0 border-b border-white/15 bg-[var(--sidebar-bg)] text-white">
         <div className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
           {/* Left: RiseLogo + Test Title + Student Name & Attempt Ordinal */}
-          <div className="flex min-w-0 items-center gap-3">
-            <RiseLogo tone="light" size="sm" className="shrink-0" />
+          <div className="flex min-w-0 items-center gap-3 sm:gap-3.5">
+            <Link
+              href="/"
+              aria-label="RISE IELTS"
+              className="inline-flex min-h-11 shrink-0 items-center"
+              onNavigate={(event) => {
+                event.preventDefault();
+                void handleSaveAndExit("/");
+              }}
+            >
+              <RiseLogo tone="white" decorative />
+            </Link>
             <div className="h-6 w-px bg-white/20" aria-hidden="true" />
             <div className="min-w-0">
               <h1 className="m-0 truncate text-sm font-semibold tracking-tight text-white sm:text-base">

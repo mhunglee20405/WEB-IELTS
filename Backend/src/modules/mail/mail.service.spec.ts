@@ -34,6 +34,9 @@ describe('MailService', () => {
       deadlineAtVn: '23:59 20/11/2026',
     });
 
+    expect(rendered.html).toContain('<img src="cid:rise-logo@riseielts.com" alt="RISE IELTS" width="160"');
+    expect(rendered.html.indexOf('<img')).toBeLessThan(rendered.html.indexOf('Reading Test 1'));
+    expect(rendered.text).not.toContain('cid:');
     expect(rendered.subject).toContain('Reading Test 1');
     expect(rendered.html).toContain('IELTS Intensive 7.5');
     expect(rendered.html).toContain('23:59 20/11/2026');

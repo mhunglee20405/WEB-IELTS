@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { Footer } from "@/components/layout/footer";
 import { PortalShell } from "@/components/layout/portal-shell";
 import { useDocumentTitle } from "@/components/layout/use-document-title";
 import { notificationsApi } from "@/lib/api/endpoints/notifications";
@@ -24,7 +25,12 @@ export function StudentPortalShell({ children }: { children: ReactNode }) {
   });
 
   if (isFocusedExamSession) {
-    return <>{children}</>;
+    return (
+      <div className="h-dvh overflow-y-auto print:h-auto print:overflow-visible">
+        {children}
+        <Footer />
+      </div>
+    );
   }
 
   const unreadCount = unreadQuery.data?.total ?? 0;

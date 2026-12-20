@@ -1,5 +1,7 @@
 "use client";
 
+import { RiseLogo } from "@/components/ui/rise-logo";
+
 import {
   AlertTriangle,
   ArrowRight,
@@ -241,7 +243,11 @@ export default function TeacherNotificationsPage() {
                             typeConfig.badgeClasses,
                           )}
                         >
-                          <TypeIcon className="h-3.5 w-3.5" aria-hidden={true} />
+                          {item.type === "other" ? (
+                            <RiseLogo variant="monogram" tone="white" className="size-7 bg-black" />
+                          ) : (
+                            <TypeIcon className="h-3.5 w-3.5" aria-hidden={true} />
+                          )}
                           {typeConfig.label}
                         </span>
                         {!item.read ? (

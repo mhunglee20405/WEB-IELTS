@@ -89,7 +89,7 @@ function writeSidebarCollapsed(next: boolean): void {
  * RISE IELTS 4.0 App Shell architecture:
  * 1. Root: `h-screen w-screen overflow-hidden flex flex-row`.
  * 2. Full-height theme-aware Left Sidebar (`w-[232px]` <-> `w-16` icon rail, Ctrl+B)
- *    with `<RiseLogo tone="light" />` header and chamfered 2-letter monogram user footer.
+ *    with `<RiseLogo tone="white" />` header and chamfered 2-letter monogram user footer.
  * 3. Right column: In-main Topbar (`max-w-[1640px]`) + Exclusive Scroll Container `<main id="main-content">`.
  */
 export function AppShell({
@@ -193,7 +193,7 @@ export function AppShell({
   const drawerMonogram = getInitialsMonogram(userName);
 
   return (
-    <div className="relative flex h-screen w-screen flex-row overflow-hidden bg-[var(--surface-page)] text-[var(--text-primary)]">
+    <div className="rise-app-shell relative flex h-screen w-screen flex-row overflow-hidden bg-[var(--surface-page)] text-[var(--text-primary)]">
       {/* Top Route Transition Sweep Bar */}
       <div
         key={`route-sweep-${pathname}`}
@@ -280,8 +280,10 @@ export function AppShell({
         <div className="flex h-full flex-col bg-[var(--sidebar-bg)] text-white">
           <div className="flex h-16 shrink-0 items-center justify-between border-b border-white/10 px-4">
             <h2 id={drawerTitleId} className="flex items-center">
-              <RiseLogo size="sm" tone="light" />
-              <span className="sr-only">{brandLabel}</span>
+              <Link href="/" className="inline-flex min-h-11 items-center" onClick={() => setDrawerOpen(false)}>
+                <RiseLogo tone="white" decorative />
+                <span className="sr-only">{brandLabel}</span>
+              </Link>
             </h2>
             <button
               type="button"

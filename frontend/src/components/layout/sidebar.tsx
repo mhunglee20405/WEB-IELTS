@@ -288,15 +288,9 @@ export function Sidebar({
         <Link
           href="/"
           aria-label={brandLabel}
-          className="inline-flex min-w-0 items-center gap-2 text-white no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A998FF]"
+          className="inline-flex min-h-11 min-w-0 items-center gap-2 text-white no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A998FF]"
         >
-          {collapsed ? (
-            <span className="rise-chamfer-8 inline-flex h-8 w-8 items-center justify-center bg-white text-sm font-bold text-black">
-              R
-            </span>
-          ) : (
-            <RiseLogo size="sm" tone="light" />
-          )}
+          <RiseLogo variant={collapsed ? "monogram" : "wordmark"} tone="white" decorative />
           <span className="sr-only">{brandLabel}</span>
         </Link>
       </div>

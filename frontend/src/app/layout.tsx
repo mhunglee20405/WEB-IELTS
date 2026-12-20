@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Be_Vietnam_Pro, Geist } from "next/font/google";
 import type { ReactNode } from "react";
+import { RiseLogo } from "@/components/ui/rise-logo";
 import "./globals.css";
 import { Providers } from "./providers";
 
@@ -18,6 +19,11 @@ const beVietnamPro = Be_Vietnam_Pro({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://riseielts.com"),
+  openGraph: {
+    images: [{ url: "/icons/og-image.png", width: 1200, height: 630, alt: "RISE IELTS — Rise Beyond Limits." }],
+  },
+  twitter: { card: "summary_large_image", images: ["/icons/og-image.png"] },
   title: "RISE IELTS — Rise Beyond Limits.",
   description:
     "RISE IELTS Learning Management System — Luyện thi IELTS Reading & Listening chuẩn quốc tế, theo dõi lộ trình Band điểm và bứt phá giới hạn.",
@@ -39,6 +45,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-screen antialiased">
+        <div className="rise-print-header hidden p-[14px] print:block">
+          <RiseLogo tone="black" />
+        </div>
         <Providers>{children}</Providers>
       </body>
     </html>

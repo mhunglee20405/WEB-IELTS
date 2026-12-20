@@ -274,7 +274,8 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     expect(dashboardLayoutMetrics.asideBottom).toBeGreaterThanOrEqual(
       dashboardLayoutMetrics.viewportHeight - 1,
     );
-    await expect(page.getByRole("contentinfo")).toHaveCount(0);
+    await expect(page.getByRole("contentinfo")).toHaveCount(1);
+    await expect(page.getByRole("contentinfo").getByRole("img", { name: "RISE IELTS" })).toHaveAttribute("src", "/brand/main-white.svg");
 
     // Teacher courses UI/UX: fluid grid, standardized 224px full-viewport sidebar, zero horizontal shift vs tall pages & single-page pagination cleanup
     await page.goto("/teacher/courses");
@@ -318,7 +319,8 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     await assertZeroAxeViolations(page, "/admin/users");
     const adminLayoutMetrics = await getShellLayoutMetrics(page);
     expect(adminLayoutMetrics).toEqual(dashboardLayoutMetrics);
-    await expect(page.getByRole("contentinfo")).toHaveCount(0);
+    await expect(page.getByRole("contentinfo")).toHaveCount(1);
+    await expect(page.getByRole("contentinfo").getByRole("img", { name: "RISE IELTS" })).toHaveAttribute("src", "/brand/main-white.svg");
 
     // Multi-role header switcher navigates to Teacher portal cleanly
     await page.getByRole("navigation", { name: "Chuyển cổng vai trò" }).getByRole("link", { name: "Giảng viên" }).click();

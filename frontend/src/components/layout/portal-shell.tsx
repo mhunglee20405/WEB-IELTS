@@ -122,7 +122,6 @@ export function PortalShell({
               ? "/teacher/notifications"
               : undefined
         }
-        showFooter={false}
         sidebarFooterActions={
           <button
             type="button"
