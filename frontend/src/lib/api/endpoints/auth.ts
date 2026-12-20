@@ -59,6 +59,8 @@ export const authApi = {
       return apiRequest<{ ok?: boolean; message?: string }, Record<string, never>>({
         method: "POST",
         path: "/auth/logout",
+        signal: AbortSignal.timeout(5000),
+        skipAuth: true,
         body: {},
       });
     }

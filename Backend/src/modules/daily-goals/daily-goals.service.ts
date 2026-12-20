@@ -1,3 +1,4 @@
+import { availableGoals } from './goal-content';
 import {
   BadRequestException,
   ForbiddenException,
@@ -224,6 +225,13 @@ export class DailyGoalsService {
     };
   }
 
+  private async checkContent(goal: DailyGoalDocument) {
+    const available = await availableGoals([goal], this.dictationExerciseModel, this.examTestModel);
+    const content = available.get(goal);
+    if (!content) throw new BadRequestException('Chọn bài đã công bố và học viên có thể mở được.');
+    if (content.passageId) goal.passageId = content.passageId;
+  }
+
   async create(dto: CreateDailyGoalDto, actor: UserDocument) {
     this.assertCanManage(actor);
 
@@ -242,34 +250,6 @@ export class DailyGoalsService {
       throw new ForbiddenException('You do not teach this course');
     }
 
-    let resolvedPassageId = dto.passageId?.trim() || undefined;
-    if (dto.type === DailyGoalType.DICTATION) {
-      if (!dto.dictationExerciseId) {
-        throw new BadRequestException('dictationExerciseId is required for DICTATION daily goals');
-      }
-      if (this.dictationExerciseModel && typeof this.dictationExerciseModel.findById === 'function') {
-        const ex = await this.execQuery<any>(
-          this.dictationExerciseModel.findById(dto.dictationExerciseId),
-        );
-        if (!ex) {
-          throw new NotFoundException('Dictation exercise not found');
-        }
-      }
-    } else if (dto.type === DailyGoalType.RETRANSLATION) {
-      if (!dto.examTestId) {
-        throw new BadRequestException('examTestId is required for RETRANSLATION daily goals');
-      }
-      if (this.examTestModel && typeof this.examTestModel.findById === 'function') {
-        const test = await this.execQuery<any>(this.examTestModel.findById(dto.examTestId));
-        if (!test) {
-          throw new NotFoundException('Exam test not found');
-        }
-        if (!resolvedPassageId && Array.isArray(test.parts) && test.parts.length > 0) {
-          resolvedPassageId = extractObjectId(test.parts[0]._id);
-        }
-      }
-    }
-
     const doc = new this.dailyGoalModel({
       courseId: new Types.ObjectId(dto.courseId),
       assignedBy: actor._id as Types.ObjectId,
@@ -279,7 +259,7 @@ export class DailyGoalsService {
         ? { dictationExerciseId: new Types.ObjectId(dto.dictationExerciseId) }
         : {}),
       ...(dto.examTestId ? { examTestId: new Types.ObjectId(dto.examTestId) } : {}),
-      ...(resolvedPassageId ? { passageId: resolvedPassageId } : {}),
+      ...(dto.passageId ? { passageId: dto.passageId.trim() } : {}),
       dailyTargetCount: dto.dailyTargetCount,
       startDateVn: dto.startDateVn,
       endDateVn: dto.endDateVn,
@@ -287,6 +267,7 @@ export class DailyGoalsService {
       status: dto.status ?? DailyGoalStatus.ACTIVE,
     });
 
+    await this.checkContent(doc);
     const saved = await doc.save();
     return this.formatGoal({
       ...(typeof saved.toObject === 'function' ? saved.toObject() : saved),
@@ -377,6 +358,11 @@ export class DailyGoalsService {
       existing.passageId = dto.passageId.trim();
     }
 
+    if (existing.status === DailyGoalStatus.ACTIVE || dto.dictationExerciseId !== undefined ||
+        dto.examTestId !== undefined || dto.passageId !== undefined) {
+      if (dto.examTestId && dto.passageId === undefined) existing.passageId = undefined;
+      await this.checkContent(existing);
+    }
     const saved = await existing.save();
     return this.formatGoal(saved);
   }
@@ -426,7 +412,7 @@ export class DailyGoalsService {
       ),
     );
 
-    const [progressDocs, examTests, translationDocs, approvedWaivers] = await Promise.all([
+    const [progressDocs, available, translationDocs, approvedWaivers] = await Promise.all([
       dictationIds.length > 0 && this.dictationProgressModel
         ? this.execQuery<any[]>(
             this.dictationProgressModel.find({
@@ -435,13 +421,7 @@ export class DailyGoalsService {
             }),
           )
         : Promise.resolve([]),
-      examTestIds.length > 0 && this.examTestModel
-        ? this.execQuery<any[]>(
-            this.examTestModel.find({
-              _id: { $in: examTestIds.map((id) => new Types.ObjectId(id)) },
-            }),
-          )
-        : Promise.resolve([]),
+      availableGoals(goals, this.dictationExerciseModel, this.examTestModel),
       examTestIds.length > 0 && this.translationModel
         ? this.execQuery<any[]>(
             this.translationModel.find({
@@ -466,11 +446,6 @@ export class DailyGoalsService {
       progressByExerciseId.set(extractObjectId(p.exerciseId), p);
     }
 
-    const examTestById = new Map<string, any>();
-    for (const t of examTests || []) {
-      examTestById.set(extractObjectId(t._id), t);
-    }
-
     const translationsByTestId = new Map<string, any[]>();
     for (const sub of translationDocs || []) {
       const key = extractObjectId(sub.testId);
@@ -489,7 +464,7 @@ export class DailyGoalsService {
       }
     }
 
-    return goals.map((goal) => {
+    return goals.filter(goal => available.has(goal)).map((goal) => {
       const id = extractObjectId(goal._id);
       const cid = extractObjectId(goal.courseId);
       const courseTitle =
@@ -525,12 +500,7 @@ export class DailyGoalsService {
       }
 
       const testId = goal.examTestId ? extractObjectId(goal.examTestId) : undefined;
-      const test = testId ? examTestById.get(testId) : undefined;
-      const parts: any[] = Array.isArray(test?.parts) ? test.parts : [];
-      const targetPart = goal.passageId
-        ? parts.find((p) => String(p?._id) === goal.passageId || String(p?.ordinal) === goal.passageId) ?? parts[0]
-        : parts[0];
-      const paragraphs = extractPassageParagraphs(targetPart?.contentHtml);
+      const paragraphs = extractPassageParagraphs(available.get(goal)?.contentHtml);
       const totalParagraphs = Math.max(1, paragraphs.length);
       const dayIndex = Math.max(0, diffVnDays(goal.startDateVn, todayVn));
       const activeParagraphOrdinal = (dayIndex % totalParagraphs) + 1;

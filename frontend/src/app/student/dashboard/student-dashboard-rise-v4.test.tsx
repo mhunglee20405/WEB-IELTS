@@ -348,6 +348,22 @@ describe("RISE 4.0 Student Dashboard, Streak Heatmap & Courses", () => {
     expect(screen.getByText(/Hôm nay/i)).toBeInTheDocument();
   });
 
+  it("13: renders every course across the 50-item page boundary", async () => {
+    const courses = Array.from({ length: 53 }, (_, i) => ({
+      id: "crs" + i, code: "C" + i, title: "Course number " + (i + 1),
+      courseType: "group" as const, startBand: 5, targetBand: 6, teacherId: "t1",
+      status: "active" as const, timezone: "Asia/Ho_Chi_Minh",
+    }));
+    const load = vi.spyOn(coursesApi, "listMine").mockImplementation(async ({ page = 1 } = {}) => ({
+      items: courses.slice((page - 1) * 50, page * 50), total: 53, page, limit: 50, totalPages: 2,
+    }));
+    vi.spyOn(lessonsApi, "list").mockResolvedValue({ items: [], page: 1, total: 0, limit: 100, totalPages: 0 });
+    renderWithQuery(<StudentCoursesPage />);
+    expect(await screen.findByText("Course number 53")).toBeInTheDocument();
+    expect(screen.getAllByText(/^Course number /)).toHaveLength(53);
+    expect(load).toHaveBeenCalledWith(expect.objectContaining({ page: 2 }), expect.any(AbortSignal));
+  });
+
   it("renders /student/courses grouped into Đang học, Sắp khai giảng, and Đã hoàn thành with X/Y buổi progress", async () => {
     vi.spyOn(coursesApi, "listMine").mockResolvedValue({
       items: [

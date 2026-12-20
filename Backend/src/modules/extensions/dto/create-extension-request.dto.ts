@@ -1,4 +1,7 @@
 import {
+  IsArray,
+  ArrayNotEmpty,
+  ArrayUnique,
   IsBoolean,
   IsDateString,
   IsEnum,
@@ -69,6 +72,13 @@ export class CreateDayExtensionRequestDto {
 }
 
 export class ReviewBatchExtensionDto {
+  @ApiProperty({ type: [String] })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @IsString({ each: true })
+  expectedItems: string[];
+
   @ApiProperty({
     enum: [ExtensionRequestStatus.APPROVED, ExtensionRequestStatus.REJECTED],
   })

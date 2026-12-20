@@ -1452,6 +1452,7 @@ export class ExamTestsService {
       return ExamTestMapper.toTeacherDetailedTest(saved);
     }
 
+    test.publishedAt = new Date();
     test.status = ExamTestStatus.PUBLISHED;
     test.draft = undefined;
     if (typeof (test as any).set === 'function') {
@@ -1459,9 +1460,6 @@ export class ExamTestsService {
     }
     if (typeof (test as any).markModified === 'function') {
       (test as any).markModified('draft');
-    }
-    if (!test.publishedAt) {
-      test.publishedAt = new Date();
     }
     const saved = await test.save();
     return ExamTestMapper.toTeacherDetailedTest(saved);

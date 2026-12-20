@@ -1276,7 +1276,9 @@ describe('ExtensionsService', () => {
             { provide: getModelToken(StudentAssignment.name), useValue: saModelMock },
             { provide: getModelToken(Assignment.name), useValue: asgModelMock },
             { provide: getModelToken(Course.name), useValue: courseModelMock },
-            { provide: getModelToken(PenaltyTransaction.name), useValue: { find: jest.fn() } },
+            { provide: getModelToken(PenaltyTransaction.name), useValue: {
+              find: jest.fn().mockReturnValue({ session: jest.fn().mockReturnThis(), exec: jest.fn().mockResolvedValue([]) }),
+            } },
             { provide: getModelToken(StudentProfile.name), useValue: { updateOne: jest.fn().mockResolvedValue(true) } },
             { provide: getModelToken(Enrollment.name), useValue: enrollmentModelMock },
             { provide: getModelToken(DailyGoal.name), useValue: dailyGoalModelMock },
@@ -1434,7 +1436,9 @@ describe('ExtensionsService', () => {
             { provide: getModelToken(StudentAssignment.name), useValue: { find: jest.fn().mockReturnValue({ session: jest.fn().mockReturnThis(), exec: jest.fn().mockResolvedValue([]) }) } },
             { provide: getModelToken(Assignment.name), useValue: { find: jest.fn() } },
             { provide: getModelToken(Course.name), useValue: courseModelMock },
-            { provide: getModelToken(PenaltyTransaction.name), useValue: { find: jest.fn() } },
+            { provide: getModelToken(PenaltyTransaction.name), useValue: {
+              find: jest.fn().mockReturnValue({ session: jest.fn().mockReturnThis(), exec: jest.fn().mockResolvedValue([]) }),
+            } },
             { provide: getModelToken(StudentProfile.name), useValue: { updateOne: jest.fn().mockResolvedValue(true) } },
             { provide: getModelToken(Enrollment.name), useValue: enrollmentModelMock },
             { provide: getModelToken(DailyGoal.name), useValue: dailyGoalModelMock },
@@ -1468,9 +1472,11 @@ describe('ExtensionsService', () => {
         );
 
         // Teacher approves entire batch
+        const expectedItems = savedDocs.map(row =>
+          [String(row._id), new Date(row.requestedDeadlineAt).getTime(), ''].join(':'));
         const reviewRes = await manualService.reviewBatch(
           reqRes.batchGroupId,
-          { status: ExtensionRequestStatus.APPROVED, reviewNote: 'Đồng ý gia hạn.' },
+          { expectedItems, status: ExtensionRequestStatus.APPROVED, reviewNote: 'Đồng ý gia hạn.' },
           teacherActor,
         );
 
@@ -1483,7 +1489,7 @@ describe('ExtensionsService', () => {
         await expect(
           manualService.reviewBatch(
             reqRes.batchGroupId,
-            { status: ExtensionRequestStatus.APPROVED },
+            { expectedItems, status: ExtensionRequestStatus.APPROVED },
             teacherActor,
           ),
         ).rejects.toThrow(ConflictException);
@@ -1500,7 +1506,7 @@ describe('ExtensionsService', () => {
       const batchSaId = new Types.ObjectId();
       const batchGoalId = new Types.ObjectId();
       const now = new Date('2026-12-20T05:00:00.000Z');
-      const futureDue = new Date('2026-12-22T05:00:00.000Z');
+      const futureDue = new Date(Math.max(Date.now(), now.getTime()) + 2 * 86400_000);
 
       const pendingSaReq: any = {
         _id: new Types.ObjectId(),
@@ -1613,9 +1619,13 @@ describe('ExtensionsService', () => {
       ).rejects.toThrow(BadRequestException);
 
       // Important #1a: Approve reverses active overdue penalty and updates counters
+      const expectedItems = () => docs.map(row => [
+        String(row._id), row.requestedDeadlineAt.getTime(),
+        row.studentAssignmentId ? overdueSa.effectiveDeadlineAt.getTime() : '',
+      ].join(':'));
       const approved = await svc.reviewBatch(
         batchId,
-        { status: ExtensionRequestStatus.APPROVED, reviewNote: 'OK' },
+        { expectedItems: expectedItems(), status: ExtensionRequestStatus.APPROVED, reviewNote: 'OK' },
         teacherActor,
       );
       expect(approved.updatedAssignmentsCount).toBe(1);
@@ -1631,7 +1641,7 @@ describe('ExtensionsService', () => {
       pendingGoalReq.status = ExtensionRequestStatus.PENDING;
       const rejected = await svc.reviewBatch(
         batchId,
-        { status: ExtensionRequestStatus.REJECTED, reviewNote: 'No' },
+        { expectedItems: expectedItems(), status: ExtensionRequestStatus.REJECTED, reviewNote: 'No' },
         teacherActor,
       );
       expect(rejected.reviewedCount).toBe(2);

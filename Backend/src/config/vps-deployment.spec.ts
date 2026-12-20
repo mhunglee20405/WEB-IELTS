@@ -286,10 +286,23 @@ describe('VPS Production Deployment Infrastructure (Task 2)', () => {
     expect(deployWfContent).toContain("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'");
     expect(deployWfContent).toContain('docker logout ghcr.io');
     expect(deployWfContent).toContain('PREV_TAG');
+    expect(deployWfContent).toContain('trap cleanup EXIT');
+    expect(deployWfContent).toContain('rm -f -- docker-compose.next.yml docker/Caddyfile.next');
+    expect(deployWfContent).toContain('stop caddy frontend backend-api backend-worker db-backup');
+    expect(deployWfContent).toContain('rmdir -- "$PREVIOUS_DIR"');
     expect(deployWfContent).toContain('http://127.0.0.1:3000/login');
 
     const readyCheckIdx = deployWfContent.indexOf('/api/v1/health/ready');
     const loginCheckIdx = deployWfContent.indexOf('http://127.0.0.1:3000/login');
+    expect(deployWfContent).toContain('environment: production');
+    expect(deployWfContent).toContain('cp "$PREVIOUS_DIR/Caddyfile" docker/Caddyfile');
+    expect(deployWfContent).toContain('cp "$PREVIOUS_DIR/docker-compose.prod.yml" docker-compose.prod.yml');
+    const trap = deployWfContent.indexOf("trap 'rollback_on_failure' ERR");
+    expect(trap).toBeGreaterThan(-1);
+    expect(deployWfContent.indexOf('cp docker/Caddyfile.next docker/Caddyfile')).toBeGreaterThan(trap);
+    expect(deployWfContent.indexOf('/api/v1/health/worker')).toBeGreaterThan(trap);
+    expect(deployWfContent.lastIndexOf('caddy reload')).toBeGreaterThan(trap);
+    expect(deployWfContent.lastIndexOf('trap - ERR')).toBeGreaterThan(deployWfContent.lastIndexOf('caddy reload'));
     const pruneIdx = deployWfContent.indexOf('docker image prune -af');
     expect(readyCheckIdx).toBeGreaterThan(-1);
     expect(loginCheckIdx).toBeGreaterThan(-1);

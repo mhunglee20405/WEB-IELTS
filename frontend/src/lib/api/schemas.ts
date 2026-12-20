@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { isSafeExternalUrl } from "@/lib/sanitize/html";
 import { MAX_EXTENSIONS_PER_MONTH, PASS_SCORE_THRESHOLD } from "./types";
 
@@ -661,6 +661,7 @@ export const ExtensionRequestItemSchema = z.object({
   studentAssignmentId: z.string().optional(),
   dailyGoalId: z.string().optional(),
   batchGroupId: z.string().optional(),
+  reviewItem: z.string().optional(),
   targetDateVn: z.string().optional(),
   approvalMode: ExtensionApprovalModeSchema.optional(),
   assignmentTitle: z.string(),
@@ -1696,6 +1697,7 @@ export const TeacherStudentRosterResponseSchema = createPaginatedSchema(
 );
 
 export const PenaltyHistoryItemSchema = z.object({
+  canAttempt: z.boolean().optional(),
   id: z.string(),
   studentId: z.string(),
   studentName: z.string().optional(),

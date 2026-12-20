@@ -1,3 +1,8 @@
+import { lockGoalPenalties } from 'src/common/utils/goal-penalty-lock';
+import { enrolledDuring } from 'src/common/utils/enrollment-window';
+import { availableGoals } from '../daily-goals/goal-content';
+import { DictationExercise, DictationExerciseDocument } from 'src/database/schemas/dictation-exercise.schema';
+import { ExamTest, ExamTestDocument } from 'src/database/schemas/exam-test.schema';
 import { Enrollment } from 'src/database/schemas/enrollment.schema';
 import { DailyGoal, DailyGoalDocument } from 'src/database/schemas/daily-goal.schema';
 import {
@@ -120,6 +125,8 @@ export class DeadlinesService {
     @Optional()
     @InjectModel(ExtensionRequest.name)
     private extensionModel?: Model<ExtensionRequestDocument>,
+    @Optional() @InjectModel(DictationExercise.name) private exercises?: Model<DictationExerciseDocument>,
+    @Optional() @InjectModel(ExamTest.name) private tests?: Model<ExamTestDocument>,
   ) { }
 
   private async execOptional<T>(query: any): Promise<T | undefined> {
@@ -143,6 +150,12 @@ export class DeadlinesService {
     actor?: UserDocument,
     referenceDate: Date = new Date(),
   ) {
+    if (process.env.PAUSE_PENALTIES === 'true') {
+      return {
+        message: 'Deadline assessments paused', evaluatedCount: 0, processedCount: 0,
+        newPenaltiesCount: 0, missedDailyGoalsPenaltiesCount: 0, referenceDateVn: formatVnDateTime(referenceDate),
+      };
+    }
     const limit = Math.min(500, Math.max(1, dto.limit || 100));
     const filter: Record<string, any> = {
       status: {
@@ -358,8 +371,10 @@ export class DeadlinesService {
       }
     }
 
+    const { status, isTargetAchieved, ...dueScope } = filter;
+    const latePass = { status: StudentAssignmentStatus.PASSED, latePassPending: true };
     const overdueList = await this.studentAssignmentModel
-      .find(filter)
+      .find({ ...dueScope, $and: [{ $or: [{ status, isTargetAchieved }, latePass] }] })
       .sort({ effectiveDeadlineAt: 1 })
       .limit(limit)
       .exec();
@@ -384,6 +399,12 @@ export class DeadlinesService {
           { ...filter, _id: { $in: stale.map(row => row._id) } },
           { $set: { status: StudentAssignmentStatus.EXCUSED, excusedByDrop: true } },
         );
+        const passed = stale.filter(row => row.latePassPending).map(row => row._id);
+        if (passed.length) {
+          await this.studentAssignmentModel.updateMany(
+            { _id: { $in: passed }, ...latePass }, { $unset: { latePassPending: 1 } },
+          );
+        }
         for (const row of stale) inactive.add(String(row._id));
       }
     }
@@ -420,19 +441,19 @@ export class DeadlinesService {
         await session.withTransaction(async () => {
           wasProcessed = false;
           penaltyKey = undefined;
+          const assessPass = sa.status === StudentAssignmentStatus.PASSED && sa.latePassPending;
+          const configuredPenaltyPoints = getRuntimeAcademicSettings().overduePenaltyPoints;
           const updateResult = this.studentAssignmentModel.findOneAndUpdate(
             {
               _id: sa._id,
-              status: filter.status,
-              isTargetAchieved: { $ne: true },
+              ...(assessPass ? latePass : { status, isTargetAchieved }),
               effectiveDeadlineAt: asgOpeningStart
                 ? { $gte: asgOpeningStart, $lt: referenceDate }
                 : { $lt: referenceDate },
             },
             {
               $set: {
-                status: StudentAssignmentStatus.OVERDUE,
-                penaltyAppliedAt: referenceDate,
+                ...(assessPass ? { latePassPending: false } : { status: StudentAssignmentStatus.OVERDUE }),
               },
             },
             { new: true, session },
@@ -516,7 +537,6 @@ export class DeadlinesService {
             hasActiveNetPenalty = Boolean(existingPenalty);
           }
 
-          const configuredPenaltyPoints = getRuntimeAcademicSettings().overduePenaltyPoints;
           if (!hasActiveNetPenalty && configuredPenaltyPoints > 0) {
             const penalty = new this.penaltyModel({
               studentId: lockedSa.studentId,
@@ -531,6 +551,9 @@ export class DeadlinesService {
               { userId: lockedSa.studentId },
               { $inc: { penaltyPointsCache: configuredPenaltyPoints } },
               { session },
+            );
+            await this.studentAssignmentModel.updateOne(
+              { _id: lockedSa._id }, { $set: { penaltyAppliedAt: referenceDate } }, { session },
             );
             penaltyKey = resolvedIdempotencyKey;
           }
@@ -588,7 +611,7 @@ export class DeadlinesService {
     actor?: UserDocument,
     referenceDate: Date = new Date(),
   ) {
-    if (!this.dailyGoalModel || !this.enrollments) {
+    if (process.env.PAUSE_PENALTIES === 'true' || !this.dailyGoalModel || !this.enrollments) {
       return { evaluatedCount: 0, newPenaltiesCount: 0 };
     }
 
@@ -655,6 +678,10 @@ export class DeadlinesService {
         ? await (enrollmentLean as any).exec()
         : await enrollmentLean) || [];
 
+    const content = await availableGoals(goals, this.exercises, this.tests);
+    const memberships = new Map(activeEnrollments.map(e => [
+      extractObjectId(e.courseId) + '/' + extractObjectId(e.studentId), e,
+    ]));
     const uniqueStudentIdMap = new Map<string, Types.ObjectId>();
     const studentsByCourseId = new Map<string, Types.ObjectId[]>();
     for (const enr of activeEnrollments) {
@@ -748,12 +775,14 @@ export class DeadlinesService {
       }
     }
 
-    const penaltyPoints = getRuntimeAcademicSettings().overduePenaltyPoints || 1;
+    const penaltyPoints = getRuntimeAcademicSettings().overduePenaltyPoints ?? 1;
+    if (penaltyPoints <= 0) return { evaluatedCount: 0, newPenaltiesCount: 0 };
     let evaluatedCount = 0;
     let newPenaltiesCount = 0;
 
     for (const goal of goals) {
-      if (goal.status !== DailyGoalStatus.ACTIVE || !goal.penaltyOnMiss) continue;
+      const source = content.get(goal);
+      if (!source || goal.status !== DailyGoalStatus.ACTIVE || !goal.penaltyOnMiss) continue;
       const cid = extractObjectId(goal.courseId);
       const course = courseById.get(cid);
       if (!course) continue;
@@ -779,7 +808,11 @@ export class DeadlinesService {
         if (dateVn >= todayVn) continue;
         if (courseStartDateVn && dateVn < courseStartDateVn) continue;
 
+        const start = new Date(dateVn + 'T00:00:00+07:00');
+        const end = new Date(start.getTime() + 86400000 - 1);
+        if (source.publishedAt && source.publishedAt > start) continue;
         for (const studentId of students) {
+          if (!enrolledDuring(memberships.get(cid + '/' + extractObjectId(studentId)), start, end)) continue;
           evaluatedCount += 1;
           const studentIdStr = extractObjectId(studentId);
           if (
@@ -821,6 +854,16 @@ export class DeadlinesService {
                   : await boundExisting;
               if (existing) return;
 
+              // Serialize with the waiver transaction, then re-read its decision in this snapshot.
+              await lockGoalPenalties(this.studentProfileModel, studentId, session);
+              const waived = await this.extensionModel?.exists({
+                studentId, targetDateVn: dateVn, status: ExtensionRequestStatus.APPROVED,
+                $or: [
+                  { dailyGoalId: goal._id },
+                  { courseId: goal.courseId, dailyGoalId: null, studentAssignmentId: null },
+                ],
+              }).session(session);
+              if (waived) return;
               const penalty = new this.penaltyModel({
                 studentId,
                 dailyGoalId: goal._id,

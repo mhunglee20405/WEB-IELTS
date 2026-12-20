@@ -1,3 +1,4 @@
+import { lockGoalPenalties } from 'src/common/utils/goal-penalty-lock';
 import { ExamAttemptsService } from '../exam-attempts/exam-attempts.service';
 import { canExtendAssignment } from 'src/common/utils/assignment-window';
 import {
@@ -1159,6 +1160,41 @@ export class ExtensionsService {
     };
   }
 
+  private async reverseGoalPenalties(
+    request: ExtensionRequestDocument, actor: UserDocument, session: import('mongoose').ClientSession,
+  ) {
+    if (!request.targetDateVn || (!request.dailyGoalId && !request.courseId)) return;
+    await lockGoalPenalties(this.studentProfileModel, request.studentId, session);
+    const dailyGoalId = request.dailyGoalId ?? {
+      $in: await this.dailyGoalModel!.distinct('_id', { courseId: request.courseId }).session(session),
+    };
+    const scope = {
+      studentId: request.studentId, dailyGoalId, targetDateVn: request.targetDateVn,
+    };
+    const active = await this.penaltyModel.find({
+      ...scope, deltaPoints: { $gt: 0 }, isReversed: { $ne: true },
+    }).session(session).exec();
+    for (const penalty of active) {
+      if (penalty.isReversed) continue;
+      const reason = 'Miễn mục tiêu ngày ' + request.targetDateVn;
+      await new this.penaltyModel({
+        ...scope, dailyGoalId: penalty.dailyGoalId, reason, actorId: actor._id, deltaPoints: -penalty.deltaPoints,
+        reversedTransactionId: penalty._id, idempotencyKey: 'penalty:reversal:goal:' + penalty._id,
+      }).save({ session });
+      penalty.isReversed = true;
+      penalty.reversedBy = actor._id as Types.ObjectId;
+      penalty.reversedAt = new Date();
+      penalty.reversalReason = reason;
+      await penalty.save({ session });
+      await this.decrementAndClampPenaltyCache(request.studentId, penalty.deltaPoints, session);
+    }
+  }
+
+  private reviewItem(doc: any, deadline?: Date) {
+    return [extractObjectId(doc._id), new Date(doc.requestedDeadlineAt).getTime(),
+      deadline ? new Date(deadline).getTime() : ''].join(':');
+  }
+
   async reviewBatch(
     batchGroupId: string,
     dto: ReviewBatchExtensionDto,
@@ -1171,50 +1207,13 @@ export class ExtensionsService {
       throw new BadRequestException('Invalid batchGroupId');
     }
 
-    const batchDocs: any[] =
-      (await this.execOptional<any[]>(
-        this.extensionModel.find({
-          batchGroupId: batchGroupId.trim(),
-        }),
-      )) || [];
-
-    const pendingDocs: any[] = batchDocs.filter(
-      (d) => d.status === ExtensionRequestStatus.PENDING,
-    );
-
-    if (pendingDocs.length === 0) {
-      if (batchDocs.length > 0) {
-        throw new ConflictException('Extension batch has already been reviewed');
-      }
-      throw new NotFoundException('No pending extension requests found for this batchGroupId');
-    }
-
-    if (!isAdminActor(actor)) {
-      const distinctCourseIds = Array.from(
-        new Set(pendingDocs.map((d) => extractObjectId(d.courseId))),
-      );
-      const courses: any[] =
-        (await this.execOptional<any[]>(
-          this.courseModel
-            .find({ _id: { $in: distinctCourseIds.map((id) => new Types.ObjectId(id)) } })
-            .select('_id teacherId'),
-        )) || [];
-      const actorId = extractObjectId(actor._id);
-      for (const cid of distinctCourseIds) {
-        const course = courses.find((c) => extractObjectId(c._id) === cid);
-        if (!course || extractObjectId(course.teacherId) !== actorId) {
-          throw new ForbiddenException('You do not teach all courses in this extension batch');
-        }
-      }
-    }
-
     const effectiveStatus = dto.status;
     const reviewNote = dto.reviewNote?.trim();
     const now = new Date();
     let reviewedCount = 0;
     let updatedAssignmentsCount = 0;
     let waivedDailyGoalsCount = 0;
-    const studentIdStr = extractObjectId(pendingDocs[0].studentId);
+    let studentIdStr = "";
 
     const session = await this.connection.startSession();
     try {
@@ -1223,7 +1222,33 @@ export class ExtensionsService {
         updatedAssignmentsCount = 0;
         waivedDailyGoalsCount = 0;
 
+        const batchDocs = await this.execOptional<any[]>(
+          this.extensionModel.find({ batchGroupId: batchGroupId.trim() }, null, { session }),
+        );
+        if (!batchDocs?.length) throw new NotFoundException('Không tìm thấy nhóm đơn');
+        let scopedDocs = batchDocs;
+        if (!isAdminActor(actor)) {
+          const courses = await this.execOptional<any[]>(
+            this.courseModel.find({ _id: { $in: batchDocs.map(d => d.courseId) } }, null, { session })
+              .select('_id teacherId'),
+          );
+          const allowed = new Set(courses.filter(c => extractObjectId(c.teacherId) === extractObjectId(actor._id))
+            .map(c => extractObjectId(c._id)));
+          scopedDocs = batchDocs.filter(d => allowed.has(extractObjectId(d.courseId)));
+          if (!scopedDocs.length) throw new ForbiddenException('Bạn không phụ trách các lớp này');
+        }
+        const pendingDocs = scopedDocs.filter(d => d.status === ExtensionRequestStatus.PENDING);
+        if (!pendingDocs.length) throw new ConflictException('Extension batch has already been reviewed');
+        studentIdStr = extractObjectId(pendingDocs[0].studentId);
+        const expected = new Set(dto.expectedItems);
+        const stale = () => new ConflictException('Nhóm đơn đã thay đổi. Hãy tải lại và kiểm tra trước khi duyệt.');
+        if (!dto.expectedItems || expected.size !== pendingDocs.length) throw stale();
+
         for (const doc of pendingDocs) {
+          const sa = doc.studentAssignmentId
+            ? await this.studentAssignmentModel.findById(doc.studentAssignmentId).session(session).exec()
+            : null;
+          if (!expected.has(this.reviewItem(doc, sa?.effectiveDeadlineAt))) throw stale();
           const updateFields: Record<string, any> = {
             status: effectiveStatus,
             reviewedBy: actor._id as Types.ObjectId,
@@ -1242,16 +1267,12 @@ export class ExtensionsService {
             { new: true, session },
           );
           const updated = await this.execOptional<any>(updQuery);
-          if (!updated) continue;
+          if (!updated) throw stale();
 
           reviewedCount += 1;
 
           if (updated.studentAssignmentId) {
             if (effectiveStatus === ExtensionRequestStatus.APPROVED) {
-              const saQ = this.studentAssignmentModel.findById(updated.studentAssignmentId);
-              const boundSa =
-                typeof (saQ as any)?.session === 'function' ? (saQ as any).session(session) : saQ;
-              const sa = await this.execOptional<any>(boundSa);
               if (!sa) {
                 throw new NotFoundException('Student assignment not found');
               }
@@ -1265,7 +1286,8 @@ export class ExtensionsService {
                 this.assertExtendable(asg, sa);
               }
               const newDeadline = new Date(updated.requestedDeadlineAt);
-              if (newDeadline.getTime() <= new Date(sa.effectiveDeadlineAt).getTime()) {
+              if (!Number.isFinite(newDeadline.getTime()) || newDeadline.getTime() <= Date.now() ||
+                  newDeadline.getTime() <= new Date(sa.effectiveDeadlineAt).getTime()) {
                 throw new BadRequestException('Hạn mới phải muộn hơn hạn hiện tại');
               }
               if (!sa.originalDeadlineAt) {
@@ -1332,7 +1354,8 @@ export class ExtensionsService {
               await sa.save({ session });
               updatedAssignmentsCount += 1;
             }
-          } else if (updated.dailyGoalId && effectiveStatus === ExtensionRequestStatus.APPROVED) {
+          } else if (updated.targetDateVn && effectiveStatus === ExtensionRequestStatus.APPROVED) {
+            await this.reverseGoalPenalties(updated, actor, session);
             waivedDailyGoalsCount += 1;
           }
         }
@@ -1357,8 +1380,8 @@ export class ExtensionsService {
           body: reviewNote
             ? `Giáo viên đã nhận xét: "${reviewNote}"`
             : isApproved
-              ? 'Các bài tập và mục tiêu hằng ngày trong ngày xin phép đã được gia hạn.'
-              : 'Yêu cầu gia hạn cả ngày của bạn không được phê duyệt.',
+              ? 'Các mục do giáo viên vừa xét đã được duyệt. Xem chi tiết từng mục trong lịch sử.'
+              : 'Các mục do giáo viên vừa xét đã bị từ chối. Xem chi tiết từng mục trong lịch sử.',
           payload: {
             batchGroupId,
             status: effectiveStatus,
@@ -1408,7 +1431,7 @@ export class ExtensionsService {
         .populate('reviewedBy', 'fullName email')
         .skip((page - 1) * limit)
         .limit(limit)
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .exec(),
       this.extensionModel.countDocuments(filter).exec(),
     ]);
@@ -1501,7 +1524,7 @@ export class ExtensionsService {
         .populate('reviewedBy', 'fullName email')
         .skip((page - 1) * limit)
         .limit(limit)
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .exec(),
       this.extensionModel.countDocuments(filter).exec(),
     ]);
@@ -1583,7 +1606,11 @@ export class ExtensionsService {
       }
     }
 
-    const effectiveStatus = (dto.status || dto.decision || ExtensionRequestStatus.APPROVED) as ExtensionRequestStatus;
+    const effectiveStatus = dto.status ?? dto.decision;
+    if (!effectiveStatus || ![ExtensionRequestStatus.APPROVED, ExtensionRequestStatus.REJECTED].includes(effectiveStatus) ||
+        (dto.status && dto.decision && dto.status !== dto.decision)) {
+      throw new BadRequestException('Cần chọn duyệt hoặc từ chối, không được gửi quyết định mâu thuẫn');
+    }
     const effectiveReviewNote = dto.reviewNote || dto.decisionNote;
     const now = new Date();
     const approvedDeadline =
@@ -1595,8 +1622,8 @@ export class ExtensionsService {
 
     if (
       effectiveStatus === ExtensionRequestStatus.APPROVED &&
-      approvedDeadline &&
-      (isNaN(new Date(approvedDeadline).getTime()) ||
+      requestDoc.studentAssignmentId &&
+      (!approvedDeadline || isNaN(new Date(approvedDeadline).getTime()) ||
         new Date(approvedDeadline).getTime() <= now.getTime())
     ) {
       throw new BadRequestException('approvedDeadlineAt must be a future timestamp');
@@ -1635,6 +1662,9 @@ export class ExtensionsService {
         }
 
         if (!updatedRequestDoc.studentAssignmentId) {
+          if (effectiveStatus === ExtensionRequestStatus.APPROVED) {
+            await this.reverseGoalPenalties(updatedRequestDoc, actor, session);
+          }
           return;
         }
 
@@ -1800,7 +1830,10 @@ export class ExtensionsService {
         ? { studentAssignmentId: extractObjectId(raw.studentAssignmentId) }
         : {}),
       ...(raw.dailyGoalId ? { dailyGoalId: extractObjectId(raw.dailyGoalId) } : {}),
-      ...(raw.batchGroupId ? { batchGroupId: raw.batchGroupId } : {}),
+      ...(raw.batchGroupId ? {
+        batchGroupId: raw.batchGroupId,
+        reviewItem: this.reviewItem(raw, studentAssignment?.effectiveDeadlineAt),
+      } : {}),
       ...(raw.targetDateVn ? { targetDateVn: raw.targetDateVn } : {}),
       approvalMode: raw.approvalMode || ExtensionApprovalMode.AUTO_QUOTA,
       assignmentTitle,
@@ -1810,10 +1843,10 @@ export class ExtensionsService {
       requestedDeadlineAt: raw.requestedDeadlineAt,
       requestedDeadlineAtVn: formatVnDateTime(raw.requestedDeadlineAt),
       requestedDueAt: raw.requestedDeadlineAt ? new Date(raw.requestedDeadlineAt).toISOString() : undefined,
-      currentDueAt: studentAssignment?.originalDeadlineAt
-        ? new Date(studentAssignment.originalDeadlineAt).toISOString()
-        : studentAssignment?.effectiveDeadlineAt
-          ? new Date(studentAssignment.effectiveDeadlineAt).toISOString()
+      currentDueAt: studentAssignment?.effectiveDeadlineAt
+        ? new Date(studentAssignment.effectiveDeadlineAt).toISOString()
+        : studentAssignment?.originalDeadlineAt
+          ? new Date(studentAssignment.originalDeadlineAt).toISOString()
           : (raw.requestedDeadlineAt ? new Date(raw.requestedDeadlineAt).toISOString() : new Date().toISOString()),
       originalDueAt: studentAssignment?.originalDeadlineAt
         ? new Date(studentAssignment.originalDeadlineAt).toISOString()

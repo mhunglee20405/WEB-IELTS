@@ -40,6 +40,7 @@ describe('DeadlinesService', () => {
     studentAssignmentModel = {
       find: jest.fn(),
       findOneAndUpdate: jest.fn(),
+      updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
       countDocuments: jest.fn(),
     };
 
@@ -175,10 +176,12 @@ describe('DeadlinesService', () => {
         {
           $set: {
             status: StudentAssignmentStatus.OVERDUE,
-            penaltyAppliedAt: referenceDate,
           },
         },
         expect.objectContaining({ new: true, session: expect.anything() }),
+      );
+      expect(studentAssignmentModel.updateOne).toHaveBeenCalledWith(
+        { _id: studentAssignmentId }, { $set: { penaltyAppliedAt: referenceDate } }, expect.anything(),
       );
       expect(studentProfileModel.updateOne).toHaveBeenCalledWith(
         { userId: studentId },

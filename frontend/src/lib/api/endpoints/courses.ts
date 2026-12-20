@@ -48,11 +48,12 @@ export const coursesApi = {
     return normalizeCoursePage(raw, query.page ?? 1, query.limit ?? 20);
   },
 
-  async listMine(query: ListCoursesQuery = {}): Promise<PaginatedResponse<Course>> {
+  async listMine(query: ListCoursesQuery = {}, signal?: AbortSignal): Promise<PaginatedResponse<Course>> {
     const qs = buildQueryString({ ...query });
     const raw = await apiRequest<PaginatedResponse<unknown>>({
       method: "GET",
       path: `/courses/mine${qs}`,
+      signal,
     });
     return normalizeCoursePage(raw, query.page ?? 1, query.limit ?? 20);
   },

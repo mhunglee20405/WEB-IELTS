@@ -60,6 +60,37 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
   }
 }
 
+// Only the retry deadline is shared. Session credentials remain in memory or HttpOnly cookies.
+const RETRY_KEY = "web_ielts_refresh_retry_at";
+let refreshRetryAt = 0;
+let sessionGeneration = 0;
+
+function setRetryDeadline(until: number) {
+  refreshRetryAt = until;
+  try {
+    if (until) window.localStorage.setItem(RETRY_KEY, String(until));
+    else window.localStorage.removeItem(RETRY_KEY);
+  } catch {
+    // Storage may be blocked. The per-tab deadline still applies.
+  }
+}
+
+export function resetRefreshState() {
+  setRetryDeadline(0);
+  sessionGeneration++;
+}
+
+export function refreshDelayMs() {
+  let deadline = refreshRetryAt;
+  try {
+    const shared = Number(window.localStorage.getItem(RETRY_KEY));
+    if (Number.isFinite(shared)) deadline = Math.max(deadline, shared);
+  } catch {
+    // Use the in-memory deadline.
+  }
+  return Math.max(0, deadline - Date.now());
+}
+
 export async function attemptTokenRefresh(
   usedAccessToken: string | null = null,
 ): Promise<string | null> {
@@ -72,6 +103,8 @@ export async function attemptTokenRefresh(
     return refreshInFlight;
   }
 
+  if (refreshDelayMs() > 0) return null;
+  const generation = sessionGeneration;
   const currentRefreshToken = tokenStore.getRefreshToken();
   const hasRefreshCapability = Boolean(
     currentRefreshToken ||
@@ -90,6 +123,7 @@ export async function attemptTokenRefresh(
         return currentAccess;
       }
 
+      if (generation !== sessionGeneration || refreshDelayMs() > 0) return null;
       const activeRefreshToken = tokenStore.getRefreshToken();
       const hasPresenceCookie = tokenStore.hasSessionPresenceCookie();
       if (!activeRefreshToken && !hasPresenceCookie && !usedAccessToken && !currentAccess) {
@@ -110,15 +144,24 @@ export async function attemptTokenRefresh(
             ? { refreshToken: activeRefreshToken }
             : {};
         const response = await fetch(buildUrl("/auth/refresh"), {
+          signal: AbortSignal.timeout(12000),
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(refreshBody),
           credentials: "include",
         });
 
+        if (generation !== sessionGeneration) return tokenStore.getAccessToken();
         if (!response.ok) {
           if (didConcurrentPeerRotate()) {
             return tokenStore.getAccessToken();
+          }
+          const retryAfter = response.headers.get("Retry-After");
+          if (retryAfter && response.status !== 401 && response.status !== 403) {
+            const until = /^\d+$/.test(retryAfter)
+              ? Date.now() + Number(retryAfter) * 1000
+              : Date.parse(retryAfter);
+            if (Number.isFinite(until)) setRetryDeadline(until);
           }
           if (response.status === 401 || response.status === 403) {
             tokenStore.clear();
@@ -129,15 +172,12 @@ export async function attemptTokenRefresh(
 
         const raw = await response.json();
         const tokens = (raw && typeof raw === "object" && "data" in raw ? raw.data : raw) as AuthTokens;
-        if (!didConcurrentPeerRotate()) {
-          if (existingSession) {
-            tokenStore.setSession({
-              user: existingSession.user,
-              tokens,
-            });
-          } else {
-            tokenStore.setTokens(tokens);
-          }
+        if (generation !== sessionGeneration || didConcurrentPeerRotate()) return tokenStore.getAccessToken();
+        setRetryDeadline(0);
+        if (existingSession) {
+          tokenStore.setSession({ user: existingSession.user, tokens });
+        } else {
+          tokenStore.setTokens(tokens);
         }
         return tokens.accessToken;
       } catch {
@@ -356,6 +396,12 @@ export async function apiRequest<TResponse, TBody = unknown>(
           requestHeaders.Authorization = `Bearer ${newAccessToken}`;
           attempt -= 1;
           continue;
+        }
+        if (tokenStore.hasSessionPresenceCookie() || tokenStore.getRefreshToken()) {
+          throw new ApiError({
+            statusCode: 503, code: "SESSION_TEMPORARILY_UNAVAILABLE",
+            message: "Chưa thể xác thực phiên. Vui lòng thử lại.",
+          });
         }
       }
 

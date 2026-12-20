@@ -161,42 +161,15 @@ describe("Next.js 16 server-side route protection proxy", () => {
     expect(res.headers.get("x-middleware-next")).toBe("1");
   });
 
-  it("redirects authenticated users away from /login to sanitized ?next= or default role home", () => {
-    // Valid ?next= matching teacher role
-    const validNextRes = proxy(
-      createProxyRequest("/login?next=%2Fteacher%2Fcourses%2Fcrs-01", {
-        refresh_token: "rt-tch",
-        web_ielts_role: "teacher",
-      }),
-    );
-    expect(validNextRes.status).toBe(307);
-    expect(validNextRes.headers.get("location")).toBe(
-      "http://localhost:3000/teacher/courses/crs-01",
-    );
-
-    // Unsafe external ?next= falls back to default student home
-    const unsafeNextRes = proxy(
-      createProxyRequest("/login?next=https%3A%2F%2Fevil.example%2Fphish", {
-        refresh_token: "rt-stu",
-        web_ielts_role: "student",
-      }),
-    );
-    expect(unsafeNextRes.status).toBe(307);
-    expect(unsafeNextRes.headers.get("location")).toBe(
-      "http://localhost:3000/student/dashboard",
-    );
-
-    // Cross-portal ?next= falls back to default admin home
-    const crossPortalRes = proxy(
-      createProxyRequest("/login?next=%2Fstudent%2Fdashboard", {
-        refresh_token: "rt-adm",
-        web_ielts_role: encodeURIComponent("admin,teacher"),
-      }),
-    );
-    expect(crossPortalRes.status).toBe(307);
-    expect(crossPortalRes.headers.get("location")).toBe(
-      "http://localhost:3000/admin/users",
-    );
+  it("leaves login accessible until LoginForm verifies the session and sanitizes next", () => {
+    const cases: Record<string, string>[] = [
+      { web_ielts_role: "student" },
+      { web_ielts_role: "teacher", refresh_token: "rt-tch" },
+    ];
+    for (const cookies of cases) {
+      const response = proxy(createProxyRequest("/login?next=%2Fteacher%2Fcourses", cookies));
+      expect(response.headers.get("x-middleware-next")).toBe("1");
+    }
 
     // Unauthenticated /login passes through
     const unauthLoginRes = proxy(createProxyRequest("/login"));

@@ -1,3 +1,7 @@
+import { getRuntimeAcademicSettings, setRuntimeAcademicSettings } from 'src/common/constants';
+import { DailyGoalType, ExtensionRequestStatus } from 'src/database/schemas/enums';
+import { DailyGoalsService } from 'src/modules/daily-goals/daily-goals.service';
+import { PenaltiesService } from 'src/modules/penalties/penalties.service';
 import { ValidationPipe } from '@nestjs/common';
 import { DashboardService } from 'src/modules/dashboard/dashboard.service';
 import { DictationService } from 'src/modules/dictation/dictation.service';
@@ -129,6 +133,16 @@ describe('Assignment lifecycle across services and MongoDB transactions', () => 
     expect(await db.collection('exam_attempts').findOne({ _id: new Types.ObjectId(attemptId) }))
       .toMatchObject({ status: AttemptStatus.EXPIRED });
     expect((await progress(id))?.attemptsCount).toBe(0);
+  });
+
+  it('returns a conflict and keeps the draft when publication duplicates an open delivery', async () => {
+    await create();
+    const draft = await create({ action: 'draft' });
+    await expect(assignments.update(draft.id, { action: 'publish' }, teacher))
+      .rejects.toMatchObject({ status: 409 });
+    expect(await db.collection('assignments').findOne({ _id: new Types.ObjectId(draft.id) }))
+      .toMatchObject({ status: AssignmentStatus.DRAFT });
+    expect(await progress(draft.id)).toBeNull();
   });
 
   it('unlocks a qualifying submission, preserves the pass and prevents a penalty', async () => {
@@ -318,6 +332,272 @@ describe('Assignment lifecycle across services and MongoDB transactions', () => 
       .rejects.toMatchObject({ status: 404 });
     expect((await dashboard()).todayExercises).toHaveLength(0);
     expect(await db.collection('extension_requests').countDocuments({ studentId: student._id })).toBe(0);
+  });
+
+  it('14: simultaneous no-key and keyed deliveries create one assignment each, mismatched replays conflict', async () => {
+    const retries = await Promise.all(Array.from({ length: 8 }, () => create()));
+    expect(new Set(retries.map(row => row.id)).size).toBe(1);
+    const keyed = { title: 'Another delivery', idempotencyKey: String(oid()) };
+    const results = await Promise.all(Array.from({ length: 6 }, () => create(keyed)));
+    expect(new Set(results.map(row => row.id)).size).toBe(1);
+    expect(await db.collection('assignments').countDocuments({ courseId })).toBe(2);
+    expect(await db.collection('student_assignments').countDocuments({ studentId: student._id })).toBe(2);
+    await expect(create({ ...keyed, title: 'Changed' })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it.each([true, false])('03: ordinary late submission and simultaneous scans agree, scan first = %s', async first => {
+    const { id } = await create();
+    await assignments.update(id, { deadlineAt: iso(-100) }, teacher);
+    if (first) await scan();
+    await app.get(SubmissionsService).submit(id, {
+      answers: [{ questionId: '1', value: 'TRUE' }, { questionId: '2', value: 'TRUE' }],
+    }, student);
+    await Promise.all([scan(), scan()]);
+    expect((await progress(id))?.status).toBe(StudentAssignmentStatus.PASSED);
+    expect(await db.collection('penalty_transactions').countDocuments({ studentId: student._id })).toBe(1);
+  });
+
+  it.each([true, false])('03: a common extension covering a pass clears the charge, scan first = %s', async first => {
+    const { id } = await create();
+    await assignments.update(id, { deadlineAt: iso(-100) }, teacher);
+    if (first) await scan();
+    await app.get(SubmissionsService).submit(id, {
+      answers: [{ questionId: '1', value: 'TRUE' }, { questionId: '2', value: 'TRUE' }],
+    }, student);
+    await assignments.update(id, { deadlineAt: iso(60000) }, teacher);
+    await scan(new Date(iso(120000)));
+    const sa = await progress(id);
+    expect(sa?.status).toBe(StudentAssignmentStatus.PASSED);
+    expect(sa?.latePassPending).toBeFalsy();
+    expect(sa?.penaltyAppliedAt).toBeUndefined();
+    const records = await db.collection('penalty_transactions').find({ studentId: student._id }).toArray();
+    expect(records.reduce((net, row) => net + row.deltaPoints, 0)).toBe(0);
+  });
+
+  it.each([true, false])('03: late passing CBT retains one charge, scan first = %s', async (first) => {
+    const { id } = await create();
+    await assignments.update(id, { deadlineAt: iso(-100) }, teacher);
+    if (first) await scan();
+    const { attemptId } = await start(id);
+    await exams.submitAttempt(attemptId, { answers: { 1: 'TRUE', 2: 'TRUE' } }, student);
+    await scan();
+    await scan();
+    expect((await progress(id))?.status).toBe(StudentAssignmentStatus.PASSED);
+    expect(await db.collection('penalty_transactions').countDocuments({ studentId: student._id })).toBe(1);
+  });
+
+  it('pauses overdue assessments and catches up exactly once after resuming', async () => {
+    const { id } = await create();
+    await assignments.update(id, { deadlineAt: iso(-100) }, teacher);
+    const before = await progress(id);
+    const original = process.env.PAUSE_PENALTIES;
+    try {
+      process.env.PAUSE_PENALTIES = 'true';
+      expect(await scan()).toMatchObject({ processedCount: 0, newPenaltiesCount: 0 });
+      expect(await progress(id)).toEqual(before);
+      expect(await db.collection('penalty_transactions').countDocuments({ studentId: student._id })).toBe(0);
+      process.env.PAUSE_PENALTIES = 'false';
+      await scan();
+      await scan();
+      expect(await db.collection('penalty_transactions').countDocuments({ studentId: student._id })).toBe(1);
+    } finally {
+      if (original === undefined) delete process.env.PAUSE_PENALTIES;
+      else process.env.PAUSE_PENALTIES = original;
+    }
+  });
+
+  it('02: zero points preserves overdue status without marking a charge', async () => {
+    const settings = getRuntimeAcademicSettings();
+    try {
+      setRuntimeAcademicSettings({ overduePenaltyPoints: 0 });
+      const { id } = await create();
+      await assignments.update(id, { deadlineAt: iso(-1) }, teacher);
+      await scan();
+      const sa = await progress(id);
+      expect(sa?.status).toBe(StudentAssignmentStatus.OVERDUE);
+      expect(sa?.penaltyAppliedAt).toBeUndefined();
+      expect(await db.collection('penalty_transactions').countDocuments({ studentId: student._id })).toBe(0);
+    } finally {
+      setRuntimeAcademicSettings(settings);
+    }
+  });
+
+  it('01/02/04/09/10: checks publication and membership, scopes and reverses missed goals once', async () => {
+    const exercise = oid();
+    const goals = app.get(DailyGoalsService);
+    const ledger = app.get(PenaltiesService);
+    const review = app.get(ExtensionsService);
+    const settings = getRuntimeAcademicSettings();
+    const day = new Date(Date.now() + 7 * 3600000 - 86400000).toISOString().slice(0, 10);
+    const params = {
+      courseId: String(courseId), type: DailyGoalType.DICTATION, title: 'Practice',
+      dictationExerciseId: String(exercise), dailyTargetCount: 1, startDateVn: day, endDateVn: day,
+    };
+    const content = db.collection('dictation_exercises');
+    try {
+      await content.insertOne({ _id: exercise, status: ExamTestStatus.DRAFT });
+      await expect(goals.create(params, teacher)).rejects.toMatchObject({ status: 400 });
+      await content.updateOne({ _id: exercise }, { $set: { status: ExamTestStatus.PUBLISHED } });
+      const goal = await goals.create(params, teacher);
+      await expect(goals.update(goal.id, { dictationExerciseId: String(oid()) }, teacher)).rejects.toMatchObject({ status: 400 });
+      await scan();
+      const scope = { studentId: student._id, dailyGoalId: new Types.ObjectId(goal.id) };
+      const penalties = db.collection('penalty_transactions');
+      expect(await penalties.countDocuments(scope)).toBe(0);
+      await db.collection('enrollments').updateOne({ courseId }, {
+        $set: { joinedAt: new Date(iso(-3 * 86400000)), history: [] },
+      });
+      setRuntimeAcademicSettings({ overduePenaltyPoints: 0 });
+      await scan();
+      expect(await penalties.countDocuments(scope)).toBe(0);
+      setRuntimeAcademicSettings({ overduePenaltyPoints: 3 });
+      await content.updateOne({ _id: exercise }, { $set: { publishedAt: new Date(day + 'T23:55:00+07:00') } });
+      await scan();
+      expect(await penalties.countDocuments(scope)).toBe(0);
+      await content.updateOne({ _id: exercise }, { $set: { publishedAt: new Date(day + 'T00:00:00+07:00') } });
+      await db.collection('student_profiles').deleteOne({ userId: student._id });
+      await scan();
+      expect(await db.collection('student_profiles').findOne({ userId: student._id }))
+        .toMatchObject({ penaltyPointsCache: 3 });
+      const records = await ledger.findAll(teacher, { courseId: String(courseId) });
+      expect(records.items).toHaveLength(1);
+      expect(records.items[0]).toMatchObject({ assignmentTitle: 'Practice', deltaPoints: 3 });
+      const batchGroupId = String(oid());
+      await db.collection('extension_requests').insertOne({
+        ...scope, batchGroupId, courseId, targetDateVn: day, requestedDeadlineAt: new Date(iso(-1000)),
+        status: ExtensionRequestStatus.PENDING,
+      });
+      const [pending] = (await review.findAll(teacher, { courseId: String(courseId) })).items;
+      await review.reviewBatch(batchGroupId, {
+        status: ExtensionRequestStatus.APPROVED, expectedItems: [pending.reviewItem!],
+      }, teacher);
+      await scan();
+      expect((await penalties.find(scope).toArray()).map(row => row.deltaPoints).sort()).toEqual([-3, 3]);
+      expect((await db.collection('student_profiles').findOne({ userId: student._id }))?.penaltyPointsCache).toBe(0);
+      const manual = await penalties.insertOne({
+        ...scope, targetDateVn: day, deltaPoints: 3, idempotencyKey: String(oid()), isReversed: false,
+      });
+      const actor = { _id: oid(), role: UserRole.TEACHER } as UserDocument;
+      const reason = { reason: 'Confirmed lesson exemption' };
+      await expect(ledger.reverse(String(manual.insertedId), reason, actor)).rejects.toMatchObject({ status: 403 });
+      const reversal = await ledger.reverse(String(manual.insertedId), reason, teacher);
+      expect(reversal).toMatchObject({ deltaPoints: -3, dailyGoalId: goal.id });
+      expect(await penalties.countDocuments({ reversedTransactionId: manual.insertedId })).toBe(1);
+    } finally {
+      setRuntimeAcademicSettings(settings);
+      await content.deleteOne({ _id: exercise });
+      await db.collection('daily_goals').deleteMany({ courseId });
+    }
+  });
+
+  it.each(['goal', 'course', 'course after scan'])('serializes a %s waiver even without a profile', async (scope) => {
+    const exercise = oid();
+    const day = new Date(Date.now() + 7 * 3600000 - 86400000).toISOString().slice(0, 10);
+    const review = app.get(ExtensionsService);
+    const profiles = db.collection('student_profiles');
+    const penalties = db.collection('penalty_transactions');
+    const batchGroupId = String(oid());
+    try {
+      await profiles.deleteOne({ userId: student._id });
+      await db.collection('enrollments').updateOne({ courseId }, {
+        $set: { joinedAt: new Date(iso(-3 * 86400000)), history: [] },
+      });
+      await db.collection('dictation_exercises').insertOne({ _id: exercise, status: ExamTestStatus.PUBLISHED });
+      const goal = await app.get(DailyGoalsService).create({
+        courseId: String(courseId), type: DailyGoalType.DICTATION, title: 'Concurrent waiver',
+        dictationExerciseId: String(exercise), dailyTargetCount: 1, startDateVn: day, endDateVn: day,
+      }, teacher);
+      const dailyGoalId = new Types.ObjectId(goal.id);
+      await db.collection('extension_requests').insertOne({
+        studentId: student._id, batchGroupId, courseId, targetDateVn: day,
+        ...(scope === 'goal' ? { dailyGoalId } : {}),
+        requestedDeadlineAt: new Date(), status: ExtensionRequestStatus.PENDING,
+      });
+      if (scope === 'course after scan') {
+        await scan();
+        expect(await penalties.countDocuments({ studentId: student._id, dailyGoalId })).toBe(1);
+      }
+      const [pending] = (await review.findAll(teacher, { courseId: String(courseId) })).items;
+      await Promise.all([
+        app.get(DeadlinesService).processMissedDailyGoals({ courseId: String(courseId) }, teacher),
+        review.reviewBatch(batchGroupId, {
+          status: ExtensionRequestStatus.APPROVED, expectedItems: [pending.reviewItem!],
+        }, teacher),
+      ]);
+      await scan();
+      const rows = await penalties.find({ studentId: student._id, dailyGoalId }).toArray();
+      expect(rows.reduce((sum, row) => sum + row.deltaPoints, 0)).toBe(0);
+      expect(rows.filter(row => row.deltaPoints > 0 && !row.isReversed)).toHaveLength(0);
+      expect(await profiles.findOne({ userId: student._id })).toMatchObject({ penaltyPointsCache: 0 });
+    } finally {
+      await db.collection('dictation_exercises').deleteOne({ _id: exercise });
+      await db.collection('daily_goals').deleteMany({ courseId });
+    }
+  });
+
+  it('06/07: a group of 51 and another teacher share a batch but decisions stay separate', async () => {
+    const second = { _id: oid(), role: UserRole.TEACHER } as UserDocument;
+    const otherCourse = oid();
+    const ext = app.get(ExtensionsService);
+    const batchGroupId = String(oid());
+    const requests = db.collection('extension_requests');
+    try {
+      await db.collection('courses').insertOne({
+        _id: otherCourse, teacherId: second._id, code: String(otherCourse), title: 'Other class',
+      });
+      await requests.insertMany(Array.from({ length: 52 }, (_, i) => ({
+        courseId: i === 51 ? otherCourse : courseId, batchGroupId, studentId: student._id,
+        dailyGoalId: oid(), targetDateVn: '2026-12-12', requestedDeadlineAt: new Date(),
+        status: ExtensionRequestStatus.PENDING,
+      })));
+      const page = async (actor: UserDocument, page: number) =>
+        (await ext.findAll(actor, { page, limit: 50, status: ExtensionRequestStatus.PENDING }))
+          .items.filter(row => row.batchGroupId === batchGroupId).map(row => row.reviewItem!);
+      const first = await page(teacher, 1);
+      const last = await page(teacher, 2);
+      expect(first).toHaveLength(50);
+      expect(last).toHaveLength(1);
+      const status = ExtensionRequestStatus.REJECTED;
+      await expect(ext.reviewBatch(batchGroupId, { status, expectedItems: first }, teacher))
+        .rejects.toMatchObject({ status: 409 });
+      const other = await page(second, 1);
+      expect((await ext.reviewBatch(batchGroupId, {
+        status, expectedItems: [...first, ...last],
+      }, teacher)).reviewedCount).toBe(51);
+      expect(await requests.countDocuments({ batchGroupId, status: ExtensionRequestStatus.PENDING })).toBe(1);
+      await expect(ext.reviewBatch(batchGroupId, { status, expectedItems: [...first, ...last] }, teacher))
+        .rejects.toMatchObject({ status: 409 });
+      await expect(ext.reviewBatch(batchGroupId, { status, expectedItems: other },
+        { _id: oid(), role: UserRole.TEACHER } as UserDocument)).rejects.toMatchObject({ status: 403 });
+      expect((await ext.reviewBatch(batchGroupId, { status, expectedItems: other }, second)).reviewedCount).toBe(1);
+    } finally {
+      await db.collection('courses').deleteOne({ _id: otherCourse });
+    }
+  });
+
+  it('05/06/08: missing decisions, stale batches and elapsed deadlines preserve pending requests', async () => {
+    const { id } = await create();
+    await assignments.update(id, { deadlineAt: iso(-20000) }, teacher);
+    const sa = await progress(id);
+    const ext = app.get(ExtensionsService);
+    const batchGroupId = String(oid());
+    const request = {
+      batchGroupId, courseId, studentAssignmentId: sa!._id, studentId: student._id,
+      status: ExtensionRequestStatus.PENDING, requestedDeadlineAt: new Date(iso(-1000)),
+    };
+    const requests = db.collection('extension_requests');
+    const { insertedId } = await requests.insertOne(request);
+    await expect(ext.review(String(insertedId), {}, teacher)).rejects.toMatchObject({ status: 400 });
+    await expect(ext.review(String(insertedId), {
+      status: ExtensionRequestStatus.APPROVED, decision: ExtensionRequestStatus.REJECTED,
+    }, teacher)).rejects.toMatchObject({ status: 400 });
+    const status = ExtensionRequestStatus.APPROVED;
+    await expect(ext.reviewBatch(batchGroupId, { status, expectedItems: ['stale'] }, teacher))
+      .rejects.toMatchObject({ status: 409 });
+    const [row] = (await ext.findAll(teacher, { courseId: String(courseId) })).items;
+    await expect(ext.reviewBatch(batchGroupId, { status, expectedItems: [row.reviewItem!] }, teacher))
+      .rejects.toMatchObject({ status: 400 });
+    expect((await requests.findOne({ _id: insertedId }))?.status).toBe(ExtensionRequestStatus.PENDING);
   });
 
   it('keeps distinct parts at the same time and deduplicates an identical retry', async () => {

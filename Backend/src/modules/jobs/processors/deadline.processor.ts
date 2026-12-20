@@ -12,7 +12,7 @@ import {
   EmailDeliveryDocument,
 } from 'src/database/schemas/email-delivery.schema';
 import { EmailDeliveryStatus } from 'src/database/schemas/enums';
-import { JOB_PROCESS_OVERDUE, JOB_SEND_EMAIL, QUEUE_DEADLINES, QUEUE_EMAIL } from '../jobs.constants';
+import { deadlineHeartbeatKey, JOB_PROCESS_OVERDUE, JOB_SEND_EMAIL, QUEUE_DEADLINES, QUEUE_EMAIL } from '../jobs.constants';
 
 @Processor(QUEUE_DEADLINES, {
   concurrency: 1, // Single-worker concurrency to prevent overlapping local queue batches
@@ -62,6 +62,9 @@ export class DeadlineProcessor extends WorkerHost implements OnApplicationBootst
 
       // Durable Outbox Sweep: dispatch any pending QUEUED email delivery records
       const sweptCount = await this.sweepOutbox();
+      const redis = await this.emailQueue.client;
+      const prefix = this.configService?.get<string>('redis.keyPrefix');
+      await redis.set(deadlineHeartbeatKey(prefix), String(Date.now()), { EX: 130 });
 
       return {
         ...result,

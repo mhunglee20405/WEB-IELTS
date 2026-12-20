@@ -29,6 +29,10 @@ export class StudentProfile {
   @Prop({ default: 0 })
   penaltyPointsCache: number;
 
+  // Serialize goal waivers and charges even when neither has yet created a ledger entry.
+  @Prop({ type: Number, default: 0 })
+  penaltyRevision?: number;
+
   @Prop({ type: Number, default: 0, min: 0 })
   totalStudySeconds: number;
 

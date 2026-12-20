@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, type FormEvent } from "react";
+import { createIdempotencyKey } from "@/lib/api/client";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowLeft, CalendarClock, CheckCircle2, Send } from "lucide-react";
 import { buttonVariants, PageHeader, QueryState } from "@/components/ui";
@@ -133,18 +134,19 @@ export default function TeacherNewAssignmentPage() {
     }
   }, [assignedDate, openTimeHm, windowHours]);
 
+  const operationKeys = useRef(new Map<string, string>());
   const createMutation = useMutation({
     mutationFn: async (input: {
       courseIds: string[];
       payload: Omit<Parameters<typeof assignmentsApi.create>[0], "courseId">;
     }) => {
       const results = await Promise.allSettled(
-        input.courseIds.map((cId) =>
-          assignmentsApi.create({
-            ...input.payload,
-            courseId: cId,
-          }),
-        ),
+        input.courseIds.map((courseId) => {
+          const operation = JSON.stringify([courseId, input.payload]);
+          const idempotencyKey = operationKeys.current.get(operation) ?? createIdempotencyKey();
+          operationKeys.current.set(operation, idempotencyKey);
+          return assignmentsApi.create({ ...input.payload, courseId, idempotencyKey });
+        }),
       );
 
       const succeeded: Array<{ courseId: string; id: string }> = [];

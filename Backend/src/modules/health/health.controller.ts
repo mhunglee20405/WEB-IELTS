@@ -62,6 +62,13 @@ export class HealthController {
     };
   }
 
+  @Get('worker')
+  @ApiOperation({ summary: 'Check for a completed deadline job in the current release within 130 seconds' })
+  @HealthCheck()
+  worker() {
+    return this.health.check([() => this.redisHealth.worker()]);
+  }
+
   @Get('memory')
   @ApiOperation({
     summary: 'Heap and memory health monitoring (isolated from liveness to prevent cascading pod termination)',

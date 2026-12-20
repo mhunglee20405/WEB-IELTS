@@ -795,7 +795,7 @@ describe('PenaltiesService', () => {
       enrollmentModel.find.mockReturnValue({
         select: jest.fn().mockReturnValue({
           exec: jest.fn().mockResolvedValue([
-            { courseId, status: EnrollmentStatus.ACTIVE },
+            { courseId, status: EnrollmentStatus.ACTIVE, joinedAt: new Date(Date.now() - 11 * 86400_000) },
           ]),
         }),
       });
@@ -814,6 +814,11 @@ describe('PenaltiesService', () => {
           select: jest.fn().mockReturnValue({
             sort: jest.fn().mockReturnValue({
               exec: jest.fn().mockResolvedValue([
+                {
+                  _id: new Types.ObjectId(), courseId, status: LessonStatus.COMPLETED,
+                  startAt: new Date(nowMs - 12 * 86400_000), endAt: new Date(nowMs - 12 * 86400_000 + 5400_000),
+                  absentStudentIds: [],
+                },
                 {
                   _id: presentLessonId,
                   courseId,

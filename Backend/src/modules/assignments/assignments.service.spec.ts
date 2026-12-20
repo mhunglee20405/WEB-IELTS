@@ -124,7 +124,7 @@ describe('AssignmentsService', () => {
     }
 
     assignmentModel = MockAssignmentInstance;
-    assignmentModel.find = jest.fn();
+    assignmentModel.find = jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([]) });
     assignmentModel.findById = jest.fn();
     assignmentModel.findOne = jest.fn().mockReturnValue({
       populate: jest.fn().mockReturnValue({
@@ -637,7 +637,7 @@ describe('AssignmentsService', () => {
       }
 
       fullAssignmentModel = FullMockAssignment;
-      fullAssignmentModel.find = jest.fn();
+      fullAssignmentModel.find = jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([]) });
       fullAssignmentModel.findById = jest.fn();
       fullAssignmentModel.findOne = jest.fn().mockReturnValue({
         populate: jest.fn().mockReturnValue({
@@ -777,15 +777,7 @@ describe('AssignmentsService', () => {
             }),
           }),
         })
-        // Second duplicate daily check returns null
-        .mockReturnValueOnce({
-          populate: jest.fn().mockReturnValue({
-            populate: jest.fn().mockReturnValue({
-              exec: jest.fn().mockResolvedValue(null),
-            }),
-          }),
-        })
-        // Third recovery lookup inside catch(E11000) returns existingDoc
+        // Recovery lookup inside catch(E11000) returns existingDoc
         .mockReturnValueOnce({
           populate: jest.fn().mockReturnValue({
             populate: jest.fn().mockReturnValue({

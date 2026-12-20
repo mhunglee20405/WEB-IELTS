@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel, InjectConnection } from '@nestjs/mongoose';
 import { ClientSession, Model, Connection, Types } from 'mongoose';
-import { Assignment, AssignmentDocument, ExerciseSnapshot } from 'src/database/schemas/assignment.schema';
+import { Assignment, AssignmentDocument, ExerciseSnapshot, assignmentHash, deliveryKey } from 'src/database/schemas/assignment.schema';
 import { Course, CourseDocument } from 'src/database/schemas/course.schema';
 import { Exercise, ExerciseDocument } from 'src/database/schemas/exercise.schema';
 import { ExamTest, ExamTestDocument } from 'src/database/schemas/exam-test.schema';
@@ -777,7 +777,22 @@ export class AssignmentsService implements OnModuleInit {
       }
     }
 
-    // 1. Validation check
+    const requestHash = assignmentHash({ ...dto, idempotencyKey: undefined });
+    const replay = async (existing: AssignmentDocument) => {
+      if (existing.requestHash && existing.requestHash !== requestHash) {
+        throw new ConflictException('Khóa giao bài đã được dùng cho nội dung khác');
+      }
+      const refs = await this.hydrateAssignmentRefs([existing]);
+      return this.formatAssignment(existing, false, refs);
+    };
+    if (dto.idempotencyKey && typeof this.assignmentModel.findOne === 'function') {
+      const q = this.assignmentModel.findOne({ assignedBy: actor._id, idempotencyKey: dto.idempotencyKey });
+      const existing = q?.populate
+        ? await q.populate('courseId', 'code title').populate('examTestId', 'title skill passScore').exec()
+        : await q;
+      if (existing) return replay(existing);
+    }
+
     const val = await this.validateAssignment(dto, actor);
     if (!val.valid) {
       throw new BadRequestException({
@@ -787,24 +802,6 @@ export class AssignmentsService implements OnModuleInit {
         message: 'Assignment configuration is invalid',
         errors: val.errors,
       });
-    }
-
-    // 2. Client Idempotency check (scoped per assigning teacher/admin)
-    if (dto.idempotencyKey && typeof this.assignmentModel.findOne === 'function') {
-      const q = this.assignmentModel.findOne({
-        assignedBy: actor._id,
-        idempotencyKey: dto.idempotencyKey,
-      });
-      const existing = q?.populate
-        ? await q
-            .populate('courseId', 'code title')
-            .populate('examTestId', 'title skill passScore')
-            .exec()
-        : await q;
-      if (existing) {
-        const refs = await this.hydrateAssignmentRefs([existing]);
-        return this.formatAssignment(existing, false, refs);
-      }
     }
 
     let exerciseTitle = '';
@@ -860,32 +857,6 @@ export class AssignmentsService implements OnModuleInit {
 
     const { openAt, deadlineAt, assignedDate } = resolveAssignmentWindow(dto);
 
-    if (typeof this.assignmentModel.findOne === 'function') {
-      const q = this.assignmentModel.findOne({
-        courseId: course._id,
-        exerciseId: new Types.ObjectId(targetExerciseId),
-        openAt,
-        requiredScope: dto.requiredScope ?? 'FULL',
-        requiredPartId: dto.requiredScope === 'PART' ? dto.requiredPartId : null,
-        selectedQuestionGroupIds: dto.selectedQuestionGroupIds?.length
-          ? { $all: dto.selectedQuestionGroupIds, $size: dto.selectedQuestionGroupIds.length }
-          : { $size: 0 },
-        customQuestionGroups: dto.customQuestionGroups ?? [],
-        status: { $nin: [AssignmentStatus.ARCHIVED, AssignmentStatus.CLOSED] },
-      });
-      const duplicate = q?.populate
-        ? await q
-            .populate('courseId', 'code title')
-            .populate('examTestId', 'title skill passScore')
-            .exec()
-        : await q;
-
-      if (duplicate) {
-        const refs = await this.hydrateAssignmentRefs([duplicate]);
-        return this.formatAssignment(duplicate, false, refs);
-      }
-    }
-
     // 5. Determine status
     const now = new Date();
     let status: AssignmentStatus;
@@ -924,6 +895,7 @@ export class AssignmentsService implements OnModuleInit {
       targetScorePercent:
         dto.targetScorePercent ?? getRuntimeAcademicSettings().passScorePercent,
       idempotencyKey: dto.idempotencyKey,
+      requestHash,
       allowRetake:
         dto.allowRetake !== undefined
           ? dto.allowRetake
@@ -939,6 +911,20 @@ export class AssignmentsService implements OnModuleInit {
       status,
     });
 
+    const key = deliveryKey(assignment);
+    if (key && typeof this.assignmentModel.find === 'function') {
+      const candidates = await this.assignmentModel.find({
+        courseId: course._id, exerciseId: assignment.exerciseId, openAt, deadlineAt,
+        status: { $nin: [AssignmentStatus.ARCHIVED, AssignmentStatus.CLOSED] },
+        $or: [{ deliveryKey: key }, { deliveryKey: { $exists: false } }],
+      }).exec();
+      // Compare legacy array values directly instead of casting empty arrays to $in.
+      const duplicate = candidates.find(item => item && (item.deliveryKey ?? deliveryKey(item)) === key);
+      if (duplicate) {
+        const refs = await this.hydrateAssignmentRefs([duplicate]);
+        return this.formatAssignment(duplicate, false, refs);
+      }
+    }
     let dispatchedEnrollments: any[] = [];
     try {
       await this.runInTransaction(async (session) => {
@@ -961,9 +947,13 @@ export class AssignmentsService implements OnModuleInit {
               .populate('examTestId', 'title skill passScore')
               .exec()
           : await q;
-        if (existing) {
-          const refs = await this.hydrateAssignmentRefs([existing]);
-          return this.formatAssignment(existing, false, refs);
+        if (existing) return replay(existing);
+      }
+      if (err?.code === 11000 && key) {
+        const duplicate = await this.assignmentModel.findOne({ deliveryKey: key }).exec();
+        if (duplicate) {
+          const refs = await this.hydrateAssignmentRefs([duplicate]);
+          return this.formatAssignment(duplicate, false, refs);
         }
       }
       throw err;
@@ -1820,7 +1810,14 @@ export class AssignmentsService implements OnModuleInit {
     }
     const reopened = OPENABLE_STATUSES.includes(assignment.status) &&
       previous.deadlineAt <= now && assignment.deadlineAt > now;
-    await assignment.save({ session });
+    try {
+      await assignment.save({ session });
+    } catch (error: any) {
+      if (error?.code === 11000 && (error.keyPattern?.deliveryKey || error.keyValue?.deliveryKey)) {
+        throw new ConflictException('Bài tập này đã được giao cho lớp trong cùng khoảng thời gian.');
+      }
+      throw error;
+    }
     await this.progress.synchronize(assignment, previous, actor._id as Types.ObjectId, session);
     const dispatched = publish || reopened ? await this.dispatchStudentAssignmentsInternal(assignment, session, true) : [];
     return { assignment, dispatched };

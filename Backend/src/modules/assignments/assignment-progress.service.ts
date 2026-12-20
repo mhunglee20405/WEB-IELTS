@@ -59,7 +59,10 @@ export class AssignmentProgressService {
           (row.effectiveDeadlineAt > previous.deadlineAt ? row.effectiveDeadlineAt : undefined);
         const due = individual && individual > deadlineAt ? individual : deadlineAt;
         const reopen = row.status === StudentAssignmentStatus.OVERDUE && due > now;
-        if (reopen) reopened.push(row._id);
+        // A teacher may extend the common deadline after the student has already passed late.
+        const coveredPass = row.status === StudentAssignmentStatus.PASSED &&
+          row.passedAt && row.passedAt > row.effectiveDeadlineAt && row.passedAt <= due;
+        if (reopen || coveredPass) reopened.push(row._id);
         deadlines.set(key, due);
         return { updateOne: {
           filter: { _id: row._id },
@@ -70,7 +73,7 @@ export class AssignmentProgressService {
               ...(reopen && { status: row.lastSubmittedAt || row.attemptsCount
                 ? StudentAssignmentStatus.SUBMITTED : StudentAssignmentStatus.NOT_STARTED }),
             },
-            ...(reopen && { $unset: { penaltyAppliedAt: 1 as const } }),
+            ...((reopen || coveredPass) && { $unset: { penaltyAppliedAt: 1 as const, latePassPending: 1 as const } }),
           },
         } };
       });

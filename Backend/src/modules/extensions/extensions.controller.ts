@@ -163,7 +163,8 @@ export class ExtensionsController {
     @CurrentUser() actor: UserDocument,
   ) {
     const reviewDto: ReviewExtensionRequestDto = {
-      status: dto.status || dto.decision || ExtensionRequestStatus.APPROVED,
+      status: dto.status,
+      decision: dto.decision,
       reviewNote: dto.reviewNote || dto.decisionNote || dto.note || dto.reason || '',
       approvedDeadlineAt: dto.approvedDeadlineAt,
     };

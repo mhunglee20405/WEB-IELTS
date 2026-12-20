@@ -48,6 +48,10 @@ export class StudentAssignment {
   @Prop()
   penaltyAppliedAt?: Date;
 
+  // A first pass after the deadline still needs one assessment by the deadline worker.
+  @Prop({ type: Boolean })
+  latePassPending?: boolean;
+
   @Prop({ default: false })
   isTargetAchieved?: boolean;
 

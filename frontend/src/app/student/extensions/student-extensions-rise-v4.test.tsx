@@ -353,13 +353,13 @@ describe("RISE 4.0 Screen 9 (XinGiaHan Parallel Flow) & Teacher Batch Review", (
       },
     ];
 
-    vi.spyOn(extensionsApi, "listPending").mockResolvedValue({
-      items: pendingItems,
-      page: 1,
+    vi.spyOn(extensionsApi, "listPending").mockImplementation(async ({ page = 1 } = {}) => ({
+      items: page === 1 ? pendingItems.slice(0, 1) : pendingItems.slice(1),
+      page,
       limit: 50,
       total: pendingItems.length,
-      totalPages: 1,
-    });
+      totalPages: 2,
+    }));
     vi.spyOn(extensionsApi, "listAll").mockResolvedValue({
       items: pendingItems,
       page: 1,
@@ -390,6 +390,7 @@ describe("RISE 4.0 Screen 9 (XinGiaHan Parallel Flow) & Teacher Batch Review", (
     fireEvent.click(within(pendingRegion).getByRole("button", { name: /Duyệt cả ngày/i }));
     await waitFor(() => {
       expect(batchSpy).toHaveBeenCalledWith("batch-day-99", {
+        expectedItems: ["ext-b1", "ext-b2"],
         status: "approved",
         reviewNote: undefined,
       });

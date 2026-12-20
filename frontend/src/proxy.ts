@@ -2,9 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   PORTAL_ALLOWED_ROLES,
   canAccessRoles,
-  getDefaultHomeForUser,
   getPortalFromPathname,
-  sanitizeNextPath,
   type PortalRole,
 } from "@/lib/auth/roles";
 
@@ -57,14 +55,7 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  if (pathname === "/login" || pathname.startsWith("/login/")) {
-    if (roles.length > 0 && Boolean(refreshCookie || roleCookie)) {
-      const nextParam = request.nextUrl.searchParams.get("next");
-      const destination = sanitizeNextPath(nextParam, roles) ?? getDefaultHomeForUser(roles);
-      return NextResponse.redirect(new URL(destination, request.url));
-    }
-  }
-
+  // LoginForm redirects only after verifying the session. Role cookies can be stale.
   return NextResponse.next();
 }
 

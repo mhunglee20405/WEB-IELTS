@@ -94,7 +94,7 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
 
       const enrollmentModel = {
         find: jest.fn().mockReturnValue(
-          chain([{ courseId, studentId, status: EnrollmentStatus.ACTIVE }]),
+          chain([{ courseId, studentId, status: EnrollmentStatus.ACTIVE, joinedAt: new Date('2026-12-16T00:00:00Z') }]),
         ),
       };
 
@@ -139,6 +139,7 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
       };
 
       const extensionModel = {
+        exists: jest.fn().mockReturnValue({ session: jest.fn().mockResolvedValue(null) }),
         find: jest.fn().mockReturnValue(chain([])),
       };
 
@@ -148,7 +149,7 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
           { provide: getModelToken(DailyGoal.name), useValue: dailyGoalModel },
           { provide: getModelToken(Course.name), useValue: { find: jest.fn() } },
           { provide: getModelToken(Enrollment.name), useValue: enrollmentModel },
-          { provide: getModelToken(DictationExercise.name), useValue: { findById: jest.fn() } },
+          { provide: getModelToken(DictationExercise.name), useValue: { find: jest.fn().mockReturnValue(chain([{ _id: dictationExerciseId }])) } },
           { provide: getModelToken(DictationProgress.name), useValue: dictationProgressModel },
           { provide: getModelToken(ExamTest.name), useValue: examTestModel },
           { provide: getModelToken(TranslationSubmission.name), useValue: translationModel },
@@ -253,7 +254,7 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
 
       const enrollmentModel = {
         find: jest.fn().mockReturnValue(
-          chain([{ courseId, studentId, status: EnrollmentStatus.ACTIVE }]),
+          chain([{ courseId, studentId, status: EnrollmentStatus.ACTIVE, joinedAt: new Date('2026-12-16T00:00:00Z') }]),
         ),
       };
 
@@ -262,6 +263,7 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
       };
 
       const extensionModel = {
+        exists: jest.fn().mockReturnValue({ session: jest.fn().mockResolvedValue(null) }),
         find: jest.fn().mockReturnValue(
           chain([
             {
@@ -286,6 +288,12 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
       const module: TestingModule = await Test.createTestingModule({
         providers: [
           DeadlinesService,
+          { provide: getModelToken(DictationExercise.name), useValue: {
+            find: jest.fn().mockReturnValue(chain([{ _id: dictationExerciseId }])),
+          } },
+          { provide: getModelToken(ExamTest.name), useValue: {
+            find: jest.fn().mockReturnValue(chain([{ _id: examTestId, parts: [{ _id: 'p1', contentHtml: 'Reading' }] }])),
+          } },
           { provide: getModelToken(StudentAssignment.name), useValue: { find: jest.fn().mockReturnValue(chain([])) } },
           { provide: getModelToken(Assignment.name), useValue: { find: jest.fn().mockReturnValue(chain([])) } },
           { provide: getModelToken(Course.name), useValue: courseModel },
@@ -396,6 +404,7 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
       };
       // Critical #2: Extension row carries studentAssignmentId -> MUST NOT waive DailyGoal!
       const extensionModel = {
+        exists: jest.fn().mockReturnValue({ session: jest.fn().mockResolvedValue(null) }),
         find: jest.fn().mockReturnValue(
           chain([
             {
@@ -416,7 +425,7 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
       };
       const enrollmentModel = {
         find: jest.fn().mockReturnValue(
-          chain([{ courseId, studentId, status: EnrollmentStatus.ACTIVE }]),
+          chain([{ courseId, studentId, status: EnrollmentStatus.ACTIVE, joinedAt: new Date('2026-12-16T00:00:00Z') }]),
         ),
       };
       const connection = {
@@ -429,6 +438,12 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
       const module: TestingModule = await Test.createTestingModule({
         providers: [
           DeadlinesService,
+          { provide: getModelToken(DictationExercise.name), useValue: {
+            find: jest.fn().mockReturnValue(chain([{ _id: dictationExerciseId }])),
+          } },
+          { provide: getModelToken(ExamTest.name), useValue: {
+            find: jest.fn().mockReturnValue(chain([{ _id: examTestId, parts: [{ _id: 'p1', contentHtml: 'Reading' }] }])),
+          } },
           { provide: getModelToken(StudentAssignment.name), useValue: { find: jest.fn().mockReturnValue(chain([])) } },
           // Critical #1: 0 published assignments!
           { provide: getModelToken(Assignment.name), useValue: { find: jest.fn().mockReturnValue(chain([])) } },
@@ -514,6 +529,7 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
         ),
       };
       const extensionModel = {
+        exists: jest.fn().mockReturnValue({ session: jest.fn().mockResolvedValue(null) }),
         find: jest.fn().mockReturnValue(
           chain([
             {
@@ -533,8 +549,8 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
           DailyGoalsService,
           { provide: getModelToken(DailyGoal.name), useValue: dailyGoalModel },
           { provide: getModelToken(Course.name), useValue: { find: jest.fn() } },
-          { provide: getModelToken(Enrollment.name), useValue: { find: jest.fn().mockReturnValue(chain([{ courseId, studentId, status: EnrollmentStatus.ACTIVE }])) } },
-          { provide: getModelToken(DictationExercise.name), useValue: { findById: jest.fn() } },
+          { provide: getModelToken(Enrollment.name), useValue: { find: jest.fn().mockReturnValue(chain([{ courseId, studentId, status: EnrollmentStatus.ACTIVE, joinedAt: new Date('2026-12-16T00:00:00Z') }])) } },
+          { provide: getModelToken(DictationExercise.name), useValue: { find: jest.fn().mockReturnValue(chain([{ _id: dictationExerciseId }])) } },
           { provide: getModelToken(DictationProgress.name), useValue: { find: jest.fn().mockReturnValue(chain([])) } },
           { provide: getModelToken(ExamTest.name), useValue: { find: jest.fn().mockReturnValue(chain([{ _id: examTestId, parts: [{ _id: 'p1', contentHtml: '<p>One</p>' }] }])) } },
           { provide: getModelToken(TranslationSubmission.name), useValue: translationModel },

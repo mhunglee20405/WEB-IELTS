@@ -245,9 +245,9 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
         >
           <Lock className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" aria-hidden={true} />
           <div className="space-y-1">
-            <p className="font-bold">Thời hạn nộp bài đã kết thúc</p>
+            <p className="font-bold">Đã qua hạn nộp bài</p>
             <p className="text-xs text-amber-900">
-              Thời gian làm bài tập đã kết thúc vào lúc {formatVnDateTime(detail.effectiveDueAt)} (06:00 AM hôm sau). Hệ thống đã khóa chức năng nộp bài mới.
+              Hạn nộp {formatVnDateTime(detail.effectiveDueAt)}. {canAttempt ? "Bạn vẫn có thể nộp muộn." : "Hiện không thể nộp thêm bài."}
             </p>
           </div>
         </div>
@@ -279,7 +279,7 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
           className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Send className="h-4 w-4" aria-hidden={true} />
-          {submitMutation.isPending ? "Đang chấm điểm..." : isDeadlinePassed ? "Đã hết hạn nộp" : !canAttempt ? "Không còn lượt làm bài" : "Nộp bài"}
+          {submitMutation.isPending ? "Đang chấm điểm..." : !canAttempt ? "Không thể nộp thêm" : isDeadlinePassed ? "Nộp muộn" : "Nộp bài"}
         </button>
       </div>
     </div>

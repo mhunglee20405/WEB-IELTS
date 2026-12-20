@@ -83,6 +83,7 @@ jobs:
     name: Zero-Build SSH Deploy to Production VPS
     runs-on: ubuntu-latest
     needs: build-and-push
+    environment: production
 
     steps:
       - name: Checkout target commit (deployment manifests only)
@@ -106,7 +107,7 @@ jobs:
           if [ -z "$VPS_HOST" ] || [ -z "$VPS_SSH_PRIVATE_KEY" ]; then
             echo "Notice: VPS_HOST or VPS_SSH_PRIVATE_KEY is not set in GitHub Secrets yet."
             echo "Images ghcr.io/${GHCR_OWNER}/web-ielts-backend:${TARGET_SHA} and web-ielts-frontend:${TARGET_SHA} are built and ready in GHCR."
-            exit 0
+            exit 1
           fi
 
           SSH_USER="${VPS_USER:-root}"
@@ -124,8 +125,8 @@ jobs:
           SCP_OPTS=(-P "${SSH_PORT}" -i "$KEY_FILE" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
 
           ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" "mkdir -p '${APP_DIR}/docker/scripts'"
-          scp "${SCP_OPTS[@]}" docker-compose.prod.yml "${SSH_USER}@${VPS_HOST}:${APP_DIR}/docker-compose.prod.yml"
-          scp "${SCP_OPTS[@]}" docker/Caddyfile "${SSH_USER}@${VPS_HOST}:${APP_DIR}/docker/Caddyfile"
+          scp "${SCP_OPTS[@]}" docker-compose.prod.yml "${SSH_USER}@${VPS_HOST}:${APP_DIR}/docker-compose.next.yml"
+          scp "${SCP_OPTS[@]}" docker/Caddyfile "${SSH_USER}@${VPS_HOST}:${APP_DIR}/docker/Caddyfile.next"
           scp "${SCP_OPTS[@]}" docker/scripts/bootstrap-vps.sh "${SSH_USER}@${VPS_HOST}:${APP_DIR}/docker/scripts/bootstrap-vps.sh"
 
           printf '%s' "$GHCR_TOKEN" | ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" \
@@ -139,6 +140,15 @@ jobs:
             GHCR_READ_TOKEN_SET="$4"
 
             cd "$APP_DIR"
+            PREVIOUS_DIR=""
+            cleanup() {
+              rm -f -- docker-compose.next.yml docker/Caddyfile.next
+              if [ -n "$PREVIOUS_DIR" ]; then
+                rm -f -- "$PREVIOUS_DIR/docker-compose.prod.yml" "$PREVIOUS_DIR/Caddyfile"
+                rmdir -- "$PREVIOUS_DIR"
+              fi
+            }
+            trap cleanup EXIT
             if [ ! -f ".env.production" ]; then
               echo "ERROR: ${APP_DIR}/.env.production not found on VPS! Copy .env.production.example and fill values first."
               if [ "$GHCR_READ_TOKEN_SET" != "true" ]; then
@@ -154,7 +164,7 @@ jobs:
 
             echo "=== Pulling pre-built images (${IMAGE_TAG}) from GHCR ==="
             PULL_OK=0
-            if docker compose -f docker-compose.prod.yml --env-file .env.production pull backend-api backend-worker frontend db-backup; then
+            if docker compose -f docker-compose.next.yml --env-file .env.production pull backend-api backend-worker frontend db-backup; then
               PULL_OK=1
             fi
 
@@ -168,7 +178,24 @@ jobs:
               exit 1
             fi
 
+            # Never replace a running installation without a known rollback target.
+            CAN_ROLL_BACK=false
+            if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != latest ] && [ -f docker-compose.prod.yml ] && [ -f docker/Caddyfile ]; then
+              CAN_ROLL_BACK=true
+            else
+              running=$(docker ps --format '{{.Names}}')
+              if grep -Eq '^ielts-prod-(backend-api|backend-worker|frontend|db-backup|caddy)$' <<< "$running"; then
+                echo "Cannot roll back this installation. Restore its pinned IMAGE_TAG and configuration before deploying."
+                exit 1
+              fi
+            fi
+            PREVIOUS_DIR=$(mktemp -d "$APP_DIR/previous.XXXXXXXX")
+            for file in docker-compose.prod.yml docker/Caddyfile; do
+              if [ -f "$file" ]; then cp "$file" "$PREVIOUS_DIR/"; fi
+            done
+
             rollback_on_failure() {
+              trap - ERR
               echo "=== Diagnostic container status & recent logs ==="
               docker compose -f docker-compose.prod.yml --env-file .env.production ps || true
               docker logs --tail 80 ielts-prod-backend-api || true
@@ -176,13 +203,36 @@ jobs:
               docker logs --tail 80 ielts-prod-frontend || true
               docker logs --tail 80 ielts-prod-caddy || true
 
-              if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$TARGET_SHA" ]; then
+              if [ "$CAN_ROLL_BACK" = false ]; then
+                # Stop only the failed release. Leave MongoDB, Redis and all volumes intact.
+                docker compose -f docker-compose.next.yml --env-file .env.production stop caddy frontend backend-api backend-worker db-backup
+              fi
+              if [ -f "$PREVIOUS_DIR/docker-compose.prod.yml" ]; then
+                cp "$PREVIOUS_DIR/docker-compose.prod.yml" docker-compose.prod.yml
+              else
+                rm -f -- docker-compose.prod.yml
+              fi
+              if [ -f "$PREVIOUS_DIR/Caddyfile" ]; then
+                cp "$PREVIOUS_DIR/Caddyfile" docker/Caddyfile
+              else
+                rm -f -- docker/Caddyfile
+              fi
+              if [ "$CAN_ROLL_BACK" = true ]; then
                 echo "=== Rolling back containers to previous IMAGE_TAG=${PREV_TAG} ==="
                 export IMAGE_TAG="$PREV_TAG"
-                docker compose -f docker-compose.prod.yml --env-file .env.production up -d --remove-orphans || true
+                docker compose -f docker-compose.prod.yml --env-file .env.production up -d --remove-orphans --wait --wait-timeout 120
+                docker exec ielts-prod-caddy caddy validate --config /etc/caddy/Caddyfile
+                docker exec ielts-prod-caddy caddy reload --config /etc/caddy/Caddyfile
+                docker exec ielts-prod-backend-api wget -qO- http://127.0.0.1:3000/api/v1/health/ready
+                docker exec ielts-prod-frontend wget -qO- http://127.0.0.1:3000/login >/dev/null
+              else
+                echo "First rollout stopped. No previous release to restart."
               fi
             }
 
+            trap 'rollback_on_failure' ERR
+            cp docker-compose.next.yml docker-compose.prod.yml
+            cp docker/Caddyfile.next docker/Caddyfile
             echo "=== Rolling out updated containers ==="
             if ! docker compose -f docker-compose.prod.yml --env-file .env.production up -d --remove-orphans; then
               echo "ERROR: docker compose up failed during rollout!"
@@ -224,6 +274,21 @@ jobs:
               exit 1
             fi
 
+            echo "=== Checking the first completed worker job for this SHA ==="
+            WORKER_HEALTHY=0
+            for attempt in $(seq 1 45); do
+              if docker exec ielts-prod-backend-api wget -qO- http://127.0.0.1:3000/api/v1/health/worker 2>/dev/null | grep -q '"status":"ok"'; then
+                WORKER_HEALTHY=1
+                break
+              fi
+              sleep 3
+            done
+            if [ "$WORKER_HEALTHY" -ne 1 ]; then
+              echo "Worker failed to finish a scheduled job."
+              rollback_on_failure
+              exit 1
+            fi
+
             echo "=== Reloading Caddy configuration zero-downtime ==="
             docker exec ielts-prod-caddy caddy validate --config /etc/caddy/Caddyfile
             docker exec ielts-prod-caddy caddy reload --config /etc/caddy/Caddyfile
@@ -234,6 +299,7 @@ jobs:
             else
               printf '\nIMAGE_TAG=%s\n' "$TARGET_SHA" >> .env.production
             fi
+            trap - ERR
             chmod 600 .env.production
 
             echo "=== Pruning unused Docker images older than 48h to protect 30GB SSD ==="

@@ -474,6 +474,7 @@ export interface Assignment {
 }
 
 export interface CreateAssignmentRequest {
+  idempotencyKey?: string;
   courseId: string;
   exerciseId: string;
   title: string;
@@ -695,6 +696,7 @@ export type ExtensionStatus = "pending" | "approved" | "rejected" | "cancelled";
 export type ExtensionApprovalMode = "AUTO_QUOTA" | "MANUAL_REVIEW";
 
 export interface ExtensionRequestItem {
+  reviewItem?: string;
   id: string;
   studentAssignmentId?: string;
   dailyGoalId?: string;
@@ -756,6 +758,7 @@ export interface DayExtensionResult {
 }
 
 export interface BatchExtensionReviewRequest {
+  expectedItems: string[];
   status: "approved" | "rejected";
   reviewNote?: string;
 }
@@ -802,6 +805,7 @@ export interface ExtensionDecisionRequest {
 }
 
 export interface PenaltyRecord {
+  canAttempt?: boolean;
   id: string;
   studentId: string;
   studentName?: string;

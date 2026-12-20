@@ -1,3 +1,5 @@
+import { DictationExercise, DictationExerciseSchema } from 'src/database/schemas/dictation-exercise.schema';
+import { ExamTest, ExamTestSchema } from 'src/database/schemas/exam-test.schema';
 import { ExamAttemptsModule } from '../exam-attempts/exam-attempts.module';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
@@ -37,6 +39,8 @@ import { NotificationsModule } from 'src/modules/notifications/notifications.mod
   imports: [
     ExamAttemptsModule,
     MongooseModule.forFeature([
+      { name: DictationExercise.name, schema: DictationExerciseSchema },
+      { name: ExamTest.name, schema: ExamTestSchema },
       { name: StudentAssignment.name, schema: StudentAssignmentSchema },
       { name: Assignment.name, schema: AssignmentSchema },
       { name: Course.name, schema: CourseSchema },

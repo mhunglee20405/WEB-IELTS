@@ -498,6 +498,10 @@ export class SubmissionsService {
         );
 
         if (isPassed || alreadyPassedBefore) {
+          if (!alreadyPassedBefore && studentAssignment.status !== StudentAssignmentStatus.OVERDUE &&
+              now > studentAssignment.effectiveDeadlineAt) {
+            studentAssignment.latePassPending = true;
+          }
           studentAssignment.status = StudentAssignmentStatus.PASSED;
           studentAssignment.isTargetAchieved = true;
           if (!studentAssignment.passedAt) {

@@ -79,6 +79,11 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
       }
     });
 
+    await page.addInitScript(() => {
+      document.addEventListener("securitypolicyviolation", (event) => {
+        if (event.blockedURI === "eval") console.error("CSP blocked eval in", event.sourceFile);
+      });
+    });
     const loginResponse = await page.goto("/login");
     expect(loginResponse).not.toBeNull();
     const headers = loginResponse!.headers();

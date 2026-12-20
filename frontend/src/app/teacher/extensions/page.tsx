@@ -1,5 +1,6 @@
 "use client";
 
+import { collectPages } from "@/lib/api/collect-pages";
 import { useMemo, useState } from "react";
 import {
   keepPreviousData,
@@ -74,7 +75,7 @@ export default function TeacherExtensionsPage() {
 
   const pendingQuery = useQuery({
     queryKey: teacherKeys.extensionsPending(1),
-    queryFn: () => extensionsApi.listPending({ page: 1, limit: 50 }),
+    queryFn: ({ signal }) => collectPages((page) => extensionsApi.listPending({ page, limit: 50 }, signal)),
   });
 
   const query = useQuery({
@@ -94,13 +95,15 @@ export default function TeacherExtensionsPage() {
   const reviewBatchMutation = useMutation({
     mutationFn: ({
       batchGroupId,
+      expectedItems,
       status,
       reviewNote,
     }: {
       batchGroupId: string;
+      expectedItems: string[];
       status: "approved" | "rejected";
       reviewNote?: string;
-    }) => extensionsApi.reviewBatch(batchGroupId, { status, reviewNote }),
+    }) => extensionsApi.reviewBatch(batchGroupId, { status, reviewNote, expectedItems }),
     onSuccess: async (res) => {
       setBanner({
         tone: "pass",
@@ -115,6 +118,7 @@ export default function TeacherExtensionsPage() {
       ]);
     },
     onError: (err) => {
+      void pendingQuery.refetch();
       setBanner({ tone: "error", text: getFriendlyErrorMessage(err) });
     },
   });
@@ -263,7 +267,8 @@ export default function TeacherExtensionsPage() {
       ) : null}
 
       {/* Pending Manual Review Section — shown only when there are PENDING items */}
-      {pendingGroups.length > 0 ? (
+      {pendingQuery.isError ? <button type="button" className={buttonVariants()} onClick={() => void pendingQuery.refetch()}>Tải lại danh sách chờ duyệt</button> : null}
+      {!pendingQuery.isError && pendingGroups.length > 0 ? (
         <section
           aria-labelledby="pending-extensions-heading"
           className="space-y-3"
@@ -298,6 +303,7 @@ export default function TeacherExtensionsPage() {
                             : "Bài lẻ"}
                         </MetaTag>
                         <StatusBadge status="pending" />
+                        <span>{group.items.length} mục thuộc phạm vi xét duyệt</span>
                       </div>
                       <p className="text-xs text-[var(--text-secondary)]">
                         Lý do: {group.reason}
@@ -370,6 +376,7 @@ export default function TeacherExtensionsPage() {
                             onClick={() =>
                               reviewBatchMutation.mutate({
                                 batchGroupId: group.batchGroupId!,
+                                expectedItems: group.items.map((item) => item.reviewItem ?? item.id),
                                 status: "approved",
                                 reviewNote: note.trim() || undefined,
                               })
@@ -385,6 +392,7 @@ export default function TeacherExtensionsPage() {
                             onClick={() =>
                               reviewBatchMutation.mutate({
                                 batchGroupId: group.batchGroupId!,
+                                expectedItems: group.items.map((item) => item.reviewItem ?? item.id),
                                 status: "rejected",
                                 reviewNote: note.trim() || undefined,
                               })

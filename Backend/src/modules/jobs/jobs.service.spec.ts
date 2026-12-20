@@ -111,6 +111,7 @@ describe('JobsModule Processors & Scheduler', () => {
     };
 
     emailQueueMock = {
+      client: { set: jest.fn().mockResolvedValue('OK') },
       add: jest.fn().mockResolvedValue({ id: 'job-email-1' }),
       getJobCounts: jest.fn().mockResolvedValue({ waiting: 0, active: 0 }),
     };
@@ -144,6 +145,7 @@ describe('JobsModule Processors & Scheduler', () => {
           useValue: {
             get: jest.fn((key: string) => {
               if (key === 'nodeEnv') return 'test';
+              if (key === 'redis.keyPrefix') return 'custom:test:';
               return null;
             }),
           },
@@ -229,6 +231,9 @@ describe('JobsModule Processors & Scheduler', () => {
       expect(res.processedCount).toBe(2);
       expect(res.newPenaltiesCount).toBe(1);
       expect(deadlinesServiceMock.processOverdueAssignments).toHaveBeenCalled();
+      expect(emailQueueMock.client.set).toHaveBeenCalledWith(
+        expect.stringContaining('custom:test:deadline-success:'), expect.any(String), { EX: 130 },
+      );
     });
   });
 

@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { useForm } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 import { systemApi } from "@/lib/api/endpoints";
 import { LoginFormSchema } from "@/lib/api/schemas";

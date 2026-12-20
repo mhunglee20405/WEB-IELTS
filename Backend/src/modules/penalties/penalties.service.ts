@@ -1,3 +1,6 @@
+import { enrolledDuring } from 'src/common/utils/enrollment-window';
+import { canAttemptAssignment } from 'src/common/utils/assignment-window';
+import { DailyGoal, DailyGoalDocument } from 'src/database/schemas/daily-goal.schema';
 import {
   Injectable,
   NotFoundException,
@@ -93,6 +96,7 @@ export class PenaltiesService {
     @Optional()
     @InjectModel(Lesson.name)
     private lessonModel?: Model<LessonDocument>,
+    @Optional() @InjectModel(DailyGoal.name) private goalModel?: Model<DailyGoalDocument>,
   ) {}
 
   private async execOptionalQuery<T>(query: any): Promise<T> {
@@ -127,6 +131,13 @@ export class PenaltiesService {
     return saDocs.map((sa) => sa._id);
   }
 
+  private async courseScope(courseIds: Types.ObjectId[], assignments: Types.ObjectId[]) {
+    const assignmentScope = { studentAssignmentId: { $in: assignments } };
+    if (!this.goalModel) return [assignmentScope];
+    const goals = await this.goalModel.find({ courseId: { $in: courseIds } }).distinct('_id').exec();
+    return [assignmentScope, { dailyGoalId: { $in: goals } }];
+  }
+
   async getMine(student: UserDocument, query: PenaltyQueryDto) {
     if (!hasRole(student, UserRole.STUDENT)) {
       throw new ForbiddenException('Only students can view their personal penalty ledger');
@@ -139,12 +150,13 @@ export class PenaltiesService {
       this.penaltyModel
         .find({ studentId: student._id })
         .populate([
+          { path: 'dailyGoalId', select: 'title courseId', populate: { path: 'courseId', select: 'title code' } },
           {
             path: 'studentAssignmentId',
-            select: 'effectiveDeadlineAt assignmentId',
+            select: 'effectiveDeadlineAt assignmentId attemptsCount status',
             populate: {
               path: 'assignmentId',
-              select: 'title courseId',
+              select: 'title courseId openAt status maxAttempts allowRetake',
               populate: { path: 'courseId', select: 'title code' },
             },
           },
@@ -203,12 +215,13 @@ export class PenaltiesService {
         createdAt: { $gte: startOfMonth, $lte: endOfMonth },
       })
       .populate([
+        { path: 'dailyGoalId', select: 'title courseId', populate: { path: 'courseId', select: 'title code' } },
         {
           path: 'studentAssignmentId',
-          select: 'effectiveDeadlineAt assignmentId',
+          select: 'effectiveDeadlineAt assignmentId attemptsCount status',
           populate: {
             path: 'assignmentId',
-            select: 'title courseId',
+            select: 'title courseId openAt status maxAttempts allowRetake',
             populate: { path: 'courseId', select: 'title code' },
           },
         },
@@ -250,10 +263,11 @@ export class PenaltiesService {
     });
     const enrollmentSelected =
       typeof (enrollmentQuery as any)?.select === 'function'
-        ? (enrollmentQuery as any).select('courseId status')
+        ? (enrollmentQuery as any).select('courseId status history joinedAt leftAt createdAt')
         : enrollmentQuery;
-    const enrollments: any[] = (await this.execOptionalQuery(enrollmentSelected)) || [];
+    const enrollments: any[] = (await this.execOptionalQuery(enrollmentSelected.lean?.() ?? enrollmentSelected)) || [];
 
+    const memberships = new Map(enrollments.map(e => [extractObjectId(e.courseId), e]));
     const courseIdMap = new Map<string, Types.ObjectId>();
     for (const enr of enrollments) {
       const cid = enr?.courseId ? extractObjectId(enr.courseId) : '';
@@ -294,7 +308,7 @@ export class PenaltiesService {
         for (const lesson of lessonDocs) {
           if (lesson?.deletedAt) continue;
           const cid = lesson?.courseId ? extractObjectId(lesson.courseId) : '';
-          if (!cid) continue;
+          if (!cid || !enrolledDuring(memberships.get(cid), new Date(lesson.startAt))) continue;
           const endMsVal =
             lesson?.endAt instanceof Date
               ? lesson.endAt.getTime()
@@ -416,7 +430,9 @@ export class PenaltiesService {
           new Types.ObjectId(query.courseId),
         ]);
         if (courseSaIds !== null) {
-          filter.studentAssignmentId = { $in: courseSaIds };
+          const scope = await this.courseScope([new Types.ObjectId(query.courseId)], courseSaIds);
+          if (scope.length === 1) Object.assign(filter, scope[0]);
+          else andConditions.push({ $or: scope });
         }
       }
     } else if (hasRole(actor, UserRole.TEACHER)) {
@@ -465,10 +481,12 @@ export class PenaltiesService {
       const scopedSaIds = await this.resolveStudentAssignmentIdsForCourses(targetCourseIds);
       if (scopedSaIds !== null) {
         if (query.courseId) {
-          filter.studentAssignmentId = { $in: scopedSaIds };
+          const scope = await this.courseScope(targetCourseIds, scopedSaIds);
+          if (scope.length === 1) Object.assign(filter, scope[0]);
+          else andConditions.push({ $or: scope });
         } else {
           andConditions.push({
-            $or: [{ studentAssignmentId: { $in: scopedSaIds } }, { actorId: actor._id }],
+            $or: [...await this.courseScope(targetCourseIds, scopedSaIds), { actorId: actor._id }],
           });
         }
       }
@@ -508,13 +526,14 @@ export class PenaltiesService {
       this.penaltyModel
         .find(filter)
         .populate([
+          { path: 'dailyGoalId', select: 'title courseId', populate: { path: 'courseId', select: 'title code' } },
           { path: 'studentId', select: 'name fullName email avatar' },
           {
             path: 'studentAssignmentId',
-            select: 'effectiveDeadlineAt assignmentId',
+            select: 'effectiveDeadlineAt assignmentId attemptsCount status',
             populate: {
               path: 'assignmentId',
-              select: 'title courseId',
+              select: 'title courseId openAt status maxAttempts allowRetake',
               populate: { path: 'courseId', select: 'title code' },
             },
           },
@@ -568,8 +587,10 @@ export class PenaltiesService {
         : null;
 
       const assignment: any = studentAssignment?.assignmentId;
-      const course = assignment?.courseId
-        ? await this.courseModel.findById(assignment.courseId).exec()
+      const goal = original.dailyGoalId ? await this.goalModel?.findById(original.dailyGoalId).exec() : null;
+      const courseId = assignment?.courseId ?? goal?.courseId;
+      const course = courseId
+        ? await this.courseModel.findById(courseId).exec()
         : null;
       const isTeacher =
         Boolean(course) && extractObjectId(course?.teacherId) === extractObjectId(actor._id);
@@ -631,6 +652,8 @@ export class PenaltiesService {
         reversalDoc = new this.penaltyModel({
           studentId: original.studentId,
           studentAssignmentId: original.studentAssignmentId,
+          dailyGoalId: original.dailyGoalId,
+          targetDateVn: original.targetDateVn,
           deltaPoints: reversalDelta,
           reason: `[REVERSAL] ${dto.reason}`,
           idempotencyKey,
@@ -735,16 +758,14 @@ export class PenaltiesService {
       studentAssignmentObj?.assignmentId && typeof studentAssignmentObj.assignmentId === 'object'
         ? studentAssignmentObj.assignmentId
         : null;
-    const courseObj: any =
-      assignmentObj?.courseId && typeof assignmentObj.courseId === 'object'
-        ? assignmentObj.courseId
-        : null;
+    const goal: any = raw.dailyGoalId;
+    const courseObj = assignmentObj?.courseId ?? goal?.courseId;
     const actorObj: any = raw.actorId && typeof raw.actorId === 'object' ? raw.actorId : null;
     const reversedByObj: any =
       raw.reversedBy && typeof raw.reversedBy === 'object' ? raw.reversedBy : null;
 
     const studentName = studentObj?.fullName || studentObj?.name || studentObj?.email;
-    const assignmentTitle = assignmentObj?.title || 'Bài tập';
+    const assignmentTitle = assignmentObj?.title || goal?.title || (goal ? 'Mục tiêu hằng ngày' : 'Bài tập');
     const courseTitle = courseObj
       ? `${courseObj.code ? courseObj.code + ' — ' : ''}${courseObj.title || ''}`
       : undefined;
@@ -780,6 +801,12 @@ export class PenaltiesService {
       studentId: extractObjectId(raw.studentId),
       studentName,
       student: studentObj || undefined,
+      dailyGoalId: goal ? extractObjectId(goal) : undefined,
+      targetDateVn: raw.targetDateVn,
+      canAttempt: Boolean(assignmentObj?.status && canAttemptAssignment(
+        assignmentObj, studentAssignmentObj.status, studentAssignmentObj.attemptsCount ?? 0,
+        studentAssignmentObj.effectiveDeadlineAt, Date.now(),
+      )),
       studentAssignmentId: raw.studentAssignmentId ? extractObjectId(raw.studentAssignmentId) : '',
       studentAssignment: studentAssignmentObj || undefined,
       assignmentId: assignmentObj

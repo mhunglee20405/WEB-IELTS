@@ -14,6 +14,7 @@ import {
   Toolbar,
   type TabItem,
 } from "@/components/ui";
+import { collectPages } from "@/lib/api/collect-pages";
 import { coursesApi, lessonsApi } from "@/lib/api/endpoints";
 import { studentKeys } from "@/lib/api/query-keys";
 import type { Course, CourseStatus, Lesson } from "@/lib/api/types";
@@ -86,12 +87,9 @@ export default function StudentCoursesPage() {
 
   const coursesQuery = useQuery({
     queryKey: studentKeys.courses(filter, 1),
-    queryFn: () =>
-      coursesApi.listMine({
-        status: filter === "all" ? undefined : filter,
-        page: 1,
-        limit: 50,
-      }),
+    queryFn: ({ signal }) => collectPages((page) => coursesApi.listMine({
+      status: filter === "all" ? undefined : filter, page, limit: 50,
+    }, signal)),
   });
 
   const lessonsQuery = useQuery({

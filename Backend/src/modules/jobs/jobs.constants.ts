@@ -1,3 +1,10 @@
+import configuration from 'src/config/configuration';
+
+// Check only the worker running the same release as this API instance.
+export function deadlineHeartbeatKey(prefix = configuration().redis.keyPrefix) {
+  return prefix + 'deadline-success:' + (process.env.RELEASE_SHA || 'local');
+}
+
 export const QUEUE_EMAIL = 'email-delivery';
 export const QUEUE_DEADLINES = 'deadline-processing';
 export const QUEUE_REMINDERS = 'reminder-processing';

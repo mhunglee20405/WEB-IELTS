@@ -12,6 +12,7 @@ import { ApiError } from "../error";
 import type { BootstrapAdminPayload } from "../endpoints/system";
 import {
   PASS_SCORE_THRESHOLD,
+  type Assignment,
   type AdminResetPasswordRequest,
   type CancelLessonRequest,
   type CourseAttendanceSession,
@@ -94,10 +95,27 @@ export interface MockDispatchOptions {
 let mockState: MockStoreState = createInitialMockState();
 
 let mockExtensionSeq = 0;
+const assignmentRetries = new Map<string, { payload: string; assignment: Assignment }>();
+
+function reviewItem(ext: ExtensionRequestItem) {
+  const sa = mockState.studentAssignments.find((row) => row.studentAssignmentId === ext.studentAssignmentId);
+  return [ext.id, Date.parse(ext.requestedDueAt), sa ? Date.parse(sa.effectiveDueAt) : ""].join(":");
+}
+
+function canReviewExtension(ext: ExtensionRequestItem) {
+  const user = getCurrentUser();
+  if (user.roles.includes("admin")) return true;
+  const courseId = ext.studentAssignmentId
+    ? mockState.studentAssignments.find((row) => row.studentAssignmentId === ext.studentAssignmentId)?.courseId
+    : mockState.dailyGoals.find((goal) => goal.id === ext.dailyGoalId)?.courseId;
+  return user.roles.includes("teacher") &&
+    mockState.courses.some((course) => course.id === courseId && course.teacherId === user.id);
+}
 
 export function resetMockStore(): void {
   mockState = createInitialMockState();
   mockExtensionSeq = 0;
+  assignmentRetries.clear();
   resetMockDictationState();
 }
 
@@ -2082,6 +2100,15 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
   }
   if (method === "POST" && pathname === "/assignments") {
     const body = options.body as CreateAssignmentRequest;
+    const retryKey = body.idempotencyKey && getCurrentUser().id + ":" + body.idempotencyKey;
+    const payload = JSON.stringify(body, Object.keys(body).sort());
+    const previous = retryKey && assignmentRetries.get(retryKey);
+    if (previous) {
+      if (previous.payload !== payload) {
+        throw new ApiError({ statusCode: 409, code: "IDEMPOTENCY_CONFLICT", message: "Nội dung giao bài đã thay đổi." });
+      }
+      return previous.assignment as T;
+    }
     const examTest = body.examTestId
       ? mockState.examV2.tests.find((t) => t.id === body.examTestId)
       : undefined;
@@ -2124,7 +2151,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       : exercise!.type;
     const derivedSourceTitle = examTest?.title ?? exercise!.title;
     const created = {
-      id: `asg-${Date.now()}`,
+      id: `asg-${Date.now()}-${mockState.assignments.length}`,
       courseId: body.courseId,
       courseTitle: course.title,
       exerciseId: body.exerciseId || examTest!.id,
@@ -2151,12 +2178,13 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       strictExamMode: Boolean(body.strictExamMode),
     };
     mockState.assignments.unshift(created);
+    if (retryKey) assignmentRetries.set(retryKey, { payload, assignment: created });
     const enrolled = (mockState.courseStudents[course.id] ?? []).filter(
       (s) => s.status === "active",
     );
     for (const student of enrolled) {
       mockState.studentAssignments.unshift({
-        studentAssignmentId: `sa-${Date.now()}-${student.studentId}`,
+        studentAssignmentId: `sa-${created.id}-${student.studentId}`,
         assignmentId: created.id,
         courseId: created.courseId,
         courseTitle: course.title,
@@ -3450,7 +3478,17 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     const batchGroupId = extBatchReviewMatch[1]!;
     const body = options.body as BatchExtensionReviewRequest;
     const allBatch = mockState.extensions.filter((e) => e.batchGroupId === batchGroupId);
-    const targets = allBatch.filter((e) => e.status === "pending");
+    if (!Array.isArray(body.expectedItems) || !body.expectedItems.length ||
+        new Set(body.expectedItems).size !== body.expectedItems.length ||
+        body.expectedItems.some((item) => typeof item !== "string") ||
+        !["approved", "rejected"].includes(body.status)) {
+      throw new ApiError({ statusCode: 400, code: "INVALID_REVIEW", message: "Thông tin duyệt không hợp lệ." });
+    }
+    const scoped = allBatch.filter(canReviewExtension);
+    if (allBatch.length && !scoped.length) {
+      throw new ApiError({ statusCode: 403, code: "FORBIDDEN", message: "Bạn không phụ trách các lớp này." });
+    }
+    const targets = scoped.filter((e) => e.status === "pending");
     if (targets.length === 0) {
       if (allBatch.length > 0) {
         throw new ApiError({
@@ -3461,6 +3499,10 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         });
       }
       notFound("Không tìm thấy yêu cầu gia hạn đang chờ duyệt.");
+    }
+    const expected = new Set(body.expectedItems);
+    if (expected.size !== targets.length || targets.some((ext) => !expected.has(reviewItem(ext)))) {
+      throw new ApiError({ statusCode: 409, code: "STALE_BATCH", message: "Nhóm đơn đã thay đổi. Hãy tải lại." });
     }
     let updatedAssignmentsCount = 0;
     let waivedDailyGoalsCount = 0;
@@ -3510,7 +3552,8 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
   }
   if (method === "GET" && pathname === "/extensions/pending") {
     return paginate(
-      mockState.extensions.filter((e) => e.status === "pending"),
+      mockState.extensions.filter((e) => e.status === "pending" && canReviewExtension(e))
+        .map((ext) => ({ ...ext, reviewItem: reviewItem(ext) })),
       sp,
     ) as T;
   }
@@ -3610,11 +3653,17 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         }
       })
       .sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))
-      .map((p) => ({
-        ...p,
-        isReversed: p.reversed,
-        reversedByName: p.reversed ? (p.reversedByName ?? p.reversedBy) : undefined,
-      }));
+      .map((p) => {
+        const sa = mockState.studentAssignments.find((row) => row.studentAssignmentId === p.studentAssignmentId);
+        const assignment = mockState.assignments.find((row) => row.id === sa?.assignmentId);
+        return {
+          ...p,
+          canAttempt: Boolean(sa && assignment && !["closed", "draft", "archived"].includes(assignment.status) &&
+            canAttemptAssignment(sa, Date.now())),
+          isReversed: p.reversed,
+          reversedByName: p.reversed ? (p.reversedByName ?? p.reversedBy) : undefined,
+        };
+      });
 
     const monthlyRecordedCount = transactions.length;
     const monthlyReversedCount = transactions.filter((t) => t.reversed).length;

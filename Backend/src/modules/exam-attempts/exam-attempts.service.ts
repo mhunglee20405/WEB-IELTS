@@ -1624,6 +1624,11 @@ export class ExamAttemptsService {
           sa.isTargetAchieved = nextTargetAchieved;
 
           if (sa.status === StudentAssignmentStatus.PASSED || isPassed || nextTargetAchieved) {
+            // A saved pre-deadline attempt can be auto-graded later by the worker.
+            if (!sa.passedAt && sa.status !== StudentAssignmentStatus.OVERDUE &&
+                attempt.startedAt >= sa.effectiveDeadlineAt && now > sa.effectiveDeadlineAt) {
+              sa.latePassPending = true;
+            }
             sa.status = StudentAssignmentStatus.PASSED;
             if (!sa.passedAt) sa.passedAt = now;
           } else if (sa.status !== StudentAssignmentStatus.OVERDUE) {

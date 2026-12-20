@@ -6,6 +6,8 @@ x-default-logging: &default-logging
 
 x-backend-common-env: &backend-common-env
   NODE_ENV: production
+  RELEASE_SHA: ${IMAGE_TAG:-latest}
+  PAUSE_PENALTIES: ${PAUSE_PENALTIES:-false}
   API_PREFIX: api/v1
   TRUST_PROXY_HOPS: "2"
   MONGODB_URI: mongodb://${MONGO_APP_USER}:${MONGO_APP_PASSWORD}@mongodb:27017/${MONGO_DB_NAME:-ielts_lms_prod}?replicaSet=rs0&authSource=${MONGO_DB_NAME:-ielts_lms_prod}

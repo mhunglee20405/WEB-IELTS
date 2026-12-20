@@ -78,6 +78,7 @@ const sampleSummary: StudentPenaltyAndAttendanceSummary = {
       id: "pen-active-01",
       studentId: "stu-01",
       studentAssignmentId: "sa-overdue-01",
+      canAttempt: true,
       assignmentTitle: "Reading Passage 2 — Geothermal Energy",
       courseTitle: "IELTS Academic 6.5 — Khóa K12",
       points: 1,
@@ -140,6 +141,16 @@ const sampleSummary: StudentPenaltyAndAttendanceSummary = {
 describe("RISE 4.0 Student Penalties & Attendance (Screen 10)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("12: opens details without inviting another attempt when attempts are exhausted", async () => {
+    vi.spyOn(penaltiesApi, "getMySummary").mockResolvedValue({
+      ...sampleSummary,
+      transactions: sampleSummary.transactions.map(row => ({ ...row, canAttempt: false })),
+    });
+    renderWithQuery(<StudentPenaltiesPage />);
+    expect(await screen.findByRole("link", { name: /Xem chi tiết/i })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Làm lại/i })).toBeNull();
   });
 
   it("renders monthly headline, reset date 01/..., active +1 Đang tính with Làm lại CTA, reversed row with teacher & reason, and Điểm danh rule notice", async () => {

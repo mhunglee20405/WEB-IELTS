@@ -151,7 +151,7 @@ function PenaltyTransactionCard({ row }: { row: PenaltyHistoryItem }) {
               className: "min-h-[40px]",
             })}
           >
-            Làm lại
+            {row.canAttempt === true ? "Làm lại" : "Xem chi tiết"}
             <ArrowRight className="h-3.5 w-3.5" aria-hidden={true} />
           </Link>
         </div>

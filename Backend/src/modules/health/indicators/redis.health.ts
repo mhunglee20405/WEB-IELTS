@@ -1,3 +1,4 @@
+import { deadlineHeartbeatKey } from '../../jobs/jobs.constants';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { HealthIndicator, HealthIndicatorResult, HealthCheckError } from '@nestjs/terminus';
 import { ConfigService } from '@nestjs/config';
@@ -53,6 +54,23 @@ export class RedisHealthIndicator extends HealthIndicator implements OnModuleDes
         // ignore on shutdown
       }
     }
+  }
+
+  async worker(): Promise<HealthIndicatorResult> {
+    const client = this.getOrCreateClient();
+    try {
+      if (client.status === 'wait' || client.status === 'end') await client.connect();
+      const completedAt = await client.get(deadlineHeartbeatKey(this.configService.get<string>('redis.keyPrefix')));
+      if (completedAt) {
+        return this.getStatus('worker', true, {
+          completedAt: new Date(Number(completedAt)).toISOString(),
+          penaltiesPaused: process.env.PAUSE_PENALTIES === 'true',
+        });
+      }
+    } catch {
+      this.logger.warn('Cannot verify deadline worker heartbeat');
+    }
+    throw new HealthCheckError('No recent deadline job', this.getStatus('worker', false));
   }
 
   async isHealthy(key: string): Promise<HealthIndicatorResult> {

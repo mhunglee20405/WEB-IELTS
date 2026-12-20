@@ -9,7 +9,7 @@ import { RiseMonogramBadge } from "@/components/auth/monogram-login-stage";
 import { getDefaultHomeForUser, sanitizeNextPath } from "@/lib/auth/roles";
 
 export default function HomePage() {
-  const { status, user } = useAuth();
+  const { status, user, recovery } = useAuth();
   const router = useRouter();
 
   const targetHref =
@@ -35,10 +35,10 @@ export default function HomePage() {
       } else {
         router.replace(safeNext ?? getDefaultHomeForUser(user.roles));
       }
-    } else if (status === "unauthenticated") {
+    } else if (status === "unauthenticated" || recovery) {
       router.replace("/login");
     }
-  }, [status, user, router]);
+  }, [status, user, router, recovery]);
 
   return (
     <div className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-[#0B0B0F] px-4 text-[#F6F3F4]">

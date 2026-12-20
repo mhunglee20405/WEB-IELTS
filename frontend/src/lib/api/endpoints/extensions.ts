@@ -55,12 +55,14 @@ export const extensionsApi = {
 
   listPending(
     query: { page?: number; limit?: number } = {},
+    signal?: AbortSignal,
   ): Promise<PaginatedResponse<ExtensionRequestItem>> {
     const qs = buildQueryString({ ...query });
     if (isMockApiMode()) {
       return apiRequest<PaginatedResponse<ExtensionRequestItem>>({
         method: "GET",
         path: `/extensions/pending${qs}`,
+        signal,
       });
     }
 
@@ -68,6 +70,7 @@ export const extensionsApi = {
     return apiRequest<PaginatedResponse<ExtensionRequestItem>>({
       method: "GET",
       path: `/extension-requests${liveQuery}`,
+      signal,
     });
   },
 

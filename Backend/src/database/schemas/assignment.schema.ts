@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
 import { AssignmentStatus, ExerciseType } from './enums';
@@ -88,6 +89,12 @@ export class Assignment {
   @Prop({ type: String })
   idempotencyKey?: string;
 
+  @Prop({ type: String })
+  requestHash?: string;
+
+  @Prop({ type: String })
+  deliveryKey?: string;
+
   @Prop({
     type: String,
     enum: Object.values(AssignmentStatus),
@@ -99,7 +106,35 @@ export class Assignment {
   updatedAt?: Date;
 }
 
+export function assignmentHash(input: unknown): string {
+  return createHash('sha256').update(JSON.stringify(input, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value,
+  )).digest('hex');
+}
+
+// Only currently assignable copies compete for the same delivery slot.
+export function deliveryKey(a: Assignment): string | undefined {
+  if ([AssignmentStatus.CLOSED, AssignmentStatus.ARCHIVED].includes(a.status)) return undefined;
+  return assignmentHash({
+    course: a.courseId, exercise: a.exerciseId, open: a.openAt, deadline: a.deadlineAt,
+    scope: a.requiredScope, part: a.requiredPartId ?? null, title: a.title,
+    groups: [...(a.selectedQuestionGroupIds ?? [])].sort(), custom: a.customQuestionGroups ?? [],
+    modes: [...(a.allowedModes ?? [])].sort(), duration: a.durationSecondsOverride,
+    maxAttempts: a.maxAttempts, retake: a.allowRetake, strict: a.strictExamMode,
+    target: a.targetScorePercent, draft: a.status === AssignmentStatus.DRAFT,
+  });
+}
+
 export const AssignmentSchema = SchemaFactory.createForClass(Assignment);
+AssignmentSchema.pre('validate', function () {
+  // Existing duplicate records must stay editable until they are reconciled.
+  if (this.isNew || this.deliveryKey || this.isModified('status')) this.deliveryKey = deliveryKey(this);
+});
+AssignmentSchema.index({ deliveryKey: 1 }, {
+  unique: true, partialFilterExpression: { deliveryKey: { $type: 'string' } },
+});
 AssignmentSchema.index({ courseId: 1, status: 1 });
 AssignmentSchema.index({ deadlineAt: 1, status: 1 });
 AssignmentSchema.index({ status: 1 });

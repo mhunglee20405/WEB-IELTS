@@ -2109,8 +2109,8 @@ export class DictationService {
 
     doc.lastPublishedSignature = nextSig;
     doc.editRevision = Math.max(1, Number(doc.editRevision) || 1) + 1;
+    if (doc.status !== ExamTestStatus.PUBLISHED || !doc.publishedAt) doc.publishedAt = new Date();
     doc.status = ExamTestStatus.PUBLISHED;
-    doc.publishedAt = doc.publishedAt ?? new Date();
     const saved = await doc.save();
     return this.mapExerciseDetail(saved);
   }

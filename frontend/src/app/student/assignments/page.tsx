@@ -518,7 +518,7 @@ export default function StudentAssignmentsPage() {
                         Quá hạn ({grouped.overdueItems.length})
                       </span>
                       <span className="text-xs font-medium text-[var(--text-secondary)]">
-                        · vẫn làm lại được
+                        {grouped.overdueItems.every((item) => canAttemptAssignment(item, nowMs)) ? "· vẫn làm lại được" : null}
                       </span>
                     </h2>
                   </div>
@@ -544,7 +544,7 @@ export default function StudentAssignmentsPage() {
                             </div>
                             <p className="text-xs text-[var(--text-secondary)]">
                               {getExerciseTypeLabel(item.exerciseType)} · Yêu cầu &ge;{" "}
-                              {threshold}% · Hạn gốc: {formatVnDateTime(item.effectiveDueAt)}
+                              {threshold}% · Hạn nộp: {formatVnDateTime(item.effectiveDueAt)}
                               {item.bestScore != null ? ` · Cao nhất: ${item.bestScore}%` : ""}
                             </p>
                           </div>

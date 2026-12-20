@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { attemptTokenRefresh, setUnauthorizedHandler } from "@/lib/api/client";
+import { attemptTokenRefresh, refreshDelayMs, resetRefreshState, setUnauthorizedHandler } from "@/lib/api/client";
 import { authApi } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/error";
 import { tokenStore } from "@/lib/api/token-store";
@@ -24,6 +24,7 @@ export interface AuthContextValue {
   status: AuthStatus;
   user: AuthUser | null;
   isLoggingOut?: boolean;
+  recovery?: { waitSeconds: number; retry: () => void };
   login: (payload: LoginRequest) => Promise<AuthUser>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<AuthUser | null>;
@@ -37,8 +38,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [status, setStatus] = useState<AuthStatus>("loading");
+  const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
+  const [waitSeconds, setWaitSeconds] = useState(0);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [logoutFromPath, setLogoutFromPath] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!sessionUnavailable || status !== "loading") return;
+    const interval = setInterval(() => setWaitSeconds(Math.ceil(refreshDelayMs() / 1000)), 1000);
+    return () => clearInterval(interval);
+  }, [sessionUnavailable, status]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -55,6 +65,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     return tokenStore.subscribe((syncedSession) => {
+      resetRefreshState();
+      setSessionUnavailable(false);
       if (syncedSession) {
         setUser(syncedSession.user);
         setStatus("authenticated");
@@ -67,7 +79,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   useEffect(() => {
+    if (status !== "loading") return;
     let cancelled = false;
+    let retries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    function retrySession() {
+      if (cancelled) return;
+      const wait = refreshDelayMs();
+      if (retries >= 3 || wait > 5000) {
+        setWaitSeconds(Math.ceil(wait / 1000));
+        setSessionUnavailable(true);
+        if (retries < 3 && wait <= 2147483647) {
+          retries++;
+          timer = setTimeout(() => {
+            setSessionUnavailable(false);
+            void bootstrapSession();
+          }, wait);
+        }
+        return;
+      }
+      timer = setTimeout(() => void bootstrapSession(), Math.max(wait, 1000 * 2 ** retries++));
+    }
 
     async function bootstrapSession() {
       let existingToken = tokenStore.getAccessToken();
@@ -86,6 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const refreshedAccess = await attemptTokenRefresh(null);
           if (cancelled) return;
           if (!refreshedAccess) {
+            if (tokenStore.hasSessionPresenceCookie()) return retrySession();
             setUser(null);
             setStatus("unauthenticated");
             return;
@@ -142,18 +176,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           (error instanceof ApiError && (error.statusCode === 401 || error.statusCode === 403))
         ) {
           tokenStore.clear();
+        } else {
+          return retrySession();
         }
         setUser(null);
         setStatus("unauthenticated");
       }
     }
 
+    // Always try a peer session first. The client enforces Retry-After before any refresh.
     void bootstrapSession();
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, []);
+  }, [bootstrapAttempt, status]);
 
   const login = useCallback(
     async (payload: LoginRequest): Promise<AuthUser> => {
@@ -242,12 +280,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       status,
       user,
       isLoggingOut,
+      recovery: sessionUnavailable && status === "loading" ? {
+        waitSeconds,
+        retry: () => {
+          setSessionUnavailable(false);
+          setBootstrapAttempt((n) => n + 1);
+        },
+      } : undefined,
       login,
       logout,
       refreshUser,
       updateUser,
     }),
-    [status, user, isLoggingOut, login, logout, refreshUser, updateUser],
+    [status, user, isLoggingOut, sessionUnavailable, waitSeconds, login, logout, refreshUser, updateUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

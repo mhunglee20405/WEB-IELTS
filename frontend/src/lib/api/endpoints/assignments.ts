@@ -27,6 +27,7 @@ export const assignmentsApi = {
       title: payload.title,
       assignedDate: payload.assignedDate,
     };
+    if (payload.idempotencyKey) body.idempotencyKey = payload.idempotencyKey;
     if (payload.examTestId) body.examTestId = payload.examTestId;
     if (payload.openAt) body.openAt = payload.openAt;
     if (payload.dueAt) body.dueAt = payload.dueAt;

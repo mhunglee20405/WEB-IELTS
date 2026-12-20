@@ -9,6 +9,7 @@ import { authApi, usersApi } from "@/lib/api/endpoints";
 import { resetMockStore } from "@/lib/api/mocks/router";
 import { tokenStore } from "@/lib/api/token-store";
 import { AuthProvider, useAuth } from "./auth-provider";
+import { RoleGuard } from "./role-guard";
 import { LoginForm } from "./login-form";
 
 const mockReplace = vi.fn();
@@ -51,6 +52,7 @@ describe("Auth multi-tab refresh lock, live cookie-only refresh, resilience & mu
   });
 
   afterEach(() => {
+    clientModule.resetRefreshState();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
     Reflect.deleteProperty(window.navigator, "locks");
@@ -117,6 +119,69 @@ describe("Auth multi-tab refresh lock, live cookie-only refresh, resilience & mu
       String(u).endsWith("/auth/refresh"),
     );
     expect(refreshCalls).toHaveLength(0);
+  });
+
+  it("does not retry a rate-limited refresh for another request before Retry-After expires", async () => {
+    document.cookie = "web_ielts_role=student; Path=/; SameSite=Lax";
+    const now = vi.spyOn(Date, "now").mockReturnValue(100000);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "30" } }))
+      .mockResolvedValueOnce(Response.json({ accessToken: "fresh" }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await clientModule.attemptTokenRefresh()).toBeNull();
+    now.mockReturnValue(129999);
+    expect(await clientModule.attemptTokenRefresh()).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(130000);
+    expect(await clientModule.attemptTokenRefresh()).toBe("fresh");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("honours the deadline shared by another tab before posting another refresh", async () => {
+    document.cookie = "web_ielts_role=student; Path=/; SameSite=Lax";
+    window.localStorage.setItem("web_ielts_refresh_retry_at", String(Date.now() + 30000));
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await clientModule.attemptTokenRefresh()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps public children mounted, blocks protected data and allows signing in again", async () => {
+    document.cookie = "web_ielts_role=student; Path=/; SameSite=Lax";
+    vi.spyOn(tokenStore, "requestPeerSessionSync").mockResolvedValue(null);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(
+      new Response(null, { status: 429, headers: { "Retry-After": "90" } }),
+    ));
+    vi.spyOn(authApi, "logout").mockRejectedValue(new Error("offline"));
+    renderWithQuery(<AuthProvider>
+      <AuthProbe />
+      <RoleGuard allowedRoles={["student"]}>Protected data</RoleGuard>
+    </AuthProvider>);
+    expect(await screen.findByRole("button", { name: /Thử lại sau/ })).toBeDisabled();
+    expect(screen.getByTestId("probe-status")).toHaveTextContent("loading");
+    expect(screen.queryByText("Protected data")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Đăng nhập lại" }));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/login"));
+    expect(tokenStore.hasSessionPresenceCookie()).toBe(false);
+    expect(clientModule.refreshDelayMs()).toBe(0);
+  });
+
+  it.each([429, 503])("recovers from a temporary %s during cookie bootstrap without redirecting", async (status) => {
+    document.cookie = "web_ielts_role=student; Path=/; SameSite=Lax";
+    vi.spyOn(tokenStore, "requestPeerSessionSync").mockResolvedValue(null);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("busy", { status, headers: { "Retry-After": "1" } }))
+      .mockResolvedValueOnce(Response.json({ accessToken: "recovered" }))
+      .mockResolvedValueOnce(Response.json({
+        id: "student", fullName: "Test Student", roles: ["student"], email: "recovered@example.test", status: "active",
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithQuery(<AuthProvider><AuthProbe /></AuthProvider>);
+    await waitFor(() => expect(screen.getByTestId("probe-status")).toHaveTextContent(/^authenticated$/),
+      { timeout: 3000 });
+    expect(screen.getByTestId("probe-email")).toHaveTextContent("recovered@example.test");
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("never stores refreshToken in memory or sends { refreshToken } body in live mode, while keeping mock mode intact (F-05)", async () => {
