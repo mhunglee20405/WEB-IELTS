@@ -211,6 +211,7 @@ export default function TeacherDictationListPage() {
         subtitle="Nhập transcript từ đề Listening, rà soát các câu dài hơn 25 từ để tách đôi và soạn bài câu ngắn (Short Drill)."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Link href="/teacher/assignments/new?goal=DICTATION" className={buttonVariants({ size: "sm" })}>Giao nghe chép mỗi ngày</Link>
             <Button
               type="button"
               variant="secondary"

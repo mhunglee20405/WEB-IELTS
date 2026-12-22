@@ -30,7 +30,7 @@ export const metadata: Metadata = {
 };
 
 // RISE 4.0 3-theme engine (light | dark | eye): default to Light Mode (#F5F5F5) when no valid preference is saved
-const THEME_INIT_SCRIPT = `(function(){try{var k='web_ielts_theme';var t=localStorage.getItem(k);var resolved='light';if(t==='dark'||t==='eye'){resolved=t;}else if(t==='system'&&typeof window.matchMedia==='function'&&window.matchMedia('(prefers-color-scheme: dark)').matches){resolved='dark';}var root=document.documentElement;root.classList.toggle('dark',resolved==='dark');root.classList.toggle('eye',resolved==='eye');root.dataset.theme=resolved;root.style.colorScheme=resolved==='dark'?'dark':'light';}catch(e){}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('rise-theme')||localStorage.getItem('web_ielts_theme');var resolved='light';if(t==='dark'||t==='eye'){resolved=t;}else if(t==='system'&&typeof window.matchMedia==='function'&&window.matchMedia('(prefers-color-scheme: dark)').matches){resolved='dark';}var root=document.documentElement;root.classList.toggle('dark',resolved==='dark');root.classList.toggle('eye',resolved==='eye');root.dataset.theme=resolved;root.style.colorScheme=resolved==='dark'?'dark':'light';}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

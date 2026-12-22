@@ -37,7 +37,7 @@ import {
   buildClientTranslationSegments,
   joinClientSegmentsText,
 } from "@/lib/exam/translation-segments";
-import { formatVnDateTime } from "@/lib/time/vn-time";
+import { formatVnDateTime, getZonedDateParts } from "@/lib/time/vn-time";
 import { cn } from "@/lib/utils/cn";
 
 function resolveCurrentUserId(
@@ -103,6 +103,7 @@ function StudentReadingTranslationWorkspaceInner({
       return {};
     }
   });
+  const [todayVn] = useState(() => getZonedDateParts(Date.now()).dateKey);
   const [segmentDraftsByKey, setSegmentDraftsByKey] = useState<Record<string, string>>({});
   const [submittingSegmentKey, setSubmittingSegmentKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -267,6 +268,7 @@ function StudentReadingTranslationWorkspaceInner({
         examKeys.translationPassage(passageId, testId, studentAssignmentId),
         updated,
       );
+      void queryClient.invalidateQueries({ queryKey: ["student", "daily-goals"] });
       void queryClient.invalidateQueries({
         queryKey: examKeys.translationEligibility(testId, studentAssignmentId),
       });
@@ -324,6 +326,7 @@ function StudentReadingTranslationWorkspaceInner({
         examKeys.translationPassage(passageId, testId, studentAssignmentId),
         updated,
       );
+      void queryClient.invalidateQueries({ queryKey: ["student", "daily-goals"] });
       void queryClient.invalidateQueries({
         queryKey: examKeys.translationEligibility(testId, studentAssignmentId),
       });
@@ -343,7 +346,7 @@ function StudentReadingTranslationWorkspaceInner({
 
   const isFullSampleUnlocked = Boolean(
     detail &&
-      (detail.status === "SUBMITTED" ||
+      (detail.isRetranslationGoal || detail.status === "SUBMITTED" ||
         detail.status === "REVIEWED" ||
         detail.verdict === "NEEDS_REVISION" ||
         (detail.sampleTranslationUnlocked && Boolean(detail.sampleTranslationHtml))),
@@ -558,9 +561,11 @@ function StudentReadingTranslationWorkspaceInner({
                     onClick={ann.handlePassageClick}
                     className="select-text space-y-4"
                   >
-                    {resolvedSegments.map((seg) => {
+                    {resolvedSegments.map((seg, index) => {
                       const segText = getSegmentValue(seg.key, seg.translatedText);
-                      const segFrozen = !isNeedsRevision && seg.status === "SUBMITTED";
+                      const dailyRetry = detail.isRetranslationGoal && Number(searchParams?.get("paragraph")) === index + 1 &&
+                        (!seg.submittedAt || getZonedDateParts(Date.parse(seg.submittedAt)).dateKey !== todayVn);
+                      const segFrozen = !dailyRetry && !isNeedsRevision && seg.status === "SUBMITTED";
                       const segSampleUnlocked = Boolean(
                         seg.sampleHtml &&
                           (seg.status === "SUBMITTED" ||
@@ -573,8 +578,14 @@ function StudentReadingTranslationWorkspaceInner({
                       return (
                         <section
                           key={seg.key}
+                          ref={(node) => {
+                            if (node && Number(searchParams?.get("paragraph")) === index + 1 && !node.dataset.goal) {
+                              node.dataset.goal = "today";
+                              node.scrollIntoView?.({ block: "center" });
+                            }
+                          }}
                           aria-label={`Đoạn ${seg.key}`}
-                          className="border border-[var(--border-subtle)] bg-[var(--surface-card)]"
+                          className="border border-[var(--border-subtle)] bg-[var(--surface-card)] data-[goal=today]:border-[var(--accent-primary)]"
                         >
                           <div
                             data-ielts-ignore-selection="true"

@@ -1,5 +1,7 @@
 "use client";
 
+import { usePortalSearch } from "./use-portal-search";
+
 import Link from "next/link";
 import {
   useEffect,
@@ -117,16 +119,17 @@ export function Header({
     return () => document.removeEventListener("pointerdown", handlePointerDown);
   }, [searchOpen]);
 
+  const matches = usePortalSearch(pathname ?? "", searchOpen && searchQuery.trim().length >= 2);
   const filteredItems = useMemo(() => {
     const normalized = normalizeSearchText(searchQuery);
     if (!normalized) {
       return navItems;
     }
-    return navItems.filter((item) => {
+    return [...navItems, ...matches].filter((item) => {
       const target = normalizeSearchText(`${item.label} ${item.group ?? ""} ${item.href}`);
       return target.includes(normalized);
     });
-  }, [navItems, searchQuery]);
+  }, [matches, navItems, searchQuery]);
 
   const clampedIndex =
     filteredItems.length > 0 ? Math.min(activeIndex, filteredItems.length - 1) : 0;

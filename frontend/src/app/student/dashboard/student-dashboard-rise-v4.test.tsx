@@ -172,7 +172,7 @@ const baseStudentDashboard: StudentDashboardResponse = {
     recordStreakDays: 14,
     totalStudyDays: 32,
   },
-  dueTodayCount: 2,
+  dueTodayCount: 0, // Both assignments close tomorrow at 06:00.
   remainingExtensionQuota: 2,
   activeMonthPenaltyPoints: 1,
   nextLesson: {

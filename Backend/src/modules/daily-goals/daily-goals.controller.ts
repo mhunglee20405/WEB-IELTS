@@ -36,6 +36,12 @@ export class DailyGoalsController {
     return this.dailyGoalsService.create(dto, actor);
   }
 
+  @Get('reading-options/:courseId')
+  @Roles(UserRole.TEACHER, UserRole.ADMIN)
+  readingOptions(@Param('courseId') courseId: string, @CurrentUser() actor: UserDocument) {
+    return this.dailyGoalsService.readingOptions(courseId, actor);
+  }
+
   @Get('teacher')
   @Roles(UserRole.TEACHER, UserRole.ADMIN)
   @ApiOperation({ summary: 'List daily goals managed by the teacher/admin' })

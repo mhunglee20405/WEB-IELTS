@@ -177,7 +177,7 @@ describe("RISE 4.0 Teacher Dashboard, Courses & Student Roster Drawer", () => {
     renderWithQuery(<TeacherDashboardPage />);
 
     expect(
-      await screen.findByRole("heading", { name: /Tổng quan Giảng viên/i }),
+      await screen.findByRole("heading", { name: /Chào Hùng, hôm nay có/i }),
     ).toBeInTheDocument();
     expect(
       await screen.findByRole("link", { name: /Báo nghỉ buổi này/i }),

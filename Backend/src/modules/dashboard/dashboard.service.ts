@@ -782,9 +782,12 @@ export class DashboardService {
     const activeStudyDateSet = new Set(
       studyPoints.filter((p) => p.studySeconds > 0).map((p) => p.dateVn),
     );
+    const goalDates = await this.dailyGoalsService?.completedStudyDays?.(student._id as Types.ObjectId, todayKey);
+    goalDates?.forEach(date => activeStudyDateSet.add(date));
     const { currentStreakDays, longestStreakDays: recordStreakDays } = computeStudyStreaks(
       studyPoints,
       todayKey,
+      goalDates,
     );
     const streakSummary = {
       currentStreakDays,
@@ -1243,7 +1246,8 @@ export class DashboardService {
         continue;
       }
       const dueMs = sa?.effectiveDeadlineAt ? new Date(sa.effectiveDeadlineAt).getTime() : NaN;
-      if (Number.isFinite(dueMs) && dueMs >= nowMs && dueMs <= nowMs + 24 * 3600_000) {
+      if (!sa.lastSubmittedAt && !sa.attemptsCount && sa.status !== StudentAssignmentStatus.SUBMITTED &&
+          Number.isFinite(dueMs) && dueMs >= nowMs && dueMs <= nowMs + 24 * 3600_000) {
         const key = `${cid}:${sid}`;
         dueSoonCountMap.set(key, (dueSoonCountMap.get(key) ?? 0) + 1);
       }
@@ -1300,6 +1304,7 @@ export class DashboardService {
     }
 
     const repeatedFailMap = new Map<string, number>();
+    const failuresPerAssignment = new Map<string, number>();
     for (const att of failedAttempts || []) {
       if (att?.passed !== false) continue;
       const sid = extractObjectId(att?.studentId);
@@ -1311,7 +1316,10 @@ export class DashboardService {
         (saId ? saToCourseMap.get(saId) : undefined);
       if (!cid) continue;
       const key = `${cid}:${sid}`;
-      repeatedFailMap.set(key, (repeatedFailMap.get(key) ?? 0) + 1);
+      const task = key + ':' + (asgId || saId);
+      const count = (failuresPerAssignment.get(task) ?? 0) + 1;
+      failuresPerAssignment.set(task, count);
+      repeatedFailMap.set(key, Math.max(count, repeatedFailMap.get(key) ?? 0));
     }
 
     const absenceCountMap = new Map<string, number>();

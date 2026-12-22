@@ -1,5 +1,7 @@
 "use client";
 
+import { getDailyGoalHref } from "@/lib/student/goal-link";
+
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -73,19 +75,7 @@ function isOverdueOpen(item: StudentAssignmentSummary, nowMs: number): boolean {
   return item.status === "overdue" || (!Number.isNaN(dueAtMs) && nowMs >= dueAtMs);
 }
 
-function getDailyGoalHref(goal: DailyGoalStudentTodayItem): string {
-  const isDictation =
-    goal.type === "DICTATION" || (!goal.type && goal.skill === "listening");
-  if (isDictation) {
-    return goal.dictationExerciseId
-      ? `/student/dictation/${encodeURIComponent(goal.dictationExerciseId)}`
-      : "/student/dictation";
-  }
-  if (goal.examTestId && goal.passageId) {
-    return `/student/reading/${encodeURIComponent(goal.examTestId)}/translate/${encodeURIComponent(goal.passageId)}`;
-  }
-  return "/student/practice";
-}
+
 
 function getDailyGoalBadge(goal: DailyGoalStudentTodayItem): {
   tag: string;

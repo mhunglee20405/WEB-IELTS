@@ -599,6 +599,8 @@ describe("RISE 4.0 Screen 4 (DanhSachBai) & Screen 17 (GVGiaoBai)", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toBeInTheDocument();
 
+    expect(within(dialog).getByLabelText(/Số câu mỗi ngày/i)).toHaveValue("5");
+    fireEvent.change(within(dialog).getByLabelText(/Thời gian/i), { target: { value: "all" } });
     fireEvent.change(within(dialog).getByLabelText(/Tiêu đề mục tiêu/i), {
       target: { value: "Chép chính tả bài mới" },
     });
@@ -613,6 +615,8 @@ describe("RISE 4.0 Screen 4 (DanhSachBai) & Screen 17 (GVGiaoBai)", () => {
           courseId: "crs-01",
           type: "DICTATION",
           title: "Chép chính tả bài mới",
+          dailyTargetCount: 5,
+          untilFinished: true,
           dictationExerciseId: "dic-01",
         }),
       );

@@ -1,8 +1,13 @@
+import { NotificationsService } from 'src/modules/notifications/notifications.service';
+import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.schema';
+import { StudentAssignment, StudentAssignmentDocument } from 'src/database/schemas/student-assignment.schema';
+import { ExamSkill, ExamTestStatus, ExamTestPurpose, NotificationType, StudentAssignmentStatus } from 'src/database/schemas/enums';
 import { availableGoals } from './goal-content';
 import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -95,7 +100,37 @@ export function countCompletedDictationSentencesOnDate(
       count += 1;
     }
   }
-  return count;
+  return Math.max(count, progressDoc?.correctByDate?.[dateVn]?.length ?? 0);
+}
+
+export function goalTarget(goal: Pick<DailyGoal, 'dailyTargetCount' | 'type' | 'startDateVn' | 'untilFinished'>,
+  source?: { contentHtml?: string; sentenceCount?: number }, date?: string, progress?: any) {
+  const size = goal.type === DailyGoalType.DICTATION ? source?.sentenceCount : extractPassageParagraphs(source?.contentHtml).length;
+  const requested = Math.max(1, Number(goal.dailyTargetCount) || 1);
+  if (!size || !date || !goal.untilFinished) return size ? Math.min(size, requested) : requested;
+  const before = (day: string) => day >= goal.startDateVn && day < date;
+  const completed = new Set<string>();
+  if (goal.type === DailyGoalType.DICTATION) {
+    for (const day of Object.keys(progress?.correctByDate ?? {})) {
+      if (before(day)) for (const id of progress.correctByDate[day]) completed.add(id);
+    }
+    for (const stat of progress?.sentenceStats ?? []) {
+      if (stat.completed && stat.completedAt && before(formatVnDateTime(new Date(stat.completedAt)).slice(0, 10))) {
+        completed.add(stat.sentenceId || String(stat.sentenceIndex));
+      }
+    }
+  } else {
+    for (const segment of progress?.segments ?? []) {
+      if (segmentDays(segment).some(before)) completed.add(segment.key);
+    }
+  }
+  const threshold = goal.type === DailyGoalType.DICTATION ? Math.ceil(size * 0.8) : size;
+  return Math.max(0, Math.min(requested, threshold - completed.size));
+}
+
+function segmentDays(segment: { submittedDatesVn?: string[]; submittedAt?: Date }): string[] {
+  const days = segment.submittedDatesVn ?? [];
+  return segment.submittedAt ? [...days, formatVnDateTime(new Date(segment.submittedAt)).slice(0, 10)] : days;
 }
 
 export function countCompletedRetranslationParagraphsOnDate(
@@ -183,6 +218,9 @@ export class DailyGoalsService {
     @Optional()
     @InjectModel(ExtensionRequest.name)
     private readonly extensionModel?: Model<ExtensionRequestDocument>,
+    @Optional() @InjectModel(Assignment.name) private readonly assignments?: Model<AssignmentDocument>,
+    @Optional() @InjectModel(StudentAssignment.name) private readonly results?: Model<StudentAssignmentDocument>,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   private async execQuery<T>(query: any): Promise<T> {
@@ -218,6 +256,7 @@ export class DailyGoalsService {
       dailyTargetCount: raw.dailyTargetCount,
       startDateVn: raw.startDateVn,
       endDateVn: raw.endDateVn,
+      untilFinished: Boolean(raw.untilFinished),
       penaltyOnMiss: Boolean(raw.penaltyOnMiss),
       status: raw.status as DailyGoalStatus,
       createdAt: raw.createdAt ? new Date(raw.createdAt).toISOString() : undefined,
@@ -225,11 +264,58 @@ export class DailyGoalsService {
     };
   }
 
+  private async readingSources(id: string) {
+    const courseId = new Types.ObjectId(id);
+    if (!this.assignments || !this.results || !this.examTestModel) return [];
+    const assigned = await this.assignments.find({ courseId, openAt: { $lte: new Date() } })
+      .select('examTestId exerciseId requiredScope requiredPartId').lean().exec();
+    const roster = await this.enrollmentModel.distinct('studentId', { courseId, status: EnrollmentStatus.ACTIVE });
+    const passed = await this.results.find({
+      assignmentId: { $in: assigned.map(a => a._id) }, studentId: { $in: roster },
+      status: { $ne: StudentAssignmentStatus.EXCUSED },
+      $or: [{ passedAt: { $ne: null } }, { status: StudentAssignmentStatus.PASSED }],
+    }).select('assignmentId studentId').lean().exec();
+    const tests = await this.examTestModel.find({
+      _id: { $in: assigned.map(a => a.examTestId || a.exerciseId) },
+      skill: ExamSkill.READING, status: ExamTestStatus.PUBLISHED,
+      purpose: { $ne: ExamTestPurpose.MOCK_EXAM }, translationEnabled: { $ne: false },
+    }).select('title parts._id parts.ordinal parts.contentHtml parts.sampleTranslationHtml').lean().exec();
+    return tests.flatMap(test => {
+      const parts = test.parts.flatMap((part: typeof test.parts[number] & { _id?: Types.ObjectId }) => {
+        if (!part._id || !part.sampleTranslationHtml?.replace(/<[^>]*>/g, '').trim()) return [];
+        const ids = new Set(assigned.filter(a => String(a.examTestId || a.exerciseId) === String(test._id)
+          && (a.requiredScope !== 'PART' || a.requiredPartId === String(part._id))).map(a => String(a._id)));
+        const students = [...new Set(passed.filter(p => ids.has(String(p.assignmentId))).map(p => String(p.studentId)))];
+        const paragraphs = extractPassageParagraphs(part.contentHtml).length;
+        return students.length && paragraphs ? [{ id: String(part._id), partNumber: part.ordinal, paragraphs, students }] : [];
+      });
+      return parts.length ? [{ id: String(test._id), title: test.title, parts }] : [];
+    });
+  }
+
+  async readingOptions(courseId: string, actor: UserDocument) {
+    this.assertCanManage(actor);
+    if (!Types.ObjectId.isValid(courseId)) throw new BadRequestException('Invalid course');
+    const course = await this.courseModel.findById(courseId).lean().exec();
+    if (!course || (!isAdminActor(actor) && extractObjectId(course.teacherId) !== extractObjectId(actor._id))) {
+      throw new ForbiddenException('You do not teach this course');
+    }
+    return (await this.readingSources(courseId)).map(test => ({
+      ...test, parts: test.parts.map(({ students, ...part }) => ({ ...part, eligibleCount: students.length })),
+    }));
+  }
+
   private async checkContent(goal: DailyGoalDocument) {
     const available = await availableGoals([goal], this.dictationExerciseModel, this.examTestModel);
     const content = available.get(goal);
     if (!content) throw new BadRequestException('Chọn bài đã công bố và học viên có thể mở được.');
-    if (content.passageId) goal.passageId = content.passageId;
+    if (content.passageId) {
+      goal.passageId = content.passageId;
+      const tests = await this.readingSources(extractObjectId(goal.courseId));
+      const part = tests.find(t => t.id === String(goal.examTestId))?.parts.find(p => p.id === content.passageId);
+      if (!part) throw new BadRequestException('Chọn bài Reading đã giao, có bản dịch mẫu và học viên đã đạt.');
+      goal.eligibleStudentIds ??= part.students.map(id => new Types.ObjectId(id));
+    }
   }
 
   async create(dto: CreateDailyGoalDto, actor: UserDocument) {
@@ -262,17 +348,89 @@ export class DailyGoalsService {
       ...(dto.passageId ? { passageId: dto.passageId.trim() } : {}),
       dailyTargetCount: dto.dailyTargetCount,
       startDateVn: dto.startDateVn,
-      endDateVn: dto.endDateVn,
+      endDateVn: dto.untilFinished && course.endAt ? formatVnDateTime(new Date(course.endAt)).slice(0, 10) : dto.endDateVn,
+      untilFinished: dto.untilFinished,
       penaltyOnMiss: dto.penaltyOnMiss !== undefined ? dto.penaltyOnMiss : true,
       status: dto.status ?? DailyGoalStatus.ACTIVE,
     });
 
+    if (doc.endDateVn < doc.startDateVn) throw new BadRequestException('Lớp kết thúc trước ngày bắt đầu mục tiêu.');
     await this.checkContent(doc);
+    const recipients = doc.eligibleStudentIds ?? await this.enrollmentModel.distinct('studentId', {
+      courseId: doc.courseId, status: EnrollmentStatus.ACTIVE,
+    });
     const saved = await doc.save();
+    if (this.notifications && saved.status === DailyGoalStatus.ACTIVE) {
+      const deliveries = await Promise.allSettled(recipients.map(id => this.notifications!.create({
+        userId: String(id), type: NotificationType.OTHER, title: 'Mục tiêu mỗi ngày mới',
+        body: saved.title + ' · ' + saved.dailyTargetCount + (saved.type === DailyGoalType.DICTATION ? ' câu' : ' đoạn') + '/ngày từ ' + saved.startDateVn,
+        payload: { dailyGoalId: String(saved._id), href: '/student/assignments' },
+        idempotencyKey: 'new-goal:' + String(saved._id) + ':' + String(id),
+      })));
+      const failed = deliveries.filter(result => result.status === 'rejected').length;
+      if (failed) Logger.warn(`Failed to notify ${failed} students for daily goal ${saved._id}`, DailyGoalsService.name);
+    }
     return this.formatGoal({
       ...(typeof saved.toObject === 'function' ? saved.toObject() : saved),
       courseId: course,
     });
+  }
+
+  // Batch the two progress collections once for a whole roster or a student's calendar.
+  private async completionDates(goals: DailyGoalDocument[], studentIds: Types.ObjectId[], from: string, to: string, finished?: Set<string>) {
+    const dates = new Map<string, Set<string>>();
+    if (!goals.length || !studentIds.length) return dates;
+    const exerciseIds = goals.flatMap(g => g.dictationExerciseId ? [g.dictationExerciseId] : []);
+    const tests = goals.flatMap(g => g.examTestId ? [g.examTestId] : []);
+    const [content, progress, translations] = await Promise.all([
+      availableGoals(goals, this.dictationExerciseModel, this.examTestModel),
+      this.dictationProgressModel && exerciseIds.length ? this.dictationProgressModel.find({
+        studentId: { $in: studentIds }, exerciseId: { $in: exerciseIds },
+      }).select('studentId exerciseId sentenceStats.completedAt sentenceStats.completed sentenceStats.sentenceIndex sentenceStats.sentenceId correctByDate').lean().exec() : [],
+      this.translationModel && tests.length ? this.translationModel.find({
+        studentId: { $in: studentIds }, testId: { $in: tests },
+      }).select('studentId testId passageId status segments.key segments.submittedAt segments.submittedDatesVn submittedAt submittedDatesVn translatedText').lean().exec() : [],
+    ]);
+    for (const goal of goals) {
+      const add = (student: unknown, date: string, count: number, record: unknown) => {
+        const target = goalTarget(goal, content.get(goal), date, record);
+        if (!target || count < target || date < from || date > to || date < goal.startDateVn || date > goal.endDateVn) return;
+        const key = extractObjectId(goal._id) + ':' + extractObjectId(student);
+        if (!dates.has(key)) dates.set(key, new Set());
+        dates.get(key)!.add(date);
+      };
+      if (goal.type === DailyGoalType.DICTATION) {
+        for (const p of progress) {
+          if (String(p.exerciseId) !== String(goal.dictationExerciseId)) continue;
+          if (finished && !goalTarget(goal, content.get(goal), to, p)) finished.add(String(goal._id) + ':' + String(p.studentId));
+          const days = new Set(Object.keys(p.correctByDate ?? {}));
+          for (const s of p.sentenceStats ?? []) if (s.completedAt) days.add(formatVnDateTime(s.completedAt).slice(0, 10));
+          for (const date of days) if (date >= from && date <= to) add(p.studentId, date, countCompletedDictationSentencesOnDate(p, date), p);
+        }
+      } else {
+        for (const sub of translations) {
+          if (String(sub.testId) !== String(goal.examTestId) || String(sub.passageId) !== goal.passageId) continue;
+          if (finished && !goalTarget(goal, content.get(goal), to, sub)) finished.add(String(goal._id) + ':' + String(sub.studentId));
+          const days = new Set<string>();
+          for (const part of [sub, ...(sub.segments ?? [])]) {
+            if (part.submittedAt) days.add(formatVnDateTime(part.submittedAt).slice(0, 10));
+            for (const day of part.submittedDatesVn ?? []) days.add(day);
+          }
+          for (const date of days) if (date >= from && date <= to) add(sub.studentId, date, countCompletedRetranslationParagraphsOnDate([sub], date), sub);
+        }
+      }
+    }
+    return dates;
+  }
+
+  async completedStudyDays(studentId: Types.ObjectId, to: string, from = '') {
+    const courseIds = await this.enrollmentModel.distinct('courseId', { studentId });
+    const goals = await this.dailyGoalModel.find({
+      courseId: { $in: courseIds }, startDateVn: { $lte: to }, endDateVn: { $gte: from },
+      $or: [{ eligibleStudentIds: { $exists: false } }, { eligibleStudentIds: studentId }],
+    }).exec();
+    const credit = await this.completionDates(goals, [studentId], from, to);
+    return new Set([...credit.values()].flatMap(days => [...days]));
   }
 
   async listForTeacher(actor: UserDocument, query: TeacherDailyGoalQueryDto = {}) {
@@ -312,8 +470,27 @@ export class DailyGoalsService {
         : populated;
     const docs = (await this.execQuery<any[]>(sorted)) || [];
 
+    const today = formatVnDateTime(new Date()).slice(0, 10);
+    const active = docs.filter(g => g.status === DailyGoalStatus.ACTIVE && g.startDateVn <= today && g.endDateVn >= today);
+    const counts = new Map<string, { completedToday: number; eligibleToday: number }>();
+    if (active.length) {
+      const roster = await this.enrollmentModel.find({
+        courseId: { $in: active.map(g => new Types.ObjectId(extractObjectId(g.courseId))) }, status: EnrollmentStatus.ACTIVE,
+      }).select('courseId studentId').lean().exec();
+      const finished = new Set<string>();
+      const credit = await this.completionDates(active, roster.map(e => e.studentId), today, today, finished);
+      for (const goal of active) {
+        const id = extractObjectId(goal._id);
+        const students = roster.filter(e => !finished.has(id + ':' + String(e.studentId)) && extractObjectId(e.courseId) === extractObjectId(goal.courseId)
+          && (!goal.eligibleStudentIds || goal.eligibleStudentIds.some((sid: unknown) => extractObjectId(sid) === String(e.studentId))));
+        counts.set(id, {
+          eligibleToday: students.length,
+          completedToday: students.filter(e => credit.get(id + ':' + String(e.studentId))?.has(today)).length,
+        });
+      }
+    }
     return {
-      items: docs.map((d) => this.formatGoal(d)),
+      items: docs.map(d => ({ ...this.formatGoal(d), ...counts.get(extractObjectId(d._id)) })),
     };
   }
 
@@ -361,6 +538,7 @@ export class DailyGoalsService {
     if (existing.status === DailyGoalStatus.ACTIVE || dto.dictationExerciseId !== undefined ||
         dto.examTestId !== undefined || dto.passageId !== undefined) {
       if (dto.examTestId && dto.passageId === undefined) existing.passageId = undefined;
+      if (dto.examTestId || dto.passageId) existing.eligibleStudentIds = undefined;
       await this.checkContent(existing);
     }
     const saved = await existing.save();
@@ -392,7 +570,8 @@ export class DailyGoalsService {
       typeof (goalQuery as any)?.populate === 'function'
         ? (goalQuery as any).populate('courseId', 'code title')
         : goalQuery;
-    const goals = (await this.execQuery<any[]>(goalPopulated)) || [];
+    const goals = ((await this.execQuery<any[]>(goalPopulated)) || []).filter(g =>
+      !g.eligibleStudentIds || g.eligibleStudentIds.some((id: unknown) => extractObjectId(id) === extractObjectId(student._id)));
     if (goals.length === 0) {
       return [];
     }
@@ -435,7 +614,7 @@ export class DailyGoalsService {
             this.extensionModel.find({
               studentId: student._id,
               targetDateVn: todayVn,
-              status: ExtensionRequestStatus.APPROVED,
+              status: { $in: [ExtensionRequestStatus.APPROVED, ExtensionRequestStatus.PENDING] },
             }),
           )
         : Promise.resolve([]),
@@ -477,7 +656,7 @@ export class DailyGoalsService {
           : undefined;
         const progressDoc = exId ? progressByExerciseId.get(exId) : undefined;
         const progressValue = countCompletedDictationSentencesOnDate(progressDoc, todayVn);
-        const targetValue = Number(goal.dailyTargetCount) || 1;
+        const targetValue = goalTarget(goal, available.get(goal), todayVn, progressDoc);
         return {
           id,
           courseId: cid,
@@ -503,13 +682,15 @@ export class DailyGoalsService {
       const paragraphs = extractPassageParagraphs(available.get(goal)?.contentHtml);
       const totalParagraphs = Math.max(1, paragraphs.length);
       const dayIndex = Math.max(0, diffVnDays(goal.startDateVn, todayVn));
-      const activeParagraphOrdinal = (dayIndex % totalParagraphs) + 1;
 
       const matchingSubs = (testId ? translationsByTestId.get(testId) ?? [] : []).filter(
         (sub) => !goal.passageId || String(sub?.passageId || '') === goal.passageId,
       );
       const progressValue = countCompletedRetranslationParagraphsOnDate(matchingSubs, todayVn);
-      const targetValue = Number(goal.dailyTargetCount) || 1;
+      const remaining = paragraphs.findIndex((_, i) => !segmentDays(matchingSubs[0]?.segments?.[i] ?? {})
+        .some(day => day >= goal.startDateVn && day <= todayVn));
+      const activeParagraphOrdinal = goal.untilFinished && remaining >= 0 ? remaining + 1 : ((dayIndex * goal.dailyTargetCount + Math.min(progressValue, goal.dailyTargetCount - 1)) % totalParagraphs) + 1;
+      const targetValue = goalTarget(goal, available.get(goal), todayVn, matchingSubs[0]);
 
       return {
         id,
@@ -533,6 +714,6 @@ export class DailyGoalsService {
         totalParagraphs,
         dateVn: todayVn,
       };
-    });
+    }).filter(item => item.targetValue > 0);
   }
 }

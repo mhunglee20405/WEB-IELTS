@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useId, useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Clock3, RotateCcw, User } from "lucide-react";
@@ -576,6 +578,8 @@ export default function TeacherTranslationsPage() {
         title="Reading"
         subtitle="Đối chiếu từng đoạn song ngữ A–B–C giữa văn bản gốc và bản dịch tiếng Việt của học viên."
         actions={
+          <>
+          <Link className="inline-flex min-h-10 items-center px-3 text-sm font-semibold text-[var(--accent-primary)] hover:underline" href="/teacher/assignments/new?goal=RETRANSLATION">Giao dịch lại mỗi ngày</Link>
           <div className="inline-flex h-11 items-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] p-1 text-xs font-semibold">
             <button
               type="button"
@@ -603,6 +607,7 @@ export default function TeacherTranslationsPage() {
               Theo Passage IELTS v2 ({passageItems.length})
             </button>
           </div>
+          </>
         }
       />
 

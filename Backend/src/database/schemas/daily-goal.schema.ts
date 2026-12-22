@@ -31,6 +31,10 @@ export class DailyGoal {
   @Prop({ type: String, trim: true, required: false })
   passageId?: string;
 
+  // Snapshot of enrolled students who passed the assigned Reading passage.
+  @Prop({ type: [Types.ObjectId], default: undefined })
+  eligibleStudentIds?: Types.ObjectId[];
+
   @Prop({ required: true, min: 1, default: 1 })
   dailyTargetCount: number;
 
@@ -39,6 +43,9 @@ export class DailyGoal {
 
   @Prop({ required: true, trim: true, match: /^\d{4}-\d{2}-\d{2}$/ })
   endDateVn: string;
+
+  @Prop({ default: false })
+  untilFinished?: boolean;
 
   @Prop({ type: Boolean, default: true })
   penaltyOnMiss: boolean;

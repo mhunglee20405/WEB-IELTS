@@ -1,3 +1,6 @@
+import { Assignment, AssignmentSchema } from 'src/database/schemas/assignment.schema';
+import { StudentAssignment, StudentAssignmentSchema } from 'src/database/schemas/student-assignment.schema';
+import { NotificationsModule } from 'src/modules/notifications/notifications.module';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { DailyGoalsController } from './daily-goals.controller';
@@ -25,7 +28,10 @@ import {
 
 @Module({
   imports: [
+    NotificationsModule,
     MongooseModule.forFeature([
+      { name: Assignment.name, schema: AssignmentSchema },
+      { name: StudentAssignment.name, schema: StudentAssignmentSchema },
       { name: DailyGoal.name, schema: DailyGoalSchema },
       { name: Course.name, schema: CourseSchema },
       { name: Enrollment.name, schema: EnrollmentSchema },

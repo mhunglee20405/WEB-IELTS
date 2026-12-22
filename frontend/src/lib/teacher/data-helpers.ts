@@ -8,6 +8,7 @@ import {
   translationsApi,
   usersApi,
 } from "@/lib/api/endpoints";
+import { collectPages } from "@/lib/api/collect-pages";
 import { resolveDirectUploadUrl } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/error";
 import type {
@@ -38,7 +39,9 @@ export interface TeacherStudentEntry extends CourseStudent {
 
 export async function fetchAllCourses(): Promise<Course[]> {
   const res = await coursesApi.list({ limit: 100 });
-  return res.items;
+  return res.totalPages > 1
+    ? (await collectPages(page => page === 1 ? Promise.resolve(res) : coursesApi.list({ page, limit: 100 }))).items
+    : res.items;
 }
 
 export async function fetchTeacherStudentDirectory(
@@ -122,7 +125,10 @@ export async function fetchAllTeacherAssignments(
       if (!cId) return [] as Assignment[];
       try {
         const res = await assignmentsApi.listByCourse(cId, { limit: 100 });
-        return (res.items ?? []).map((rawItem) => {
+        const rows = res.totalPages > 1
+          ? await collectPages(page => page === 1 ? Promise.resolve(res) : assignmentsApi.listByCourse(cId, { page, limit: 100 }))
+          : res;
+        return (rows.items ?? []).map((rawItem) => {
           const item = rawItem as unknown as AssignmentWithLegacyFields;
           const itemId = item.id || item._id;
           const courseObj =

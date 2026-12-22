@@ -498,6 +498,30 @@ html.eye .rise-chamfer-btn:disabled {
 }
 
 /* RISE 4.0 signature bottom-right chamfer scale */
+.rise-lesson {
+  position: relative;
+  padding-bottom: 5.5rem;
+}
+.rise-welcome::after, .rise-lesson::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  right: 0;
+  bottom: 0;
+  width: 120px;
+  height: 72px;
+  background: var(--rise-iris);
+  clip-path: polygon(56% 0, 100% 0, 44% 100%, 0 100%);
+}
+.rise-welcome::after {
+  width: 80px;
+  height: 48px;
+}
+.rise-welcome { padding-bottom: 3.5rem; }
+@media (min-width: 1280px) {
+  .rise-welcome::after { width: 160px; height: 96px; }
+  .rise-welcome > :last-child { padding-right: 120px; }
+}
 .rise-chamfer-32 {
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 32px), calc(100% - 32px) 100%, 0 100%);
 }

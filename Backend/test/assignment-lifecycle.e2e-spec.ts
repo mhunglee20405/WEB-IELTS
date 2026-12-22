@@ -422,6 +422,45 @@ describe('Assignment lifecycle across services and MongoDB transactions', () => 
     }
   });
 
+  it('only assigns retranslation of passed homework with a sample and credits it to both portals', async () => {
+    const service = app.get(DailyGoalsService);
+    const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const cid = String(courseId);
+    const passageId = String(parts[0]._id);
+    try {
+      const { id } = await create();
+      await db.collection('exam_tests').updateOne({ _id: testId }, {
+        $set: { 'parts.0.contentHtml': '<p>One paragraph.</p>', translationEnabled: true },
+      });
+      await db.collection('student_assignments').updateOne({ assignmentId: new Types.ObjectId(id), studentId: student._id },
+        { $set: { status: 'passed', passedAt: new Date() } });
+      expect(await service.readingOptions(cid, teacher)).toEqual([]);
+      await db.collection('exam_tests').updateOne({ _id: testId }, {
+        $set: { 'parts.0.sampleTranslationHtml': '<p>Một đoạn văn.</p>' },
+      });
+      expect(await service.readingOptions(cid, teacher)).toMatchObject([{ parts: [{ id: passageId, eligibleCount: 1 }] }]);
+      const goal = await service.create({
+        courseId: cid, type: DailyGoalType.RETRANSLATION, title: 'Dịch lại', examTestId: String(testId),
+        passageId, dailyTargetCount: 2, startDateVn: today, endDateVn: today,
+      }, teacher);
+      expect(app.get(NotificationsService).create).toHaveBeenCalledWith(expect.objectContaining({
+        userId: String(student._id), idempotencyKey: 'new-goal:' + goal.id + ':' + String(student._id),
+      }));
+      expect(await service.getStudentTodayGoals(student)).toMatchObject([{ completed: false, targetValue: 1 }]);
+      await db.collection('translation_submissions').insertOne({
+        studentId: student._id, testId, passageId, status: 'draft', segments: [{ key: 'A', submittedDatesVn: [today] }],
+      });
+      expect(await service.getStudentTodayGoals(student)).toMatchObject([{ completed: true, progressValue: 1 }]);
+      expect((await service.listForTeacher(teacher, { courseId: cid })).items)
+        .toMatchObject([{ completedToday: 1, eligibleToday: 1 }]);
+      expect(await service.completedStudyDays(student._id as Types.ObjectId, today)).toContain(today);
+    } finally {
+      await db.collection('translation_submissions').deleteMany({ testId, studentId: student._id });
+      await db.collection('daily_goals').deleteMany({ courseId });
+      await db.collection('exam_tests').updateOne({ _id: testId }, { $set: { parts } });
+    }
+  });
+
   it('01/02/04/09/10: checks publication and membership, scopes and reverses missed goals once', async () => {
     const exercise = oid();
     const goals = app.get(DailyGoalsService);
@@ -458,10 +497,10 @@ describe('Assignment lifecycle across services and MongoDB transactions', () => 
       await db.collection('student_profiles').deleteOne({ userId: student._id });
       await scan();
       expect(await db.collection('student_profiles').findOne({ userId: student._id }))
-        .toMatchObject({ penaltyPointsCache: 3 });
+        .toMatchObject({ penaltyPointsCache: 1 });
       const records = await ledger.findAll(teacher, { courseId: String(courseId) });
       expect(records.items).toHaveLength(1);
-      expect(records.items[0]).toMatchObject({ assignmentTitle: 'Practice', deltaPoints: 3 });
+      expect(records.items[0]).toMatchObject({ assignmentTitle: 'Practice', deltaPoints: 1 });
       const batchGroupId = String(oid());
       await db.collection('extension_requests').insertOne({
         ...scope, batchGroupId, courseId, targetDateVn: day, requestedDeadlineAt: new Date(iso(-1000)),
@@ -472,7 +511,7 @@ describe('Assignment lifecycle across services and MongoDB transactions', () => 
         status: ExtensionRequestStatus.APPROVED, expectedItems: [pending.reviewItem!],
       }, teacher);
       await scan();
-      expect((await penalties.find(scope).toArray()).map(row => row.deltaPoints).sort()).toEqual([-3, 3]);
+      expect((await penalties.find(scope).toArray()).map(row => row.deltaPoints).sort()).toEqual([-1, 1]);
       expect((await db.collection('student_profiles').findOne({ userId: student._id }))?.penaltyPointsCache).toBe(0);
       const manual = await penalties.insertOne({
         ...scope, targetDateVn: day, deltaPoints: 3, idempotencyKey: String(oid()), isReversed: false,
@@ -482,6 +521,9 @@ describe('Assignment lifecycle across services and MongoDB transactions', () => 
       await expect(ledger.reverse(String(manual.insertedId), reason, actor)).rejects.toMatchObject({ status: 403 });
       const reversal = await ledger.reverse(String(manual.insertedId), reason, teacher);
       expect(reversal).toMatchObject({ deltaPoints: -3, dailyGoalId: goal.id });
+      expect(app.get(NotificationsService).create).toHaveBeenCalledWith(expect.objectContaining({
+        userId: String(student._id), idempotencyKey: 'penalty-reversed:' + String(manual.insertedId),
+      }));
       expect(await penalties.countDocuments({ reversedTransactionId: manual.insertedId })).toBe(1);
     } finally {
       setRuntimeAcademicSettings(settings);
@@ -508,14 +550,18 @@ describe('Assignment lifecycle across services and MongoDB transactions', () => 
         dictationExerciseId: String(exercise), dailyTargetCount: 1, startDateVn: day, endDateVn: day,
       }, teacher);
       const dailyGoalId = new Types.ObjectId(goal.id);
+      if (scope === 'course after scan') {
+        await scan();
+        expect(await penalties.countDocuments({ studentId: student._id, dailyGoalId })).toBe(1);
+      }
       await db.collection('extension_requests').insertOne({
         studentId: student._id, batchGroupId, courseId, targetDateVn: day,
         ...(scope === 'goal' ? { dailyGoalId } : {}),
         requestedDeadlineAt: new Date(), status: ExtensionRequestStatus.PENDING,
       });
-      if (scope === 'course after scan') {
+      if (scope !== 'course after scan') {
         await scan();
-        expect(await penalties.countDocuments({ studentId: student._id, dailyGoalId })).toBe(1);
+        expect(await penalties.countDocuments({ studentId: student._id, dailyGoalId })).toBe(0);
       }
       const [pending] = (await review.findAll(teacher, { courseId: String(courseId) })).items;
       await Promise.all([

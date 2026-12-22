@@ -324,10 +324,8 @@ function reconcileProgress(
     }
   }
   const totalListens = sentenceStats.reduce((sum, s) => sum + s.listenCount, 0);
-  const resolvedCount = new Set<number>([...completedSet, ...allIncompleteSet]).size;
   const isCompleted =
     totalSentences > 0 &&
-    resolvedCount >= totalSentences &&
     completedIndices.length >= passThresholdCount;
 
   return {
@@ -926,10 +924,8 @@ export function dispatchDictationMockRequest<T>({
     );
     const totalListens = safeStats.reduce((sum, s) => sum + s.listenCount, 0);
     const passThresholdCount = Math.ceil(sentenceCount * DICTATION_PASS_RATIO);
-    const resolvedCount = new Set<number>([...safeCompletedIndices, ...safeIncompleteIndices]).size;
     const isCompleted =
       sentenceCount > 0 &&
-      resolvedCount >= sentenceCount &&
       safeCompletedIndices.length >= passThresholdCount;
 
     const reconciled: DictationProgress = {

@@ -73,33 +73,22 @@ test("shows sticky home link, responsive lockup, footer logo and status page art
   await page.emulateMedia({ media: "screen" });
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // Verify responsive .rise-lockup container query (full-slogan >= 240px, main < 240px) on Student Dashboard
+  // Compact wordmark in the dashboard banner.
   await page.goto("/login");
   await page.getByLabel(/Email đăng nhập/i).fill("student@ielts.vn");
   await page.locator("#password").fill("Student123!");
   await page.getByRole("button", { name: "Đăng nhập" }).click();
   await expect(page).toHaveURL(/\/student\/dashboard/);
-  const hero = page.locator("main .rise-lockup img:visible").first();
-  await expect(hero).toHaveAttribute("src", /\/brand\/full-slogan-(black|white)\.svg$/);
-  for (const width of [239, 240]) {
-    await page
-      .locator("main .rise-lockup")
-      .first()
-      .evaluate((element, size) => {
-        element.style.width = size + "px";
-      }, width);
-    await expect(hero).toHaveAttribute(
-      "src",
-      width === 239 ? /\/brand\/main-(black|white)\.svg$/ : /\/brand\/full-slogan-(black|white)\.svg$/,
-    );
-  }
+  const hero = page.locator("main .rise-welcome img:visible").first();
+  await expect(hero).toHaveAttribute("src", /\/brand\/wordmark-white\.svg$/);
+  await expect(page.getByText("IELTS · Học viên", { exact: true })).toBeVisible();
 
   for (const [url, theme] of [
     ["/missing-rise-page", "light"],
     ["/maintenance", "eye"],
     ["/maintenance", "dark"],
   ] as const) {
-    await page.evaluate((mode) => localStorage.setItem("web_ielts_theme", mode), theme);
+    await page.evaluate((mode) => localStorage.setItem("rise-theme", mode), theme);
     await page.goto(url);
     const color = theme === "dark" ? "white" : "black";
     await expect(page.locator("header img:visible")).toHaveAttribute(

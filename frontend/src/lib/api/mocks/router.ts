@@ -3170,6 +3170,21 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
   }
 
   // Daily Goals
+  if (method === "GET" && pathname.startsWith("/daily-goals/reading-options/")) {
+    const courseId = pathname.split("/").pop();
+    return mockState.examV2.tests.flatMap(test => {
+      const parts = test.parts.flatMap(part => {
+        if (!part.sampleTranslationHtml?.trim()) return [];
+        const assignments = mockState.assignments.filter(a => a.courseId === courseId && a.examTestId === test.id &&
+          (a.requiredScope !== "PART" || a.requiredPartId === part.id));
+        const eligibleCount = new Set(mockState.studentAssignments.filter(sa =>
+          sa.status === "passed" && assignments.some(a => a.id === sa.assignmentId)).map(sa => sa.studentId)).size;
+        return eligibleCount ? [{ id: part.id, partNumber: part.partNumber, eligibleCount,
+          paragraphs: part.passageHtml?.match(/<p\b/gi)?.length ?? 1 }] : [];
+      });
+      return parts.length ? [{ id: test.id, title: test.title, parts }] : [];
+    }) as T;
+  }
   if (method === "POST" && pathname === "/daily-goals") {
     const body = options.body as CreateDailyGoalRequest;
     const course = mockState.courses.find((c) => c.id === body.courseId);
@@ -3186,6 +3201,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       dailyTargetCount: body.dailyTargetCount,
       startDateVn: body.startDateVn,
       endDateVn: body.endDateVn,
+      untilFinished: body.untilFinished,
       penaltyOnMiss: body.penaltyOnMiss ?? true,
       status: body.status ?? "ACTIVE",
       createdAt: new Date().toISOString(),

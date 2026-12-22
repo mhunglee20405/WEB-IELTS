@@ -12,7 +12,7 @@ import {
 } from "react";
 import { cn } from "@/lib/utils/cn";
 
-export const THEME_STORAGE_KEY = "web_ielts_theme";
+export const THEME_STORAGE_KEY = "rise-theme";
 
 export type ThemePreference = "light" | "dark" | "eye" | "system";
 export type ResolvedTheme = "light" | "dark" | "eye";
@@ -41,7 +41,7 @@ function readStoredTheme(): ThemePreference {
     return "light";
   }
   try {
-    const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
+    const raw = window.localStorage.getItem(THEME_STORAGE_KEY) ?? window.localStorage.getItem("web_ielts_theme");
     if (isValidThemePreference(raw)) {
       fallbackStoredTheme = raw;
       return raw;

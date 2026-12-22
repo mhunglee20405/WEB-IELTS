@@ -13,6 +13,13 @@ export interface TeacherDailyGoalsQuery {
 }
 
 export const dailyGoalsApi = {
+  readingOptions(courseId: string) {
+    return apiRequest<Array<{
+      id: string;
+      title: string;
+      parts: { id: string; partNumber: number; paragraphs: number; eligibleCount: number }[];
+    }>>({ method: "GET", path: "/daily-goals/reading-options/" + encodeURIComponent(courseId) });
+  },
   create(payload: CreateDailyGoalRequest): Promise<DailyGoalItem> {
     return apiRequest<DailyGoalItem, CreateDailyGoalRequest>({
       method: "POST",

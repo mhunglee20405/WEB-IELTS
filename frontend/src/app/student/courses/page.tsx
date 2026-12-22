@@ -146,6 +146,7 @@ export default function StudentCoursesPage() {
     return (
       <article
         key={course.id}
+        id={`course-${course.id}`}
         className="rise-chamfer-16 flex flex-col justify-between gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
       >
         <div className="space-y-4">

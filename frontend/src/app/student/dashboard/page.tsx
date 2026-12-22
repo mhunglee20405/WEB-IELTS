@@ -1,10 +1,12 @@
 "use client";
 
+import { canAttemptAssignment } from "@/lib/student/assignment-access";
+import { getDailyGoalHref } from "@/lib/student/goal-link";
+
 import {
   AlertTriangle,
   ArrowRight,
   Award,
-  CheckCircle2,
   Clock,
   ExternalLink,
   Lock,
@@ -67,10 +69,8 @@ export default function StudentDashboardPage() {
       (item) => item.passed || item.status === "passed" || item.status === "submitted",
     ).length ?? 0;
   const totalTodayCount = data?.todayExercises.length ?? 0;
-  const dueTodayCount =
-    typeof data?.dueTodayCount === "number"
-      ? data.dueTodayCount
-      : Math.max(0, totalTodayCount - completedTodayCount);
+  // Bài giao hôm nay có thể đến hạn lúc 06:00 ngày mai.
+  const dueTodayCount = Math.max(0, totalTodayCount - completedTodayCount);
 
   const maxExtensions = data?.maxExtensionsPerMonth ?? 3;
   const remainingExtensions = data
@@ -85,9 +85,7 @@ export default function StudentDashboardPage() {
     : 0;
 
   const firstPendingAssignment =
-    sortedTodayExercises.find(
-      (item) => !item.passed && item.status !== "passed" && item.status !== "submitted",
-    ) ?? sortedTodayExercises[0];
+    sortedTodayExercises.find(item => !item.passed && item.status !== "passed" && canAttemptAssignment(item, nowMs));
   const primaryActionHref = firstPendingAssignment
     ? `/student/assignments/${encodeURIComponent(firstPendingAssignment.studentAssignmentId)}`
     : "/student/practice";
@@ -156,31 +154,25 @@ export default function StudentDashboardPage() {
         {data ? (
           <div className="space-y-6">
             {/* Row 1: Dark Hero Card + StudyStreakHeatmapCard */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <section
                 aria-label="Tổng quan hôm nay"
-                className="rise-chamfer-32 relative flex flex-col justify-between gap-6 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white sm:p-8"
+                className="rise-welcome rise-chamfer-32 relative flex flex-col justify-between gap-6 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white sm:p-8"
               >
-                <div
-                  aria-hidden={true}
-                  className="pointer-events-none absolute -right-14 -bottom-14 h-40 w-40 rotate-45 bg-[#5538EE]/30"
-                />
-                <div
-                  aria-hidden={true}
-                  className="pointer-events-none absolute right-0 bottom-0 h-1.5 w-28 bg-[#5538EE]"
-                />
-
-                <div className="relative space-y-5">
+                <div className="relative flex flex-1 flex-col justify-between gap-7">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <RiseLogo variant="full-slogan" tone="white" className="max-w-[240px]" />
+                    <div className="flex items-center gap-3">
+                      <RiseLogo variant="wordmark" tone="white" className="h-5 sm:h-5" />
+                      <span className="border-l border-white/30 pl-3 text-sm font-semibold text-[#A998FF]">IELTS · Học viên</span>
+                    </div>
                     <span className="text-xs font-medium text-[#C9C7D1]">
                       {formatVnDate(nowMs)} · GMT+7
                     </span>
                   </div>
 
                   <div className="space-y-2">
-                    <h1 className="text-[28px] leading-[36px] font-semibold tracking-[-0.02em] text-white sm:text-[34px] sm:leading-[42px]">
-                      Chào {firstName}, hôm nay còn {dueTodayCount} bài.
+                    <h1 className="text-[28px] leading-[36px] font-semibold tracking-[-0.02em] text-white sm:text-[36px] sm:leading-[42px]">
+                      Chào {firstName}, <span className="block text-[#A998FF]">hôm nay còn {dueTodayCount} bài.</span>
                     </h1>
                     <p className="text-sm text-[#C9C7D1]">
                       {totalTodayCount > 0
@@ -192,7 +184,7 @@ export default function StudentDashboardPage() {
                   <div className="flex flex-wrap items-center gap-2.5">
                     <Link
                       href={primaryActionHref}
-                      className="rise-chamfer-btn rise-chamfer-btn--primary rise-chamfer-8 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-none px-5 py-2.5 text-sm font-medium text-white no-underline"
+                      className="rise-chamfer-btn rise-chamfer-btn--white rise-chamfer-8 inline-flex min-h-12 items-center justify-center gap-2 rounded-none px-5 py-2.5 text-sm font-semibold no-underline"
                     >
                       <span>Làm bài tiếp</span>
                       <ArrowRight className="h-4 w-4" aria-hidden={true} />
@@ -200,7 +192,7 @@ export default function StudentDashboardPage() {
 
                     <Link
                       href="/student/extensions"
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-none border border-white/25 bg-white/5 px-3.5 py-2 text-xs font-medium text-white no-underline transition-colors hover:bg-white/15"
+                      className="inline-flex min-h-10 items-center gap-1.5 px-1 text-sm font-semibold text-white underline underline-offset-4 hover:text-[#A998FF]"
                     >
                       <Clock className="h-3.5 w-3.5 text-[#A998FF]" aria-hidden={true} />
                       <span>
@@ -210,7 +202,7 @@ export default function StudentDashboardPage() {
 
                     <Link
                       href="/student/penalties"
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-none border border-white/25 bg-white/5 px-3.5 py-2 text-xs font-medium text-white no-underline transition-colors hover:bg-white/15"
+                      className="inline-flex min-h-10 items-center gap-1.5 px-1 text-sm font-semibold text-white underline underline-offset-4 hover:text-[#A998FF]"
                     >
                       <ShieldAlert
                         className={
@@ -227,7 +219,7 @@ export default function StudentDashboardPage() {
 
                 <dl className="relative grid grid-cols-3 gap-4 border-t border-white/15 pt-4">
                   <div>
-                    <dt className="text-[11px] uppercase tracking-[0.06em] text-[#C9C7D1]">
+                    <dt className="text-sm font-semibold text-[#C9C7D1]">
                       Còn hôm nay
                     </dt>
                     <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-white">
@@ -235,7 +227,7 @@ export default function StudentDashboardPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[11px] uppercase tracking-[0.06em] text-[#C9C7D1]">
+                    <dt className="text-sm font-semibold text-[#C9C7D1]">
                       Đã xong
                     </dt>
                     <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-white">
@@ -243,7 +235,7 @@ export default function StudentDashboardPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[11px] uppercase tracking-[0.06em] text-[#C9C7D1]">
+                    <dt className="text-sm font-semibold text-[#C9C7D1]">
                       Thông báo
                     </dt>
                     <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-white">
@@ -306,10 +298,10 @@ export default function StudentDashboardPage() {
             ) : null}
 
             {/* Row 2: Việc cần làm + Dark Buổi học tiếp theo */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <section
                 aria-labelledby="today-exercises-heading"
-                className="rise-chamfer-16 flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)] lg:col-span-7"
+                className="flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
               >
                 <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
                   <h2
@@ -338,30 +330,22 @@ export default function StudentDashboardPage() {
                           key={goal.id}
                           className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]"
                         >
-                          <span className="flex items-center gap-1.5">
-                            <CheckCircle2
-                              className={
-                                goal.completed
-                                  ? "h-3.5 w-3.5 shrink-0 text-[var(--semantic-pass)]"
-                                  : "h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
-                              }
-                              aria-hidden={true}
-                            />
-                            <span
-                              className={
-                                goal.completed
-                                  ? "line-through text-[var(--text-muted)]"
-                                  : "font-medium text-[var(--text-primary)]"
-                              }
-                            >
+                          <div className="min-w-0 flex-1 space-y-2">
+                            <Link href={getDailyGoalHref(goal)} className="font-semibold text-[var(--text-primary)] hover:underline">
                               {goal.title}
-                            </span>
-                          </span>
-                          {typeof goal.targetValue === "number" ? (
-                            <span className="shrink-0 font-semibold tabular-nums text-[var(--text-primary)]">
-                              {goal.progressValue ?? 0}/{goal.targetValue}
-                            </span>
-                          ) : null}
+                            </Link>
+                            <div role="progressbar" aria-label={goal.title} aria-valuemin={0}
+                              aria-valuenow={Math.min(goal.progressValue ?? 0, goal.targetValue ?? 1)}
+                              aria-valuemax={goal.targetValue ?? 1} className="h-1.5 bg-[var(--border-subtle)]">
+                              <div className="h-full bg-[var(--brand-primary)]" style={{
+                                width: Math.min(100, 100 * (goal.progressValue ?? 0) / Math.max(1, goal.targetValue ?? 1)) + "%",
+                              }} />
+                            </div>
+                            <span>{goal.waivedToday ? "Đã hoãn" : goal.completed ? "Đã xong" : `${goal.progressValue ?? 0}/${goal.targetValue ?? 1}`}</span>
+                          </div>
+                          <Link href={getDailyGoalHref(goal)} className="inline-flex min-h-10 items-center font-semibold text-[var(--accent-primary)]">
+                            {goal.completed ? "Xem lại" : goal.activeParagraphOrdinal ? `Dịch đoạn ${goal.activeParagraphOrdinal}` : goal.progressValue ? "Chép tiếp" : "Bắt đầu"}
+                          </Link>
                         </li>
                       ))}
                     </ul>
@@ -387,11 +371,11 @@ export default function StudentDashboardPage() {
 
               <section
                 aria-label="Buổi học tiếp theo"
-                className="rise-chamfer-32 flex flex-col justify-between gap-5 rounded-none bg-[var(--night-card)] p-6 text-white lg:col-span-5"
+                className="rise-lesson rise-chamfer-16 flex flex-col gap-5 rounded-none bg-[var(--night-card)] p-6 text-white"
               >
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-lg font-semibold tracking-[-0.01em] text-white">
+                    <h2 className="text-sm font-semibold text-[#A998FF]">
                       Buổi học tiếp theo
                     </h2>
                     <Link
@@ -405,7 +389,7 @@ export default function StudentDashboardPage() {
                   {spotlightLesson ? (
                     <div className="space-y-3 border-b border-white/15 pb-4">
                       <div>
-                        <p className="text-[36px] leading-[42px] font-light tracking-[-0.03em] text-white tabular-nums">
+                        <p className="text-5xl font-semibold tracking-[-0.05em] xl:text-[72px] xl:leading-none text-white tabular-nums">
                           {spotlightStartIso && !Number.isNaN(Date.parse(spotlightStartIso))
                             ? formatVnTime(spotlightStartIso)
                             : "Sắp mở"}
@@ -470,7 +454,7 @@ export default function StudentDashboardPage() {
 
                   {upcomingAfterLessons.length > 0 ? (
                     <div className="space-y-2.5">
-                      <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C9C7D1]">
+                      <p className="text-sm font-semibold text-[#C9C7D1]">
                         Sau đó
                       </p>
                       <ul className="divide-y divide-white/10">
@@ -503,10 +487,10 @@ export default function StudentDashboardPage() {
             </div>
 
             {/* Row 3: Kết quả gần đây + Lộ trình đến band */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <section
                 aria-labelledby="recent-scores-heading"
-                className="rise-chamfer-16 flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
+                className="flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
               >
                 <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
                   <h2
@@ -589,7 +573,7 @@ export default function StudentDashboardPage() {
 
               <section
                 aria-labelledby="band-roadmap-heading"
-                className="rise-chamfer-16 flex flex-col justify-between gap-5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
+                className="flex flex-col justify-between gap-5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
                   <h2

@@ -167,11 +167,15 @@ export class ReadingTranslationsService {
       return false;
     }
 
+    const today = formatVnDateTime(new Date()).slice(0, 10);
     const goal = await this.execQuery<any>(
       leanIfAvailable(
         this.dailyGoalModel.findOne({
           courseId: { $in: courseIds },
           type: DailyGoalType.RETRANSLATION,
+          eligibleStudentIds: studentId,
+          startDateVn: { $lte: today },
+          endDateVn: { $gte: today },
           status: DailyGoalStatus.ACTIVE,
           examTestId: testId,
           $or: [
@@ -449,6 +453,9 @@ export class ReadingTranslationsService {
     studentAssignmentId?: string,
     resolvedPassScore?: number,
   ): Promise<{ unlocked: boolean; sourceAttemptId: string | null; isRetranslationGoal?: boolean }> {
+    if (!studentAssignmentId && await this.hasActiveRetranslationGoal(studentId, test._id as Types.ObjectId, passageId)) {
+      return { unlocked: true, sourceAttemptId: null, isRetranslationGoal: true };
+    }
     const passScore =
       resolvedPassScore ??
       (await this.resolvePassThreshold(studentId, test, studentAssignmentId));
@@ -585,15 +592,6 @@ export class ReadingTranslationsService {
           }
         }
       }
-    }
-
-    const isRetranslationGoal = await this.hasActiveRetranslationGoal(
-      studentId,
-      test._id as Types.ObjectId,
-      passageId,
-    );
-    if (isRetranslationGoal) {
-      return { unlocked: true, sourceAttemptId: null, isRetranslationGoal: true };
     }
 
     return { unlocked: false, sourceAttemptId: null, isRetranslationGoal: false };
@@ -742,7 +740,7 @@ export class ReadingTranslationsService {
           isCompleted,
         })
       : [];
-    const fullSampleUnlocked = this.isFullSampleUnlocked(existing, preSegments);
+    const fullSampleUnlocked = Boolean(unlockInfo.isRetranslationGoal) || this.isFullSampleUnlocked(existing, preSegments);
     const segments =
       canReadLockedPassage && fullSampleUnlocked && !isCompleted
         ? buildTranslationSegments({
@@ -949,7 +947,7 @@ export class ReadingTranslationsService {
     }
 
     const id = extractObjectId(sub._id);
-    const fullSampleUnlocked = this.isFullSampleUnlocked(sub, []);
+    const fullSampleUnlocked = Boolean(unlockInfo.isRetranslationGoal) || this.isFullSampleUnlocked(sub, []);
     const responseSegments = buildTranslationSegments({
       sourceHtml: part.contentHtml || '',
       sourceParagraphs: part.paragraphs,
@@ -1083,14 +1081,16 @@ export class ReadingTranslationsService {
     // Incremental single-paragraph submission (e.g., RETRANSLATION Daily Goal)
     if (dto.segmentKey && dto.segmentKey.trim()) {
       const targetKey = dto.segmentKey.trim().toUpperCase();
-      if (sub) {
+      const daily = Boolean(unlockInfo.isRetranslationGoal);
+      if (sub && !daily) {
         this.assertTranslationEditable(sub, { segmentKey: targetKey });
       }
       const targetSeg = mergedSegments.find((s) => s.key.toUpperCase() === targetKey);
       if (!targetSeg) {
         throw new BadRequestException(`Không tìm thấy đoạn văn "${targetKey}" trong bài đọc.`);
       }
-      if (targetSeg.status === 'SUBMITTED') {
+      if (targetSeg.status === 'SUBMITTED' && (!daily || targetSeg.submittedDatesVn.includes(submittedDateVn) ||
+        (targetSeg.submittedAt && formatVnDateTime(targetSeg.submittedAt).slice(0, 10) === submittedDateVn))) {
         throw new ConflictException(`Đoạn ${targetKey} đã được nộp trước đó.`);
       }
       if (dto.textVi !== undefined) {
@@ -1103,7 +1103,7 @@ export class ReadingTranslationsService {
         (s) => s.key === targetSeg.key || s.status === 'SUBMITTED',
       );
       const combinedText = joinSegmentsText(mergedSegments);
-      if (willBeAllSubmitted && this.countWords(combinedText) < minTranslationWords) {
+      if (!daily && willBeAllSubmitted && this.countWords(combinedText) < minTranslationWords) {
         const totalWords = this.countWords(combinedText);
         throw new BadRequestException(
           `Bài dịch cần tối thiểu ${minTranslationWords} từ trước khi hoàn thành đoạn cuối (hiện có ${totalWords} từ).`,
@@ -1118,6 +1118,7 @@ export class ReadingTranslationsService {
       if (sub) {
         sub.translatedText = combinedText;
         sub.segments = mergedSegments;
+        sub.dailyPending = daily;
         sub.status = allSubmitted
           ? TranslationSubmissionStatus.SUBMITTED
           : TranslationSubmissionStatus.DRAFT;
@@ -1150,6 +1151,7 @@ export class ReadingTranslationsService {
             : undefined,
           translatedText: combinedText,
           segments: mergedSegments,
+          dailyPending: daily,
           status: allSubmitted
             ? TranslationSubmissionStatus.SUBMITTED
             : TranslationSubmissionStatus.DRAFT,
@@ -1159,7 +1161,7 @@ export class ReadingTranslationsService {
         await sub.save();
       }
 
-      const incFullSampleUnlocked = this.isFullSampleUnlocked(sub, []);
+      const incFullSampleUnlocked = Boolean(unlockInfo.isRetranslationGoal) || this.isFullSampleUnlocked(sub, []);
       const responseSegments = buildTranslationSegments({
         sourceHtml: part.contentHtml || '',
         sourceParagraphs: part.paragraphs,
@@ -1399,9 +1401,10 @@ export class ReadingTranslationsService {
     const filter: Record<string, any> = {};
     const tabOrConditions: Record<string, any>[] = [];
     if (query.queueTab === 'pending') {
-      filter.status = TranslationSubmissionStatus.SUBMITTED;
+      tabOrConditions.push({ status: TranslationSubmissionStatus.SUBMITTED }, { dailyPending: true });
     } else if (query.queueTab === 'reviewed') {
       filter.status = { $ne: TranslationSubmissionStatus.SUBMITTED };
+      filter.dailyPending = { $ne: true };
       tabOrConditions.push(
         { status: TranslationSubmissionStatus.REVIEWED },
         { verdict: { $in: [TranslationVerdict.APPROVED, TranslationVerdict.NEEDS_REVISION] } },
@@ -1535,7 +1538,7 @@ export class ReadingTranslationsService {
         includeAllSamples: true,
       });
 
-      const resolvedStatus =
+      const resolvedStatus = d.dailyPending ? 'SUBMITTED' :
         d.verdict === TranslationVerdict.NEEDS_REVISION ||
         (String(d.status || '').toLowerCase() === 'draft' &&
           Boolean(d.reviewedAt || d.teacherComment))
@@ -1600,12 +1603,13 @@ export class ReadingTranslationsService {
     await this.assertTeacherCanReview(sub, teacher);
 
     if (
-      sub.status === TranslationSubmissionStatus.DRAFT ||
-      String(sub.status).toLowerCase() === TranslationSubmissionStatus.DRAFT
+      !sub.dailyPending && String(sub.status).toLowerCase() === TranslationSubmissionStatus.DRAFT
     ) {
       throw new BadRequestException('Cannot review a draft translation that has not been submitted');
     }
 
+    const partialGoal = sub.dailyPending && sub.status === TranslationSubmissionStatus.DRAFT;
+    sub.dailyPending = false;
     const comment = dto.teacherComment || dto.feedback || '';
     sub.teacherComment = comment;
     sub.reviewedBy = teacher._id as Types.ObjectId;
@@ -1633,7 +1637,7 @@ export class ReadingTranslationsService {
         sub.markModified?.('segments');
       }
     } else {
-      sub.status = TranslationSubmissionStatus.REVIEWED;
+      sub.status = partialGoal ? TranslationSubmissionStatus.DRAFT : TranslationSubmissionStatus.REVIEWED;
     }
 
     await sub.save();

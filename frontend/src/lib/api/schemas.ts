@@ -823,6 +823,7 @@ export const DailyGoalItemSchema = z.object({
   passageId: z.string().optional(),
   dailyTargetCount: z.number().int().min(1),
   startDateVn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  untilFinished: z.boolean().optional(),
   endDateVn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   penaltyOnMiss: z.boolean(),
   status: DailyGoalStatusSchema,

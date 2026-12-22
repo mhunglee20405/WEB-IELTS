@@ -629,6 +629,7 @@ export class ExtensionsService {
       this.dailyGoalModel && typeof this.dailyGoalModel.find === 'function'
         ? this.execOptional<any[]>(
             this.dailyGoalModel.find({
+              $or: [{ eligibleStudentIds: { $exists: false } }, { eligibleStudentIds: student._id }],
               courseId: { $in: activeCourseIds },
               status: DailyGoalStatus.ACTIVE,
               penaltyOnMiss: true,
@@ -995,6 +996,7 @@ export class ExtensionsService {
           activeCourseIds.length > 0
         ) {
           const gq = this.dailyGoalModel.find({
+            $or: [{ eligibleStudentIds: { $exists: false } }, { eligibleStudentIds: student._id }],
             courseId: { $in: activeCourseIds },
             status: DailyGoalStatus.ACTIVE,
             penaltyOnMiss: true,

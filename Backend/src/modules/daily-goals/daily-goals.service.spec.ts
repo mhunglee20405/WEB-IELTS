@@ -3,6 +3,7 @@ import { getModelToken, getConnectionToken } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 import {
   DailyGoalsService,
+  goalTarget,
   countCompletedRetranslationParagraphsOnDate,
 } from './daily-goals.service';
 import { DailyGoal } from 'src/database/schemas/daily-goal.schema';
@@ -625,4 +626,15 @@ describe('DailyGoalsService & DeadlinesService missed DailyGoal penalties', () =
       expect(countCompletedRetranslationParagraphsOnDate([revisedSub], '2026-12-20')).toBe(1);
     });
   });
+});
+
+it('caps the final day, counts unique correct sentences and stops once 80% are done', () => {
+  const goal = { type: DailyGoalType.DICTATION, untilFinished: true, startDateVn: '2026-12-18', dailyTargetCount: 5 };
+  const record = { correctByDate: {
+    '2026-12-17': ['old'], '2026-12-18': ['a','b','c','d','e'],
+    '2026-12-19': ['e','f','g','h'],
+  } };
+  expect(goalTarget(goal, { sentenceCount: 10 }, '2026-12-19', record)).toBe(3);
+  expect(goalTarget(goal, { sentenceCount: 10 }, '2026-12-20', record)).toBe(0);
+  expect(goalTarget({ ...goal, untilFinished: false }, { sentenceCount: 10 }, '2026-12-20', record)).toBe(5);
 });

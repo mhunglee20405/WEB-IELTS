@@ -433,8 +433,13 @@ export default function TeacherAssignmentsPage() {
                       {goal.title}
                     </h3>
                     <p className="text-xs tabular-nums text-[var(--text-secondary)]">
+                      {goal.eligibleToday != null && (
+                        <strong className="mb-1 block text-sm text-[var(--accent-primary)]">
+                          Hôm nay đã xong {goal.completedToday ?? 0}/{goal.eligibleToday} học viên
+                        </strong>
+                      )}
                       {goal.courseTitle ?? goal.courseId} ·{" "}
-                      {formatDateKeyVi(goal.startDateVn)} – {formatDateKeyVi(goal.endDateVn)} ·{" "}
+                      {formatDateKeyVi(goal.startDateVn)} – {goal.untilFinished ? "Đến khi xong bài" : formatDateKeyVi(goal.endDateVn)} ·{" "}
                       {goal.penaltyOnMiss ? "Phạt nếu bỏ lỡ" : "Không phạt"}
                     </p>
                   </div>

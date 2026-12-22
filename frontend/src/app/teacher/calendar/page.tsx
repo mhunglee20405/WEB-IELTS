@@ -1090,20 +1090,13 @@ export default function TeacherCalendarPage() {
       <div className="grid gap-5 lg:grid-cols-12">
         <section
           aria-label="Buổi dạy tiếp theo"
-          className="rise-chamfer-32 relative flex flex-col justify-between gap-5 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white lg:col-span-5"
+          className="rise-lesson rise-chamfer-16 relative flex flex-col gap-5 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white lg:col-span-5"
         >
-          <div
-            aria-hidden={true}
-            className="pointer-events-none absolute -right-12 -bottom-12 h-36 w-36 rotate-45 bg-[#5538EE]/25"
-          />
-          <div
-            aria-hidden={true}
-            className="pointer-events-none absolute right-0 bottom-0 h-1.5 w-24 bg-[#5538EE]"
-          />
+
 
           <div className="relative space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold tracking-[-0.01em] text-white">
+              <h2 className="text-sm font-semibold text-[#A998FF]">
                 Buổi dạy tiếp theo
               </h2>
               {nextTeachingLesson?.isMakeup ? (
@@ -1115,7 +1108,7 @@ export default function TeacherCalendarPage() {
 
             {nextTeachingLesson ? (
               <div className="space-y-2">
-                <p className="text-[36px] leading-[42px] font-light tracking-[-0.03em] tabular-nums text-white">
+                <p className="text-5xl font-semibold tracking-[-0.05em] xl:text-[72px] xl:leading-none tabular-nums text-white">
                   {formatVnTime(nextTeachingLesson.startTime || nextTeachingLesson.startAt || "")}
                 </p>
                 <p className="text-sm font-semibold text-[#ECE9FD]">

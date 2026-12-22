@@ -405,7 +405,7 @@ export default function TeacherQuestionBankPage() {
                           ? `v${test.activeVersion ?? test.version} đang dùng · có nháp v${test.draftVersion}`
                           : `v${test.activeVersion ?? test.version} đang dùng`}
                       </span>
-                      <Badge variant={badge.variant}>{badge.label}</Badge>
+                      <Badge variant={badge.variant} className="rise-chamfer-6 min-w-24 justify-center py-1 font-semibold">{badge.label}</Badge>
                       <Link
                         href={`/teacher/question-bank/${encodeURIComponent(test.id)}/edit`}
                         className="rise-link truncate text-[15px] font-semibold text-[#17161C] hover:text-[#5538EE] dark:text-[#F5F5F5] dark:hover:text-[#A998FF]"

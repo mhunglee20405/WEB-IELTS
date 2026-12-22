@@ -1,5 +1,7 @@
 "use client";
 
+import { usePortalSearch } from "./use-portal-search";
+
 import Link from "next/link";
 import {
   ArrowRight,
@@ -127,9 +129,10 @@ export function CommandPalette({
     return () => window.removeEventListener("keydown", handleWindowKeyDown);
   }, [open, onClose]);
 
+  const matches = usePortalSearch(pathname, open && query.trim().length >= 2);
   const entries = useMemo<PaletteEntry[]>(() => {
     const cleanPath = pathname.replace(/\/+$/, "") || "/";
-    const routeEntries: PaletteEntry[] = navItems.map((item) => {
+    const routeEntries: PaletteEntry[] = [...navItems, ...matches].map((item) => {
       const cleanHref = item.href.replace(/\/+$/, "") || "/";
       const isActive =
         cleanPath === cleanHref ||
@@ -187,7 +190,7 @@ export function CommandPalette({
       const target = normalizeSearchText(`${entry.label} ${entry.group} ${entry.href ?? ""}`);
       return target.includes(q);
     });
-  }, [navItems, pathname, query, resolvedTheme, sidebarCollapsed, setTheme, onToggleSidebar, onClose]);
+  }, [matches, navItems, pathname, query, resolvedTheme, sidebarCollapsed, setTheme, onToggleSidebar, onClose]);
 
   const clampedIndex = entries.length > 0 ? Math.min(activeIndex, entries.length - 1) : 0;
 

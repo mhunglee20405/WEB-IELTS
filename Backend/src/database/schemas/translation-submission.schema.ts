@@ -83,6 +83,9 @@ export class TranslationSubmission {
   })
   status: TranslationSubmissionStatus;
 
+  @Prop({ type: Boolean, default: false })
+  dailyPending?: boolean;
+
   @Prop({
     type: String,
     enum: Object.values(TranslationVerdict),

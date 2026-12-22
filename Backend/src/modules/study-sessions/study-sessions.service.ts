@@ -1,3 +1,4 @@
+import { DailyGoalsService } from '../daily-goals/daily-goals.service';
 import {
   Injectable,
   BadRequestException,
@@ -56,12 +57,13 @@ function userHasAnyRole(
 export function computeStudyStreaks(
   dailyPoints: DailyStudyPoint[],
   todayVn: string,
+  goalDates: Set<string> = new Set(),
 ): { currentStreakDays: number; longestStreakDays: number } {
   const activeDates = Array.from(
     new Set(
-      dailyPoints
+      [...goalDates, ...dailyPoints
         .filter((p) => p.studySeconds > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.dateVn))
-        .map((p) => p.dateVn),
+        .map((p) => p.dateVn)],
     ),
   ).sort();
 
@@ -198,6 +200,7 @@ export class StudySessionsService {
     @Optional()
     @InjectModel(MockExamParticipation.name)
     private readonly mockExamParticipationModel?: Model<MockExamParticipationDocument>,
+    @Optional() private readonly goals?: DailyGoalsService,
   ) {}
 
   /**
@@ -621,6 +624,7 @@ export class StudySessionsService {
     const { currentStreakDays, longestStreakDays } = computeStudyStreaks(
       dailyBreakdown,
       todayVn,
+      await this.goals?.completedStudyDays(studentObjectId, todayVn, windowStartVn),
     );
 
     return {
@@ -706,10 +710,12 @@ export class StudySessionsService {
       allPoints.push({ dateVn, studySeconds });
     }
 
-    const totalStudyDays = allPoints.filter((p) => p.studySeconds > 0).length;
+    const goalDates = await this.goals?.completedStudyDays(studentObjectId, todayVn) ?? new Set<string>();
+    const totalStudyDays = new Set([...goalDates, ...allPoints.filter(p => p.studySeconds > 0).map(p => p.dateVn)]).size;
     const { currentStreakDays, longestStreakDays: recordStreakDays } = computeStudyStreaks(
       allPoints,
       todayVn,
+      goalDates,
     );
 
     const enrolledCourseIds = this.dedupeObjectIds(
@@ -781,13 +787,13 @@ export class StudySessionsService {
     for (let day = 1; day <= daysInMonth; day += 1) {
       const dateVn = `${resolvedMonth}-${String(day).padStart(2, '0')}`;
       const studySeconds = secondsByDate.get(dateVn) ?? 0;
-      if (studySeconds > 0) {
+      if (studySeconds > 0 || goalDates.has(dateVn)) {
         monthStudyDays += 1;
       }
       days.push({
         dateVn,
         studySeconds,
-        intensity: computeStudyIntensity(studySeconds),
+        intensity: !studySeconds && goalDates.has(dateVn) ? 1 : computeStudyIntensity(studySeconds),
         hasMockExam: mockExamDateSet.has(dateVn),
         hasCancelledLesson: cancelledDateSet.has(dateVn),
         isToday: dateVn === todayVn,

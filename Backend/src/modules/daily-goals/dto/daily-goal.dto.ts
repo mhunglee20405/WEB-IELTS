@@ -61,6 +61,10 @@ export class CreateDailyGoalDto {
   @IsValidVnDate({ message: 'endDateVn must be a valid calendar date (YYYY-MM-DD)' })
   endDateVn: string;
 
+  @IsOptional()
+  @IsBoolean()
+  untilFinished?: boolean;
+
   @ApiPropertyOptional({ default: true })
   @IsOptional()
   @IsBoolean()

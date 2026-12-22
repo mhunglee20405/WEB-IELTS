@@ -8,16 +8,16 @@ export type ButtonSize = "sm" | "md" | "lg";
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary: "rise-chamfer-btn rise-chamfer-btn--primary rise-chamfer-8 rounded-none text-white",
   soft: "rise-chamfer-btn rise-chamfer-btn--dark rounded-none",
-  secondary: "rise-chamfer-btn rise-chamfer-btn--outline rounded-none",
+  secondary: "border border-[var(--border-input)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-muted)] rounded-none",
   ghost:
     "rounded-none border border-transparent bg-transparent text-[var(--accent-primary)] hover:bg-[var(--surface-muted)] hover:underline underline-offset-4",
   danger: "rise-chamfer-btn rise-chamfer-btn--danger rounded-none text-white",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: "min-h-9 px-3.5 py-1.5 text-xs gap-1.5",
+  sm: "min-h-10 px-3.5 py-1.5 text-xs gap-1.5",
   md: "min-h-[44px] px-5 py-2.5 text-sm gap-2",
-  lg: "min-h-[44px] px-6 py-2.5 text-sm gap-2",
+  lg: "min-h-12 px-6 py-2.5 text-sm gap-2",
 };
 
 export interface ButtonStyleOptions {

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useAuth } from "@/components/auth/auth-provider";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -84,7 +85,18 @@ export default function TeacherDashboardPage() {
       nextLesson?.status !== "completed",
   );
   const laterLessons = data?.upcomingLessons.slice(1, 4) ?? [];
-  const atRiskStudents = data?.atRiskStudents ?? [];
+  const { user } = useAuth();
+  const name = user?.fullName?.trim().split(/\s+/).pop() || "bạn";
+  const risks = data?.atRiskStudents ?? [];
+  const grouped = new Map<string, typeof risks>();
+  for (const item of risks) {
+    const reasons = grouped.get(item.studentId) ?? [];
+    reasons.push(item);
+    grouped.set(item.studentId, reasons);
+  }
+  const atRiskStudents = [...grouped.values()].map(([first, ...others]) => ({
+    ...first!, reasons: others.map(other => other.courseTitle + " · " + other.detailLabel),
+  }));
   const unscheduledCourses = data?.unscheduledNextWeekCourses ?? [];
   const bandOverview = data?.classBandOverview ?? [];
 
@@ -125,41 +137,35 @@ export default function TeacherDashboardPage() {
         {data ? (
           <div className="space-y-6">
             {/* Row 1: Black Teacher Hero Card + Học viên cần chú ý */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <section
                 aria-label="Bảng điều khiển giảng viên"
-                className="rise-chamfer-32 relative flex flex-col justify-between gap-6 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white sm:p-8 lg:col-span-7"
+                className="rise-welcome rise-chamfer-32 relative flex flex-col justify-between gap-6 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white sm:p-8"
               >
-                <div
-                  aria-hidden={true}
-                  className="pointer-events-none absolute -right-14 -bottom-14 h-40 w-40 rotate-45 bg-[#5538EE]/30"
-                />
-                <div
-                  aria-hidden={true}
-                  className="pointer-events-none absolute right-0 bottom-0 h-1.5 w-28 bg-[#5538EE]"
-                />
-
-                <div className="relative space-y-5">
+                <div className="relative flex flex-1 flex-col justify-between gap-7">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <RiseLogo variant="full-slogan" tone="white" className="max-w-[240px]" />
+                    <div className="flex items-center gap-3">
+                      <RiseLogo variant="wordmark" tone="white" className="h-5 sm:h-5" />
+                      <span className="border-l border-white/30 pl-3 text-sm font-semibold text-[#A998FF]">IELTS · Giảng viên</span>
+                    </div>
                     <span className="text-xs font-medium text-[#C9C7D1]">
                       {formatVnDate(nowMs, DEFAULT_TIMEZONE)} · GMT+7
                     </span>
                   </div>
 
                   <div className="space-y-2">
-                    <h1 className="text-[28px] leading-[36px] font-semibold tracking-[-0.02em] text-white sm:text-[34px] sm:leading-[42px]">
-                      <span className="font-light">Tổng quan</span> Giảng viên
+                    <h1 className="text-[28px] leading-[36px] font-semibold tracking-[-0.02em] text-white sm:text-[36px] sm:leading-[42px]">
+                      Chào {name}, <span className="block text-[#A998FF]">hôm nay có {data.pendingTranslationsCount + data.overdueStudentsCount + unscheduledCourses.length} việc.</span>
                     </h1>
                     <p className="text-sm text-[#C9C7D1]">
-                      Điều phối lớp học, lịch dạy trực tuyến, ngân hàng đề CBT và tiến độ học viên hằng ngày.
+                      {data.activeCoursesCount} khóa đang dạy · {atRiskStudents.length} học viên cần chú ý
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2.5">
                     <Link
                       href="/teacher/assignments/new"
-                      className="rise-chamfer-btn rise-chamfer-btn--primary rise-chamfer-8 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-none px-5 py-2.5 text-sm font-medium text-white no-underline"
+                      className="rise-chamfer-btn rise-chamfer-btn--white rise-chamfer-8 inline-flex min-h-12 items-center justify-center gap-2 rounded-none px-5 py-2.5 text-sm font-semibold no-underline"
                     >
                       <Send className="h-4 w-4" aria-hidden={true} />
                       <span>Giao bài tập</span>
@@ -167,7 +173,7 @@ export default function TeacherDashboardPage() {
 
                     <Link
                       href="/teacher/question-bank/new"
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-none border border-white/25 bg-white/5 px-4 py-2.5 text-sm font-medium text-white no-underline transition-colors hover:bg-white/15"
+                      className="inline-flex min-h-10 items-center gap-1.5 px-1 text-sm font-semibold text-white underline underline-offset-4 hover:text-[#A998FF]"
                     >
                       <FilePlus2 className="h-4 w-4" aria-hidden={true} />
                       <span>Soạn đề mới</span>
@@ -175,7 +181,7 @@ export default function TeacherDashboardPage() {
 
                     <Link
                       href="/teacher/translations"
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-none border border-white/20 bg-white/5 px-3.5 py-2 text-xs font-medium text-[#ECE9FD] no-underline transition-colors hover:bg-white/15"
+                      className="inline-flex min-h-10 items-center gap-1.5 px-1 text-sm font-semibold text-white underline underline-offset-4 hover:text-[#A998FF]"
                     >
                       <Languages className="h-3.5 w-3.5 text-[#A998FF]" aria-hidden={true} />
                       <span>{data.pendingTranslationsCount} bản dịch cần chấm</span>
@@ -226,7 +232,7 @@ export default function TeacherDashboardPage() {
 
               <section
                 aria-labelledby="at-risk-heading"
-                className="rise-chamfer-16 flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)] lg:col-span-5"
+                className="flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
               >
                 <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
                   <h2
@@ -258,9 +264,13 @@ export default function TeacherDashboardPage() {
                       return (
                         <li
                           key={`${item.studentId}-${item.courseId}-${item.flag}-${idx}`}
-                          className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                          className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
                         >
-                          <div className="min-w-0">
+                          <div className="flex min-w-0 flex-1 basis-40 items-center gap-2">
+                            <span aria-hidden className="hidden size-9 shrink-0 place-items-center bg-[var(--semantic-info-bg)] text-xs font-semibold text-[var(--semantic-info)] sm:grid">
+                              {item.fullName.split(/\s+/).slice(-2).map(word => word[0]).join("")}
+                            </span>
+                            <div className="min-w-0">
                             <Link
                               href={`/teacher/students/${encodeURIComponent(item.studentId)}`}
                               className="rise-link truncate text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)]"
@@ -270,10 +280,12 @@ export default function TeacherDashboardPage() {
                             <p className="truncate text-xs text-[var(--text-muted)]">
                               {item.courseTitle}
                             </p>
+                            {item.reasons.map((reason, i) => <p key={i} className="text-xs text-[var(--text-secondary)]">{reason}</p>)}
+                            </div>
                           </div>
                           <div className="flex shrink-0 flex-col items-end gap-1 text-right">
                             <span
-                              className={`inline-flex rounded-none px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${meta.badgeClass}`}
+                              className={`rise-chamfer-6 inline-flex min-w-24 justify-center px-2 py-1 text-center text-xs font-semibold ${meta.badgeClass}`}
                             >
                               {item.flag === "OUT_OF_EXTENSIONS"
                                 ? meta.label
@@ -294,10 +306,10 @@ export default function TeacherDashboardPage() {
             </div>
 
             {/* Row 2: Việc cần làm + Dark Buổi dạy tiếp theo */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <section
                 aria-labelledby="teacher-todo-heading"
-                className="rise-chamfer-16 flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)] lg:col-span-7"
+                className="flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
               >
                 <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
                   <h2
@@ -400,11 +412,11 @@ export default function TeacherDashboardPage() {
 
               <section
                 aria-label="Buổi dạy tiếp theo"
-                className="rise-chamfer-32 flex flex-col justify-between gap-5 rounded-none bg-[var(--night-card)] p-6 text-white lg:col-span-5"
+                className="rise-lesson rise-chamfer-16 flex flex-col gap-5 rounded-none bg-[var(--night-card)] p-6 text-white"
               >
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-lg font-semibold tracking-[-0.01em] text-white">
+                    <h2 className="text-sm font-semibold text-[#A998FF]">
                       Buổi dạy tiếp theo
                     </h2>
                     <Link
@@ -419,7 +431,7 @@ export default function TeacherDashboardPage() {
                   {nextLesson ? (
                     <div className="space-y-3 border-b border-white/15 pb-4">
                       <div>
-                        <p className="text-[36px] leading-[42px] font-light tracking-[-0.03em] text-white tabular-nums">
+                        <p className="text-5xl font-semibold tracking-[-0.05em] xl:text-[72px] xl:leading-none text-white tabular-nums">
                           {nextLessonStartIso && !Number.isNaN(Date.parse(nextLessonStartIso))
                             ? formatVnTime(nextLessonStartIso, DEFAULT_TIMEZONE)
                             : "Sắp mở"}
@@ -472,7 +484,7 @@ export default function TeacherDashboardPage() {
 
                   {laterLessons.length > 0 ? (
                     <div className="space-y-2">
-                      <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C9C7D1]">
+                      <p className="text-sm font-semibold text-[#C9C7D1]">
                         Lịch dạy tiếp theo ({laterLessons.length})
                       </p>
                       <ul className="divide-y divide-white/10">
@@ -505,10 +517,10 @@ export default function TeacherDashboardPage() {
             </div>
 
             {/* Row 3: Bài giao gần đây + Phân bố Band lớp học */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <section
                 aria-labelledby="recent-assignments-heading"
-                className="rise-chamfer-16 flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)] lg:col-span-6"
+                className="flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
                   <h2
@@ -600,7 +612,7 @@ export default function TeacherDashboardPage() {
 
               <section
                 aria-labelledby="class-band-heading"
-                className="rise-chamfer-16 flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)] lg:col-span-6"
+                className="flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
               >
                 <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
                   <h2

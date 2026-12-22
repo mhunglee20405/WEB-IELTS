@@ -28,7 +28,8 @@ import {
   Toolbar,
   type TabItem,
 } from "@/components/ui";
-import { lessonsApi, penaltiesApi } from "@/lib/api/endpoints";
+import { collectPages } from "@/lib/api/collect-pages";
+import { coursesApi, lessonsApi, penaltiesApi } from "@/lib/api/endpoints";
 import { studentKeys } from "@/lib/api/query-keys";
 import type { CalendarEventKind, UnifiedCalendarEvent } from "@/lib/api/types";
 import { useCalendarMode, type CalendarMode } from "@/lib/hooks/use-calendar-mode";
@@ -358,6 +359,10 @@ export default function StudentCalendarPage() {
     return { from: start.toISOString(), to: end.toISOString() };
   }, [nowMs]);
 
+  const courses = useQuery({
+    queryKey: ["student", "calendar", "active-courses"],
+    queryFn: ({ signal }) => collectPages(page => coursesApi.listMine({ page, status: "active", limit: 50 }, signal)),
+  });
   const feedQuery = useQuery({
     queryKey: ["student", "calendar-feed", activeRange.from, activeRange.to],
     queryFn: () =>
@@ -483,24 +488,28 @@ export default function StudentCalendarPage() {
         subtitle="Gộp buổi học trực tuyến, đề thi thử và hạn nộp bài theo múi giờ Việt Nam (GMT+7)."
       />
 
+      {Boolean(courses.data?.items.length) && (
+        <nav aria-label="Các khóa đang học" className="flex flex-wrap gap-2">
+          {courses.data?.items.map((course, index) => (
+            <Link key={course.id} href={`/student/courses#course-${encodeURIComponent(course.id)}`}
+              className="flex min-h-10 max-w-full items-center gap-2 border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 text-sm font-semibold hover:underline">
+              <span aria-hidden className="size-3 shrink-0" style={{ background: `hsl(${(252 + index * 137) % 360} 63% 52%)` }} />
+              <span className="break-words">{course.code} · {course.title}</span>
+            </Link>
+          ))}
+        </nav>
+      )}
       {/* Top dual cards: Dark Next Lesson + Streak Heatmap */}
       <div className="grid gap-5 lg:grid-cols-12">
         <section
           aria-label="Buổi học tiếp theo"
-          className="rise-chamfer-32 relative flex flex-col justify-between gap-5 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white lg:col-span-5"
+          className="rise-lesson rise-chamfer-16 relative flex flex-col gap-5 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white lg:col-span-5"
         >
-          <div
-            aria-hidden={true}
-            className="pointer-events-none absolute -right-12 -bottom-12 h-36 w-36 rotate-45 bg-[#5538EE]/25"
-          />
-          <div
-            aria-hidden={true}
-            className="pointer-events-none absolute right-0 bottom-0 h-1.5 w-24 bg-[#5538EE]"
-          />
+
 
           <div className="relative space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold tracking-[-0.01em] text-white">
+              <h2 className="text-sm font-semibold text-[#A998FF]">
                 Buổi học tiếp theo
               </h2>
               {nextLessonEvent?.isMakeup ? (
@@ -512,7 +521,7 @@ export default function StudentCalendarPage() {
 
             {nextLessonEvent ? (
               <div className="space-y-2">
-                <p className="text-[36px] leading-[42px] font-light tracking-[-0.03em] tabular-nums text-white">
+                <p className="text-5xl font-semibold tracking-[-0.05em] xl:text-[72px] xl:leading-none tabular-nums text-white">
                   {formatVnTime(nextLessonEvent.startAt)}
                 </p>
                 <p className="text-sm font-semibold text-[#ECE9FD]">

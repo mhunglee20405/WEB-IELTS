@@ -98,7 +98,7 @@ describe("ThemeProvider & ThemeToggle", () => {
     });
   });
 
-  it("switches cleanly across light -> dark -> eye, removing html.dark when entering eye sepia mode and persisting web_ielts_theme='eye'", async () => {
+  it("switches cleanly across light -> dark -> eye, removing html.dark when entering eye sepia mode and persisting rise-theme='eye'", async () => {
     render(
       <ThemeProvider>
         <ThemeInspector />

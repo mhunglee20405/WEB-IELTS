@@ -1,3 +1,4 @@
+import { DailyGoalsModule } from '../daily-goals/daily-goals.module';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { Course, CourseSchema } from 'src/database/schemas/course.schema';
@@ -20,6 +21,7 @@ import { StudySessionsService } from './study-sessions.service';
 
 @Module({
   imports: [
+    DailyGoalsModule,
     MongooseModule.forFeature([
       { name: StudentStudyDaily.name, schema: StudentStudyDailySchema },
       { name: StudentProfile.name, schema: StudentProfileSchema },

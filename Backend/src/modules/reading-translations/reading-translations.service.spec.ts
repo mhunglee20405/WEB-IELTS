@@ -1108,7 +1108,7 @@ describe('ReadingTranslationsService', () => {
       expect((submitRes as any).segments[1].sampleHtml).toContain('Đoạn B về rễ rừng ngập mặn.');
     });
 
-    it('authorizes enrolled student via active RETRANSLATION DailyGoal without passed Reading attempt and supports incremental Paragraph B submit keeping Paragraph C editable', async () => {
+    it('allows a previously qualified retranslation student to compare samples before submitting B while C stays editable', async () => {
       const courseId = new Types.ObjectId();
       const dailyGoalModelMock = {
         findOne: jest.fn().mockReturnValue({
@@ -1127,7 +1127,7 @@ describe('ReadingTranslationsService', () => {
       examTestModel.findById.mockReturnValue({
         exec: jest.fn().mockResolvedValue(multiParagraphTest),
       });
-      // ZERO passed Reading attempts!
+      // The goal stores eligibility at assignment time.
       examAttemptModel.find.mockReturnValue({
         sort: jest.fn().mockReturnValue({
           exec: jest.fn().mockResolvedValue([]),
@@ -1158,6 +1158,10 @@ describe('ReadingTranslationsService', () => {
       );
       expect(opened.unlocked).toBe(true);
       expect((opened as any).isRetranslationGoal).toBe(true);
+      expect(dailyGoalModelMock.findOne).toHaveBeenCalledWith(expect.objectContaining({
+        eligibleStudentIds: studentAId, startDateVn: { $lte: expect.any(String) }, endDateVn: { $gte: expect.any(String) },
+      }));
+      expect(opened.sampleTranslationHtml).toBeTruthy();
 
       // Submit ONLY Paragraph B incrementally
       const incRes = await service.submitTranslation(
@@ -1178,12 +1182,11 @@ describe('ReadingTranslationsService', () => {
       expect(segB.submittedAt).toBeDefined();
       expect(segB.sampleHtml).toContain('Đoạn B về rễ rừng ngập mặn.');
       expect(segA.status).toBe('DRAFT');
-      expect(segA.sampleHtml).toBeUndefined();
+      expect(segA.sampleHtml).toBeTruthy();
       expect(segC.status).toBe('DRAFT');
-      expect(segC.sampleHtml).toBeUndefined();
+      expect(segC.sampleHtml).toBeTruthy();
       expect(incRes.status).toBe('DRAFT');
-      // Whole-passage sampleTranslationHtml stays null while Paragraph C is still DRAFT
-      expect(incRes.sampleTranslationHtml).toBeNull();
+      expect(incRes.sampleTranslationHtml).toBe(opened.sampleTranslationHtml);
     });
 
     it('backfills submittedDatesVn from legacy submittedAt when resubmitting after NEEDS_REVISION verdict', async () => {

@@ -67,6 +67,10 @@ export class DictationProgress {
   @Prop({ type: [DictationSentenceStatSchema], default: [] })
   sentenceStats: DictationSentenceStat[];
 
+  // Kept across retries so resetting the exercise never revokes a past day's credit.
+  @Prop({ type: Object, default: {} })
+  correctByDate?: Record<string, string[]>;
+
   @Prop({ required: true, default: 0, min: 0 })
   totalListens: number;
 

@@ -19,7 +19,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
   afterEach(() => {
     vi.useRealTimers();
     window.localStorage.removeItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
-    window.localStorage.removeItem("web_ielts_theme");
+    window.localStorage.removeItem("rise-theme");
     document.documentElement.classList.remove("dark", "eye");
     delete document.documentElement.dataset.theme;
     document.documentElement.style.colorScheme = "";
@@ -218,7 +218,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
 
   it("exposes direct 3-theme actions (Sáng, Tối, Bảo vệ mắt) in CommandPalette and clears html.dark on eye mode", () => {
     document.documentElement.classList.add("dark");
-    window.localStorage.setItem("web_ielts_theme", "dark");
+    window.localStorage.setItem("rise-theme", "dark");
 
     render(
       <AppShell
@@ -246,7 +246,7 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
     expect(document.documentElement.classList.contains("dark")).toBe(false);
     expect(document.documentElement.classList.contains("eye")).toBe(true);
     expect(document.documentElement.dataset.theme).toBe("eye");
-    expect(window.localStorage.getItem("web_ielts_theme")).toBe("eye");
+    expect(window.localStorage.getItem("rise-theme")).toBe("eye");
   });
 
   it("renders RISE 4.0 Student & Teacher group labels, routes, 232px theme-aware sidebar, and chamfered 2-letter monogram footer", () => {

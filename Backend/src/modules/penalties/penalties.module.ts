@@ -1,3 +1,4 @@
+import { NotificationsModule } from 'src/modules/notifications/notifications.module';
 import { DailyGoal, DailyGoalSchema } from 'src/database/schemas/daily-goal.schema';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
@@ -24,6 +25,7 @@ import { AuditModule } from 'src/modules/audit/audit.module';
 
 @Module({
   imports: [
+    NotificationsModule,
     MongooseModule.forFeature([
       { name: DailyGoal.name, schema: DailyGoalSchema },
       { name: PenaltyTransaction.name, schema: PenaltyTransactionSchema },

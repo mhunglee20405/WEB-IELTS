@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Headphones,
@@ -14,6 +13,7 @@ import {
 } from "lucide-react";
 import {
   Badge,
+  StatusBadge,
   Button,
   buttonVariants,
   FilterToolbar,
@@ -71,7 +71,7 @@ function StudentDictationLibraryInner() {
     queryFn: () => dailyGoalsApi.getStudentToday(),
   });
 
-  const activeDictationGoal = (todayGoalsQuery.data ?? []).find(
+  const activeDictationGoals = (todayGoalsQuery.data ?? []).filter(
     (g) => g.type === "DICTATION" && g.status !== "PAUSED" && g.status !== "ARCHIVED",
   );
 
@@ -112,12 +112,7 @@ function StudentDictationLibraryInner() {
     return () => window.clearTimeout(timer);
   }, [data, page]);
 
-  const goalProgress = activeDictationGoal?.progressValue ?? 0;
-  const goalTarget =
-    activeDictationGoal?.targetValue ?? activeDictationGoal?.dailyTargetCount ?? 0;
-  const goalHref = activeDictationGoal?.dictationExerciseId
-    ? `/student/dictation/${encodeURIComponent(activeDictationGoal.dictationExerciseId)}`
-    : "/student/dictation";
+
 
   return (
     <div className="space-y-6">
@@ -127,8 +122,12 @@ function StudentDictationLibraryInner() {
         subtitle="Chọn một bài để chép. Câu chỉ được tính khi chép đúng toàn bộ; bài xong khi đúng từ 80% số câu."
       />
 
-      {activeDictationGoal && (
-        <section
+      {activeDictationGoals.map(activeDictationGoal => {
+        const goalProgress = activeDictationGoal.progressValue ?? 0;
+        const goalTarget = activeDictationGoal.targetValue ?? activeDictationGoal.dailyTargetCount;
+        const goalHref = activeDictationGoal.dictationExerciseId
+          ? `/student/dictation/${encodeURIComponent(activeDictationGoal.dictationExerciseId)}` : "/student/dictation";
+        return <section key={activeDictationGoal.id}
           aria-label="Mục tiêu hôm nay"
           data-testid="dictation-today-goal-card"
           className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 border border-[var(--brand-primary)]/35 bg-[var(--surface-card)] px-5 py-4"
@@ -144,6 +143,7 @@ function StudentDictationLibraryInner() {
             <p className="text-sm font-medium text-[var(--text-secondary)] tabular-nums">
               {goalProgress}/{goalTarget} câu đúng hôm nay
             </p>
+            <progress className="h-2 w-full accent-[var(--brand-primary)]" aria-label={activeDictationGoal.title} value={goalProgress} max={goalTarget} />
           </div>
           <Link
             href={goalHref}
@@ -152,8 +152,8 @@ function StudentDictationLibraryInner() {
             <PlayCircle className="h-4 w-4" aria-hidden="true" />
             Chép tiếp
           </Link>
-        </section>
-      )}
+        </section>;
+      })}
 
       <div className="flex flex-wrap items-center gap-2">
         {FILTER_OPTIONS.map((opt) => {
@@ -286,19 +286,12 @@ function StudentDictationLibraryInner() {
                       </span>
                     </td>
                     <td className="px-4 py-3.5 align-middle">
-                      {isCompleted ? (
-                        <Badge variant="success">
-                          <CheckCircle2 className="mr-1 inline h-3 w-3" aria-hidden="true" />
-                          Đã xong (≥80%)
-                        </Badge>
-                      ) : hasIncomplete ? (
-                        <Badge variant="danger">
-                          Chưa đạt ({incompleteCount} bỏ qua/khóa)
-                        </Badge>
-                      ) : completedCount > 0 ? (
-                        <Badge variant="warning">Đang chép</Badge>
-                      ) : (
-                        <Badge variant="neutral">Chưa làm</Badge>
+                      <StatusBadge
+                        status={isCompleted ? "passed" : completedCount || hasIncomplete ? "in_progress" : "not_started"}
+                        labelOverride={isCompleted ? "Đã xong" : completedCount || hasIncomplete ? "Đang chép" : "Chưa làm"}
+                      />
+                      {hasIncomplete && !isCompleted && (
+                        <p className="mt-1 text-xs text-[var(--text-muted)]">{incompleteCount} câu bỏ qua/khóa</p>
                       )}
                     </td>
                     <td className="px-4 py-3.5 text-right align-middle">

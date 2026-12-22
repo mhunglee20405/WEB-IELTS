@@ -99,6 +99,20 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     await expect(page.getByTestId("exam-timer")).toBeVisible();
   });
 
+  test("keeps daily assignment types and targets separate", async ({ page }) => {
+    await loginAs(page, "teacher@ielts.vn", /\/teacher\/dashboard/);
+    await page.goto("/teacher/assignments/new");
+    await page.getByRole("button", { name: "Nghe chép mỗi ngày" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.locator("#dg-target-count option")).toHaveText(["5", "10", "15"]);
+    await dialog.getByLabel(/Thời gian/).selectOption("all");
+    await expect(dialog).toContainText("đến khi xong bài");
+    await expect(dialog).not.toContainText("9999");
+    await page.goto("/teacher/assignments/new?goal=RETRANSLATION");
+    await expect(dialog.locator("#dg-target-count option")).toHaveText(["1", "2"]);
+    await expect(dialog.locator("#dg-exam-test")).toBeVisible();
+  });
+
   test("fits dashboards, calendars, profile and assignment form inside mobile content", async ({ page }) => {
     for (const role of ["student", "teacher"]) {
       await loginAs(page, role + "@ielts.vn", new RegExp("/" + role + "/dashboard"));
@@ -106,7 +120,7 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
       for (const path of paths) {
         if (path !== "dashboard") await page.goto("/" + role + "/" + path);
         await expect(page.locator("main h1")).toBeVisible();
-        const loaded = path === "dashboard" ? ".rise-lockup" : path === "calendar" ? '[role="tabpanel"]:visible' : "form";
+        const loaded = path === "dashboard" ? ".rise-welcome" : path === "calendar" ? '[role="tabpanel"]:visible' : "form";
         await expect(page.locator("main " + loaded).first()).toBeVisible();
         for (const width of [390, 320]) {
           await page.setViewportSize({ width, height: 844 });
@@ -405,7 +419,7 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     // Switch back to Admin Audit -> reverse active penalty pen-01
     await page.getByRole("navigation", { name: "Chuyển cổng vai trò" }).getByRole("link", { name: "Quản trị viên" }).click();
     await page.goto("/admin/audit");
-    await expect(page.getByText("Chỉ Quản trị viên có quyền hoàn tác điểm phạt")).toBeVisible();
+    await expect(page.getByText("Quản trị viên và giảng viên phụ trách có thể hoàn tác điểm phạt")).toBeVisible();
     await page.setViewportSize({ width: 320, height: 844 });
     await assertNoHorizontalOverflow(page);
     await page.setViewportSize({ width: 1280, height: 800 });

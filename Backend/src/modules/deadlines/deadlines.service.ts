@@ -19,6 +19,7 @@ import {
 } from 'src/database/schemas/extension-request.schema';
 import { ExamAttemptsService } from '../exam-attempts/exam-attempts.service';
 import {
+  goalTarget,
   countCompletedDictationSentencesOnDate,
   countCompletedRetranslationParagraphsOnDate,
 } from '../daily-goals/daily-goals.service';
@@ -743,7 +744,7 @@ export class DeadlinesService {
             this.extensionModel.find({
               courseId: { $in: activeCourseIds },
               studentId: { $in: uniqueActiveStudentIds },
-              status: ExtensionRequestStatus.APPROVED,
+              status: { $in: [ExtensionRequestStatus.APPROVED, ExtensionRequestStatus.PENDING] },
               targetDateVn: { $gte: lookbackStartVn, $lte: yesterdayVn },
             }),
           )
@@ -775,7 +776,8 @@ export class DeadlinesService {
       }
     }
 
-    const penaltyPoints = getRuntimeAcademicSettings().overduePenaltyPoints ?? 1;
+    // A missed daily goal costs one point. Respect the global penalty pause.
+    const penaltyPoints = getRuntimeAcademicSettings().overduePenaltyPoints === 0 ? 0 : 1;
     if (penaltyPoints <= 0) return { evaluatedCount: 0, newPenaltiesCount: 0 };
     let evaluatedCount = 0;
     let newPenaltiesCount = 0;
@@ -802,7 +804,7 @@ export class DeadlinesService {
       if (startDate > endDate) continue;
 
       const goalIdStr = extractObjectId(goal._id);
-      const targetCount = Math.max(1, Number(goal.dailyTargetCount) || 1);
+
 
       for (let dateVn = startDate; dateVn <= endDate; dateVn = shiftVnDate(dateVn, 1)) {
         if (dateVn >= todayVn) continue;
@@ -813,8 +815,10 @@ export class DeadlinesService {
         if (source.publishedAt && source.publishedAt > start) continue;
         for (const studentId of students) {
           if (!enrolledDuring(memberships.get(cid + '/' + extractObjectId(studentId)), start, end)) continue;
-          evaluatedCount += 1;
           const studentIdStr = extractObjectId(studentId);
+          if (goal.type === DailyGoalType.RETRANSLATION && goal.eligibleStudentIds &&
+            !goal.eligibleStudentIds.some((id: unknown) => extractObjectId(id) === studentIdStr)) continue;
+          evaluatedCount += 1;
           if (
             waivedGoalKeySet.has(`${studentIdStr}:${goalIdStr}:${dateVn}`) ||
             waivedCourseKeySet.has(`${studentIdStr}:${cid}:${dateVn}`)
@@ -823,15 +827,18 @@ export class DeadlinesService {
           }
 
           let completedCount = 0;
+          let targetCount = goal.dailyTargetCount;
           if (goal.type === DailyGoalType.DICTATION && goal.dictationExerciseId) {
             const prog = progressMap.get(
               `${studentIdStr}:${extractObjectId(goal.dictationExerciseId)}`,
             );
+            targetCount = goalTarget(goal, source, dateVn, prog);
             completedCount = countCompletedDictationSentencesOnDate(prog, dateVn);
           } else if (goal.type === DailyGoalType.RETRANSLATION && goal.examTestId) {
             const subs = (
               translationMap.get(`${studentIdStr}:${extractObjectId(goal.examTestId)}`) ?? []
             ).filter((s) => !goal.passageId || String(s?.passageId || '') === goal.passageId);
+            targetCount = goalTarget(goal, source, dateVn, subs[0]);
             completedCount = countCompletedRetranslationParagraphsOnDate(subs, dateVn);
           }
 
@@ -857,7 +864,7 @@ export class DeadlinesService {
               // Serialize with the waiver transaction, then re-read its decision in this snapshot.
               await lockGoalPenalties(this.studentProfileModel, studentId, session);
               const waived = await this.extensionModel?.exists({
-                studentId, targetDateVn: dateVn, status: ExtensionRequestStatus.APPROVED,
+                studentId, targetDateVn: dateVn, status: { $in: [ExtensionRequestStatus.APPROVED, ExtensionRequestStatus.PENDING] },
                 $or: [
                   { dailyGoalId: goal._id },
                   { courseId: goal.courseId, dailyGoalId: null, studentAssignmentId: null },

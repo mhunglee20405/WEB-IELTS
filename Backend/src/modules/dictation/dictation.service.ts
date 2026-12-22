@@ -1,3 +1,4 @@
+import { formatVnDateTime } from 'src/common/utils/timezone.util';
 import {
   BadRequestException,
   ConflictException,
@@ -1038,11 +1039,10 @@ export class DictationService {
     }
     const totalListens = mappedStats.reduce((sum, st) => sum + st.listenCount, 0);
 
-    // Dictation 2.0: 80% pass rule once all sentences are resolved (completed or skipped/incomplete)
+    // Dictation 2.0: 80% correct is sufficient, even with untouched sentences
     const resolvedSet = new Set<number>([...completedIndexSet, ...allIncompleteSet]);
     const isCompleted =
       sentenceCount > 0 &&
-      resolvedSet.size >= sentenceCount &&
       completedIndices.length >= passThresholdCount;
 
     let resolvedCurrentIndex = Math.min(
@@ -2638,10 +2638,8 @@ export class DictationService {
         (a, b) => a.sentenceIndex - b.sentenceIndex,
       );
       const totalListens = safeStats.reduce((sum, st) => sum + st.listenCount, 0);
-      const resolvedCount = new Set<number>([...safeCompletedIndices, ...safeIncompleteIndices]).size;
       const isCompleted =
         sentenceCount > 0 &&
-        resolvedCount >= sentenceCount &&
         safeCompletedIndices.length >= Math.ceil(sentenceCount * DICTATION_PASS_RATIO);
 
       const requestedIndex = isStaleRevision && existing
@@ -2663,8 +2661,16 @@ export class DictationService {
         contentVersion: liveContentVersion,
       };
 
+      const correctByDate: Record<string, string[]> = { ...existing?.correctByDate };
+      for (const stat of safeStats) {
+        if (!stat.completed || !stat.completedAt) continue;
+        const day = formatVnDateTime(new Date(stat.completedAt)).slice(0, 10);
+        const key = stat.sentenceId || String(stat.sentenceIndex);
+        const keys = correctByDate[day] ??= [];
+        if (!keys.includes(key)) keys.push(key);
+      }
       const updateOp: Record<string, any> = {
-        $set: setFields,
+        $set: Object.assign(setFields, { correctByDate }),
         $inc: { revision: 1 },
       };
 

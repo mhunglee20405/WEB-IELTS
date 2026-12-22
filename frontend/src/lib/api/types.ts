@@ -944,6 +944,8 @@ export type DailyGoalType = "DICTATION" | "RETRANSLATION";
 export type DailyGoalStatus = "ACTIVE" | "PAUSED" | "ARCHIVED";
 
 export interface DailyGoalItem {
+  completedToday?: number;
+  eligibleToday?: number;
   id: string;
   courseId: string;
   courseTitle?: string;
@@ -956,6 +958,7 @@ export interface DailyGoalItem {
   dailyTargetCount: number;
   startDateVn: string;
   endDateVn: string;
+  untilFinished?: boolean;
   penaltyOnMiss: boolean;
   status: DailyGoalStatus;
   createdAt?: string;
@@ -972,6 +975,7 @@ export interface CreateDailyGoalRequest {
   dailyTargetCount: number;
   startDateVn: string;
   endDateVn: string;
+  untilFinished?: boolean;
   penaltyOnMiss?: boolean;
   status?: DailyGoalStatus;
 }

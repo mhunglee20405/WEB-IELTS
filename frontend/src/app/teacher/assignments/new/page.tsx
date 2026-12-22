@@ -1,5 +1,8 @@
 "use client";
 
+import { DailyGoalModal } from "@/components/teacher/daily-goal-modal";
+import type { DailyGoalType } from "@/lib/api/types";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createIdempotencyKey } from "@/lib/api/client";
@@ -75,6 +78,11 @@ async function fetchAllAssignableCourses(): Promise<{ items: Course[] }> {
 
 export default function TeacherNewAssignmentPage() {
   const router = useRouter();
+  const [goalType, setGoalType] = useState<DailyGoalType | null>(() => {
+    if (typeof window === "undefined") return null;
+    const value = new URLSearchParams(window.location.search).get("goal");
+    return value === "DICTATION" || value === "RETRANSLATION" ? value : null;
+  });
   const queryClient = useQueryClient();
 
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>(() => {
@@ -357,6 +365,15 @@ export default function TeacherNewAssignmentPage() {
         }
       />
 
+      <div className="mx-auto flex max-w-4xl flex-wrap gap-2" role="group" aria-label="Loại bài giao">
+        <button type="button" aria-pressed={!goalType} className={buttonVariants({ variant: "primary", size: "sm" })} onClick={() => setGoalType(null)}>Đề Reading, Listening</button>
+        <button type="button" aria-pressed={goalType === "DICTATION"} className={buttonVariants({ size: "sm" })} onClick={() => setGoalType("DICTATION")}>Nghe chép mỗi ngày</button>
+        <button type="button" aria-pressed={goalType === "RETRANSLATION"} className={buttonVariants({ size: "sm" })} onClick={() => setGoalType("RETRANSLATION")}>Dịch lại bài cũ</button>
+      </div>
+      {goalType && coursesQuery.isSuccess && (
+        <DailyGoalModal open initialType={goalType} courses={courses} defaultCourseId={selectedCourseIds[0]}
+          onClose={() => setGoalType(null)} onCreated={() => router.push("/teacher/assignments")} />
+      )}
       <QueryState
         isLoading={
           coursesQuery.isLoading || exercisesQuery.isLoading || examTestsQuery.isLoading

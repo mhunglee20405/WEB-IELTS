@@ -534,7 +534,7 @@ export default function TeacherStudentsPage() {
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                disabled={reversePenaltyMutation.isPending}
+                                disabled={reversePenaltyMutation.isPending || reversalReason.trim().length < 10}
                                 onClick={() =>
                                   handleConfirmReverse(rec.id, selectedStudent.studentId)
                                 }

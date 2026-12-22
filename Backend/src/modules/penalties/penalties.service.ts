@@ -1,3 +1,5 @@
+import { NotificationsService } from 'src/modules/notifications/notifications.service';
+import { NotificationType } from 'src/database/schemas/enums';
 import { enrolledDuring } from 'src/common/utils/enrollment-window';
 import { canAttemptAssignment } from 'src/common/utils/assignment-window';
 import { DailyGoal, DailyGoalDocument } from 'src/database/schemas/daily-goal.schema';
@@ -97,6 +99,7 @@ export class PenaltiesService {
     @InjectModel(Lesson.name)
     private lessonModel?: Model<LessonDocument>,
     @Optional() @InjectModel(DailyGoal.name) private goalModel?: Model<DailyGoalDocument>,
+    @Optional() private notifications?: NotificationsService,
   ) {}
 
   private async execOptionalQuery<T>(query: any): Promise<T> {
@@ -742,6 +745,14 @@ export class PenaltiesService {
         .catch((err) => this.logger.warn(`Failed to audit penalty reversal: ${err.message}`));
     }
 
+    await this.notifications?.create({
+      userId: extractObjectId(original.studentId),
+      type: NotificationType.OTHER,
+      title: 'Đã hoàn tác điểm phạt',
+      body: 'Lý do: ' + dto.reason.trim(),
+      payload: { penaltyId: extractObjectId(original._id), href: '/student/penalties' },
+      idempotencyKey: 'penalty-reversed:' + extractObjectId(original._id),
+    }).catch(err => this.logger.warn('Cannot notify penalty reversal: ' + err.message));
     return this.formatTransaction(reversalDoc!);
   }
 
