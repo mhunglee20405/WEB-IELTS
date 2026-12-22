@@ -483,9 +483,8 @@ export default function StudentCalendarPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        lead="Lịch học"
-        title="hợp nhất"
-        subtitle="Gộp buổi học trực tuyến, đề thi thử và hạn nộp bài theo múi giờ Việt Nam (GMT+7)."
+        title="Lịch học"
+        description="Lịch của mọi khóa đang học · giờ Việt Nam"
       />
 
       {Boolean(courses.data?.items.length) && (
@@ -503,7 +502,7 @@ export default function StudentCalendarPage() {
       <div className="grid gap-5 lg:grid-cols-12">
         <section
           aria-label="Buổi học tiếp theo"
-          className="rise-lesson rise-chamfer-16 relative flex flex-col gap-5 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white lg:col-span-5"
+          className="rise-lesson rise-chamfer-16 relative flex flex-col gap-5 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white lg:col-span-7"
         >
 
 
@@ -590,7 +589,7 @@ export default function StudentCalendarPage() {
           </div>
         </section>
 
-        <div className="flex flex-col gap-3 lg:col-span-7">
+        <div className="flex flex-col gap-3 lg:col-span-5">
           <StudyStreakHeatmapCard compact calendarHref="/student/calendar" />
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-3 text-xs">
             <div className="flex items-center gap-2 text-[var(--text-secondary)]">

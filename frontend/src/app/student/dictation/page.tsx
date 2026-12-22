@@ -117,9 +117,8 @@ function StudentDictationLibraryInner() {
   return (
     <div className="space-y-6">
       <PageHeader
-        lead="Nghe chép chính tả"
-        title="Dictation"
-        subtitle="Chọn một bài để chép. Câu chỉ được tính khi chép đúng toàn bộ; bài xong khi đúng từ 80% số câu."
+        title="Nghe chép"
+        description="Chọn một bài để chép. Câu chỉ được tính khi chép đúng toàn bộ. Bài xong khi đúng từ 80% số câu."
       />
 
       {activeDictationGoals.map(activeDictationGoal => {
@@ -127,35 +126,28 @@ function StudentDictationLibraryInner() {
         const goalTarget = activeDictationGoal.targetValue ?? activeDictationGoal.dailyTargetCount;
         const goalHref = activeDictationGoal.dictationExerciseId
           ? `/student/dictation/${encodeURIComponent(activeDictationGoal.dictationExerciseId)}` : "/student/dictation";
-        return <section key={activeDictationGoal.id}
-          aria-label="Mục tiêu hôm nay"
-          data-testid="dictation-today-goal-card"
-          className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 border border-[var(--brand-primary)]/35 bg-[var(--surface-card)] px-5 py-4"
-        >
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-[0.06em] text-[var(--semantic-info)] uppercase">
-              <Target className="h-3.5 w-3.5" aria-hidden="true" />
-              Mục tiêu hôm nay
+        return (
+          <section key={activeDictationGoal.id} aria-label="Mục tiêu hôm nay" data-testid="dictation-today-goal-card"
+            className="rise-lesson rise-chamfer-32 flex flex-wrap items-center gap-6 overflow-hidden bg-[var(--sidebar-bg)] text-white">
+            <div className="min-w-0 flex-[2_1_280px]">
+              <p className="flex items-center gap-2 text-sm font-semibold text-[#B3A6FF]"><Target className="size-4" aria-hidden />Mục tiêu hôm nay · Thầy cô giao</p>
+              <h2 className="mt-2 text-2xl font-semibold">{activeDictationGoal.title}</h2>
+              <p className="mt-2 text-sm">{goalTarget} câu mỗi ngày · Hạn 23:59{activeDictationGoal.waivedToday ? " · Đã xin hoãn" : activeDictationGoal.completed ? " · Đã xong" : activeDictationGoal.penaltyOnMiss ? " · Chưa đủ sẽ nhận 1 điểm phạt" : ""}</p>
             </div>
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              {activeDictationGoal.title}
-            </h2>
-            <p className="text-sm font-medium text-[var(--text-secondary)] tabular-nums">
-              {goalProgress}/{goalTarget} câu đúng hôm nay
-            </p>
-            <progress className="h-2 w-full accent-[var(--brand-primary)]" aria-label={activeDictationGoal.title} value={goalProgress} max={goalTarget} />
-          </div>
-          <Link
-            href={goalHref}
-            className={buttonVariants({ variant: "primary", size: "sm" })}
-          >
-            <PlayCircle className="h-4 w-4" aria-hidden="true" />
-            Chép tiếp
-          </Link>
-        </section>;
+            <div className="min-w-40 flex-1">
+              <p className="mb-2 text-sm"><strong className="text-4xl font-semibold">{goalProgress}/{goalTarget}</strong> câu đúng hôm nay</p>
+              <progress aria-label={activeDictationGoal.title} value={goalProgress} max={goalTarget} />
+            </div>
+            <div><Link href={goalHref} className="rise-chamfer-8 inline-flex min-h-12 items-center bg-white px-7 font-semibold text-black hover:underline">
+              {activeDictationGoal.completed ? "Xem lại" : "Chép tiếp"}
+            </Link></div>
+          </section>
+        );
       })}
 
+      <section className="student-panel space-y-4">
       <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mr-auto text-xl font-semibold">Kho nghe chép</h2>
         {FILTER_OPTIONS.map((opt) => {
           const active = filter === opt.id;
           return (
@@ -170,7 +162,7 @@ function StudentDictationLibraryInner() {
               className={cn(
                 "rounded-none border px-3.5 py-2 text-xs font-semibold transition-colors",
                 active
-                  ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                  ? "border-[var(--text-primary)] bg-[var(--text-primary)] text-[var(--surface-card)]"
                   : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]",
               )}
             >
@@ -188,6 +180,8 @@ function StudentDictationLibraryInner() {
         )}
       </div>
 
+      <details className="student-filters">
+        <summary className="cursor-pointer text-sm text-[var(--accent-primary)]">Tìm kiếm và lọc theo trình độ</summary>
       <FilterToolbar>
         <SearchInput
           value={search}
@@ -214,6 +208,7 @@ function StudentDictationLibraryInner() {
           <option value="TARGET_75_PLUS">Nâng cao 7.5+</option>
         </select>
       </FilterToolbar>
+      </details>
 
       <QueryState
         isLoading={listQuery.isLoading || isAdjustingOutOfBoundsPage}
@@ -224,7 +219,7 @@ function StudentDictationLibraryInner() {
         emptyDescription="Thử bỏ bộ lọc tìm kiếm hoặc quay lại sau khi Giảng viên xuất bản bài luyện mới."
         onRetry={() => void listQuery.refetch()}
       >
-        <div className="overflow-x-auto border border-[var(--border-subtle)] bg-[var(--surface-card)]">
+        <div className="overflow-x-auto">
           <table className="w-full min-w-[720px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-xs font-semibold tracking-[0.04em] text-[var(--text-secondary)] uppercase">
@@ -277,13 +272,11 @@ function StudentDictationLibraryInner() {
                       </div>
                     </td>
                     <td className="px-4 py-3.5 text-right font-mono text-sm font-medium text-[var(--text-primary)] tabular-nums">
-                      {total}
+                      {total} câu
                     </td>
                     <td className="px-4 py-3.5 text-right font-mono text-sm font-medium text-[var(--text-primary)] tabular-nums">
                       {completedCount}/{total}
-                      <span className="ml-1 text-xs text-[var(--text-secondary)]">
-                        ({pct}%)
-                      </span>
+                      <progress className="mt-2" value={completedCount} max={Math.max(1,total)} aria-label={item.title} aria-valuetext={`${completedCount}/${total} câu (${pct}%)`} />
                     </td>
                     <td className="px-4 py-3.5 align-middle">
                       <StatusBadge
@@ -301,15 +294,15 @@ function StudentDictationLibraryInner() {
                           variant:
                             (completedCount > 0 || incompleteCount > 0) && !isCompleted
                               ? "primary"
-                              : "soft",
+                              : "secondary",
                           size: "sm",
                         })}
                       >
                         <PlayCircle className="h-3.5 w-3.5" aria-hidden="true" />
                         {isCompleted
-                          ? "Luyện lại"
+                          ? "Chép lại"
                           : completedCount > 0 || incompleteCount > 0
-                            ? "Tiếp tục chép"
+                            ? "Chép tiếp"
                             : "Bắt đầu"}
                       </Link>
                     </td>
@@ -350,6 +343,7 @@ function StudentDictationLibraryInner() {
           )}
         </div>
       </QueryState>
+      </section>
     </div>
   );
 }

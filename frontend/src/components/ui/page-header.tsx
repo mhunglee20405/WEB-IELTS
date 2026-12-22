@@ -6,11 +6,12 @@ export interface PageHeaderProps {
   lead?: string;
   title: string;
   subtitle?: string;
+  description?: ReactNode;
   actions?: ReactNode;
   className?: string;
 }
 
-export function PageHeader({ lead, title, actions, className }: PageHeaderProps) {
+export function PageHeader({ lead, title, description, actions, className }: PageHeaderProps) {
   return (
     <header
       className={cn(
@@ -27,6 +28,7 @@ export function PageHeader({ lead, title, actions, className }: PageHeaderProps)
           ) : null}
           <span>{title}</span>
         </h1>
+        {description && <p className="mt-2 text-sm text-[var(--text-secondary)]">{description}</p>}
       </div>
       {actions ? <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">{actions}</div> : null}
     </header>

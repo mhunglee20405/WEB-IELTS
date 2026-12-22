@@ -559,7 +559,7 @@ describe("Phase 4 Student Execution, Audio, Review, Translation, Extensions & Pe
     renderWithQuery(<StudentPenaltiesPage />);
 
     expect(await screen.findByText("Listening Hôm qua")).toBeInTheDocument();
-    expect(screen.getByText(/1 điểm phạt đang tính/i)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Tổng điểm phạt" })).toHaveTextContent(/1 điểm phạt đang tính/i);
     expect(screen.getByText(/Hoàn tác bởi: Huỳnh Khôi/i)).toBeInTheDocument();
     expect(screen.getByText(/Sự cố bảo trì server đêm 04\/11/i)).toBeInTheDocument();
     expect(screen.getByText("+1 Đang tính")).toBeInTheDocument();

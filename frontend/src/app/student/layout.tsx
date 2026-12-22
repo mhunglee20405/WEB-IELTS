@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import "./student.css";
 import { useAuth } from "@/components/auth/auth-provider";
 import { RoleGuard } from "@/components/auth/role-guard";
 import { StudentPortalShell } from "@/components/student/student-portal-shell";

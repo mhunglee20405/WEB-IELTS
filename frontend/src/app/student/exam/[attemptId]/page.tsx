@@ -567,7 +567,7 @@ function ActiveExamWorkspace({
                 void handleSaveAndExit("/");
               }}
             >
-              <RiseLogo tone="white" decorative />
+              <RiseLogo variant="wordmark" tone="white" className="h-6" decorative />
             </Link>
             <div className="h-6 w-px bg-white/20" aria-hidden="true" />
             <div className="min-w-0">

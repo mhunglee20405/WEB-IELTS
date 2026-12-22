@@ -1,6 +1,5 @@
 "use client";
 
-import { RiseLogo } from "@/components/ui/rise-logo";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -971,7 +970,7 @@ export function DictationWorkspace({
     };
   }, []);
 
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   const currentSentence: DictationSentence | undefined =
@@ -2496,7 +2495,7 @@ export function DictationWorkspace({
   return (
     <div
       data-testid="dictation-workspace"
-      className="flex h-screen h-dvh max-h-dvh w-full flex-col overflow-hidden bg-[var(--surface-page)] text-[var(--text-primary)]"
+      className="student-dictation flex w-full min-w-0 flex-col gap-6 bg-[var(--surface-page)] text-[var(--text-primary)]"
     >
       <audio
         ref={audioRef}
@@ -2559,21 +2558,18 @@ export function DictationWorkspace({
       />
 
       {/* Compact Top Header Bar */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-2.5 sm:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-3 sm:gap-3.5">
-          <Link href="/" aria-label="RISE IELTS" className="inline-flex min-h-11 shrink-0 items-center">
-            <RiseLogo decorative />
-          </Link>
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 flex-col items-start gap-3">
           <Link
             href="/student/dictation"
-            className="inline-flex h-9 items-center gap-1.5 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--accent-primary)] hover:underline"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            Danh sách bài
+            Kho nghe chép
           </Link>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-sm font-bold sm:text-base">
+              <h1 className="text-2xl font-semibold tracking-tight sm:text-4xl">
                 {exercise.title}
               </h1>
               <Badge variant="info">
@@ -2593,6 +2589,7 @@ export function DictationWorkspace({
                 </span>
               ) : null}
             </p>
+            <progress className="mt-2 max-w-56" value={completedIndices.length} max={Math.max(1,totalSentences)} aria-label="Số câu đã chép đúng" />
           </div>
         </div>
 
@@ -2723,7 +2720,7 @@ export function DictationWorkspace({
       {/* TWO-FRAME VERTICAL LAYOUT (or single centered drill pane for SHORT_DRILL) */}
       <div
         className={cn(
-          "mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-3 overflow-hidden p-4 sm:p-5",
+          "flex min-w-0 w-full flex-col gap-6",
           isShortDrill && "justify-center",
         )}
       >
@@ -2732,7 +2729,7 @@ export function DictationWorkspace({
         <section
           aria-label="Đoạn đã chép"
           data-testid="dictation-transcript-pane"
-          className="rise-chamfer-16 flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)]"
+          className="rise-chamfer-16 flex min-h-48 max-h-80 flex-col overflow-hidden bg-[var(--surface-muted)]"
         >
           <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/70 px-4 py-2.5">
             <div className="flex items-center gap-2">
@@ -2838,7 +2835,7 @@ export function DictationWorkspace({
         <section
           aria-label="Câu đang gõ"
           data-testid="dictation-typing-pane"
-          className="rise-chamfer-16 flex shrink-0 flex-col gap-3 rounded-none border-2 border-[var(--brand-primary)]/35 bg-[var(--surface-card)] p-4 sm:p-5"
+          className="student-panel flex shrink-0 flex-col gap-4"
         >
           {phase === "finished" ? (
             !isExercisePassed ? (
@@ -3168,15 +3165,15 @@ export function DictationWorkspace({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-2">
-                <label htmlFor="dictation-typing-input" className="sr-only">
+              <div className="flex flex-wrap items-center gap-3">
+                <label htmlFor="dictation-typing-input" className="w-full text-sm font-semibold">
                   Nhập câu bạn nghe được
                 </label>
-                <input
+                <textarea
                   id="dictation-typing-input"
                   ref={inputRef}
                   data-testid="dictation-input"
-                  type="text"
+                  rows={3}
                   maxLength={1200}
                   autoFocus
                   autoComplete="off"
@@ -3200,7 +3197,7 @@ export function DictationWorkspace({
                       : "Gõ chính xác câu bạn nghe được rồi nhấn Enter để kiểm tra..."
                   }
                   className={cn(
-                    "h-12 w-full min-w-[240px] flex-1 rounded-none border-2 px-4 text-base font-medium text-[var(--text-primary)] transition-colors focus:outline-hidden",
+                    "min-h-24 w-full min-w-0 resize-y rounded-none border-2 p-4 text-base font-medium text-[var(--text-primary)] transition-colors focus:outline-hidden",
                     phase === "checked_correct"
                       ? "border-[var(--semantic-pass)] bg-[var(--semantic-pass-bg)]"
                       : phase === "checked_incomplete"

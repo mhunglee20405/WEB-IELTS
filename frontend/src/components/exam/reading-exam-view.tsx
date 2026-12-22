@@ -125,9 +125,9 @@ export function ReadingExamView({
   if (!activePart) return null;
 
   return (
-    <div className="mx-auto flex h-full max-h-full w-full max-w-[1440px] min-h-0 flex-1 flex-col gap-3 px-4 pt-3 pb-2 sm:px-6 overflow-hidden">
+    <div className="flex h-full max-h-full w-full min-h-0 flex-1 flex-col gap-2 overflow-hidden">
       {/* Passage Tabs & Controls Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-page)] px-4 py-1.5 sm:px-6">
         <div
           role="tablist"
           aria-label="Danh sách bài đọc"
@@ -157,7 +157,7 @@ export function ReadingExamView({
                   onSelectPart(part.id);
                 }}
                 className={cn(
-                  "inline-flex min-h-9 items-center gap-2 rounded-md border px-3 py-1 text-xs font-bold tracking-wider uppercase transition-colors",
+                  "inline-flex min-h-9 items-center gap-2 rounded-none border px-3 py-1 text-xs font-bold tracking-wider uppercase transition-colors",
                   isSelected
                     ? "border-[var(--border-strong)] bg-[var(--text-primary)] text-[var(--surface-card)]"
                     : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
@@ -166,7 +166,7 @@ export function ReadingExamView({
                 <span>Passage {part.partNumber}</span>
                 <span
                   className={cn(
-                    "rounded-xs border px-1.5 py-0.5 font-mono text-[11px] tabular-nums",
+                    "rounded-none border px-1.5 py-0.5 font-mono text-[11px] tabular-nums",
                     isSelected
                       ? "border-current/30 bg-transparent"
                       : "border-[var(--border-subtle)] bg-[var(--surface-page)]",
@@ -199,13 +199,13 @@ export function ReadingExamView({
           <button
             type="button"
             onClick={() => setLargeFont((v) => !v)}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-none border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             <Type className="h-3.5 w-3.5" />
             {largeFont ? "Cỡ chữ chuẩn" : "Chữ lớn hơn"}
           </button>
 
-          <div className="hidden items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-page)] p-0.5 lg:inline-flex">
+          <div className="hidden items-center gap-1 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] p-0.5 lg:inline-flex">
             <Columns2 className="ml-1.5 h-3.5 w-3.5 text-[var(--text-primary)]" />
             {(["45/55", "50/50", "60/40"] as const).map((ratio) => (
               <button
@@ -213,7 +213,7 @@ export function ReadingExamView({
                 type="button"
                 onClick={() => setSplitRatio(ratio)}
                 className={cn(
-                  "rounded-xs px-2 py-1 font-mono text-[11px] font-bold",
+                  "rounded-none px-2 py-1 font-mono text-[11px] font-bold",
                   splitRatio === ratio
                     ? "bg-[var(--text-primary)] text-[var(--surface-card)]"
                     : "text-[var(--text-primary)] hover:bg-[var(--surface-muted)]",
@@ -234,7 +234,7 @@ export function ReadingExamView({
           aria-selected={mobileTab === "passage"}
           onClick={() => setMobileTab("passage")}
           className={cn(
-            "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border text-sm font-semibold",
+            "inline-flex min-h-11 items-center justify-center gap-2 rounded-none border text-sm font-semibold",
             mobileTab === "passage"
               ? "border-blue-600 bg-blue-600 text-white"
               : "border-slate-200 bg-white text-slate-700",
@@ -249,7 +249,7 @@ export function ReadingExamView({
           aria-selected={mobileTab === "questions"}
           onClick={() => setMobileTab("questions")}
           className={cn(
-            "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border text-sm font-semibold",
+            "inline-flex min-h-11 items-center justify-center gap-2 rounded-none border text-sm font-semibold",
             mobileTab === "questions"
               ? "border-blue-600 bg-blue-600 text-white"
               : "border-slate-200 bg-white text-slate-700",
@@ -263,7 +263,7 @@ export function ReadingExamView({
       {/* Independent Scrollable Two-Pane Workspace */}
       <div
         className={cn(
-          "grid min-h-0 flex-1 gap-4 overflow-hidden lg:h-full",
+          "grid min-h-0 flex-1 gap-3 overflow-hidden lg:h-full",
           SPLIT_GRID_CLASS[splitRatio],
         )}
       >
@@ -271,7 +271,7 @@ export function ReadingExamView({
         <article
           aria-label={activePart.passageTitle ?? activePart.title}
           className={cn(
-            "h-full min-h-0 overflow-y-auto overscroll-contain rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)] scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden",
+            "h-full min-h-0 overflow-y-auto overscroll-contain bg-[var(--surface-card)] p-4 sm:p-8 lg:px-10 text-[var(--text-primary)] scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden",
             mobileTab === "passage" ? "block" : "hidden lg:block",
           )}
         >
@@ -329,7 +329,7 @@ export function ReadingExamView({
                       <div key={para.label} className="flex items-start gap-3">
                         <span
                           data-ielts-ignore-selection="true"
-                          className="mt-1 inline-flex h-6 min-w-6 shrink-0 select-none items-center justify-center rounded-xs border border-[var(--border-subtle)] bg-[var(--surface-page)] px-1.5 font-sans text-xs font-bold text-[var(--text-primary)]"
+                          className="mt-1 inline-flex h-6 min-w-6 shrink-0 select-none items-center justify-center rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-1.5 font-sans text-xs font-bold text-[var(--text-primary)]"
                         >
                           {para.label}
                         </span>
@@ -354,7 +354,7 @@ export function ReadingExamView({
         {/* Right Pane: Question Groups (Independent Scroll & Hidden Scrollbar) */}
         <div
           className={cn(
-            "h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain pb-28 scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden lg:pr-1",
+            "h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain bg-[var(--surface-card)] px-3 pb-28 sm:px-5 scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden",
             mobileTab === "questions" ? "block" : "hidden lg:block",
           )}
         >

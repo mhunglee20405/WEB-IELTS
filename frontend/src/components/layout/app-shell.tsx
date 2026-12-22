@@ -198,7 +198,7 @@ export function AppShell({
   const drawerMonogram = getInitialsMonogram(userName);
 
   return (
-    <div className="rise-app-shell relative flex min-h-dvh w-full flex-col bg-[var(--surface-page)] text-[var(--text-primary)]">
+    <div data-student-page={pathname?.startsWith("/student/") ? pathname.split("/")[2] : undefined} className="rise-app-shell relative flex min-h-dvh w-full flex-col bg-[var(--surface-page)] text-[var(--text-primary)]">
       {/* Top Route Transition Sweep Bar */}
       <div
         key={`route-sweep-${pathname}`}

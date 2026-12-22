@@ -6,8 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Info,
-  RotateCcw,
-  ShieldAlert,
 } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -274,9 +272,8 @@ export default function StudentPenaltiesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        lead="Điểm phạt &"
-        title="Điểm danh"
-        subtitle="Theo dõi điểm phạt nộp trễ theo tháng (tự đặt lại từ 0 mỗi đầu tháng) và chuyên cần trên toàn khóa."
+        title="Điểm phạt"
+        description="Nộp bài quá hạn bị tính điểm phạt. Xin gia hạn trước hạn để tránh."
         actions={
           <div className="flex items-center gap-2">
             <button
@@ -319,65 +316,16 @@ export default function StudentPenaltiesPage() {
         loadingLabel="Đang tải điểm phạt & điểm danh..."
       >
         {/* Headline card: Tổng điểm phạt */}
-        <section
-          aria-label="Tổng điểm phạt"
-          className="rise-chamfer-32 relative overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white sm:p-8"
-        >
-          <div
-            aria-hidden={true}
-            className="pointer-events-none absolute -right-12 -bottom-12 h-36 w-36 rotate-45 bg-[#5538EE]/25"
-          />
-          <div
-            aria-hidden={true}
-            className="pointer-events-none absolute right-0 bottom-0 h-1.5 w-24 bg-[#5538EE]"
-          />
-
-          <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.08em] text-[#C9C7D1]">
-                <ShieldAlert
-                  className={cn(
-                    "h-4 w-4",
-                    activeMonthPoints > 0 ? "text-[#FF9389]" : "text-[#5FD3A6]",
-                  )}
-                  aria-hidden={true}
-                />
-                <span>Tổng điểm phạt</span>
-              </div>
-
-              <p className="text-[28px] leading-[36px] font-semibold tracking-[-0.02em] text-white tabular-nums sm:text-[36px] sm:leading-[44px]">
-                {`${activeMonthPoints} điểm phạt đang tính · tháng ${monthParts.month}`}
-              </p>
-
-              <p className="max-w-2xl text-sm text-[#C9C7D1] tabular-nums">
-                {`${monthlyRecordedCount} lần ghi nhận · ${monthlyReversedCount} lần đã được hoàn tác. Tháng mới tính lại từ 0, ngày ${nextResetDateVn}.`}
-              </p>
-            </div>
-
-            <dl className="grid grid-cols-2 gap-4 border-t border-white/15 pt-4 sm:flex sm:gap-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
-              <div>
-                <dt className="text-[11px] uppercase tracking-[0.06em] text-[#C9C7D1]">
-                  Ghi nhận
-                </dt>
-                <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-white">
-                  {monthlyRecordedCount}
-                </dd>
-              </div>
-              <div>
-                <dt className="flex items-center gap-1 text-[11px] uppercase tracking-[0.06em] text-[#C9C7D1]">
-                  <RotateCcw className="h-3 w-3 text-[#5FD3A6]" aria-hidden={true} />
-                  Hoàn tác
-                </dt>
-                <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-[#5FD3A6]">
-                  {monthlyReversedCount}
-                </dd>
-              </div>
-            </dl>
-          </div>
+        <section aria-label="Tổng điểm phạt" className="student-panel flex flex-wrap items-center justify-between gap-4">
+          <p className="text-base font-semibold"><strong className="text-6xl font-semibold">{activeMonthPoints}</strong> điểm phạt đang tính · tháng {monthParts.month}</p>
+          <p className="text-sm leading-6 text-[var(--text-secondary)] sm:text-right">
+            {monthlyRecordedCount} lần ghi nhận · {monthlyReversedCount} lần đã được hoàn tác.{" "}
+            Tháng mới tính lại từ 0, ngày {nextResetDateVn}.
+          </p>
         </section>
 
         {/* Các lần ghi nhận */}
-        <section aria-label="Các lần ghi nhận" className="space-y-4">
+        <section aria-label="Các lần ghi nhận" className="student-panel space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
             <h2 className="text-lg font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
               Các lần ghi nhận ({transactions.length})
@@ -406,7 +354,7 @@ export default function StudentPenaltiesPage() {
         </section>
 
         {/* Điểm danh (Tính trên toàn khóa) */}
-        <section aria-label="Điểm danh" className="space-y-4">
+        <section aria-label="Điểm danh" className="student-panel space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
             <div className="flex items-center gap-2">
               <CalendarCheck2
@@ -439,7 +387,7 @@ export default function StudentPenaltiesPage() {
               </p>
             </div>
           ) : (
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid gap-4">
               {courseAttendance.map((course) => (
                 <CourseAttendanceCard key={course.courseId} course={course} />
               ))}

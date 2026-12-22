@@ -289,6 +289,28 @@ const THEME_OPTIONS: ReadonlyArray<{
   { value: "eye", label: "Bảo vệ mắt", Icon: Eye },
 ];
 
+export function StudentThemeMenu() {
+  const { resolvedTheme } = useTheme();
+  const { label, Icon } = THEME_OPTIONS.find(item => item.value === resolvedTheme) ?? THEME_OPTIONS[0]!;
+  return (
+    <details className="relative hidden sm:block"
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+      }}
+      onKeyDown={event => {
+        if (event.key === "Escape") {
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary")?.focus();
+        }
+      }}>
+      <summary className="flex h-11 cursor-pointer list-none items-center gap-2 border border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 text-sm font-semibold" aria-label={"Giao diện " + label}>
+        <Icon className="size-4" aria-hidden />{label}
+      </summary>
+      <ThemeSwitcherSegmented className="absolute top-full right-0 z-40 mt-2 shadow-md" />
+    </details>
+  );
+}
+
 export function ThemeSwitcherSegmented({
   className,
   compact = false,

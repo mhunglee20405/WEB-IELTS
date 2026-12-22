@@ -1,10 +1,8 @@
 "use client";
 
 import {
-  CalendarClock,
   CalendarDays,
   CheckCircle2,
-  Clock,
   Headphones,
   Languages,
   Send,
@@ -924,55 +922,16 @@ function ExtensionsContent() {
 
   return (
     <div className="w-full space-y-6">
-      <PageHeader
-        lead="Gia hạn"
-        title="nộp bài"
-        subtitle={`Quản lý hạn mức gia hạn tự duyệt và gửi giảng viên xét duyệt theo giờ Việt Nam (GMT+7).`}
-      />
-
-      {/* Monthly Quota Hero Card */}
-      <section
-        aria-label="Hạn mức gia hạn tháng hiện tại"
-        className="rise-chamfer-32 rounded-none bg-[var(--night-card)] p-6 text-white sm:p-7"
-      >
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1.5">
-            <p className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.06em] text-[#C9C7D1]">
-              <CalendarClock className="h-3.5 w-3.5 text-[#A998FF]" aria-hidden={true} />
-              Hạn mức tự duyệt hằng tháng
-            </p>
-            <h2 className="text-[26px] leading-[34px] font-semibold tabular-nums text-white sm:text-[32px] sm:leading-[40px]">
-              {remaining} lượt còn lại · tháng {monthNumber}
-            </h2>
-            <p className="text-sm tabular-nums text-[#C9C7D1]">
-              Đã dùng {used}/{limit} · lượt mới từ {resetDateLabel}
-            </p>
-          </div>
-
-          <div className="flex flex-col items-start gap-2 sm:items-end">
-            <div className="flex gap-1.5" aria-hidden={true}>
-              {Array.from({ length: Math.max(1, limit) }, (_, idx) => {
-                const isRemaining = idx < remaining;
-                return (
-                  <span
-                    key={idx}
-                    className={cn(
-                      "h-3 w-10 rounded-none border",
-                      isRemaining
-                        ? "border-[#A998FF] bg-[#5538EE]"
-                        : "border-white/25 bg-white/10",
-                    )}
-                  />
-                );
-              })}
-            </div>
-            <span className="inline-flex items-center gap-1.5 text-xs text-[#C9C7D1]">
-              <Clock className="h-3.5 w-3.5" aria-hidden={true} />
-              Hết lượt vẫn có thể gửi giảng viên duyệt
-            </span>
-          </div>
-        </div>
-      </section>
+      <div className="flex flex-wrap items-end justify-between gap-5">
+        <PageHeader title="Xin gia hạn" className="border-0 pb-0"
+          description="Gia hạn cả ngày cho tất cả bài chưa xong trong ngày đã chọn. Mỗi lần xin dùng 1 lượt." />
+        <section aria-label="Hạn mức gia hạn tháng hiện tại" className="grid gap-2 text-sm">
+          <h2 className="font-semibold tabular-nums first-letter:text-5xl">{remaining} lượt còn lại · tháng {monthNumber}</h2>
+          <progress max={Math.max(1,limit)} value={remaining} aria-label="Lượt gia hạn còn lại" />
+          <p className="text-xs text-[var(--text-muted)]">Đã dùng {used}/{limit} · lượt mới từ {resetDateLabel}</p>
+          {remaining === 0 && <p>Hết lượt vẫn có thể gửi giảng viên duyệt</p>}
+        </section>
+      </div>
 
       {/* Mode Switcher */}
       <div
@@ -1047,7 +1006,7 @@ function ExtensionsContent() {
       )}
 
       {/* History */}
-      <section aria-labelledby="extensions-history-heading" className="space-y-3">
+      <section aria-labelledby="extensions-history-heading" className="student-panel space-y-3">
         <h2
           id="extensions-history-heading"
           className="text-[18px] font-semibold text-[var(--text-primary)]"

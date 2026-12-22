@@ -41,7 +41,7 @@ import {
 } from "@/lib/api/types";
 import { canAttemptAssignment } from "@/lib/student/assignment-access";
 import { useNowMs } from "@/lib/time/use-now";
-import { formatDateKeyVi, formatVnDateTime, getZonedDateParts } from "@/lib/time/vn-time";
+import { formatDateKeyVi, formatVnDateTime, formatVnTime, getZonedDateParts } from "@/lib/time/vn-time";
 import { cn } from "@/lib/utils/cn";
 
 const FILTERS: readonly TabItem<AssignmentFilterTab>[] = [
@@ -245,23 +245,25 @@ export default function StudentAssignmentsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        lead="Bài tập IELTS"
-        title="của tôi"
-        subtitle="Theo dõi lịch mở bài, hạn nộp, mục tiêu hằng ngày và làm lại các bài quá hạn."
-      />
-
-      <Toolbar
-        tabs={
-          <Tabs
-            idPrefix={tabsPrefix}
-            ariaLabel="Lọc danh sách bài tập"
-            items={tabItems}
-            value={activeTab}
-            onChange={(tab) => {
-              setActiveTab(tab);
-              setPage(1);
-            }}
-          />
+        title="Bài tập"
+        actions={
+          <details className="student-filters">
+            <summary className="cursor-pointer text-sm font-semibold text-[var(--accent-primary)] hover:underline">Lọc bài tập</summary>
+            <Toolbar
+              tabs={
+                <Tabs
+                  idPrefix={tabsPrefix}
+                  ariaLabel="Lọc danh sách bài tập"
+                  items={tabItems}
+                  value={activeTab}
+                  onChange={(tab) => {
+                    setActiveTab(tab);
+                    setPage(1);
+                  }}
+                />
+              }
+            />
+          </details>
         }
       />
 
@@ -288,8 +290,8 @@ export default function StudentAssignmentsPage() {
               >
                 <div className="flex flex-col gap-3 border-b border-[var(--border-subtle)] pb-4 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0 space-y-1">
-                    <p className="text-xs font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                      Hôm nay · {formatDateKeyVi(todayKey)} · Bài tập hôm nay
+                    <p className="text-sm font-semibold text-[var(--accent-primary)]">
+                      Bài tập hôm nay · {formatDateKeyVi(todayKey)}
                     </p>
                     <h2
                       id="today-homework-heading"
@@ -309,12 +311,13 @@ export default function StudentAssignmentsPage() {
                 </div>
 
                 {/* Lilac Mục tiêu hôm nay Banner */}
-                <div className="mt-5 space-y-3 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-4">
+                <div className="rise-chamfer-16 mt-5 space-y-3 bg-[var(--surface-muted)] p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-[var(--text-primary)]">
-                      Mục tiêu hôm nay
-                    </span>
-                    <span className="text-xs font-semibold tabular-nums text-[var(--accent-primary)]">
+                    <div>
+                      <p className="text-sm font-semibold text-[var(--accent-primary)]">Mục tiêu hôm nay</p>
+                      <p className="mt-1 text-lg font-semibold">{remainingTodayUnits ? `Hoàn thành thêm ${remainingTodayUnits} nhiệm vụ theo hạn bên dưới.` : totalTodayUnits ? "Bạn đã hoàn thành mục tiêu hôm nay." : "Chưa có nhiệm vụ hôm nay."}</p>
+                    </div>
+                    <span className="text-lg font-semibold tabular-nums text-[var(--accent-primary)]">
                       {completedTodayUnits}/{totalTodayUnits} đã hoàn thành
                     </span>
                   </div>
@@ -461,14 +464,15 @@ export default function StudentAssignmentsPage() {
                                 </p>
                               ) : null}
                               <p className="text-[var(--text-muted)]">
-                                Hạn: {formatVnDateTime(item.effectiveDueAt)}
+                                <strong className="block text-2xl font-semibold text-[var(--text-primary)]">{formatVnTime(item.effectiveDueAt)}</strong>
+                                Hạn {formatDateKeyVi(getZonedDateParts(item.effectiveDueAt).dateKey)}
                               </p>
                             </div>
 
                             {cta ? (
                               <Link
                                 href={cta.href}
-                                className={buttonVariants({ variant: cta.variant, size: "sm" })}
+                                className={buttonVariants({ variant: cta.variant === "soft" ? "secondary" : cta.variant, size: "sm" })}
                               >
                                 {cta.label}
                               </Link>
@@ -493,7 +497,7 @@ export default function StudentAssignmentsPage() {
               {grouped.overdueItems.length > 0 ? (
                 <section
                   aria-labelledby="overdue-homework-heading"
-                  className="space-y-3"
+                  className="student-panel space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2
@@ -564,7 +568,7 @@ export default function StudentAssignmentsPage() {
               {/* Sắp tới grouped by date */}
               <section
                 aria-labelledby="upcoming-homework-heading"
-                className="space-y-3"
+                className="student-panel space-y-3"
               >
                 <h2
                   id="upcoming-homework-heading"

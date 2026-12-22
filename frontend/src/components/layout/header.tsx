@@ -23,7 +23,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { ThemeSwitcherSegmented, ThemeToggle } from "@/components/theme/theme-provider";
+import { StudentThemeMenu, ThemeSwitcherSegmented, ThemeToggle } from "@/components/theme/theme-provider";
 import { RiseLogo } from "@/components/ui/rise-logo";
 import { formatVnHeaderClock } from "@/lib/time/vn-clock";
 import { cn } from "@/lib/utils/cn";
@@ -173,7 +173,7 @@ export function Header({
     <header
       data-scrolled={scrolled ? "true" : "false"}
       className={cn(
-        "sticky top-0 z-20 h-16 w-full shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]",
+        "student-topbar sticky top-0 z-20 h-16 w-full shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]",
         className,
       )}
     >
@@ -247,7 +247,7 @@ export function Header({
                   }
                 }}
                 onKeyDown={handleSearchKeyDown}
-                placeholder="Tìm trang, khóa học, bài tập..."
+                placeholder={pathname.startsWith("/student/") ? "Tìm bài tập, đề thi, trang" : "Tìm trang, khóa học, bài tập..."}
                 className="w-full min-w-0 rounded-none border-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
               />
               {searchQuery ? (
@@ -367,7 +367,7 @@ export function Header({
             />
           )}
 
-          <ThemeSwitcherSegmented compact className="hidden sm:inline-flex" />
+          {pathname.startsWith("/student/") ? <StudentThemeMenu /> : <ThemeSwitcherSegmented compact className="hidden sm:inline-flex" />}
           <ThemeToggle className="sm:hidden" />
 
           {notificationsHref ? (

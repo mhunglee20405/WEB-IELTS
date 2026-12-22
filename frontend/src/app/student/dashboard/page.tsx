@@ -20,8 +20,9 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { StudyStreakHeatmapCard } from "@/components/dashboard/study-streak-heatmap-card";
 import { AssignmentCard } from "@/components/student/assignment-card";
 import { buttonVariants, QueryState, RiseLogo } from "@/components/ui";
-import { dashboardApi } from "@/lib/api/endpoints";
-import { studentKeys } from "@/lib/api/query-keys";
+import { fetchAllLessonsForProgress } from "@/lib/student/course-lessons";
+import { dashboardApi, mockExamsApi } from "@/lib/api/endpoints";
+import { studentKeys, mockExamKeys } from "@/lib/api/query-keys";
 import { PASS_SCORE_THRESHOLD, getExerciseTypeLabel } from "@/lib/api/types";
 import { isHttpsUrl } from "@/lib/sanitize/html";
 import { useNowMs } from "@/lib/time/use-now";
@@ -47,6 +48,20 @@ export default function StudentDashboardPage() {
   });
 
   const data = dashboardQuery.data;
+  const courseLessons = useQuery({
+    queryKey: ["student", "courses", "lessons-summary"],
+    queryFn: fetchAllLessonsForProgress,
+    enabled: Boolean(data?.nextLesson || data?.upcomingLessons.length),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const exams = useQuery({
+    queryKey: mockExamKeys.studentList,
+    queryFn: () => mockExamsApi.listStudent(),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const live = exams.data?.items.find(exam => exam.effectiveStatus === "LIVE");
   const firstName = getFirstName(user?.fullName);
 
   const sortedTodayExercises = useMemo(() => {
@@ -93,6 +108,8 @@ export default function StudentDashboardPage() {
   const nextLessonData = data?.nextLesson ?? null;
   const fallbackFirstLesson = data?.upcomingLessons?.[0] ?? null;
   const spotlightLesson = nextLessonData ?? fallbackFirstLesson;
+  const lessons = courseLessons.data?.filter(l => l.courseId === spotlightLesson?.courseId && l.status !== "cancelled");
+  const courseTitle = spotlightLesson?.courseTitle ?? data?.bandJourney?.courseTitle;
   const spotlightStartIso = spotlightLesson
     ? spotlightLesson.startTime || spotlightLesson.startAt
     : null;
@@ -152,9 +169,9 @@ export default function StudentDashboardPage() {
         loadingLabel="Đang tải bảng tổng quan học viên..."
       >
         {data ? (
-          <div className="space-y-6">
+          <div className="student-dashboard space-y-6">
             {/* Row 1: Dark Hero Card + StudyStreakHeatmapCard */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,58fr)_minmax(0,42fr)]">
               <section
                 aria-label="Tổng quan hôm nay"
                 className="rise-welcome rise-chamfer-32 relative flex flex-col justify-between gap-6 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white sm:p-8"
@@ -165,19 +182,15 @@ export default function StudentDashboardPage() {
                       <RiseLogo variant="wordmark" tone="white" className="h-5 sm:h-5" />
                       <span className="border-l border-white/30 pl-3 text-sm font-semibold text-[#A998FF]">IELTS · Học viên</span>
                     </div>
-                    <span className="text-xs font-medium text-[#C9C7D1]">
-                      {formatVnDate(nowMs)} · GMT+7
-                    </span>
                   </div>
 
                   <div className="space-y-2">
-                    <h1 className="text-[28px] leading-[36px] font-semibold tracking-[-0.02em] text-white sm:text-[36px] sm:leading-[42px]">
+                    <h1 className="text-[28px] leading-[36px] font-semibold tracking-[-0.02em] text-white sm:text-[40px] sm:leading-[44px]">
                       Chào {firstName}, <span className="block text-[#A998FF]">hôm nay còn {dueTodayCount} bài.</span>
                     </h1>
                     <p className="text-sm text-[#C9C7D1]">
-                      {totalTodayCount > 0
-                        ? `Bạn đã hoàn thành ${completedTodayCount}/${totalTodayCount} bài được giao hôm nay.`
-                        : "Hôm nay chưa có bài tập đến hạn. Bạn có thể tự luyện đề CBT để giữ nhịp."}
+                      {new Intl.DateTimeFormat("vi-VN", { weekday: "long", day: "2-digit", month: "2-digit", timeZone: "Asia/Ho_Chi_Minh" }).format(nowMs)}
+                      {courseTitle && " · " + courseTitle}
                     </p>
                   </div>
 
@@ -217,35 +230,18 @@ export default function StudentDashboardPage() {
                   </div>
                 </div>
 
-                <dl className="relative grid grid-cols-3 gap-4 border-t border-white/15 pt-4">
+                <dl className="student-summary relative grid grid-cols-3 gap-4 border-t border-white/15 pt-4">
                   <div>
-                    <dt className="text-sm font-semibold text-[#C9C7D1]">
-                      Còn hôm nay
-                    </dt>
-                    <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-white">
-                      {dueTodayCount}
-                    </dd>
+                    <dt className="truncate text-[#C9C7D1]">{lessons?.length ? "buổi · " + (courseTitle ?? "Khóa học") : "Bài đã xong"}</dt>
+                    <dd className="font-semibold tabular-nums">{lessons?.length ? lessons.filter(l => l.status === "completed").length + "/" + lessons.length : completedTodayCount + "/" + totalTodayCount}</dd>
                   </div>
                   <div>
-                    <dt className="text-sm font-semibold text-[#C9C7D1]">
-                      Đã xong
-                    </dt>
-                    <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-white">
-                      {completedTodayCount}/{totalTodayCount}
-                    </dd>
+                    <dt className="text-[#C9C7D1]">band → mục tiêu</dt>
+                    <dd className="font-semibold tabular-nums">{formatBandValue(currentBand)} <span className="text-[#A998FF]">→</span> {formatBandValue(targetBand)}</dd>
                   </div>
                   <div>
-                    <dt className="text-sm font-semibold text-[#C9C7D1]">
-                      Thông báo
-                    </dt>
-                    <dd className="mt-0.5 text-2xl font-semibold tabular-nums text-white">
-                      <Link
-                        href="/student/notifications"
-                        className="text-white no-underline hover:text-[#A998FF]"
-                      >
-                        {data.unreadNotificationsCount}
-                      </Link>
-                    </dd>
+                    <dt className="text-[#C9C7D1]">{live ? "đang mở" + (live.closesAt ? " · đến " + formatVnTime(live.closesAt) : "") : "Thông báo"}</dt>
+                    <dd className="truncate font-semibold"><Link className="hover:underline" href={live ? "/student/practice?tab=mock" : "/student/notifications"}>{live ? live.title : data.unreadNotificationsCount}</Link></dd>
                   </div>
                 </dl>
               </section>
@@ -298,7 +294,7 @@ export default function StudentDashboardPage() {
             ) : null}
 
             {/* Row 2: Việc cần làm + Dark Buổi học tiếp theo */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,58fr)_minmax(0,42fr)]">
               <section
                 aria-labelledby="today-exercises-heading"
                 className="flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
@@ -487,7 +483,7 @@ export default function StudentDashboardPage() {
             </div>
 
             {/* Row 3: Kết quả gần đây + Lộ trình đến band */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,58fr)_minmax(0,42fr)]">
               <section
                 aria-labelledby="recent-scores-heading"
                 className="flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"

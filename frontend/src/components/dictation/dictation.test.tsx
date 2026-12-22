@@ -841,7 +841,7 @@ describe("Dictation Engine & Keyboard-First 2-Pane Workspace", () => {
     expect(detailAfterReplay.progress?.incompleteCount).toBe(1);
   });
 
-  it("preserves solved sentence on listen #49->#50 replay before 2nd Enter (I-2) and renders Tiếp tục chép when incompleteCount > 0 (M-3)", async () => {
+  it("preserves solved sentence on listen #49->#50 replay before 2nd Enter (I-2) and renders Chép tiếp when incompleteCount > 0 (M-3)", async () => {
     const view49 = renderWithQuery(
       <DictationWorkspace exercise={SAMPLE_EXERCISE} onAudioPlay={vi.fn()} />,
     );
@@ -870,7 +870,7 @@ describe("Dictation Engine & Keyboard-First 2-Pane Workspace", () => {
     );
     view49.unmount();
 
-    // M-3: When 0 completed and 1 incomplete, StudentDictationListPage CTA says "Tiếp tục chép"
+    // M-3: When 0 completed and 1 incomplete, StudentDictationListPage CTA says "Chép tiếp"
     resetMockStore();
     const ex2 = await dictationApi.getById("dict-02");
     const ex2S1 = ex2.sentences[0]!.id;
@@ -908,7 +908,7 @@ describe("Dictation Engine & Keyboard-First 2-Pane Workspace", () => {
     const listView = renderWithQuery(<StudentDictationListPage />);
     const titleEl = await screen.findByText(ex2.title);
     const card = titleEl.closest("tr, article") as HTMLElement;
-    expect(within(card).getByRole("link", { name: /Tiếp tục chép/i })).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: /Chép tiếp/i })).toBeInTheDocument();
     listView.unmount();
   });
 

@@ -15,7 +15,8 @@ import {
   type TabItem,
 } from "@/components/ui";
 import { collectPages } from "@/lib/api/collect-pages";
-import { coursesApi, lessonsApi } from "@/lib/api/endpoints";
+import { fetchAllLessonsForProgress } from "@/lib/student/course-lessons";
+import { coursesApi } from "@/lib/api/endpoints";
 import { studentKeys } from "@/lib/api/query-keys";
 import type { Course, CourseStatus, Lesson } from "@/lib/api/types";
 import { useNowMs } from "@/lib/time/use-now";
@@ -59,25 +60,6 @@ function getCountdownDays(startDate: string | undefined, nowMs: number): number 
   if (Number.isNaN(targetMs)) return null;
   const diffDays = Math.ceil((targetMs - nowMs) / 86_400_000);
   return diffDays > 0 ? diffDays : 0;
-}
-
-const MAX_LESSON_PAGES = 10;
-
-async function fetchAllLessonsForProgress(): Promise<Lesson[]> {
-  const firstPage = await lessonsApi.list({ page: 1, limit: 100 });
-  const items = [...firstPage.items];
-  const totalPages = Math.min(firstPage.totalPages ?? 1, MAX_LESSON_PAGES);
-  if (totalPages > 1) {
-    const rest = await Promise.all(
-      Array.from({ length: totalPages - 1 }, (_, i) =>
-        lessonsApi.list({ page: i + 2, limit: 100 }),
-      ),
-    );
-    for (const pageRes of rest) {
-      items.push(...pageRes.items);
-    }
-  }
-  return items;
 }
 
 export default function StudentCoursesPage() {
@@ -147,7 +129,7 @@ export default function StudentCoursesPage() {
       <article
         key={course.id}
         id={`course-${course.id}`}
-        className="rise-chamfer-16 flex flex-col justify-between gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
+        className="student-course rise-chamfer-32 flex flex-col justify-between gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"
       >
         <div className="space-y-4">
           {/* Header tags & status */}
@@ -175,7 +157,7 @@ export default function StudentCoursesPage() {
 
           {/* Course title & description */}
           <div className="space-y-1">
-            <h3 className="text-lg font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+            <h3 className="text-2xl sm:text-[28px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
               {course.title}
             </h3>
             {course.description ? (
@@ -185,32 +167,23 @@ export default function StudentCoursesPage() {
             ) : null}
           </div>
 
-          {/* Lesson progress bar */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[var(--text-secondary)]">Tiến độ buổi học</span>
-              <span className="font-semibold tabular-nums text-[var(--text-primary)]">
-                {totalLessons > 0
-                  ? `${completedLessons}/${totalLessons} buổi`
-                  : "Chưa có lịch buổi học"}
-              </span>
+          <div className="grid gap-6 md:grid-cols-[3fr_2fr]">
+            <div className="student-stat">
+              <span>Tiến độ buổi học</span>
+              <p className="text-base font-semibold">
+                <span className="sr-only">{completedLessons}/{totalLessons} buổi</span><strong aria-hidden className="text-5xl sm:text-6xl">{completedLessons}<span className="text-[var(--text-muted)]">/{totalLessons}</span></strong> buổi đã học
+              </p>
+              <progress aria-label="Tiến độ buổi học" value={progressPct} max={100} />
+              <span>{course.startDate ? formatDateKeyVi(course.startDate) : "—"}{course.endDate ? " – " + formatDateKeyVi(course.endDate) : ""}</span>
             </div>
-            <div className="h-2 w-full bg-[var(--surface-subtle)]">
-              <div
-                className="rise-progress-diagonal h-full bg-[var(--brand-primary)]"
-                style={{ width: `${progressPct}%` }}
-              />
+            <div className="student-stat">
+              <span>Lộ trình band</span>
+              <div className="flex justify-between text-3xl font-semibold tabular-nums">
+                <span>{course.startBand ?? "—"} → {course.targetBand ?? "—"}</span>
+              </div>
+              <div className="h-2 bg-[var(--border-subtle)]" />
+              <div className="flex justify-between"><span>Đầu vào</span><span>Mục tiêu</span></div>
             </div>
-          </div>
-
-          {/* Band roadmap */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] px-3.5 py-2.5 text-xs">
-            <span className="font-medium text-[var(--text-secondary)]">
-              Lộ trình Band (Đầu vào → Mục tiêu)
-            </span>
-            <span className="font-semibold tabular-nums text-[var(--text-primary)]">
-              {course.startBand ?? "—"} → {course.targetBand ?? "—"}
-            </span>
           </div>
 
           {/* 4-column info strip */}
@@ -248,22 +221,22 @@ export default function StudentCoursesPage() {
           </dl>
         </div>
 
-        {/* Upcoming event note + CTAs */}
+        {lessonStats?.nextLesson && (
+          <section className="space-y-3">
+            <h4 className="text-base font-semibold">Sắp tới trong khóa</h4>
+            {(lessonsQuery.data ?? []).filter(l => l.courseId === course.id && l.status !== "cancelled" &&
+              l.status !== "completed" && Date.parse(l.startTime || l.startAt || "") >= nowMs - 30 * 60_000)
+              .sort((x,y) => Date.parse(x.startTime || x.startAt || "") - Date.parse(y.startTime || y.startAt || ""))
+              .slice(0,3).map(lesson => {
+                const start = lesson.startTime || lesson.startAt || "";
+                return <Link key={lesson.id} href="/student/calendar" className="flex items-center gap-4 border-b border-[var(--border-subtle)] pb-3 hover:underline">
+                  <span className="rise-chamfer-8 grid size-14 shrink-0 place-content-center bg-[var(--surface-muted)] text-center text-xl font-semibold text-[var(--accent-primary)]">{formatVnDate(start).slice(0,2)}</span>
+                  <span className="text-sm"><strong className="block text-base">{lesson.title}</strong>{formatVnDate(start)} · {formatVnTime(start)}</span>
+                </Link>;
+              })}
+          </section>
+        )}
         <footer className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div className="min-w-0 text-xs text-[var(--text-secondary)]">
-            {lessonStats?.nextLesson ? (
-              <span className="truncate">
-                Buổi tới:{" "}
-                <strong className="font-semibold text-[var(--text-primary)]">
-                  {formatVnDate(lessonStats.nextLesson.startTime || lessonStats.nextLesson.startAt || "")}{" "}
-                  {formatVnTime(lessonStats.nextLesson.startTime || lessonStats.nextLesson.startAt || "")}
-                </strong>
-              </span>
-            ) : (
-              <span>Múi giờ: {course.timezone}</span>
-            )}
-          </div>
-
           <div className="flex flex-wrap items-center gap-2">
             <Link
               href={`/student/assignments?courseId=${encodeURIComponent(course.id)}`}
@@ -290,21 +263,24 @@ export default function StudentCoursesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        lead="Khóa học"
-        title="của tôi"
-        subtitle="Theo dõi tiến độ buổi học, lộ trình band và bài tập từng lớp IELTS."
-      />
-
-      <Toolbar
-        tabs={
-          <Tabs
-            idPrefix={tabsPrefix}
-            ariaLabel="Lọc khóa học theo trạng thái"
-            items={COURSE_TABS}
-            value={filter}
-            hasPanels={false}
-            onChange={setFilter}
-          />
+        title="Khóa học của tôi"
+        description={filter === "all" ? `Bạn đang học ${courses.filter(c => c.status === "active").length} khóa. Mọi giờ trên trang là giờ Việt Nam.` : "Mọi giờ trên trang là giờ Việt Nam."}
+        actions={
+          <details className="student-filters">
+            <summary className="cursor-pointer text-sm font-semibold text-[var(--accent-primary)] hover:underline">Lọc khóa học</summary>
+            <Toolbar
+              tabs={
+                <Tabs
+                  idPrefix={tabsPrefix}
+                  ariaLabel="Lọc khóa học theo trạng thái"
+                  items={COURSE_TABS}
+                  value={filter}
+                  hasPanels={false}
+                  onChange={setFilter}
+                />
+              }
+            />
+          </details>
         }
       />
 
@@ -329,7 +305,7 @@ export default function StudentCoursesPage() {
                   {section.items.length} khóa
                 </span>
               </div>
-              <div className="grid gap-5 lg:grid-cols-2">
+              <div className="grid gap-6">
                 {section.items.map(renderCourseCard)}
               </div>
             </section>

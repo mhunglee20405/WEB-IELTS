@@ -1,26 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
-  BookMarked,
   BookOpen,
   CalendarDays,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Clock,
   ExternalLink,
   Pencil,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import {
   AnimatedCount,
   Button,
-  Card,
   ConfirmDialog,
   FilterToolbar,
   ModalDialog,
@@ -29,6 +25,8 @@ import {
   SearchInput,
   Tabs,
 } from "@/components/ui";
+import { notebookCsv } from "./notebook-export";
+import { collectPages } from "@/lib/api/collect-pages";
 import { vocabularyApi } from "@/lib/api/endpoints/vocabulary";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
 import { vocabKeys } from "@/lib/api/query-keys";
@@ -102,6 +100,23 @@ export default function StudentVocabNotebookPage() {
     personalNote: "",
     status: "learning",
   });
+  const exportNotebook = useMutation({
+    mutationFn: async () => {
+      const { items, total } = await collectPages(page => vocabularyApi.listNotebook({ page, limit: 100 }));
+      if (!items.length || items.length !== total) throw new Error("Danh sách đã thay đổi. Vui lòng thử lại.");
+      const file = new Blob([notebookCsv(items)], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.download = "RISE-so-tu-vung.csv";
+      link.href = url;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      return items.length;
+    },
+    onSuccess: count => setBanner({ type: "success", text: `Đã tạo tệp gồm ${count} từ. Trong Google Sheets, chọn Tệp → Nhập → Tải lên.` }),
+    onError: () => setBanner({ type: "error", text: "Không thể xuất đủ sổ từ vựng. Vui lòng tải lại và thử lại." }),
+  });
+
   const [deletingEntry, setDeletingEntry] = useState<UserVocabNotebookEntry | null>(null);
 
   const notebookQuery = useQuery({
@@ -255,76 +270,20 @@ export default function StudentVocabNotebookPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        lead="Sổ từ vựng"
-        title="của tôi"
-        subtitle='Lưu trực tiếp khi bạn bôi đen từ chưa biết trong bài đọc IELTS Reading và chọn "Đánh dấu từ". Ôn tập ngay trên web theo từng ngày học.'
+        title="Sổ từ vựng"
       />
 
-      {/* RISE 4.0 Web-Native Summary Card Strip (4 Stats) */}
-      <section
-        aria-label="Thống kê sổ từ vựng"
-        className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
-      >
-        <Card className="rise-chamfer-16 justify-between gap-2 rounded-none border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--text-muted)]">
-              Từ bạn đã lưu
-            </span>
-            <BookMarked className="h-4 w-4 text-[var(--brand-primary)]" aria-hidden="true" />
-          </div>
-          <p className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] tabular-nums">
-            <AnimatedCount value={summary.totalCount} suffix=" từ" />
-          </p>
-        </Card>
-
-        <Card className="rise-chamfer-16 justify-between gap-2 rounded-none border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--text-muted)]">
-              Đang học
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-none bg-[var(--semantic-warn-bg)] px-2 py-0.5 text-xs font-medium text-[var(--semantic-warn)]">
-              <Clock className="h-3 w-3" aria-hidden="true" />
-              Cần ôn
-            </span>
-          </div>
-          <p className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] tabular-nums">
-            <AnimatedCount value={summary.learningCount} suffix=" từ" />
-          </p>
-        </Card>
-
-        <Card className="rise-chamfer-16 justify-between gap-2 rounded-none border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--text-muted)]">
-              Đã thuộc
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-none bg-[var(--semantic-pass-bg)] px-2 py-0.5 text-xs font-medium text-[var(--semantic-pass)]">
-              {masteryPercent}%
-            </span>
-          </div>
-          <p className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] tabular-nums">
-            <AnimatedCount value={summary.masteredCount} suffix=" từ" />
-          </p>
-          <div className="h-1.5 w-full bg-[var(--border-subtle)]" aria-hidden="true">
-            {masteryPercent > 0 ? (
-              <div
-                className="rise-progress-diagonal rise-bar-fill h-full bg-[var(--semantic-pass)]"
-                style={{ width: `${masteryPercent}%`, "--bar-delay": "120ms" } as CSSProperties}
-              />
-            ) : null}
-          </div>
-        </Card>
-
-        <Card className="rise-chamfer-16 justify-between gap-2 rounded-none border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--text-muted)]">
-              Lưu hôm nay
-            </span>
-            <Sparkles className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
-          </div>
-          <p className="text-[28px] leading-[38px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] tabular-nums">
-            <AnimatedCount value={summary.savedTodayCount} suffix=" từ" />
-          </p>
-        </Card>
+      <section aria-label="Thống kê sổ từ vựng" className="student-panel flex flex-wrap items-end justify-between gap-5">
+        <div className="space-y-2">
+          <h2 className="text-base font-semibold">Từ bạn đã lưu</h2>
+          <p className="text-lg font-semibold"><span className="text-6xl tracking-tight"><AnimatedCount value={summary.totalCount} /></span> từ</p>
+          <p className="text-sm text-[var(--text-secondary)]"><span>Lưu hôm nay</span> {summary.savedTodayCount} từ · Đã thuộc {masteryPercent}%</p>
+        </div>
+        <div className="space-y-2 sm:text-right">
+          <Button variant="primary" size="lg" disabled={!summary.totalCount} loading={exportNotebook.isPending}
+            onClick={() => exportNotebook.mutate()}>Xuất CSV cho Google Sheets</Button>
+          <p className="text-xs text-[var(--text-muted)]">Tải toàn bộ sổ từ vựng để nhập vào bảng tính.</p>
+        </div>
       </section>
 
       {banner ? (
@@ -356,6 +315,7 @@ export default function StudentVocabNotebookPage() {
       ) : null}
 
       {/* Uniform Filter Toolbar */}
+      <div className="student-panel space-y-5">
       <FilterToolbar
         tabs={
           <Tabs<StatusTabId>
@@ -418,7 +378,7 @@ export default function StudentVocabNotebookPage() {
         onRetry={() => void notebookQuery.refetch()}
       >
         <div className="space-y-5">
-          <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-[var(--text-muted)] uppercase">
+          <div className="flex flex-wrap items-center gap-2 text-xl font-semibold">
             <CalendarDays className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
             <span>Theo ngày lưu</span>
             <span className="text-[var(--text-secondary)] tabular-nums">
@@ -430,9 +390,9 @@ export default function StudentVocabNotebookPage() {
             <section
               key={group.dateKey}
               aria-label={`Từ vựng lưu ngày ${group.label}`}
-              className="border border-[var(--border-subtle)] bg-[var(--surface-card)]"
+              className="bg-[var(--surface-card)]"
             >
-              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-page)] px-5 py-3">
+              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--text-primary)] py-3">
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
                   {group.label}
                 </h2>
@@ -442,13 +402,13 @@ export default function StudentVocabNotebookPage() {
               </header>
 
               <div className="overflow-x-auto">
-                <table className="lms-table w-full min-w-[920px] table-fixed">
+                <table className="lms-table w-full min-w-[960px] table-fixed">
                   <colgroup>
                     <col className="w-[18%]" />
-                    <col className="w-[34%]" />
-                    <col className="w-[16%]" />
+                    <col className="w-[29%]" />
+                    <col className="w-[19%]" />
                     <col className="w-[8%]" />
-                    <col className="w-[13%]" />
+                    <col className="w-[15%]" />
                     <col className="w-[11%]" />
                   </colgroup>
                   <thead>
@@ -639,6 +599,7 @@ export default function StudentVocabNotebookPage() {
           ) : null}
         </div>
       </QueryState>
+      </div>
 
       {/* Edit Modal — word is strictly read-only */}
       <ModalDialog

@@ -113,6 +113,21 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     await expect(dialog.locator("#dg-exam-test")).toBeVisible();
   });
 
+  test("keeps the learner libraries usable on narrow screens and exports the notebook", async ({ page }) => {
+    await loginAs(page, "student@ielts.vn", /\/student\/dashboard/);
+    for (const path of ["dictation", "practice", "vocab-notebook"]) {
+      await page.goto("/student/" + path);
+      await expect(page.locator("main table tbody tr").first()).toBeVisible();
+      for (const width of [320, 390, 768, 1024]) {
+        await page.setViewportSize({ width, height: 844 });
+        await assertNoHorizontalOverflow(page);
+      }
+    }
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: /Xuất CSV/ }).click();
+    expect((await download).suggestedFilename()).toBe("RISE-so-tu-vung.csv");
+  });
+
   test("fits dashboards, calendars, profile and assignment form inside mobile content", async ({ page }) => {
     for (const role of ["student", "teacher"]) {
       await loginAs(page, role + "@ielts.vn", new RegExp("/" + role + "/dashboard"));
@@ -215,12 +230,14 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
       page.getByRole("heading", { level: 1, name: /Chào .*, hôm nay còn \d+ bài\./i }),
     ).toBeVisible();
     await assertZeroAxeViolations(page, "/student/dashboard desktop light");
+    await page.locator('summary[aria-label="Giao diện Sáng"]').click();
     const themeSwitcher = page.getByTestId("theme-switcher-segmented");
     await themeSwitcher.getByRole("button", { name: "Tối" }).click();
     await assertZeroAxeViolations(page, "/student/dashboard desktop dark");
     await themeSwitcher.getByRole("button", { name: "Bảo vệ mắt" }).click();
     await assertZeroAxeViolations(page, "/student/dashboard desktop eye");
     await themeSwitcher.getByRole("button", { name: "Sáng" }).click();
+    await page.keyboard.press("Escape");
 
     // Verify mobile viewport (375px) on Student Dashboard + mobile drawer Esc close
     await page.setViewportSize({ width: 375, height: 812 });

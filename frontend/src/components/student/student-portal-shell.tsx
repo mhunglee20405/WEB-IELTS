@@ -13,8 +13,7 @@ import { studentKeys } from "@/lib/api/query-keys";
 export function StudentPortalShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isFocusedExamSession =
-    /^\/student\/exam\/[^/]+$/.test(pathname) ||
-    /^\/student\/dictation\/[^/]+$/.test(pathname);
+    /^\/student\/exam\/[^/]+$/.test(pathname);
   useDocumentTitle(getDocumentTitleForPathname(pathname));
 
   const unreadQuery = useQuery({

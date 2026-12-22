@@ -1,3 +1,4 @@
+import { notebookCsv } from "./notebook-export";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -75,7 +76,7 @@ describe("Screen 5 SoTuVung — Web-Native RISE 4.0 Vocabulary Notebook", () => 
     vi.restoreAllMocks();
   });
 
-  it("renders RISE 4.0 summary stats, groups entries by Vietnam saved date, toggles learning↔mastered, filters by search, and excludes Google Sheets/Đã xuất", async () => {
+  it("renders RISE 4.0 summary stats, groups entries by Vietnam saved date, toggles learning↔mastered, filters by search, and offers CSV export without claiming a sync", async () => {
     const listSpy = vi
       .spyOn(vocabularyApi, "listNotebook")
       .mockResolvedValue(buildMockNotebookResponse());
@@ -94,8 +95,7 @@ describe("Screen 5 SoTuVung — Web-Native RISE 4.0 Vocabulary Notebook", () => 
     expect(screen.getAllByText("Đang học").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("Đã thuộc").length).toBeGreaterThanOrEqual(1);
 
-    // Zero Google Sheets export buttons and zero "Đã xuất" badges (Locked Rule #1)
-    expect(screen.queryByText(/Google Sheets/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Xuất CSV cho Google Sheets/i })).toBeInTheDocument();
     expect(screen.queryByText(/Đã xuất/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Xuất Google|Thêm từ thủ công/i })).not.toBeInTheDocument();
 
@@ -130,4 +130,11 @@ describe("Screen 5 SoTuVung — Web-Native RISE 4.0 Vocabulary Notebook", () => 
       );
     });
   });
+});
+
+it("quotes exported vocabulary and protects spreadsheet cells", () => {
+  const entry = buildMockNotebookResponse().items[0]!;
+  const csv = notebookCsv([{ ...entry, word: "=1+2", meaningVi: 'Ví dụ, "câu"' }]);
+  expect(csv).toContain(`"'=1+2"`);
+  expect(csv).toContain('"Ví dụ, ""câu"""');
 });

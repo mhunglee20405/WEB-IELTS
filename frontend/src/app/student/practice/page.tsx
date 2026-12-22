@@ -349,14 +349,14 @@ function StudentPracticeLibraryContent() {
           <MetaTag>{items.length} đề</MetaTag>
         </div>
 
-        <div className="overflow-x-auto border border-[var(--border-subtle)] bg-[var(--surface-card)]">
+        <div className="overflow-x-auto">
           <table className="w-full min-w-[680px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-muted)] text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
                 <th className="px-4 py-3">Đề thi</th>
                 <th className="px-4 py-3">Cấu trúc</th>
                 <th className="px-4 py-3">Thời lượng</th>
-                <th className="px-4 py-3">Kết quả tốt nhất</th>
+                <th className="px-4 py-3">Của bạn</th>
                 <th className="px-4 py-3 text-right">Thao tác</th>
               </tr>
             </thead>
@@ -418,19 +418,20 @@ function StudentPracticeLibraryContent() {
                       <div className="flex items-center justify-end gap-2">
                         {test.skill === "LISTENING" && (
                           <Link
-                            href="/student/dictation"
+                            href={`/student/dictation?sourceTestId=${encodeURIComponent(test.id)}`}
                             className={buttonVariants({ variant: "secondary", size: "sm" })}
                           >
                             Nghe chép
                           </Link>
                         )}
                         <Button
-                          variant="soft"
+                          variant="secondary"
                           size="sm"
+                          className="min-w-28 border-[var(--text-primary)] text-sm font-semibold"
+                          aria-label={`${stats ? "Làm lại" : "Làm bài"} · Chi tiết đề ${test.title}`}
                           onClick={() => openTestDrawer(test)}
                         >
-                          <PlayCircle className="h-3.5 w-3.5" aria-hidden={true} />
-                          Chi tiết đề
+                          {stats ? "Làm lại" : "Làm bài"}
                         </Button>
                       </div>
                     </td>
@@ -605,8 +606,7 @@ function StudentPracticeLibraryContent() {
     <div className="space-y-6">
       <PageHeader
         lead="Luyện thi"
-        title="Thực chiến & Dự đoán"
-        subtitle="Chọn đề luyện tập linh hoạt Full đề / Từng Part, ôn bộ đề dự đoán theo quý và tham gia kỳ thi thử kết hợp Listening + Reading 90 phút."
+        title="IELTS"
       />
 
       {/* Resume Banner: Đang làm dở */}
@@ -614,7 +614,7 @@ function StudentPracticeLibraryContent() {
         <div
           role="region"
           aria-label="Bài thi đang làm dở"
-          className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 border border-[var(--brand-primary)] bg-[var(--surface-muted)] px-5 py-4"
+          className="rise-chamfer-16 flex flex-wrap items-center justify-between gap-4 bg-[var(--surface-muted)] p-6"
         >
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -731,7 +731,7 @@ function StudentPracticeLibraryContent() {
               emptyDescription="Thử đổi từ khóa tìm kiếm hoặc chọn kỹ năng khác."
               onRetry={() => void catalogQuery.refetch()}
             >
-              <div className="space-y-6">
+              <div className="student-panel student-library space-y-8">
                 {renderPracticeTable("IELTS Listening", "listening", listeningPracticeTests)}
                 {renderPracticeTable("IELTS Reading", "reading", readingPracticeTests)}
                 {renderPracticeTable("Vocabulary & Grammar", "quiz", otherPracticeTests)}
@@ -886,7 +886,7 @@ function StudentPracticeLibraryContent() {
 
       {/* Recent submitted attempts */}
       {recentSubmittedAttempts.length > 0 && (
-        <section aria-label="Lịch sử làm bài gần đây" className="space-y-3 pt-2">
+        <section aria-label="Lịch sử làm bài gần đây" className="student-panel space-y-3">
           <div className="flex items-center gap-2">
             <Trophy className="h-4 w-4 text-[var(--brand-primary)]" aria-hidden={true} />
             <h2 className="text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]">

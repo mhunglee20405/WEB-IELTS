@@ -160,9 +160,7 @@ describe("RISE 4.0 Student Penalties & Attendance (Screen 10)", () => {
 
     renderWithQuery(<StudentPenaltiesPage />);
 
-    expect(
-      await screen.findByText(/1 điểm phạt đang tính · tháng 12/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Tổng điểm phạt" })).toHaveTextContent(/1 điểm phạt đang tính · tháng 12/i);
     expect(
       screen.getByText(/2 lần ghi nhận · 1 lần đã được hoàn tác\. Tháng mới tính lại từ 0, ngày 01\/01\/2027\./i),
     ).toBeInTheDocument();

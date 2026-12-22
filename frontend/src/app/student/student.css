@@ -1,0 +1,202 @@
+/* The learner portal uses a separate canvas from administration and teaching. */
+[data-student-page] {
+  --student-cut: polygon(0 0,100% 0,100% calc(100% - 24px),calc(100% - 24px) 100%,0 100%);
+  --student-panel: var(--surface-card);
+  --student-panel-pad: clamp(16px,2.25vw,32px);
+}
+html:not(.eye):not(.dark) [data-student-page] {
+  --surface-page:#f5f5f5;
+  --surface-card:#fff;
+  --text-primary:#000;
+  --text-secondary:#47454f;
+  --text-muted:#66636f;
+  --border-subtle:#e2e0e8;
+  --border-input:#c9c7d1;
+  --surface-muted:#ece9fd;
+  --brand-primary:#5538ee;
+  --accent-primary:#3a22c4;
+  --night-card:#17161c;
+}
+html.dark [data-student-page] {
+  --surface-page:#0e0d12;
+  --surface-card:#19181f;
+  --surface-muted:#29224f;
+  --text-primary:#f3f2f7;
+  --text-secondary:#c9c6d3;
+  --text-muted:#a19dac;
+  --night-card:#211e2c;
+}
+html.eye [data-student-page] {
+  --surface-page:#f1e8d3;
+  --surface-card:#faf4e6;
+  --surface-muted:#ecdfe4;
+  --text-primary:#2e2418;
+  --text-secondary:#54463a;
+  --text-muted:#6b5b49;
+  --night-card:#2e2418;
+  --sidebar-bg:#2a2017;
+  --brand-primary:#6a4bc4;
+  --accent-primary:#4e3596;
+}
+[data-student-page] .student-topbar {
+  background:var(--surface-page);
+  border:0;
+  box-shadow:none;
+}
+[data-student-page] .student-topbar input { font-size:14px }
+[data-student-page] .student-topbar div:has(> input) { background:var(--surface-card);border-color:var(--border-subtle) }
+[data-student-page] .student-topbar [data-testid=vn-live-clock] { display:none }
+[data-student-page] .rise-sidebar-nav > li { margin-block:0 }
+[data-student-page] .rise-sidebar-nav li > a { min-height:40px; font-size:14px; padding-inline:12px }
+[data-student-page] .rise-sidebar-nav li > hr { display:none }
+[data-student-page] .rise-sidebar-nav li > a svg { width:16px; height:16px }
+[data-student-page] .lms-page-enter > div > header:has(h1) { border:0; padding:0 }
+[data-student-page] h1 { letter-spacing:-.035em; text-wrap:balance }
+[data-student-page] h1 > span { font-weight:600 }
+[data-student-page=practice] h1 > span:last-child { color:var(--brand-primary) }
+[data-student-page] .rise-lesson { padding:var(--student-panel-pad); min-width:0 }
+[data-student-page] .rise-lesson::after { pointer-events:none;z-index:0 }
+[data-student-page] .rise-lesson > * {position:relative;z-index:1}
+[data-student-page] .rise-lesson > :last-child { padding-right:42px; }
+[data-student-page] .rise-welcome {padding-bottom:32px}
+[data-student-page] .student-summary {padding-top:18px}
+.student-summary > div {display:flex;flex-direction:column-reverse;justify-content:end;gap:4px}
+.student-summary dt {font-size:12px}
+.student-summary dd {font-size:clamp(18px,1.65vw,24px);line-height:1.15}
+.student-panel, [data-student-page] .student-course {
+  padding:var(--student-panel-pad);
+  background:var(--student-panel);
+  border:0;
+  clip-path:var(--student-cut);
+  min-width:0;
+}
+.student-panel > h2, .student-panel > div:first-child > h2 {font-size:20px;line-height:1.35;font-weight:600}
+.student-stat {display:grid;gap:14px;padding:24px;background:var(--surface-page);font-size:14px;align-content:start}
+[data-student-page] progress {appearance:none;display:block;width:100%;height:8px;border:0;background:var(--border-subtle);color:var(--brand-primary)}
+[data-student-page] progress::-webkit-progress-bar {background:var(--border-subtle)}
+[data-student-page] progress::-webkit-progress-value {background:var(--brand-primary)}
+[data-student-page] progress::-moz-progress-bar {background:var(--brand-primary)}
+[data-student-page] .student-course dl {font-size:14px}
+[data-student-page] .student-course dt {font-size:12px;margin-bottom:6px}
+[data-student-page] .student-course dd {white-space:normal}
+[data-student-page] .student-course footer {justify-content:flex-start}
+[data-student-page] .student-course footer a:first-child {background:var(--text-primary);color:var(--surface-card)}
+[data-student-page] .student-course footer a:last-child {border-color:var(--text-primary);color:var(--text-primary)}
+[data-student-page] .student-course footer a::before {background:inherit}
+[data-student-page] .student-panel table {font-size:14px}
+[data-student-page] .student-panel th {text-transform:none;font-weight:500;letter-spacing:0;background:var(--surface-card);font-size:12px}
+[data-student-page] .student-panel thead tr {border-bottom:1px solid var(--text-primary)}
+[data-student-page] .student-panel tr > :first-child {padding-left:0}
+[data-student-page] .student-panel tr > :last-child {padding-right:0}
+[data-student-page] .student-panel :is(td,th) {font-family:inherit}
+[data-student-page] .student-panel td:last-child > a {min-width:112px}
+[data-student-page] .student-panel tr > td:last-child > a:not(.rise-chamfer-btn--primary) {border:1px solid var(--text-primary);color:var(--text-primary);background:var(--surface-card)}
+[data-student-page] .student-panel tr > td:last-child > a:not(.rise-chamfer-btn--primary)::before {background:transparent}
+[data-student-page] .student-panel tr > td:last-child > a:hover {background:var(--surface-muted)}
+[data-student-page] .student-panel h2 {letter-spacing:-.025em}
+[data-student-page] .student-panel :focus-visible {outline-offset:-3px}
+[data-student-page=assignments] [aria-labelledby=today-homework-heading] {padding:var(--student-panel-pad);clip-path:var(--student-cut);border:0}
+[data-student-page=assignments] #today-homework-heading {font-size:clamp(24px,2vw,30px)}
+[data-student-page=assignments] [aria-labelledby=today-homework-heading] > ul li {min-height:78px}
+[data-student-page=assignments] [aria-labelledby=today-homework-heading] > ul li a {min-width:112px;font-size:14px}
+[data-student-page] .student-streak {padding:24px var(--student-panel-pad);border:none}
+[data-student-page] .student-streak [data-intensity] {height:36px}
+[data-student-page] .student-streak [data-today=true] {background:var(--brand-primary);color:white}
+[data-student-page] .student-streak [data-today=true]::after {content:"";position:absolute;bottom:4px;width:14px;height:2px;background:white;left:calc(50% - 7px)}
+@media (min-width:1024px) {
+  [data-student-page] .student-topbar {height:76px;padding-top:32px;position:relative}
+  [data-student-page] .student-topbar > div, [data-student-page] .lms-page-enter {padding-inline:40px}
+  [data-student-page] .student-topbar > div > div:first-child > button {display:none}
+  [data-student-page] .student-topbar > div > div:first-child > div {max-width:440px}
+  [data-student-page] .student-topbar button[title*="Ctrl"] {display:none}
+  [data-student-page] .student-topbar a:has(svg) {height:44px;width:44px}
+  [data-student-page] .lms-page-enter {padding-bottom:56px}
+  [data-student-page] aside > div:first-child {height:74px;border:0;padding-top:14px}
+  [data-student-page] aside > div:first-child img {max-width:84px}
+  [data-student-page] .rise-welcome {min-height:480px}
+  [data-student-page] .rise-welcome > :last-child {padding-right:92px}
+  [data-student-page] .rise-welcome::after {width:164px;height:96px}
+  [data-student-page] .rise-welcome > div > div > a:first-child {min-height:40px;font-size:14px}
+  [data-student-page] .rise-lesson time {font-size:64px}
+}
+@media(max-width:639px) {
+  .student-stat {padding:16px}
+  [data-student-page] .student-summary {grid-template-columns:repeat(2,minmax(0,1fr));padding-right:36px}
+  [data-student-page] .rise-welcome::after {width:80px;height:48px}
+}
+
+.student-filters {max-width:100%;min-width:0}
+.student-filters[open] {max-width:min(100%,calc(100vw - 72px))}
+[data-student-page] .student-panel .overflow-x-auto {position:relative}
+[data-student-page] .student-panel .overflow-x-auto table {max-width:100%}
+.student-filters[open] > summary {margin-bottom:12px}
+.student-filters .lms-toolbar {max-width:100%;overflow:auto}
+.student-dashboard section[aria-labelledby] {border:0;min-width:0;padding:var(--student-panel-pad)}
+.student-dashboard section[aria-labelledby] h2 {font-size:20px}
+.student-dashboard .lms-card-split {padding:16px 0;border-width:0 0 1px;clip-path:none}
+.student-dashboard .lms-card-split h3 {font-size:16px}
+.student-dashboard .lms-card-split footer a:first-child {min-width:112px;font-size:14px}
+.student-dashboard .lms-card-split footer .rise-chamfer-btn--dark::before {background:var(--brand-primary)}
+.student-dashboard .rise-lesson, [data-student-page=calendar] .rise-lesson {background:var(--sidebar-bg)}
+[data-student-page] .student-library td h3 {font-size:16px}
+[data-student-page] .student-library th {white-space:nowrap}
+[data-student-page] .student-library td:last-child button {min-width:112px}
+[data-student-page] .student-library table {min-width:840px}
+[data-student-page=vocab-notebook] td {overflow-wrap:anywhere;white-space:normal}
+[data-student-page=vocab-notebook] td a {white-space:normal;min-width:0;max-width:100%}
+[data-student-page=vocab-notebook] td a svg {flex:none}
+[data-student-page=extensions] .rise-chamfer-16:has(textarea) {border:none; padding:var(--student-panel-pad);clip-path:var(--student-cut)}
+[data-student-page=extensions] textarea {min-height:100px;border-color:var(--text-secondary)}
+[data-student-page=extensions] table th {text-transform:none;background:var(--surface-card);letter-spacing:0}
+[data-student-page=extensions] [aria-pressed=true],
+[data-student-page=calendar] [role=tab][aria-selected=true] {background:var(--text-primary);color:var(--surface-card)}
+[data-student-page] .student-dictation [data-testid=dictation-transcript-pane] > div:first-child {background:transparent;border:0;padding:20px 24px 0}
+[data-student-page] .student-dictation [data-testid=dictation-transcript-pane] h2 {text-transform:none;font-size:14px;letter-spacing:0}
+[data-student-page] .student-dictation header {min-width:0;overflow-wrap:anywhere}
+[data-student-page] .student-dictation textarea {font-size:18px;line-height:1.5}
+@media(min-width:1280px) {
+  .student-dashboard .lms-card-split {display:flex;flex-direction:row;align-items:center}
+  .student-dashboard .lms-card-split footer {flex-direction:column;align-items:flex-end}
+}
+
+/* Keep the exercise title, progress and actions together on narrow screens. */
+@media (max-width:800px), (min-width:1024px) and (max-width:1120px) {
+  :is([data-student-page=dictation], [data-student-page=vocab-notebook], [data-student-page=practice]) .student-panel .overflow-x-auto:has(table) {overflow:visible}
+  :is([data-student-page=dictation], [data-student-page=vocab-notebook], [data-student-page=practice]) .student-panel table {
+    display:block;
+    width:100%;
+    min-width:0;
+  }
+  :is([data-student-page=dictation], [data-student-page=vocab-notebook], [data-student-page=practice]) .student-panel table :is(colgroup,thead) {
+    position:absolute;
+    width:1px;
+    height:1px;
+    overflow:hidden;
+    clip-path:inset(50%);
+  }
+  :is([data-student-page=dictation], [data-student-page=vocab-notebook], [data-student-page=practice]) .student-panel table tbody {display:block}
+  :is([data-student-page=dictation], [data-student-page=vocab-notebook], [data-student-page=practice]) .student-panel table tbody tr {
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:12px;
+    padding-block:20px;
+    border-top:1px solid var(--border-subtle);
+  }
+  :is([data-student-page=dictation], [data-student-page=vocab-notebook], [data-student-page=practice]) .student-panel table td {
+    display:block;
+    max-width:100%;
+    min-width:0;
+    padding:0;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    border:none;
+    text-align:left;
+  }
+  [data-student-page] .student-panel td:first-child,
+  [data-student-page=vocab-notebook] .student-panel td:nth-child(2),
+  [data-student-page] .student-library td:last-child {flex-basis:100%}
+  [data-student-page] .student-library td:last-child > div {flex-wrap:wrap;justify-content:flex-start}
+  [data-student-page=dictation] .student-panel td:nth-child(3) {flex:1;min-width:90px}
+  [data-student-page=vocab-notebook] .student-panel td:last-child {margin-left:auto}
+}

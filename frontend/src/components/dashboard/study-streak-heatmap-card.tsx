@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Flame } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { studySessionsApi } from "@/lib/api/endpoints";
 import type { StudentStreakSummary, StudyHeatmapDayCell } from "@/lib/api/types";
 import { useNowMs } from "@/lib/time/use-now";
@@ -103,46 +103,33 @@ export function StudyStreakHeatmapCard({
     <section
       aria-label="Chuỗi ngày học tập"
       className={cn(
-        "rise-chamfer-16 flex flex-col justify-between gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]",
+        "student-streak rise-chamfer-16 flex flex-col justify-between gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-primary)]",
         compact ? "p-4" : "p-6",
         className,
       )}
     >
-      {/* Top stats strip */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="grid flex-1 grid-cols-3 gap-3">
-          <div className="min-w-0">
-            <p className="flex items-center gap-1 text-2xl font-semibold leading-tight tracking-[-0.02em] tabular-nums text-[var(--text-primary)]">
-              <Flame
-                className="h-5 w-5 shrink-0 text-[var(--brand-primary)]"
-                aria-hidden={true}
-              />
-              <span>{currentStreakDays}</span>
-            </p>
-            <p className="mt-0.5 text-xs text-[var(--text-muted)]">ngày liên tiếp</p>
-          </div>
-          <div className="min-w-0">
-            <p className="text-2xl font-semibold leading-tight tracking-[-0.02em] tabular-nums text-[var(--text-primary)]">
-              {recordStreakDays}
-            </p>
-            <p className="mt-0.5 text-xs text-[var(--text-muted)]">ngày kỷ lục</p>
-          </div>
-          <div className="min-w-0">
-            <p className="text-2xl font-semibold leading-tight tracking-[-0.02em] tabular-nums text-[var(--text-primary)]">
-              {totalStudyDays}
-            </p>
-            <p className="mt-0.5 text-xs text-[var(--text-muted)]">ngày đã học</p>
-          </div>
-        </div>
-
-        <Link
-          href={calendarHref}
-          className="rise-link shrink-0 text-xs font-medium text-[var(--accent-primary)] hover:underline"
-        >
-          Lịch học
-        </Link>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold">Chuỗi ngày học</h2>
+        {!compact && <Link href={calendarHref} className="rise-link text-sm text-[var(--accent-primary)]">Lịch học</Link>}
+      </div>
+      <div className="flex flex-wrap items-end gap-4 tabular-nums">
+        <p className="mr-auto text-sm font-semibold"><span className="text-5xl leading-none tracking-tight sm:text-6xl">{currentStreakDays}</span> ngày liên tiếp</p>
+        <div><strong className="block text-base">{recordStreakDays}</strong><p className="text-xs text-[var(--text-muted)]">ngày kỷ lục</p></div>
+        <div><strong className="block text-base">{totalStudyDays}</strong><p className="text-xs text-[var(--text-muted)]">ngày đã học</p></div>
       </div>
 
+      {compact && data?.days.length ? (
+        <div className="grid grid-cols-7 gap-1 border-t border-[var(--border-subtle)] pt-4">
+          {data.days.filter(day => day.dateVn <= getZonedDateParts(nowMs).dateKey).slice(-7).map(day => (
+            <div key={day.dateVn} className="text-center text-xs">
+              <span className={cn("grid h-9 place-items-center text-base font-semibold", getIntensityCellClass(day.intensity))} title={formatDateKeyVi(day.dateVn)}>
+                {day.studySeconds > 0 ? "✓" : "–"}
+              </span>
+              <span className="mt-1 block">{day.isToday ? "Nay" : day.dateVn.slice(8)}</span>
+            </div>
+          ))}
+        </div>
+      ) : <>
       {/* Month switcher */}
       <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
         <h2 className="text-sm font-semibold text-[var(--text-primary)]">
@@ -289,6 +276,7 @@ export function StudyStreakHeatmapCard({
           </span>
         </div>
       </div>
+      </>}
     </section>
   );
 }

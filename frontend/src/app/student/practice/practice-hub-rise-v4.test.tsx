@@ -273,7 +273,7 @@ describe("Screen 6 LuyenThi — Practice, Forecast & Mock Exam Hub", () => {
     // Listening quick Nghe chép link
     expect(screen.getByRole("link", { name: /Nghe chép/i })).toHaveAttribute(
       "href",
-      "/student/dictation",
+      "/student/dictation?sourceTestId=test-l-1",
     );
 
     // Open Chi tiết đề drawer for Reading test

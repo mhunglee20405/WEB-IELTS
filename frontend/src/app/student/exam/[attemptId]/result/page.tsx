@@ -309,7 +309,7 @@ export default function StudentExamResultPage() {
     : null;
 
   return (
-    <div className="mx-auto max-w-[1200px] space-y-6 pb-10">
+    <div className="w-full space-y-6 pb-10">
       <QueryState
         isLoading={resultQuery.isLoading}
         isError={resultQuery.isError}

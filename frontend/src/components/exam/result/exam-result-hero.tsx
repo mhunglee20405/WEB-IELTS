@@ -153,7 +153,7 @@ export function ExamResultHero({
       {/* Context Breadcrumb & Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-2">
-          <div className="text-xs font-semibold tracking-[0.1em] text-[#3A22C4] uppercase dark:text-[#A998FF]">
+          <div className="text-sm font-semibold text-[var(--accent-primary)]">
             <Link
               href={assignmentHref || backHref}
               className="text-[#3A22C4] hover:underline dark:text-[#A998FF]"
@@ -163,7 +163,7 @@ export function ExamResultHero({
             <span aria-hidden="true">›</span> {result.testTitle}{" "}
             <span aria-hidden="true">›</span> Lần {attemptNo}
           </div>
-          <h1 className="m-0 text-[28px] leading-[34px] font-semibold tracking-[-0.035em] text-black dark:text-white">
+          <h1 className="m-0 text-[28px] leading-[34px] font-semibold tracking-[-0.035em] text-[var(--text-primary)] sm:text-4xl">
             {result.testTitle}
           </h1>
           <p className="text-[13px] text-[#66636F] tabular-nums dark:text-[#A5A2B2]">
@@ -203,7 +203,7 @@ export function ExamResultHero({
         <section
           aria-label="Thẻ điểm"
           className={cn(
-            "relative flex flex-[3_1_460px] flex-col gap-8 overflow-hidden bg-[#17161C] p-7 text-white sm:p-8 dark:border dark:border-[#2B2936]",
+            "relative flex flex-[3_1_460px] flex-col gap-8 overflow-hidden bg-[var(--night-card)] p-7 text-white sm:p-8 dark:border dark:border-[#2B2936]",
             CHAMFER_32,
           )}
         >
@@ -289,7 +289,7 @@ export function ExamResultHero({
           </div>
 
           <div className="relative z-10 mt-auto flex items-end gap-6 pt-4">
-            <RiseLogo variant="main" tone="white" />
+            <RiseLogo variant="wordmark" tone="white" className="h-5 sm:h-6" />
             <div className="min-w-0">
               <div className="truncate text-[15px] font-semibold text-white">
                 {resolvedStudentName}
@@ -309,7 +309,7 @@ export function ExamResultHero({
         <section
           aria-label="Trạng thái và hành động tiếp theo"
           className={cn(
-            "flex flex-[2_1_340px] flex-col gap-7 bg-white p-7 text-black sm:p-8 dark:border dark:border-[#2B2936] dark:bg-[#17161C] dark:text-white",
+            "flex flex-[2_1_340px] flex-col gap-7 bg-[var(--surface-card)] p-7 text-[var(--text-primary)] sm:p-8",
             CHAMFER_16,
           )}
         >
