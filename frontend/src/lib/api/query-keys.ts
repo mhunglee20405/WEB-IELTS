@@ -87,8 +87,6 @@ export const examKeys = {
   catalog: (skill?: string, mode?: string, search?: string, difficulty?: string) =>
     ["exam", "catalog", skill ?? "ALL", mode ?? "ALL", search ?? "", difficulty ?? "ALL"] as const,
   testDetail: (testId: string) => ["exam", "test", testId] as const,
-  testPartDetail: (testId: string, partId: string) =>
-    ["exam", "test", testId, "part", partId] as const,
   attemptsRoot: ["exam", "attempts"] as const,
   attemptList: (testId?: string, status?: string) =>
     ["exam", "attempts", "list", testId ?? "all", status ?? "all"] as const,

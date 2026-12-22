@@ -6,7 +6,6 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
-  BookMarked,
   BookOpen,
   Clock,
   Headphones,
@@ -17,12 +16,11 @@ import {
 import {
   AttemptResumeDialog,
 } from "@/components/exam/exam-shell";
-import { ReadingExamView } from "@/components/exam/reading-exam-view";
 import { Badge, Button, buttonVariants, Card, PageHeader, QueryState } from "@/components/ui";
 import { examAttemptsApi, examTestsApi } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
 import { examKeys } from "@/lib/api/query-keys";
-import type { ExamAnswerValue, ExamMode } from "@/lib/api/types";
+import type { ExamMode } from "@/lib/api/types";
 import { cn } from "@/lib/utils/cn";
 
 export default function StudentPracticeDetailPage() {
@@ -44,23 +42,6 @@ export default function StudentPracticeDetailPage() {
   const [modeChoice, setSelectedMode] = useState<ExamMode | null>(null);
   const [partChoice, setSelectedPartId] = useState<string>("");
   const [resumeDialogOpen, setResumeDialogOpen] = useState(false);
-  const [studyReaderOpen, setStudyReaderOpen] = useState(false);
-  const [studyAnswers, setStudyAnswers] = useState<Record<string, ExamAnswerValue | undefined>>({});
-  const [studyPartIdOverride, setStudyPartIdOverride] = useState<string>("");
-
-  const activeStudyPartId =
-    studyPartIdOverride && test?.parts.some((p) => p.id === studyPartIdOverride)
-      ? studyPartIdOverride
-      : (requestedPartId && test?.parts.some((p) => p.id === requestedPartId)
-          ? requestedPartId
-          : (test?.parts[0]?.id ?? ""));
-
-  const studyPartQuery = useQuery({
-    queryKey: examKeys.testPartDetail(testId, activeStudyPartId),
-    queryFn: () => examTestsApi.getPart(testId, activeStudyPartId),
-    enabled: Boolean(studyReaderOpen && test?.skill === "READING" && activeStudyPartId),
-  });
-
   const isQuizSkill = test?.skill === "VOCABULARY" || test?.skill === "GRAMMAR";
 
   const selectedMode: ExamMode = isQuizSkill
@@ -350,21 +331,6 @@ export default function StudentPracticeDetailPage() {
             )}
 
             <div className="flex flex-wrap items-center justify-end gap-2.5">
-              {test.skill === "READING" && test.parts.length > 0 && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  data-testid="toggle-reading-study-btn"
-                  onClick={() => setStudyReaderOpen((v) => !v)}
-                >
-                  <BookMarked className="h-4 w-4 text-indigo-700" />
-                  {studyReaderOpen
-                    ? "Đóng chế độ Đọc & Học từ vựng"
-                    : "Đọc & Học từ vựng (Không tính giờ)"}
-                </Button>
-              )}
-
               <Button
                 variant="primary"
                 size="sm"
@@ -381,65 +347,6 @@ export default function StudentPracticeDetailPage() {
                     : "Bắt đầu luyện Part đã chọn"}
               </Button>
             </div>
-
-            {studyReaderOpen && test.skill === "READING" && (
-              <Card className="space-y-3 border-indigo-200 bg-indigo-50/20 p-3 sm:p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900">
-                      Chế độ Luyện tập Reading &amp; Sổ tay từ vựng (Không tính giờ)
-                    </h2>
-                    <p className="text-xs text-slate-600">
-                      Bôi đen từ bất kỳ trên bài đọc để lưu vào sổ cá nhân hoặc mở ngăn kéo Sổ từ vựng.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {test.parts.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setStudyPartIdOverride(p.id)}
-                        className={cn(
-                          "rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors",
-                          p.id === activeStudyPartId
-                            ? "bg-indigo-600 text-white"
-                            : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
-                        )}
-                      >
-                        Passage {p.partNumber}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <QueryState
-                  isLoading={studyPartQuery.isLoading}
-                  isError={studyPartQuery.isError}
-                  error={studyPartQuery.error}
-                  isEmpty={!studyPartQuery.data}
-                  onRetry={() => void studyPartQuery.refetch()}
-                >
-                  {studyPartQuery.data && (
-                    <div className="h-[680px] overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-                      <ReadingExamView
-                        parts={[studyPartQuery.data]}
-                        activePartId={studyPartQuery.data.id}
-                        onSelectPart={setStudyPartIdOverride}
-                        answers={studyAnswers}
-                        flaggedIds={new Set()}
-                        activeQuestionId={null}
-                        enableVocabNotebook
-                        testId={test.id}
-                        testTitle={test.title}
-                        onAnswerChange={(qId, val) =>
-                          setStudyAnswers((prev) => ({ ...prev, [qId]: val }))
-                        }
-                      />
-                    </div>
-                  )}
-                </QueryState>
-              </Card>
-            )}
 
             <AttemptResumeDialog
               open={resumeDialogOpen}

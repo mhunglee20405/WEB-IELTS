@@ -465,6 +465,7 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     await expect(
       page.getByRole("button", { name: /Wild Pollinator Corridors/i }),
     ).toBeVisible();
+    await expect(page.getByRole("button", { name: /Đọc & Học từ vựng/i })).toHaveCount(0);
     await assertZeroAxeViolations(page, "/student/practice/exam-read-full-01");
 
     await page.getByRole("button", { name: /Wild Pollinator Corridors/i }).click();
