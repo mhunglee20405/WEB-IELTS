@@ -1527,9 +1527,9 @@ html.eye .lms-shimmer {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *:not(.opt2-stage):not(.opt2-stage *),
+  *:not(.opt2-stage):not(.opt2-stage *)::before,
+  *:not(.opt2-stage):not(.opt2-stage *)::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -1979,17 +1979,222 @@ progress.lms-progress::-moz-progress-bar {
     width: auto;
     overflow: visible;
   }
+
+  .opt2-card,
+  .opt2-in {
+    clip-path: none !important;
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}
+
+/* ============================================================================
+   RISE IELTS — Option 2 · Monogram Entry / Login Choreography
+   1:1 replication of Option2.dc.html timing, geometry, echoes & spotlight
+   ============================================================================ */
+.opt2-stage {
+  --opt2-col: clamp(380px, 38vw, 560px);
+  font-family: var(--font-reading);
+}
+
+@media (min-width: 1100px) {
+  .opt2-stage {
+    --opt2-col: clamp(460px, 36vw, 560px);
+  }
 }
 
 @media (min-width: 900px) {
   .opt2-card {
     clip-path: polygon(0 0, 100% 0, 100% calc(100% - 56px), calc(100% - 56px) 100%, 0 100%);
+    animation: opt2-pull 700ms cubic-bezier(0.2, 0, 0, 1) 2050ms both;
   }
+}
+
+@media (max-width: 899px) {
+  .opt2-card {
+    animation: opt2-enter 520ms cubic-bezier(0.2, 0, 0, 1) 650ms both;
+  }
+}
+
+@keyframes opt2-draw {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes opt2-up {
+  from { clip-path: inset(100% 0 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+@keyframes opt2-pull {
+  from { transform: translateX(calc(100% + 32px)); }
+  to { transform: none; }
+}
+
+@keyframes opt2-enter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes opt2-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes opt2-out {
+  to { opacity: 0; visibility: hidden; }
 }
 
 @keyframes opt2-load {
   from { transform: translateX(-100%); }
   to { transform: translateX(250%); }
+}
+
+@keyframes opt2-trace {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes opt2-flood {
+  from { clip-path: inset(100% 0 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+@keyframes opt2-lift {
+  from { opacity: 0; transform: translateY(90px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes opt2-move {
+  from { transform: translate(482px, 280px) scale(1.7); }
+  to { transform: translate(200px, 302px) scale(0.66); }
+}
+
+@keyframes opt2-reveal {
+  from { clip-path: inset(0 100% 0 0); opacity: 0; }
+  1% { opacity: 1; }
+  to { clip-path: inset(0 0 0 0); opacity: 1; }
+}
+
+@keyframes opt2-show {
+  to { visibility: visible; }
+}
+
+.opt2-lim {
+  transform-origin: 0 50%;
+  transform-box: fill-box;
+  animation: opt2-draw 700ms cubic-bezier(0.2, 0, 0, 1) 2300ms both;
+}
+
+.opt2-e1 {
+  animation: opt2-up 550ms cubic-bezier(0.2, 0, 0, 1) 2550ms both;
+}
+
+.opt2-e2 {
+  animation: opt2-up 550ms cubic-bezier(0.2, 0, 0, 1) 2650ms both;
+}
+
+.opt2-zip {
+  animation: opt2-up 550ms cubic-bezier(0.7, 0, 0.2, 1) 2750ms both;
+}
+
+.opt2-mv {
+  transform: translate(200px, 302px) scale(0.66);
+  animation: opt2-move 750ms cubic-bezier(0.7, 0, 0.2, 1) 1900ms both;
+}
+
+.opt2-echo {
+  animation: opt2-lift 700ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.opt2-drop {
+  animation: opt2-out 450ms linear 1850ms forwards;
+}
+
+.opt2-fill {
+  animation: opt2-flood 700ms cubic-bezier(0.7, 0, 0.2, 1) 850ms both;
+}
+
+.opt2-tr {
+  stroke-dasharray: 1;
+  animation:
+    opt2-trace 900ms cubic-bezier(0.5, 0, 0.2, 1) both,
+    opt2-out 400ms linear 1600ms forwards;
+}
+
+.opt2-ise {
+  animation: opt2-reveal 700ms cubic-bezier(0.2, 0, 0, 1) 2500ms both;
+}
+
+.opt2-slog {
+  animation: opt2-enter 500ms cubic-bezier(0.2, 0, 0, 1) 3000ms both;
+}
+
+.opt2-sg {
+  animation: opt2-enter 600ms cubic-bezier(0.2, 0, 0, 1) 3300ms both;
+}
+
+.opt2-late {
+  animation: opt2-fade 300ms linear 2900ms both;
+}
+
+.opt2-mob-slash {
+  animation: opt2-up 600ms cubic-bezier(0.7, 0, 0.2, 1) 900ms both;
+}
+
+.opt2-mob-ise {
+  animation: opt2-reveal 650ms cubic-bezier(0.2, 0, 0, 1) 1300ms both;
+}
+
+.opt2-mob-slog {
+  animation: opt2-enter 450ms cubic-bezier(0.2, 0, 0, 1) 1700ms both;
+}
+
+.opt2-mob-sg {
+  animation: opt2-enter 500ms cubic-bezier(0.2, 0, 0, 1) 1950ms both;
+}
+
+@media (min-width: 900px) {
+  .opt2-in {
+    animation: opt2-enter 340ms cubic-bezier(0, 0, 0.2, 1) 2600ms both;
+  }
+  .opt2-in-1 { animation-delay: 2600ms; }
+  .opt2-in-2 { animation-delay: 2660ms; }
+  .opt2-in-3 { animation-delay: 2720ms; }
+  .opt2-in-4 { animation-delay: 2840ms; }
+  .opt2-in-5 { animation-delay: 2900ms; }
+  .opt2-in-6 { animation-delay: 2940ms; }
+}
+
+@media (max-width: 899px) {
+  .opt2-in {
+    animation: opt2-enter 380ms cubic-bezier(0, 0, 0.2, 1) 950ms both;
+  }
+  .opt2-in-1 { animation-delay: 950ms; }
+  .opt2-in-2 { animation-delay: 1010ms; }
+  .opt2-in-3 { animation-delay: 1070ms; }
+  .opt2-in-4 { animation-delay: 1150ms; }
+  .opt2-in-5 { animation-delay: 1210ms; }
+  .opt2-in-6 { animation-delay: 1250ms; }
+}
+
+.opt2-spot {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 300ms ease;
+  -webkit-mask-image: radial-gradient(260px circle at var(--x, 0px) var(--y, 0px), #000 0, transparent 100%);
+  mask-image: radial-gradient(260px circle at var(--x, 0px) var(--y, 0px), #000 0, transparent 100%);
+  animation: opt2-show 1ms linear 3200ms forwards;
+}
+
+.opt2-stage:hover .opt2-spot {
+  opacity: 1;
+}
+
+.opt2-eye:focus-visible {
+  outline: 2px solid #7a66f0;
+  outline-offset: 2px;
 }
 
 .opt2-field {
