@@ -361,6 +361,40 @@ describe('ExamAttemptsService', () => {
       expect(res.attemptId).toBe(existingAttemptDoc._id.toHexString());
     });
 
+    it('resumes only the same homework when the test and part are already active', async () => {
+      const assignmentId = new Types.ObjectId();
+      const saId = new Types.ObjectId();
+      studentAssignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: saId, assignmentId, studentId, attemptsCount: 0,
+          status: StudentAssignmentStatus.IN_PROGRESS,
+        }),
+      });
+      assignmentModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: assignmentId, examTestId: testId, status: 'published',
+          requiredScope: ExamMode.PART, requiredPartId: part1Id.toHexString(),
+          openAt: new Date(Date.now() - 3600000),
+          deadlineAt: new Date(Date.now() + 3600000),
+        }),
+      });
+      const dto = {
+        testId: testId.toHexString(), studentAssignmentId: saId.toHexString(),
+        mode: ExamMode.PART, partId: part1Id.toHexString(),
+      };
+      const active = {
+        ...dto, _id: new Types.ObjectId(), studentId, testId, studentAssignmentId: saId,
+        skill: ExamSkill.READING, status: AttemptStatus.IN_PROGRESS,
+        startedAt: new Date(), expiresAt: new Date(Date.now() + 600000),
+        scopeQuestionIds: ['1'], savedAnswers: new Map(),
+      };
+      examAttemptModel.findOne.mockReturnValue({ exec: jest.fn().mockResolvedValue(active) });
+      const resumed = await service.createAttempt(dto, student);
+      expect(resumed.attemptId).toBe(active._id.toHexString());
+      active.studentAssignmentId = new Types.ObjectId();
+      await expect(service.createAttempt(dto, student)).rejects.toThrow(ConflictException);
+    });
+
     it('rejects createAttempt when assignment allowRetake is false and sa.attemptsCount >= 1', async () => {
       const assignmentId = new Types.ObjectId();
       const saId = new Types.ObjectId();

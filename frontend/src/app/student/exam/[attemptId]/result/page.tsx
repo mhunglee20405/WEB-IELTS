@@ -296,14 +296,12 @@ export default function StudentExamResultPage() {
   const practiceDetailHref = result
     ? `/student/practice/${encodeURIComponent(result.testId)}`
     : "/student/practice";
-  const assignmentHref = result?.studentAssignmentId
-    ? `/student/assignments/${encodeURIComponent(result.studentAssignmentId)}`
-    : null;
+  const assignmentHref = result?.studentAssignmentId ? "/student/assignments" : null;
   const extensionHref = result?.studentAssignmentId
     ? `/student/extensions?studentAssignmentId=${encodeURIComponent(result.studentAssignmentId)}`
     : null;
   const retakeHref = result?.studentAssignmentId
-    ? `${practiceDetailHref}?mode=${encodeURIComponent(result.mode)}${result.partId ? `&partId=${encodeURIComponent(result.partId)}` : ""}&studentAssignmentId=${encodeURIComponent(result.studentAssignmentId)}`
+    ? `/student/assignments/${encodeURIComponent(result.studentAssignmentId)}`
     : practiceDetailHref;
 
   const reviewInRoomHref = result?.answerReviewAvailable

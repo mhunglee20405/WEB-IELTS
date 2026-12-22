@@ -384,8 +384,8 @@ export default function AdminAuditPage() {
               />
             }
           >
-            <MetaTag variant="neutral">
-              <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden={true} />
+            <MetaTag variant="neutral" className="whitespace-normal">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" aria-hidden={true} />
               Chỉ Quản trị viên có quyền hoàn tác điểm phạt
             </MetaTag>
           </Toolbar>

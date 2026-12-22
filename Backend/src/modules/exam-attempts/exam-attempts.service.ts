@@ -1066,6 +1066,9 @@ export class ExamAttemptsService {
       status: AttemptStatus.IN_PROGRESS,
     };
 
+    const matchesHomework = (attempt: ExamAttemptDocument) =>
+      Boolean(linkedStudentAssignment && attempt.studentAssignmentId &&
+        extractObjectId(attempt.studentAssignmentId) === extractObjectId(linkedStudentAssignment._id));
     const existingActive = await this.examAttemptModel.findOne(activeFilter).exec();
     if (existingActive) {
       await this.restoreUntimedWindow(existingActive, test);
@@ -1096,6 +1099,8 @@ export class ExamAttemptsService {
             throw new BadRequestException('Maximum attempts reached for this assignment');
           }
         }
+      } else if (matchesHomework(existingActive)) {
+        return this.formatAttemptResponse(existingActive, test, linkedAssignment);
       } else {
         throw new ConflictException({
           statusCode: 409,
@@ -1250,7 +1255,9 @@ export class ExamAttemptsService {
           }
         }
         const duplicateActive = await this.examAttemptModel.findOne(activeFilter).exec();
-        if (duplicateActive) {
+        if (duplicateActive && (linkedStudentAssignment
+          ? matchesHomework(duplicateActive)
+          : !duplicateActive.studentAssignmentId && !duplicateActive.mockExamSessionId)) {
           return this.formatAttemptResponse(duplicateActive, test, linkedAssignment);
         }
         throw new ConflictException({

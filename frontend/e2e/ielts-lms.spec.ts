@@ -22,7 +22,7 @@ async function logoutViaUi(page: Page) {
 }
 
 async function assertNoHorizontalOverflow(page: Page) {
-  // Portal pages scroll inside main. The document itself has overflow hidden.
+  // Check the content area too, since the document clips horizontal overflow.
   const overflow = await page.evaluate(() =>
     Array.from(document.querySelectorAll("html, main#main-content")).map((element) => ({
       region: element.tagName,
@@ -74,6 +74,31 @@ async function assertZeroAxeViolations(page: Page, contextLabel: string) {
 }
 
 test.describe("IELTS LMS Frontend End-to-End Verification", () => {
+  test("opens assigned CBT in one click and resumes the same attempt", async ({ page }) => {
+    await loginAs(page, "teacher@ielts.vn", /\/teacher\/dashboard/);
+    await page.goto("/teacher/assignments/new");
+    await page.getByRole("group", { name: /Chọn khóa học/i }).getByRole("checkbox").first().check();
+    await page.getByLabel(/Chọn đề đã xuất bản/i).selectOption("exam-read-full-01");
+    await page.getByRole("radio", { name: /1 Part cụ thể/i }).check();
+    await page.getByLabel(/Chọn Passage bắt buộc/i).selectOption("part-r1-p2");
+    await page.getByRole("button", { name: /Xác nhận giao bài/i }).click();
+    await expect(page).toHaveURL(/\/teacher\/assignments\/asg-/);
+    const id = new URL(page.url()).pathname.split("/")[3];
+    await logoutViaUi(page);
+    await submitLoginForm(page, "student@ielts.vn", /\/student\/dashboard/);
+    await page.locator('aside a[href="/student/assignments"]').click();
+    const action = page.locator(`main a[href^="/student/assignments/sa-${id}-"]`).first();
+    await action.click();
+    await expect(page).toHaveURL(/\/student\/exam\/[^/]+$/);
+    await expect(page.getByTestId("exam-timer")).toBeVisible();
+    const room = page.url();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/student\/assignments$/);
+    await action.click();
+    await expect(page).toHaveURL(room);
+    await expect(page.getByTestId("exam-timer")).toBeVisible();
+  });
+
   test("fits dashboards, calendars, profile and assignment form inside mobile content", async ({ page }) => {
     for (const role of ["student", "teacher"]) {
       await loginAs(page, role + "@ielts.vn", new RegExp("/" + role + "/dashboard"));
@@ -380,6 +405,10 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     // Switch back to Admin Audit -> reverse active penalty pen-01
     await page.getByRole("navigation", { name: "Chuyển cổng vai trò" }).getByRole("link", { name: "Quản trị viên" }).click();
     await page.goto("/admin/audit");
+    await expect(page.getByText("Chỉ Quản trị viên có quyền hoàn tác điểm phạt")).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 844 });
+    await assertNoHorizontalOverflow(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
     await assertZeroAxeViolations(page, "/admin/audit");
     await page.getByRole("button", { name: /Hoàn tác phạt/i }).first().click();
     const reverseModal = page.getByRole("dialog", { name: /Hoàn tác điểm phạt/i });

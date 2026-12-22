@@ -565,7 +565,7 @@ export default function StudentAssignmentTranslationPage() {
         subtitle="Đọc song song đoạn văn gốc bên trái và hoàn thiện bản dịch tiếng Việt bên phải."
         actions={
           <Link
-            href={`/student/assignments/${studentAssignmentId}`}
+            href="/student/assignments"
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-none border border-[var(--border-input)] bg-[var(--surface-card)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-muted)]"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden={true} />

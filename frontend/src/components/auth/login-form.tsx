@@ -99,18 +99,8 @@ export function LoginForm() {
   const handleLoginSubmit = async (values: LoginValues) => {
     setServerError(null);
     try {
-      const signedInUser = await login(values);
+      await login(values);
       setLoginSuccess(true);
-      const safeNext = sanitizeNextPath(nextParam, signedInUser.roles);
-      if (signedInUser.mustChangePassword) {
-        const changePwHref =
-          safeNext && safeNext !== "/change-password"
-            ? `/change-password?next=${encodeURIComponent(safeNext)}`
-            : "/change-password";
-        router.replace(changePwHref);
-        return;
-      }
-      router.replace(safeNext ?? getDefaultHomeForUser(signedInUser.roles));
     } catch (error) {
       const apiErr = error instanceof ApiError ? error : null;
       const friendly =

@@ -15,8 +15,8 @@ import {
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/components/auth/auth-provider";
 import {
@@ -33,7 +33,7 @@ import {
   StatusBadge,
 } from "@/components/ui";
 import { createIdempotencyKey } from "@/lib/api/client";
-import { assignmentsApi, studentAssignmentsApi } from "@/lib/api/endpoints";
+import { assignmentsApi, examAttemptsApi, studentAssignmentsApi } from "@/lib/api/endpoints";
 import { ApiError, getFriendlyErrorMessage } from "@/lib/api/error";
 import { studentKeys } from "@/lib/api/query-keys";
 import {
@@ -331,26 +331,6 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
         </div>
       </div>
 
-      {detail.examTestId && canAttempt ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-sm">
-          <div>
-            <p className="font-bold text-blue-950">
-              Bài tập sử dụng Phòng thi IELTS v2 (
-              {detail.requiredScope === "PART" ? "Phạm vi: 1 Part chỉ định" : "Phạm vi: Full Test"})
-            </p>
-            <p className="text-xs text-blue-900">
-              Mở bài trong giao diện CBT để có đồng hồ server, tự động lưu nháp và chấm 15 dạng câu hỏi IELTS.
-            </p>
-          </div>
-          <Link
-            href={`/student/practice/${encodeURIComponent(detail.examTestId)}?mode=${detail.requiredScope ?? "FULL"}${detail.requiredPartId ? `&partId=${encodeURIComponent(detail.requiredPartId)}` : ""}&studentAssignmentId=${encodeURIComponent(detail.studentAssignmentId)}`}
-            className="inline-flex min-h-10 items-center rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-          >
-            Mở Phòng thi CBT
-          </Link>
-        </div>
-      ) : null}
-
       {latestResult ? (
         <section
           aria-live="polite"
@@ -557,6 +537,53 @@ function ExerciseRunner({ detail, userId, submissions }: ExerciseRunnerProps) {
   );
 }
 
+function AssignmentExamEntry({ detail, testId }: { detail: StudentAssignmentDetail; testId: string }) {
+  const router = useRouter();
+  const started = useRef(false);
+  const { mutate, error, data } = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      const mode = detail.requiredScope ?? "FULL";
+      const attempt = await examAttemptsApi.start({
+        testId,
+        mode,
+        partId: mode === "PART" ? detail.requiredPartId : null,
+        studentAssignmentId: detail.studentAssignmentId,
+      });
+      if (attempt.studentAssignmentId !== detail.studentAssignmentId) {
+        throw new ApiError({
+          statusCode: 409,
+          code: "ATTEMPT_ALREADY_IN_PROGRESS",
+          message: "Bạn đang làm đề này trong một lượt khác.",
+        });
+      }
+      return attempt;
+    },
+  });
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    mutate();
+  }, [mutate]);
+
+  useEffect(() => {
+    if (data) router.replace(`/student/exam/${encodeURIComponent(data.attemptId)}`);
+  }, [data, router]);
+
+  if (!error) return <p role="status">Đang vào phòng thi CBT…</p>;
+
+  return (
+    <div className="space-y-4">
+      <p role="alert">{getFriendlyErrorMessage(error)}</p>
+      <div className="flex gap-4">
+        <button type="button" onClick={() => mutate()}>Thử lại</button>
+        <Link href="/student/assignments">Quay lại danh sách</Link>
+      </div>
+    </div>
+  );
+}
+
 export default function StudentAssignmentWorkspacePage() {
   const params = useParams<{ studentAssignmentId: string }>();
   const studentAssignmentId = params.studentAssignmentId;
@@ -585,11 +612,23 @@ export default function StudentAssignmentWorkspacePage() {
     enabled: isNotOpenError,
   });
 
+  const detail = detailQuery.data;
+  const enterExam = detail?.examTestId && canAttemptAssignment(detail, nowMs);
   const submissionsQuery = useQuery({
     queryKey: studentKeys.assignmentSubmissions(studentAssignmentId),
     queryFn: () => studentAssignmentsApi.listSubmissions(studentAssignmentId),
-    enabled: Boolean(detailQuery.data),
+    enabled: Boolean(detail) && !enterExam,
   });
+
+  if (enterExam && detail?.examTestId && !detailQuery.isError) {
+    return (
+      <AssignmentExamEntry
+        key={detail.studentAssignmentId}
+        detail={detail}
+        testId={detail.examTestId}
+      />
+    );
+  }
 
   const previewSummary = listFallbackQuery.data?.items.find(
     (item) => item.studentAssignmentId === studentAssignmentId,

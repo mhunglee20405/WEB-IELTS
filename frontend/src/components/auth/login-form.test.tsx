@@ -21,6 +21,13 @@ let mockAuthState: AuthContextValue = {
   refreshUser: vi.fn(),
 };
 
+function mockSuccessfulLogin(account: NonNullable<AuthContextValue["user"]>) {
+  mockLogin.mockImplementationOnce(async () => {
+    mockAuthState = { ...mockAuthState, status: "authenticated", user: account };
+    return account;
+  });
+}
+
 function renderWithClient(ui: ReactElement) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -138,7 +145,7 @@ describe("LoginForm", () => {
   it("redirects teacher after successful login and respects safe next target", async () => {
     const user = userEvent.setup();
     mockNextQuery = "/teacher/courses/crs-01";
-    mockLogin.mockResolvedValueOnce({
+    mockSuccessfulLogin({
       id: "tch-01",
       email: "teacher@ielts.vn",
       fullName: "Lê Mạnh Hùng",
@@ -156,6 +163,7 @@ describe("LoginForm", () => {
     await waitFor(() => {
       expect(mockReplace).toHaveBeenCalledWith("/teacher/courses/crs-01");
     });
+    expect(mockReplace).toHaveBeenCalledTimes(1);
   });
 
   it("renders a clean login form without forgot password links", () => {
@@ -182,7 +190,7 @@ describe("LoginForm", () => {
 
   it("transitions to Option 2 success state ('Chào mừng bạn' / 'Đang mở lớp học của bạn…') upon successful login", async () => {
     const user = userEvent.setup();
-    mockLogin.mockResolvedValueOnce({
+    mockSuccessfulLogin({
       id: "stu-01",
       email: "student@ielts.vn",
       fullName: "Nguyễn Văn A",

@@ -13,11 +13,12 @@ import { ReadingExamView } from "./reading-exam-view";
 import type { ExamAnswerValue, ExamPartPublic } from "@/lib/api/types";
 import { extractContextSentence, splitSentenceByWord } from "@/lib/exam/vocab-context";
 
+const mockReplace = vi.fn();
 let mockParams: Record<string, string> = {};
 
 vi.mock("next/navigation", () => ({
   useParams: () => mockParams,
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: mockReplace, refresh: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -95,6 +96,7 @@ const SAMPLE_READING_PARTS: ExamPartPublic[] = [
 describe("Contextual Vocabulary Notebook — Context Extraction, Reading Modes & Student Page", () => {
   beforeEach(() => {
     resetMockStore();
+    mockReplace.mockClear();
     mockParams = {};
   });
   it("extracts exact sentence containing selected text while preserving decimals and abbreviations", () => {
@@ -218,9 +220,22 @@ describe("Contextual Vocabulary Notebook — Context Extraction, Reading Modes &
     const hwSa = listRes.items.find((i) => i.title === "Homework Reading Passage 1");
     expect(hwSa).toBeDefined();
 
-    // Opening Assignment Workspace shows Sổ từ vựng button & seeded PassageVocab for part-r1-p1
     mockParams = { studentAssignmentId: hwSa!.studentAssignmentId };
     const { unmount: unmountAsg } = renderWithQuery(<StudentAssignmentWorkspacePage />);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith(expect.stringMatching(/^\/student\/exam\//)));
+    expect(screen.queryByText(/Tiến độ trả lời|Mở Phòng thi CBT/i)).not.toBeInTheDocument();
+    unmountAsg();
+    const attemptId = mockReplace.mock.calls[0]![0].split("/").pop();
+    expect(await examAttemptsApi.getById(attemptId)).toMatchObject({
+      studentAssignmentId: hwSa!.studentAssignmentId, mode: "PART", partId: "part-r1-p1",
+    });
+    mockReplace.mockClear();
+    const resumed = renderWithQuery(<StudentAssignmentWorkspacePage />);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith(`/student/exam/${attemptId}`));
+    resumed.unmount();
+
+    mockParams = { attemptId };
+    const { unmount: unmountCbtHw } = renderWithQuery(<StudentExamAttemptPage />);
     const vocabBtn = await screen.findByTestId("reading-vocab-drawer-btn");
     expect(vocabBtn).toBeInTheDocument();
 
@@ -229,18 +244,6 @@ describe("Contextual Vocabulary Notebook — Context Extraction, Reading Modes &
     expect(
       await within(drawer).findByText(/vi khí hậu \(khí hậu cục bộ trong khu vực nhỏ\)/i),
     ).toBeInTheDocument();
-    unmountAsg();
-
-    // Opening CBT Exam Attempt linked to normal homework assignment enables Sổ từ vựng while IN_PROGRESS
-    const cbtHwAttempt = await examAttemptsApi.start({
-      testId: "exam-read-full-01",
-      mode: "PART",
-      partId: "part-r1-p1",
-      studentAssignmentId: hwSa!.studentAssignmentId,
-    });
-    mockParams = { attemptId: cbtHwAttempt.attemptId };
-    const { unmount: unmountCbtHw } = renderWithQuery(<StudentExamAttemptPage />);
-    expect(await screen.findByTestId("reading-vocab-drawer-btn")).toBeInTheDocument();
     unmountCbtHw();
 
     // 2. Strict timed exam assignment hides Sổ từ vựng during active doing, while Translation screen allows it
@@ -252,8 +255,7 @@ describe("Contextual Vocabulary Notebook — Context Extraction, Reading Modes &
       assignedDate: todayIso,
       openAt: new Date(Date.now() - 60_000).toISOString(),
       dueAt: new Date(Date.now() + 86_400_000).toISOString(),
-      requiredScope: "PART",
-      requiredPartId: "part-r1-p1",
+      requiredScope: "FULL",
       allowRetake: false,
       strictExamMode: true,
     });
@@ -262,8 +264,17 @@ describe("Contextual Vocabulary Notebook — Context Extraction, Reading Modes &
     expect(strictSa).toBeDefined();
 
     mockParams = { studentAssignmentId: strictSa!.studentAssignmentId };
-    const { unmount: unmountStrict } = renderWithQuery(<StudentAssignmentWorkspacePage />);
-    expect(await screen.findByText(/Tiến độ trả lời/i)).toBeInTheDocument();
+    mockReplace.mockClear();
+    const strictEntry = renderWithQuery(<StudentAssignmentWorkspacePage />);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith(expect.stringMatching(/^\/student\/exam\//)));
+    strictEntry.unmount();
+    const strictId = mockReplace.mock.calls[0]![0].split("/").pop();
+    expect(await examAttemptsApi.getById(strictId)).toMatchObject({
+      studentAssignmentId: strictSa!.studentAssignmentId, mode: "FULL", partId: null,
+    });
+    mockParams = { attemptId: strictId };
+    const { unmount: unmountStrict } = renderWithQuery(<StudentExamAttemptPage />);
+    await screen.findByTestId("exam-timer");
     expect(screen.queryByTestId("reading-vocab-drawer-btn")).not.toBeInTheDocument();
     unmountStrict();
 
