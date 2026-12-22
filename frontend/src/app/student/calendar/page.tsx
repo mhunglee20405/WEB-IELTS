@@ -742,7 +742,7 @@ export default function StudentCalendarPage() {
         loadingLabel="Đang tải lịch học..."
       >
         <TabPanel idPrefix={tabsPrefix} value="week" activeValue={mode} className="space-y-6">
-          <div className="grid gap-3 md:grid-cols-7">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-7">
             {weekRange.dateKeys.map((dateKey, idx) => {
               const dayEvents = eventsByDate.get(dateKey) ?? [];
               const isToday = dateKey === todayKey;

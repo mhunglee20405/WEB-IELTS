@@ -10,7 +10,6 @@ import {
   useSyncExternalStore,
   type MouseEvent,
   type ReactNode,
-  type UIEvent,
 } from "react";
 import Link from "next/link";
 import { X } from "lucide-react";
@@ -87,10 +86,11 @@ function writeSidebarCollapsed(next: boolean): void {
 
 /**
  * RISE IELTS 4.0 App Shell architecture:
- * 1. Root: `h-screen w-screen overflow-hidden flex flex-row`.
- * 2. Full-height theme-aware Left Sidebar (`w-[232px]` <-> `w-16` icon rail, Ctrl+B)
- *    with `<RiseLogo tone="white" />` header and chamfered 2-letter monogram user footer.
- * 3. Right column: In-main Topbar (`max-w-[1640px]`) + Exclusive Scroll Container `<main id="main-content">`.
+ * 1. Standard document-scrolling website layout (`min-h-dvh flex flex-col`).
+ * 2. Sticky full-height Left Sidebar (`w-[232px]` <-> `w-16` icon rail, Ctrl+B)
+ *    beside the right-hand Topbar + flowing `<main id="main-content">`.
+ * 3. Full-width `<Footer />` placed below the `min-h-dvh` workspace row so users
+ *    scroll naturally to the bottom of the page to reveal it.
  */
 export function AppShell({
   brandLabel = "RISE IELTS",
@@ -185,15 +185,20 @@ export function AppShell({
     }
   };
 
-  const handleMainScroll = useCallback((event: UIEvent<HTMLElement>) => {
-    const nextScrolled = event.currentTarget.scrollTop > 6;
-    setMainScrolled((prev) => (prev === nextScrolled ? prev : nextScrolled));
+  useEffect(() => {
+    const handleWindowScroll = () => {
+      const nextScrolled = window.scrollY > 6;
+      setMainScrolled((prev) => (prev === nextScrolled ? prev : nextScrolled));
+    };
+    handleWindowScroll();
+    window.addEventListener("scroll", handleWindowScroll, { passive: true });
+    return () => window.removeEventListener("scroll", handleWindowScroll);
   }, []);
 
   const drawerMonogram = getInitialsMonogram(userName);
 
   return (
-    <div className="rise-app-shell relative flex h-screen w-screen flex-row overflow-hidden bg-[var(--surface-page)] text-[var(--text-primary)]">
+    <div className="rise-app-shell relative flex min-h-dvh w-full flex-col bg-[var(--surface-page)] text-[var(--text-primary)]">
       {/* Top Route Transition Sweep Bar */}
       <div
         key={`route-sweep-${pathname}`}
@@ -206,57 +211,59 @@ export function AppShell({
         Bỏ qua đến nội dung chính
       </a>
 
-      {/* Full-height Desktop Collapsible Left Sidebar (232px) */}
-      <Sidebar
-        brandLabel={brandLabel}
-        navItems={navItems}
-        pathname={pathname}
-        userName={userName}
-        roleLabel={roleLabel}
-        profileHref={profileHref}
-        footerActions={sidebarFooterActions}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={toggleSidebarCollapsed}
-      />
-
-      {/* Right-hand Main Column: In-Main Topbar + Exclusive vertical scroll area */}
-      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
-        <Header
+      {/* Workspace row (at least 100dvh tall so Footer sits naturally below the fold) */}
+      <div className="flex min-h-dvh w-full flex-1 flex-row">
+        {/* Sticky Full-Height Desktop Collapsible Left Sidebar (232px) */}
+        <Sidebar
           brandLabel={brandLabel}
-          roleLabel={roleLabel}
-          userName={userName}
           navItems={navItems}
           pathname={pathname}
-          unreadNotificationsCount={unreadNotificationsCount}
-          notificationsHref={notificationsHref}
-          headerActions={headerActions}
-          onOpenDrawer={() => setDrawerOpen(true)}
-          drawerOpen={drawerOpen}
-          drawerId={drawerId}
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={toggleSidebarCollapsed}
-          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-          scrolled={mainScrolled}
+          userName={userName}
+          roleLabel={roleLabel}
+          profileHref={profileHref}
+          footerActions={sidebarFooterActions}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={toggleSidebarCollapsed}
         />
 
-        <main
-          id="main-content"
-          tabIndex={-1}
-          onScroll={handleMainScroll}
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth"
-        >
-          {/* Inner content capped at 1640px matching Topbar edges */}
-          <div
-            key={pathname}
-            className="lms-page-enter mx-auto w-full max-w-[1640px] flex-1 px-4 py-5 md:px-6 md:py-6 lg:px-8 lg:py-6"
-          >
-            {children}
-          </div>
+        {/* Right-hand Main Column: Sticky Topbar + Standard Document-Flow Content */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <Header
+            brandLabel={brandLabel}
+            roleLabel={roleLabel}
+            userName={userName}
+            navItems={navItems}
+            pathname={pathname}
+            unreadNotificationsCount={unreadNotificationsCount}
+            notificationsHref={notificationsHref}
+            headerActions={headerActions}
+            onOpenDrawer={() => setDrawerOpen(true)}
+            drawerOpen={drawerOpen}
+            drawerId={drawerId}
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={toggleSidebarCollapsed}
+            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+            scrolled={mainScrolled}
+          />
 
-          {/* Contextual Footer */}
-          {showFooter ? <Footer /> : null}
-        </main>
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className="flex min-w-0 flex-1 flex-col"
+          >
+            {/* Inner content capped at 1640px matching Topbar edges */}
+            <div
+              key={pathname}
+              className="lms-page-enter mx-auto w-full max-w-[1640px] flex-1 px-4 py-5 md:px-6 md:py-6 lg:px-8 lg:py-6"
+            >
+              {children}
+            </div>
+          </main>
+        </div>
       </div>
+
+      {/* Full-Width Website Footer at the very bottom of the document */}
+      {showFooter ? <Footer /> : null}
 
       {/* Ctrl+K Quick Navigation Command Palette */}
       <CommandPalette

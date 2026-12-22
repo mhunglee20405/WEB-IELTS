@@ -43,10 +43,13 @@ describe("LMS Layout Architecture & Responsive App Shell", () => {
       </AppShell>,
     );
 
+    const main = screen.getByRole("main");
+    const footer = screen.getByRole("contentinfo");
     expect(screen.getByRole("banner")).toBeInTheDocument();
-    expect(screen.getByRole("main")).toHaveAttribute("id", "main-content");
+    expect(main).toHaveAttribute("id", "main-content");
     expect(screen.getByTestId("page-content")).toBeInTheDocument();
-    expect(screen.getByRole("contentinfo")).toBeInTheDocument();
+    expect(footer).toBeInTheDocument();
+    expect(main.contains(footer)).toBe(false);
     expect(
       screen.getByText(/© 2026 RISE IELTS/i),
     ).toBeInTheDocument();

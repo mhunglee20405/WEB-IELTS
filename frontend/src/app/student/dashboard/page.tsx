@@ -156,7 +156,7 @@ export default function StudentDashboardPage() {
         {data ? (
           <div className="space-y-6">
             {/* Row 1: Dark Hero Card + StudyStreakHeatmapCard */}
-            <div className="grid gap-5 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <section
                 aria-label="Tổng quan hôm nay"
                 className="rise-chamfer-32 relative flex flex-col justify-between gap-6 overflow-hidden rounded-none bg-[var(--night-card)] p-6 text-white sm:p-8"
@@ -306,7 +306,7 @@ export default function StudentDashboardPage() {
             ) : null}
 
             {/* Row 2: Việc cần làm + Dark Buổi học tiếp theo */}
-            <div className="grid gap-5 lg:grid-cols-12">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
               <section
                 aria-labelledby="today-exercises-heading"
                 className="rise-chamfer-16 flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)] lg:col-span-7"
@@ -503,7 +503,7 @@ export default function StudentDashboardPage() {
             </div>
 
             {/* Row 3: Kết quả gần đây + Lộ trình đến band */}
-            <div className="grid gap-5 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <section
                 aria-labelledby="recent-scores-heading"
                 className="rise-chamfer-16 flex flex-col gap-4 rounded-none border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 text-[var(--text-primary)]"

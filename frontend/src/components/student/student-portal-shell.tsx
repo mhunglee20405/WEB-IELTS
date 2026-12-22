@@ -26,8 +26,8 @@ export function StudentPortalShell({ children }: { children: ReactNode }) {
 
   if (isFocusedExamSession) {
     return (
-      <div className="h-dvh overflow-y-auto print:h-auto print:overflow-visible">
-        {children}
+      <div className="flex min-h-dvh flex-col print:min-h-0">
+        <div className="min-h-dvh flex-1">{children}</div>
         <Footer />
       </div>
     );

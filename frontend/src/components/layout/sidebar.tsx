@@ -272,7 +272,7 @@ export function Sidebar({
     <aside
       data-collapsed={collapsed ? "true" : "false"}
       className={cn(
-        "group/sidebar hidden h-full shrink-0 flex-col overflow-x-hidden border-r border-white/10 bg-[var(--sidebar-bg)] text-white transition-[width,min-width,max-width] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none lg:flex",
+        "group/sidebar sticky top-0 hidden h-dvh shrink-0 self-start flex-col overflow-x-hidden border-r border-white/10 bg-[var(--sidebar-bg)] text-white transition-[width,min-width,max-width] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none lg:flex",
         collapsed
           ? "w-16 min-w-[4rem] max-w-[4rem]"
           : "w-[232px] min-w-[232px] max-w-[232px]",

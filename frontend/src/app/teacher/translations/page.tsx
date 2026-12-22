@@ -60,7 +60,7 @@ function BilingualSegmentsTable({
           {segments.length} đoạn
         </span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Bảng đối chiếu bài dịch">
         <table className="lms-table w-full min-w-[680px] table-fixed">
           <colgroup>
             <col className="w-[64px]" />
@@ -231,7 +231,7 @@ function TranslationReviewPane({
           </div>
         ) : null}
 
-        <div className="grid gap-5 lg:grid-cols-[minmax(240px,300px)_1fr] lg:items-start">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(240px,300px)_minmax(0,1fr)] xl:items-start">
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium text-[var(--text-primary)]">
               Kết luận chấm bài
@@ -442,7 +442,7 @@ function PassageTranslationReviewPane({
             {getFriendlyErrorMessage(reviewMutation.error)}
           </div>
         ) : null}
-        <div className="grid gap-5 lg:grid-cols-[240px_1fr] lg:items-start">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[240px_minmax(0,1fr)] xl:items-start">
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium text-[var(--text-primary)]">
               Kết luận chấm bài

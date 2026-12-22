@@ -408,7 +408,7 @@ export default function TeacherNewAssignmentPage() {
           ) : null}
 
           <div className="space-y-4">
-            <fieldset className="space-y-2">
+            <fieldset className="min-w-0 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <legend className="text-sm font-medium text-slate-900">
                   Chọn khóa học <span className="text-red-700">*</span>{" "}
@@ -448,7 +448,7 @@ export default function TeacherNewAssignmentPage() {
                   role="group"
                   aria-label="Chọn khóa học"
                   aria-describedby={fieldErrors.courseId ? "asg-course-err" : undefined}
-                  className="grid max-h-48 gap-2 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/60 p-2.5 sm:grid-cols-2"
+                  className="grid max-h-48 grid-cols-1 gap-2 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/60 p-2.5 sm:grid-cols-2"
                 >
                   {courses.map((course) => {
                     const checked = effectiveSelectedCourseIds.includes(course.id);

@@ -1510,7 +1510,7 @@ export default function TeacherCalendarPage() {
         loadingLabel="Đang tải lịch dạy..."
       >
         <TabPanel idPrefix={tabsPrefix} value="week" activeValue={mode} className="space-y-6">
-          <div className="grid gap-3 md:grid-cols-7">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-7">
             {weekRange.dateKeys.map((dateKey, idx) => {
               const dayLessons = showLessons ? lessonsByDate.get(dateKey) ?? [] : [];
               const dayAssignments = showAssignments
@@ -1650,8 +1650,8 @@ export default function TeacherCalendarPage() {
 
           <div
             className={cn(
-              "grid gap-6",
-              showLessons && showAssignments ? "lg:grid-cols-2" : "grid-cols-1",
+              "grid grid-cols-1 gap-6",
+              showLessons && showAssignments && "lg:grid-cols-2",
             )}
           >
             {showLessons ? (
@@ -1901,8 +1901,8 @@ export default function TeacherCalendarPage() {
 
           <div
             className={cn(
-              "grid gap-6",
-              showLessons && showAssignments ? "lg:grid-cols-2" : "grid-cols-1",
+              "grid grid-cols-1 gap-6",
+              showLessons && showAssignments && "lg:grid-cols-2",
             )}
           >
             {showLessons ? (

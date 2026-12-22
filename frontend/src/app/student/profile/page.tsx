@@ -466,11 +466,11 @@ export default function StudentProfilePage() {
         loadingLabel="Đang tải hồ sơ học viên..."
       >
         {profile ? (
-          <div className="grid items-stretch gap-5 lg:grid-cols-12">
+          <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
             <section aria-label="Thông tin học tập tổng hợp" className="lg:col-span-5">
               <article className="lms-card rounded-none h-full justify-between space-y-4 p-6">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <div className="rise-chamfer-8 flex h-11 w-11 shrink-0 items-center justify-center rounded-none bg-[var(--semantic-info-bg)] text-[var(--accent-primary)]">
                       <UserCircle2 className="h-6 w-6" aria-hidden={true} />
                     </div>

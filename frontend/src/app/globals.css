@@ -264,12 +264,18 @@ html.eye {
   box-sizing: border-box;
 }
 
-html,
+html {
+  min-height: 100%;
+  scrollbar-gutter: stable;
+  overflow-x: clip;
+  overflow-y: auto;
+}
+
 body {
-  height: 100%;
+  min-height: 100%;
   margin: 0;
   padding: 0;
-  overflow: hidden;
+  overflow-x: clip;
   font-family: var(--font-brand);
   font-size: 16px;
   line-height: 1.625;
@@ -1202,6 +1208,8 @@ html.eye .lms-toolbar .lms-tablist.m-has-ind .lms-tab[aria-selected="true"] {
 
 .rise-sidebar-nav.rise-nav-has-ind .rise-sidebar-link--active {
   background-color: transparent !important;
+  color: #ffffff;
+  transition: none;
 }
 
 /* Top route sweep animation on every route switch */
@@ -1966,7 +1974,7 @@ progress.lms-progress::-moz-progress-bar {
     background: white;
   }
 
-  .rise-app-shell > aside,
+  .rise-app-shell aside,
   .rise-app-shell header,
   .rise-app-shell dialog,
   [data-rise-logo]:not(.rise-print-header *) {

@@ -22,11 +22,16 @@ async function logoutViaUi(page: Page) {
 }
 
 async function assertNoHorizontalOverflow(page: Page) {
-  const overflow = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    clientWidth: document.documentElement.clientWidth,
-  }));
-  expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 1);
+  // Portal pages scroll inside main. The document itself has overflow hidden.
+  const overflow = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("html, main#main-content")).map((element) => ({
+      region: element.tagName,
+      extraWidth: element.scrollWidth - element.clientWidth,
+    })),
+  );
+  for (const { region, extraWidth } of overflow) {
+    expect(extraWidth, region + " on " + page.url()).toBeLessThanOrEqual(1);
+  }
 }
 
 async function getShellLayoutMetrics(page: Page) {
@@ -42,7 +47,7 @@ async function getShellLayoutMetrics(page: Page) {
     const activeStyle = activeNav ? window.getComputedStyle(activeNav) : null;
     return {
       viewportHeight: window.innerHeight,
-      htmlOverflow: htmlStyle.overflow,
+      htmlOverflowY: htmlStyle.overflowY,
       asideWidth: asideRect ? Math.round(asideRect.width) : 0,
       asideLeft: asideRect ? Math.round(asideRect.left) : -1,
       asideRight: asideRect ? Math.round(asideRect.right) : -1,
@@ -69,6 +74,25 @@ async function assertZeroAxeViolations(page: Page, contextLabel: string) {
 }
 
 test.describe("IELTS LMS Frontend End-to-End Verification", () => {
+  test("fits dashboards, calendars, profile and assignment form inside mobile content", async ({ page }) => {
+    for (const role of ["student", "teacher"]) {
+      await loginAs(page, role + "@ielts.vn", new RegExp("/" + role + "/dashboard"));
+      const paths = ["dashboard", "calendar", role === "student" ? "profile" : "assignments/new"];
+      for (const path of paths) {
+        if (path !== "dashboard") await page.goto("/" + role + "/" + path);
+        await expect(page.locator("main h1")).toBeVisible();
+        const loaded = path === "dashboard" ? ".rise-lockup" : path === "calendar" ? '[role="tabpanel"]:visible' : "form";
+        await expect(page.locator("main " + loaded).first()).toBeVisible();
+        for (const width of [390, 320]) {
+          await page.setViewportSize({ width, height: 844 });
+          await assertNoHorizontalOverflow(page);
+        }
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await logoutViaUi(page);
+    }
+  });
+
   test("enforces HTTP security headers, unauthenticated redirect, multi-role guard, keyboard navigation & Axe WCAG AA", async ({
     page,
   }) => {
@@ -268,7 +292,7 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     await assertZeroAxeViolations(page, "/teacher/dashboard");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     const dashboardLayoutMetrics = await getShellLayoutMetrics(page);
-    expect(dashboardLayoutMetrics.htmlOverflow).toBe("hidden");
+    expect(dashboardLayoutMetrics.htmlOverflowY).toBe("auto");
     expect(dashboardLayoutMetrics.asideLeft).toBe(0);
     expect(dashboardLayoutMetrics.asideWidth).toBe(232);
     expect(dashboardLayoutMetrics.asideBottom).toBeGreaterThanOrEqual(
@@ -276,6 +300,23 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     );
     await expect(page.getByRole("contentinfo")).toHaveCount(1);
     await expect(page.getByRole("contentinfo").getByRole("img", { name: "RISE IELTS" })).toHaveAttribute("src", "/brand/main-white.svg");
+    const footerMetrics = await page.evaluate(() => {
+      const main = document.querySelector("main#main-content");
+      const footer = document.querySelector('footer[role="contentinfo"]');
+      const rect = footer?.getBoundingClientRect();
+      return {
+        insideMain: Boolean(main && footer && main.contains(footer)),
+        left: rect ? Math.round(rect.left) : -1,
+        width: rect ? Math.round(rect.width) : 0,
+        top: rect ? Math.round(rect.top) : 0,
+        docClientWidth: document.body.clientWidth,
+        viewportHeight: window.innerHeight,
+      };
+    });
+    expect(footerMetrics.insideMain).toBe(false);
+    expect(footerMetrics.left).toBe(0);
+    expect(Math.abs(footerMetrics.width - footerMetrics.docClientWidth)).toBeLessThanOrEqual(1);
+    expect(footerMetrics.top).toBeGreaterThanOrEqual(footerMetrics.viewportHeight - 1);
 
     // Teacher courses UI/UX: fluid grid, standardized 224px full-viewport sidebar, zero horizontal shift vs tall pages & single-page pagination cleanup
     await page.goto("/teacher/courses");
@@ -302,6 +343,9 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     // Teacher grades submitted translation tr-06 & verify zero-px layout shift and identical active menu styling across routes
     await page.goto("/teacher/translations");
     await expect(page.getByLabel(/Nhận xét sửa lỗi từ vựng/i)).toBeVisible();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await assertNoHorizontalOverflow(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
     await assertZeroAxeViolations(page, "/teacher/translations");
     await assertNoHorizontalOverflow(page);
     const translationsLayoutMetrics = await getShellLayoutMetrics(page);
