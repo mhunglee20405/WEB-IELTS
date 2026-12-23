@@ -22,14 +22,30 @@ describe("Next.js 16 server-side route protection proxy", () => {
     vi.unstubAllEnvs();
   });
 
-  it("exports route matcher covering student, teacher, admin, change-password, and login", () => {
+  it("exports route matcher covering root, student, teacher, admin, change-password, and login", () => {
     expect(config.matcher).toEqual([
+      "/",
       "/student/:path*",
       "/teacher/:path*",
       "/admin/:path*",
       "/change-password",
       "/login",
     ]);
+  });
+
+  it("redirects unauthenticated root / requests straight to /login while letting authenticated / pass through", () => {
+    const anonRoot = proxy(createProxyRequest("/"));
+    expect(anonRoot.status).toBe(307);
+    expect(anonRoot.headers.get("location")).toBe("http://localhost:3000/login");
+
+    const authedRoot = proxy(
+      createProxyRequest("/", {
+        refresh_token: "rt-1",
+        web_ielts_role: "student",
+      }),
+    );
+    expect(authedRoot.status).toBe(200);
+    expect(authedRoot.headers.get("x-middleware-next")).toBe("1");
   });
 
   it("passes all routes through untouched when NEXT_PUBLIC_API_MODE is mock", () => {

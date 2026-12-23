@@ -35,6 +35,10 @@ export function proxy(request: NextRequest) {
   const hasAuthCookie = Boolean(refreshCookie || roles.length > 0);
 
   const { pathname, search } = request.nextUrl;
+  if (pathname === "/" && !hasAuthCookie) {
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+
   const portal = getPortalFromPathname(pathname);
   const isChangePassword =
     pathname === "/change-password" || pathname.startsWith("/change-password/");
@@ -61,6 +65,7 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
+    "/",
     "/student/:path*",
     "/teacher/:path*",
     "/admin/:path*",
