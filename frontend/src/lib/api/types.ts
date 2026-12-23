@@ -1471,6 +1471,7 @@ export interface ExamQuestionTypeBreakdown {
 }
 
 export interface ExamResultResponse {
+  submissionTrigger?: string | null;
   attemptId: string;
   testId: string;
   testTitle: string;

@@ -462,7 +462,7 @@ export default function TeacherMockExamsPage() {
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-3">
+                        <div className="flex min-w-0 flex-wrap items-center gap-3">
                           <div className="text-right">
                             <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
                               TB Band

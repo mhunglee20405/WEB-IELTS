@@ -404,6 +404,40 @@ describe('MockExamsService & Review Focus #5 (answersUnlockAt Fence)', () => {
     });
   });
 
+  it('keeps blank placement legs incomplete and retries only the expired leg', async () => {
+    sessionStore.push(wrapDoc(sessionStore, {
+      _id: placementSessionId, courseId, listeningTestId, readingTestId,
+      milestoneType: MockExamMilestoneType.PLACEMENT, status: MockExamSessionStatus.LIVE,
+    }));
+    const id = String(placementSessionId);
+    const start = () => service.startSession(id, studentA);
+    const submit = (attemptId: string, answers: Record<string, string>) =>
+      attemptsService.submitAttempt(attemptId, { answers }, studentA);
+    const first = await start();
+    await expect(submit(first.attempt.attemptId, {})).rejects.toMatchObject({ response: { code: 'PLACEMENT_BLANK' } });
+    expect(attemptStore[0].status).toBe(AttemptStatus.IN_PROGRESS);
+    attemptStore[0].expiresAt = new Date(Date.now() - 5000);
+    const retry = await start();
+    expect(retry.attempt.attemptId).not.toBe(first.attempt.attemptId);
+    expect(attemptStore[0].status).toBe(AttemptStatus.EXPIRED);
+    await submit(retry.attempt.attemptId, { '1': 'B' });
+    const reading = await service.advanceToReading(id, studentA);
+    await expect(submit(reading.attempt.attemptId, { '1': '  ' })).rejects.toMatchObject({ response: { code: 'PLACEMENT_BLANK' } });
+    attemptStore[2].expiresAt = new Date(Date.now() - 5000);
+    await expect(submit(reading.attempt.attemptId, { '1': 'A' })).rejects.toMatchObject({ response: { code: 'PLACEMENT_BLANK_EXPIRED' } });
+    await expect(attemptsService.getAttempt(reading.attempt.attemptId, studentA))
+      .rejects.toMatchObject({ response: { code: 'PLACEMENT_BLANK_EXPIRED' } });
+    await expect(submit(reading.attempt.attemptId, {}))
+      .rejects.toMatchObject({ response: { code: 'PLACEMENT_BLANK_EXPIRED' } });
+    expect(updateProfile).not.toHaveBeenCalled();
+    const resumed = await start();
+    expect(resumed.participation?.phase).toBe(MockExamPhase.READING);
+    expect(resumed.participation?.listeningAttemptId).toBe(retry.attempt.attemptId);
+    expect(resumed.attempt.attemptId).not.toBe(reading.attempt.attemptId);
+    await submit(resumed.attempt.attemptId, { '1': 'A' });
+    expect(updateProfile).toHaveBeenCalledTimes(1);
+  });
+
   it('runs full 90-min L (1800s) -> R (3600s) flow, computes listeningBand/readingBand/overallBand, resumes active leg, and throws 409 when resubmitting start after completion', async () => {
     sessionStore.push(
       wrapDoc(sessionStore, {

@@ -653,6 +653,40 @@ describe('ExamAttemptsService', () => {
   });
 
   describe('submitAttempt & 70% PASS Threshold', () => {
+    it.each([undefined, new Date(Date.now() + 3600_000)])('refuses timer requests before expiry (%s)', async expiresAt => {
+      const attempt = {
+        _id: new Types.ObjectId(), studentId, testId, status: AttemptStatus.IN_PROGRESS, expiresAt,
+      };
+      examAttemptModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(attempt) });
+      await expect(service.expireAttempt(String(attempt._id), student))
+        .rejects.toMatchObject({ response: { code: 'ATTEMPT_STILL_ACTIVE' } });
+      expect(examAttemptModel.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('checks server time down to the final millisecond and preserves the original trigger on retry', async () => {
+      jest.useFakeTimers();
+      try {
+        jest.setSystemTime(1999);
+        const attempt = {
+          _id: new Types.ObjectId(), studentId, testId,
+          skill: ExamSkill.READING, mode: ExamMode.PART, partId: String(part1Id),
+          status: AttemptStatus.IN_PROGRESS, startedAt: new Date(1000), expiresAt: new Date(2000),
+          scopeQuestionIds: ['1', '2'], savedAnswers: new Map([['1', 'TRUE']]),
+        };
+        examAttemptModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(attempt) });
+        const id = String(attempt._id);
+        await expect(service.expireAttempt(id, student)).rejects.toMatchObject({ status: 409 });
+        jest.setSystemTime(2000);
+        await expect(service.expireAttempt(id, student)).resolves.toMatchObject({ correctCount: 1 });
+        expect(attempt).toMatchObject({ status: AttemptStatus.AUTO_SUBMITTED, submissionTrigger: 'TIMER' });
+        await service.expireAttempt(id, student);
+        await service.submitAttempt(id, { answers: { 2: 'FALSE' } }, student);
+        expect(examAttemptModel.findOneAndUpdate).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('grades 6 correct out of 10 (60%): FAILED, does not unlock translation', async () => {
       const attemptDoc = {
         _id: new Types.ObjectId(),
@@ -685,6 +719,7 @@ describe('ExamAttemptsService', () => {
 
       const res = await service.submitAttempt(attemptDoc._id.toHexString(), {}, student);
       expect(res.correctCount).toBe(6);
+      expect(attemptDoc).toMatchObject({ submissionTrigger: 'MANUAL' });
       expect(res.scorePercent).toBe(60);
       expect(res.passed).toBe(false);
       expect(res.answerReviewAvailable).toBe(false);

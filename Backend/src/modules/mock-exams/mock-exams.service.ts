@@ -1,4 +1,4 @@
-import { placementResults } from 'src/modules/mock-exams/placement-results';
+import { hasPlacementAnswer, placementResults } from 'src/modules/mock-exams/placement-results';
 import {
   BadRequestException,
   ConflictException,
@@ -446,6 +446,44 @@ export class MockExamsService {
     return { items };
   }
 
+  private async retryBlankPlacement(
+    session: MockExamSessionDocument, participation: MockExamParticipationDocument,
+    leg: ExamAttemptDocument, student: UserDocument,
+  ) {
+    const now = new Date();
+    if (session.milestoneType !== MockExamMilestoneType.PLACEMENT || leg.submittedAt ||
+        !leg.expiresAt || leg.expiresAt > now || hasPlacementAnswer(leg) ||
+        ![AttemptStatus.EXPIRED, AttemptStatus.IN_PROGRESS].includes(leg.status)) return null;
+    const reading = participation.phase === MockExamPhase.READING;
+    const field = reading ? 'readingAttemptId' : 'listeningAttemptId';
+    const testId = reading ? session.readingTestId : session.listeningTestId;
+    if (String(leg.studentId) !== String(student._id) || String(leg.testId) !== String(testId) ||
+        String(leg.mockExamSessionId) !== String(session._id)) throw new ConflictException('Lượt thi không khớp.');
+    if ((session.opensAt && now < session.opensAt) || (session.closesAt && now >= session.closesAt)) {
+      throw new ForbiddenException('Kỳ thi hiện không mở.');
+    }
+    const test = await this.execQuery<ExamTestDocument | null>(this.examTestModel.findById(testId));
+    if (!test) throw new NotFoundException('Exam test not found');
+    if (leg.status === AttemptStatus.IN_PROGRESS) {
+      const expired = await this.execQuery(this.examAttemptModel.findOneAndUpdate(
+        { _id: leg._id, status: AttemptStatus.IN_PROGRESS, expiresAt: leg.expiresAt,
+          answersRevision: leg.answersRevision, submittedAt: null },
+        { $set: { status: AttemptStatus.EXPIRED } },
+      ));
+      if (!expired) throw new ConflictException('Lượt thi đã thay đổi. Vui lòng tải lại trang.');
+    }
+    const attempt = await this.examAttemptsService.createMockExamLegAttempt({
+      sessionId: session._id as Types.ObjectId, student, test, now,
+      durationSeconds: reading ? session.readingDurationSeconds ?? 3600 : session.listeningDurationSeconds ?? 1800,
+    });
+    const updated = await this.execQuery(this.participationModel.findOneAndUpdate(
+      { _id: participation._id, phase: participation.phase, [field]: leg._id },
+      { $set: { [field]: new Types.ObjectId(attempt.attemptId) } }, { new: true },
+    ));
+    if (!updated) throw new ConflictException('Lượt thi đã thay đổi. Vui lòng tải lại trang.');
+    return { sessionId: String(session._id), participation: this.serializeParticipation(updated), attempt };
+  }
+
   async startSession(sessionId: string, student: UserDocument) {
     if (!Types.ObjectId.isValid(sessionId)) {
       throw new NotFoundException('Mock exam session not found');
@@ -488,6 +526,8 @@ export class MockExamsService {
         const listeningAtt = await this.execQuery<ExamAttemptDocument | null>(
           this.examAttemptModel.findById(existing.listeningAttemptId),
         );
+        const retry = listeningAtt && await this.retryBlankPlacement(session, existing, listeningAtt, student);
+        if (retry) return retry;
         if (
           listeningAtt &&
           (listeningAtt.status === AttemptStatus.SUBMITTED ||
@@ -509,6 +549,8 @@ export class MockExamsService {
         const readingAtt = await this.execQuery<ExamAttemptDocument | null>(
           this.examAttemptModel.findById(existing.readingAttemptId),
         );
+        const retry = readingAtt && await this.retryBlankPlacement(session, existing, readingAtt, student);
+        if (retry) return retry;
         if (
           readingAtt &&
           (readingAtt.status === AttemptStatus.SUBMITTED ||
@@ -727,6 +769,9 @@ export class MockExamsService {
       });
     }
 
+    if (session.milestoneType === MockExamMilestoneType.PLACEMENT && !hasPlacementAnswer(listeningAtt)) {
+      throw new BadRequestException('Phần Listening chưa có câu trả lời.');
+    }
     const readingTest = await this.execQuery<ExamTestDocument | null>(
       this.examTestModel.findById(session.readingTestId),
     );

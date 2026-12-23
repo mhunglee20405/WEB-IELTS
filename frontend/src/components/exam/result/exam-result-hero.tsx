@@ -167,7 +167,11 @@ export function ExamResultHero({
             {result.testTitle}
           </h1>
           <p className="text-[13px] text-[#66636F] tabular-nums dark:text-[#A5A2B2]">
-            {isFull ? "Full Test" : "Bài tập"} · Nộp lúc {formatVnDateTime(result.submittedAt)} ·
+            {isFull ? "Full Test" : "Bài tập"} ·{" "}
+            {result.submissionTrigger === "MANUAL"
+              ? "Bạn đã nộp lúc"
+              : result.submissionTrigger ? "Hệ thống tự nộp lúc" : "Nộp lúc"}{" "}
+            {formatVnDateTime(result.submittedAt)} ·
             Lần làm thứ {attemptNo}
           </p>
         </div>

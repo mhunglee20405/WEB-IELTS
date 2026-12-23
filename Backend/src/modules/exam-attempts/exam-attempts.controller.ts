@@ -80,6 +80,14 @@ export class ExamAttemptsController {
     return this.examAttemptsService.saveAnswers(id, dto, actor);
   }
 
+  @Post(':id/expire')
+  @Roles(UserRole.STUDENT)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Finalize saved answers only after the server deadline' })
+  expireAttempt(@Param('id') id: string, @CurrentUser() actor: UserDocument) {
+    return this.examAttemptsService.expireAttempt(id, actor);
+  }
+
   @Post(':id/submit')
   @Roles(UserRole.STUDENT)
   @HttpCode(HttpStatus.OK)

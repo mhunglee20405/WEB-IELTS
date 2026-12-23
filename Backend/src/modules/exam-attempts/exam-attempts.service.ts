@@ -1,5 +1,5 @@
 import { StudentProfile, StudentProfileDocument } from 'src/database/schemas/student-profile.schema';
-import { placementResults } from 'src/modules/mock-exams/placement-results';
+import { hasPlacementAnswer, placementResults } from 'src/modules/mock-exams/placement-results';
 import { isBeforeOpening, OPENABLE_STATUSES } from 'src/common/utils/assignment-window';
 import { estimateBandFromPercent } from 'src/common/utils/estimate-band';
 import {
@@ -631,6 +631,7 @@ export class ExamAttemptsService {
       if (!test) throw new NotFoundException('Exam test not found');
       await this.finalizeAttemptSubmission({
         attempt, test, now,
+        trigger: 'DEADLINE_WORKER',
         expectedStatus: AttemptStatus.IN_PROGRESS,
         finalStatus: AttemptStatus.AUTO_SUBMITTED,
       });
@@ -767,6 +768,7 @@ export class ExamAttemptsService {
       if (isExpired) {
         await this.finalizeAttemptSubmission({
           attempt: existingActive,
+          trigger: 'RESUME',
           test,
           expectedStatus: AttemptStatus.IN_PROGRESS,
           finalStatus: AttemptStatus.AUTO_SUBMITTED,
@@ -830,6 +832,7 @@ export class ExamAttemptsService {
     return this.finalizeAttemptSubmission({
       attempt,
       test,
+      trigger: 'ADVANCE',
       expectedStatus: AttemptStatus.IN_PROGRESS,
       finalStatus: AttemptStatus.AUTO_SUBMITTED,
       now,
@@ -1096,6 +1099,7 @@ export class ExamAttemptsService {
         await this.finalizeAttemptSubmission({
           attempt: existingActive,
           test,
+          trigger: 'RESUME',
           expectedStatus: AttemptStatus.IN_PROGRESS,
           finalStatus: AttemptStatus.AUTO_SUBMITTED,
           now: new Date(),
@@ -1290,6 +1294,21 @@ export class ExamAttemptsService {
     }
   }
 
+  private blankPlacementExpired() {
+    return new BadRequestException({
+      code: 'PLACEMENT_BLANK_EXPIRED',
+      message: 'Phần thi đã hết giờ và chưa có câu trả lời. Vào Luyện tập để làm lại phần này.',
+    });
+  }
+
+  private async checkExpiredPlacement(attempt: ExamAttemptDocument) {
+    if (attempt.status === AttemptStatus.EXPIRED && attempt.mockExamSessionId &&
+        !hasPlacementAnswer(attempt) &&
+        (await this.resolveLinkedMockSession(attempt))?.milestoneType === MockExamMilestoneType.PLACEMENT) {
+      throw this.blankPlacementExpired();
+    }
+  }
+
   async getAttempt(attemptId: string, actor: UserDocument) {
     if (!Types.ObjectId.isValid(attemptId)) {
       throw new NotFoundException('Exam attempt not found');
@@ -1310,6 +1329,7 @@ export class ExamAttemptsService {
       'You cannot access another student’s attempt',
     );
 
+    await this.checkExpiredPlacement(attempt);
     await this.restoreUntimedWindow(attempt, test);
     return this.formatAttemptResponse(attempt, test, linkedAsn);
   }
@@ -1346,6 +1366,7 @@ export class ExamAttemptsService {
         await this.finalizeAttemptSubmission({
           attempt,
           test,
+          trigger: 'LATE_SAVE',
           expectedStatus: AttemptStatus.IN_PROGRESS,
           finalStatus: AttemptStatus.AUTO_SUBMITTED,
           now,
@@ -1354,7 +1375,7 @@ export class ExamAttemptsService {
         await this.examAttemptModel
           .findOneAndUpdate(
             { _id: attempt._id, status: AttemptStatus.IN_PROGRESS },
-            { $set: { status: AttemptStatus.AUTO_SUBMITTED, submittedAt: now } },
+            { $set: { status: AttemptStatus.AUTO_SUBMITTED, submittedAt: now, submissionTrigger: 'LATE_SAVE' } },
             { new: true },
           )
           .exec();
@@ -1446,7 +1467,7 @@ export class ExamAttemptsService {
         : new Map(Object.entries(updated.savedAnswers || {}));
 
     const remainingSeconds = updated.expiresAt
-      ? Math.max(0, Math.floor((new Date(updated.expiresAt).getTime() - Date.now()) / 1000))
+      ? Math.max(0, Math.ceil((new Date(updated.expiresAt).getTime() - Date.now()) / 1000))
       : 0;
     const answeredCount = Array.from(savedMap.values()).filter((v) =>
       Array.isArray(v) ? v.length > 0 : String(v ?? '').trim().length > 0,
@@ -1466,6 +1487,7 @@ export class ExamAttemptsService {
   }
 
   private async finalizeAttemptSubmission(options: {
+    trigger: NonNullable<ExamAttempt['submissionTrigger']>;
     attempt: ExamAttemptDocument;
     test: ExamTestDocument;
     expectedStatus: AttemptStatus;
@@ -1505,6 +1527,23 @@ export class ExamAttemptsService {
           }
         }
       }
+    }
+
+    if (attempt.mockExamSessionId &&
+        !hasPlacementAnswer({ scopeQuestionIds: scopeIds, savedAnswers: workingAnswers }) &&
+        (await this.resolveLinkedMockSession(attempt))?.milestoneType === MockExamMilestoneType.PLACEMENT) {
+      if (finalStatus === AttemptStatus.AUTO_SUBMITTED) {
+        await this.examAttemptModel.findOneAndUpdate(
+          { _id: attempt._id, status: expectedStatus, expiresAt: attempt.expiresAt,
+            answersRevision: attempt.answersRevision, submittedAt: null },
+          { $set: { status: AttemptStatus.EXPIRED } },
+        ).exec();
+        throw this.blankPlacementExpired();
+      }
+      throw new BadRequestException({
+        code: 'PLACEMENT_BLANK',
+        message: 'Bạn cần trả lời ít nhất một câu trước khi nộp phần thi đầu vào này.',
+      });
     }
 
     const gradingTest = this.resolveVersionedTest(test, attempt.exerciseVersion);
@@ -1579,6 +1618,7 @@ export class ExamAttemptsService {
 
       const updateSet: Record<string, any> = {
         status: finalStatus,
+        submissionTrigger: options.trigger,
         submittedAt: now,
         savedAnswers: workingAnswers,
         scorePercent,
@@ -1695,6 +1735,7 @@ export class ExamAttemptsService {
 
     // Keep caller's local attempt reference in sync
     attempt.status = finalStatus;
+    attempt.submissionTrigger = options.trigger;
     attempt.submittedAt = now;
     attempt.savedAnswers = workingAnswers;
     attempt.scorePercent = scorePercent;
@@ -1720,7 +1761,16 @@ export class ExamAttemptsService {
     );
   }
 
-  async submitAttempt(attemptId: string, dto: SubmitAttemptDto, actor: UserDocument) {
+  expireAttempt(attemptId: string, actor: UserDocument) {
+    return this.finishAttempt(attemptId, null, actor);
+  }
+
+  submitAttempt(attemptId: string, dto: SubmitAttemptDto, actor: UserDocument) {
+    return this.finishAttempt(attemptId, dto, actor);
+  }
+
+  // The timer endpoint cannot supply answers or authorize an early submission.
+  private async finishAttempt(attemptId: string, dto: SubmitAttemptDto | null, actor: UserDocument) {
     if (!Types.ObjectId.isValid(attemptId)) {
       throw new NotFoundException('Exam attempt not found');
     }
@@ -1739,6 +1789,7 @@ export class ExamAttemptsService {
     }
 
     if (attempt.status === AttemptStatus.EXPIRED) {
+      await this.checkExpiredPlacement(attempt);
       throw new BadRequestException('Attempt has expired and cannot be submitted');
     }
 
@@ -1768,6 +1819,7 @@ export class ExamAttemptsService {
       return this.finalizeAttemptSubmission({
         attempt,
         test,
+        trigger: 'RECOVERY',
         expectedStatus: AttemptStatus.AUTO_SUBMITTED,
         finalStatus: AttemptStatus.AUTO_SUBMITTED,
       });
@@ -1776,14 +1828,21 @@ export class ExamAttemptsService {
     const now = new Date();
     await this.restoreUntimedWindow(attempt, test);
     const isExpired = await this.isExpired(attempt, now);
+    if (!dto && !isExpired) {
+      throw new ConflictException({
+        code: 'ATTEMPT_STILL_ACTIVE',
+        message: 'Bài làm vẫn còn thời gian. Hãy tiếp tục làm bài.',
+      });
+    }
 
     return this.finalizeAttemptSubmission({
       attempt,
       test,
+      trigger: !dto ? 'TIMER' : isExpired ? 'LATE_SUBMIT' : 'MANUAL',
       expectedStatus: AttemptStatus.IN_PROGRESS,
       finalStatus: isExpired ? AttemptStatus.AUTO_SUBMITTED : AttemptStatus.SUBMITTED,
-      mergeAnswers: isExpired ? undefined : dto.answers,
-      mergeFlaggedQuestionIds: isExpired ? undefined : dto.flaggedQuestionIds,
+      mergeAnswers: isExpired ? undefined : dto?.answers,
+      mergeFlaggedQuestionIds: isExpired ? undefined : dto?.flaggedQuestionIds,
       now,
     });
   }
@@ -2376,6 +2435,7 @@ export class ExamAttemptsService {
       mockAnswersUnlockAt: mockAnswersUnlockAtDate ? mockAnswersUnlockAtDate.toISOString() : null,
       strictExamMode: Boolean(linkedAsn?.strictExamMode),
       status: attempt.status === AttemptStatus.AUTO_SUBMITTED ? 'SUBMITTED' : attempt.status,
+      submissionTrigger: attempt.submissionTrigger ?? null,
       skill: attempt.skill,
       mode: attempt.mode,
       partId: attempt.partId ? extractObjectId(attempt.partId) : null,
@@ -2572,7 +2632,7 @@ export class ExamAttemptsService {
     const raw = typeof attempt.toObject === 'function' ? attempt.toObject() : attempt;
 
     const remainingSeconds = attempt.expiresAt
-      ? Math.max(0, Math.floor((new Date(attempt.expiresAt).getTime() - Date.now()) / 1000))
+      ? Math.max(0, Math.ceil((new Date(attempt.expiresAt).getTime() - Date.now()) / 1000))
       : 0;
 
     let partsSummary: any[] = [];

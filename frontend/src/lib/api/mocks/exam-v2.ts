@@ -2741,7 +2741,7 @@ export function dispatchExamV2MockRequest<T>(
     return { handled: true, data: toAttemptDetail(attempt) as T };
   }
 
-  const attemptSubMatch = /^\/exam-attempts\/([^/]+)\/(answers|submit|result|review)$/.exec(
+  const attemptSubMatch = /^\/exam-attempts\/([^/]+)\/(answers|submit|expire|result|review)$/.exec(
     pathname,
   );
   if (attemptSubMatch) {
@@ -2803,6 +2803,13 @@ export function dispatchExamV2MockRequest<T>(
           : 0,
       };
       return { handled: true, data: resp as T };
+    }
+
+    if (subRoute === "expire" && method === "POST") {
+      if (!attempt.result) {
+        throw new ApiError({ statusCode: 409, code: "ATTEMPT_STILL_ACTIVE", message: "Bài làm vẫn còn thời gian." });
+      }
+      return { handled: true, data: attempt.result as T };
     }
 
     if (subRoute === "submit" && method === "POST") {

@@ -78,6 +78,14 @@ export const examAttemptsApi = {
     });
   },
 
+  async expire(attemptId: string): Promise<ExamResultResponse> {
+    const raw = await apiRequest<unknown>({
+      method: "POST",
+      path: `/exam-attempts/${encodeURIComponent(attemptId)}/expire`,
+    });
+    return normalizeExamResult(raw);
+  },
+
   async submit(
     attemptId: string,
     payload: SubmitExamAttemptRequest,

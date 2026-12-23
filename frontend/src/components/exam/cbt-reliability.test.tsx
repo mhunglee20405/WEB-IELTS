@@ -289,7 +289,8 @@ describe("CBT Exam Room Reliability Fixes (Group 5)", () => {
     expect(result.current.remainingSeconds).toBeGreaterThanOrEqual(598);
     expect(result.current.isExpired).toBe(false);
 
-    const dateNowSpy = vi.spyOn(Date, "now").mockReturnValue(now + 300_000);
+    const dateNowSpy = vi.spyOn(Date, "now").mockReturnValue(now + 7_200_000);
+    const elapsed = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 300_000);
     act(() => {
       Object.defineProperty(document, "visibilityState", {
         configurable: true,
@@ -300,9 +301,31 @@ describe("CBT Exam Room Reliability Fixes (Group 5)", () => {
     expect(result.current.remainingSeconds).toBeLessThanOrEqual(301);
     expect(result.current.remainingSeconds).toBeGreaterThanOrEqual(299);
     dateNowSpy.mockRestore();
+    elapsed.mockRestore();
   });
 
-  it("still calls submit when flushBeforeSubmit hits ATTEMPT_EXPIRED and surfaces error banner instead of redirecting when submit fails on auto-expire", async () => {
+  it("does not expire on wall-clock jumps, blur, visibility changes or reconnect while time remains", () => {
+    const now = Date.now();
+    const onExpire = vi.fn();
+    const { result } = renderHook(() => useExamTimer({
+      expiresAt: new Date(now + 1200_000).toISOString(), serverTime: new Date(now).toISOString(),
+      initialRemainingSeconds: 1200, active: true, onExpire,
+    }));
+    const clock = vi.spyOn(Date, "now");
+    for (const offset of [7200_000, -7200_000, 0]) {
+      clock.mockReturnValue(now + offset);
+      act(() => {
+        window.dispatchEvent(new Event("blur"));
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(result.current.remainingSeconds).toBeGreaterThan(1195);
+    }
+    expect(onExpire).not.toHaveBeenCalled();
+    clock.mockRestore();
+  });
+
+  it("uses only server expiry checks on timeout, including retries after a network failure", async () => {
     const now = Date.now();
     const mockAttempt: ExamAttemptDetail = {
       attemptId: "att-exp-1",
@@ -312,8 +335,8 @@ describe("CBT Exam Room Reliability Fixes (Group 5)", () => {
       mode: "PART",
       status: "IN_PROGRESS",
       startedAt: new Date(now - 600_000).toISOString(),
-      expiresAt: new Date(now + 1000).toISOString(),
-      remainingSeconds: 1,
+      expiresAt: new Date(now).toISOString(),
+      remainingSeconds: 0,
       durationSeconds: 600,
       serverTime: new Date(now).toISOString(),
       revision: 1,
@@ -355,39 +378,32 @@ describe("CBT Exam Room Reliability Fixes (Group 5)", () => {
     };
 
     vi.spyOn(examAttemptsApi, "getById").mockResolvedValue(mockAttempt);
-    vi.spyOn(examAttemptsApi, "saveAnswers").mockRejectedValue(
-      new ApiError({
-        statusCode: 409,
-        code: "ATTEMPT_EXPIRED",
-        message: "Attempt expired",
-      }),
-    );
-    const submitSpy = vi.spyOn(examAttemptsApi, "submit").mockRejectedValue(
+    const submitSpy = vi.spyOn(examAttemptsApi, "submit");
+    const expireSpy = vi.spyOn(examAttemptsApi, "expire").mockRejectedValueOnce(
       new ApiError({
         statusCode: 503,
         code: "NETWORK_ERROR",
         message: "Mất kết nối mạng khi nộp bài.",
       }),
-    );
+    ).mockRejectedValueOnce(new ApiError({
+      statusCode: 409, code: "ATTEMPT_STILL_ACTIVE", message: "Còn giờ",
+    }));
 
     mockParams = { attemptId: "att-exp-1" };
     renderWithQuery(<StudentExamAttemptPage />);
     expect(await screen.findByText("Sample text")).toBeInTheDocument();
 
-    // Advance clock past expiry and trigger visibility wake so timer expires immediately
-    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now + 5000);
-    await act(async () => {
-      document.dispatchEvent(new Event("visibilitychange"));
+    const retry = await screen.findByText(/Kiểm tra lại thời gian/i);
+    expect(expireSpy).toHaveBeenCalledTimes(1);
+    vi.mocked(examAttemptsApi.getById).mockResolvedValue({
+      ...mockAttempt, remainingSeconds: 600, expiresAt: new Date(now + 600_000).toISOString(),
     });
-
-    await waitFor(() => {
-      expect(submitSpy).toHaveBeenCalledTimes(1);
-    });
-
-    // Must NOT silently redirect to /result when submit failed!
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByTestId("exam-submit-open-btn")).toBeEnabled());
+    expect(expireSpy).toHaveBeenCalledTimes(2);
+    expect(submitSpy).not.toHaveBeenCalled();
     expect(mockReplace).not.toHaveBeenCalled();
-    expect(await screen.findByText(/Thử nộp lại/i)).toBeInTheDocument();
-    nowSpy.mockRestore();
+    expect(screen.queryByText(/Kiểm tra lại thời gian/i)).not.toBeInTheDocument();
   });
 
   it("guards reviewQuery until result loads with answerReviewAvailable=true, displays dynamic passThresholdPercent, falls back to item.number, and forwards studentAssignmentId", async () => {

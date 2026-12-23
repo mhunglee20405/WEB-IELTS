@@ -1408,6 +1408,7 @@ export const ExamAttemptDetailSchema = z
   .strip();
 
 export const ExamResultResponseSchema = z.object({
+  submissionTrigger: z.string().nullish(),
   attemptId: z.string(),
   testId: z.string(),
   testTitle: z.string().optional().default("IELTS Practice Test"),

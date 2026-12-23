@@ -534,6 +534,16 @@ function StudentPracticeLibraryContent() {
                   </span>
                 )}
               </div>
+            ) : isInProgress && item.milestoneType === "PLACEMENT" ? (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={startMockMutation.isPending}
+                onClick={() => startMockMutation.mutate(item.id)}
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
+                Làm tiếp ({item.participation?.phase === "READING" ? "Reading" : "Listening"})
+              </Button>
             ) : isInProgress && activeLegAttemptId ? (
               <Link
                 href={`/student/exam/${encodeURIComponent(activeLegAttemptId)}`}

@@ -9,7 +9,7 @@ describe('placement band', () => {
   const listening = {
     studentId, mockExamSessionId: sessionId, testId: session.listeningTestId,
     skill: ExamSkill.LISTENING, submittedAt: new Date(), status: AttemptStatus.SUBMITTED,
-    scorePercent: 75,
+    scorePercent: 75, scopeQuestionIds: ['1'], savedAnswers: { '1': 'A' },
   };
   const reading = {
     ...listening, testId: session.readingTestId, skill: ExamSkill.READING,
@@ -19,6 +19,15 @@ describe('placement band', () => {
 
   it('combines two graded submissions, including a finalized timed submission', () => {
     expect(placementBand(row)).toBe(8);
+  });
+
+  it.each([{}, { '1': '  ' }, { '1': [] }, { '1': [' '] }, { '99': 'A' }])('ignores blank legs %j', savedAnswers => {
+    expect(placementBand({ ...row, listening: { ...listening, savedAnswers } })).toBeNull();
+    expect(placementBand({ ...row, reading: { ...reading, savedAnswers } })).toBeNull();
+  });
+
+  it('accepts an answered leg with zero correct answers', () => {
+    expect(placementBand({ ...row, reading: { ...reading, savedAnswers: new Map([['1', ['B']]]), scorePercent: 0 } })).toBe(6.5);
   });
 
   it('requires both skills', () => {

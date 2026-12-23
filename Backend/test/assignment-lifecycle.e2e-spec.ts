@@ -102,6 +102,20 @@ describe('Assignment lifecycle across services and MongoDB transactions', () => 
     await app.close();
   });
 
+  it('rejects early expiry after a deadline change, then grades saved answers exactly once', async () => {
+    const { id } = await create();
+    const { attemptId } = await start(id);
+    await exams.saveAnswers(attemptId, { baseRevision: 0, answers: { 1: 'TRUE' } }, student);
+    await assignments.update(id, { deadlineAt: iso(90_000) }, teacher);
+    await expect(exams.expireAttempt(attemptId, student)).rejects.toMatchObject({ status: 409 });
+    expect(await exams.getAttempt(attemptId, student)).toMatchObject({ status: 'IN_PROGRESS' });
+    await assignments.update(id, { deadlineAt: iso(-1) }, teacher);
+    for (let i = 0; i < 2; i++) {
+      expect(await exams.expireAttempt(attemptId, student)).toMatchObject({ submissionTrigger: 'TIMER', scorePercent: 50 });
+    }
+    expect(await progress(id)).toMatchObject({ attemptsCount: 1, bestScore: 50 });
+  });
+
   it.each(['submit', 'save'])('ignores late answers on %s when a teacher shortens the deadline', async (path) => {
     const { id } = await create();
     const { attemptId } = await start(id);

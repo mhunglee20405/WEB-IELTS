@@ -4,6 +4,10 @@ import { AttemptStatus, ExamMode, ExamSkill } from './enums';
 
 export type ExamAttemptDocument = ExamAttempt & Document;
 
+const submissionTriggers = [
+  'MANUAL', 'TIMER', 'DEADLINE_WORKER', 'LATE_SAVE', 'LATE_SUBMIT', 'RESUME', 'ADVANCE', 'RECOVERY',
+] as const;
+
 @Schema({ timestamps: true, collection: 'exam_attempts' })
 export class ExamAttempt {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true })
@@ -73,6 +77,10 @@ export class ExamAttempt {
 
   @Prop()
   submittedAt?: Date;
+
+  // Written atomically with the grade. Historical attempts have no known trigger.
+  @Prop({ type: String, enum: [...submissionTriggers] })
+  submissionTrigger?: (typeof submissionTriggers)[number];
 
   @Prop()
   lastSavedAt?: Date;

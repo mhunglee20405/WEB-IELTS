@@ -20,36 +20,16 @@ export interface UseExamTimerResult {
   syncServerClock: (nextServerTime: string, nextRemainingSeconds?: number) => void;
 }
 
-function deriveOffsetMs(
-  expiresMs: number,
-  srvTime?: string,
-  remSeconds?: number,
-): number {
-  if (typeof remSeconds === "number" && Number.isFinite(remSeconds) && Number.isFinite(expiresMs)) {
-    return expiresMs - remSeconds * 1000 - Date.now();
+// Anchor elapsed time to a monotonic clock. Wall-clock changes on the student's
+// device must never shorten the attempt. Only use local time for legacy data.
+function remainingMs(expiresMs: number, serverTime?: string, remaining?: number) {
+  if (typeof remaining === "number" && Number.isFinite(remaining)) {
+    return Math.max(0, remaining * 1000);
   }
-  if (srvTime) {
-    const parsedSrv = Date.parse(srvTime);
-    if (Number.isFinite(parsedSrv)) {
-      return parsedSrv - Date.now();
-    }
-  }
-  return 0;
-}
-
-function computeRemainingSeconds(
-  expiresMs: number,
-  srvTime?: string,
-  initRemaining?: number,
-): number {
-  if (typeof initRemaining === "number" && Number.isFinite(initRemaining)) {
-    return Math.max(0, Math.floor(initRemaining));
-  }
-  if (Number.isFinite(expiresMs)) {
-    const offsetMs = deriveOffsetMs(expiresMs, srvTime, undefined);
-    return Math.max(0, Math.floor((expiresMs - (Date.now() + offsetMs)) / 1000));
-  }
-  return 0;
+  const serverMs = Date.parse(serverTime ?? "");
+  return Number.isFinite(expiresMs)
+    ? Math.max(0, expiresMs - (Number.isFinite(serverMs) ? serverMs : Date.now()))
+    : 0;
 }
 
 export function useExamTimer({
@@ -61,72 +41,51 @@ export function useExamTimer({
 }: UseExamTimerOptions): UseExamTimerResult {
   const onExpireRef = useRef(onExpire);
   const expiresMs = useMemo(() => expiresAt ? Date.parse(expiresAt) : Number.NaN, [expiresAt]);
-  const offsetMsRef = useRef<number>(
-    deriveOffsetMs(expiresMs, serverTime, initialRemainingSeconds),
-  );
+  const initialMs = remainingMs(expiresMs, serverTime, initialRemainingSeconds);
+  const deadlineRef = useRef(0);
   const hasFiredExpireRef = useRef(false);
-
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(() =>
-    computeRemainingSeconds(expiresMs, serverTime, initialRemainingSeconds),
-  );
+  const [remainingSeconds, setRemainingSeconds] = useState(() => Math.ceil(initialMs / 1000));
 
   useEffect(() => {
     onExpireRef.current = onExpire;
   }, [onExpire]);
 
-  useEffect(() => {
-    offsetMsRef.current = deriveOffsetMs(expiresMs, serverTime, initialRemainingSeconds);
-    hasFiredExpireRef.current = false;
-  }, [expiresMs, serverTime, initialRemainingSeconds]);
-
-  useEffect(() => {
+  const tick = useCallback(() => {
     if (!active) return;
-
-    const tick = () => {
-      const next = Number.isFinite(expiresMs)
-        ? Math.max(0, Math.floor((expiresMs - (Date.now() + offsetMsRef.current)) / 1000))
-        : Math.max(0, initialRemainingSeconds ?? 0);
-      setRemainingSeconds(next);
-      if (next <= 0 && !hasFiredExpireRef.current) {
-        hasFiredExpireRef.current = true;
-        onExpireRef.current?.();
-      }
-    };
-
-    const handleVisibilityChange = () => {
-      if (typeof document === "undefined" || document.visibilityState === "visible") {
-        tick();
-      }
-    };
-
-    const initTimer = window.setTimeout(tick, 0);
-    const intervalId = window.setInterval(tick, 1000);
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", handleVisibilityChange);
+    const next = Math.max(0, Math.ceil((deadlineRef.current - performance.now()) / 1000));
+    setRemainingSeconds(next);
+    if (next === 0 && !hasFiredExpireRef.current) {
+      hasFiredExpireRef.current = true;
+      onExpireRef.current?.();
     }
-    return () => {
-      window.clearTimeout(initTimer);
-      window.clearInterval(intervalId);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
-      }
-    };
-  }, [active, expiresMs, initialRemainingSeconds]);
+  }, [active]);
 
   const syncServerClock = useCallback(
     (nextServerTime: string, nextRemainingSeconds?: number) => {
-      offsetMsRef.current = deriveOffsetMs(expiresMs, nextServerTime, nextRemainingSeconds);
-      const updated = Number.isFinite(expiresMs)
-        ? Math.max(0, Math.floor((expiresMs - (Date.now() + offsetMsRef.current)) / 1000))
-        : Math.max(0, nextRemainingSeconds ?? 0);
-      setRemainingSeconds(updated);
-      if (updated <= 0 && active && !hasFiredExpireRef.current) {
-        hasFiredExpireRef.current = true;
-        onExpireRef.current?.();
-      }
+      const ms = remainingMs(expiresMs, nextServerTime, nextRemainingSeconds);
+      deadlineRef.current = performance.now() + ms;
+      if (ms > 0) hasFiredExpireRef.current = false;
+      tick();
     },
-    [active, expiresMs],
+    [expiresMs, tick],
   );
+
+  useEffect(() => {
+    if (!active) return;
+    deadlineRef.current = performance.now() + remainingMs(expiresMs, serverTime, initialRemainingSeconds);
+    hasFiredExpireRef.current = false;
+    const wake = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    const initTimer = window.setTimeout(tick, 0);
+    const intervalId = window.setInterval(tick, 1000);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [active, expiresMs, initialRemainingSeconds, serverTime, tick]);
 
   return {
     remainingSeconds,

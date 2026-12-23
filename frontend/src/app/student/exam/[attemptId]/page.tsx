@@ -165,6 +165,8 @@ export default function StudentExamAttemptPage() {
     queryKey: examKeys.attemptDetail(attemptId),
     queryFn: () => examAttemptsApi.getById(attemptId),
     staleTime: 0,
+    refetchOnWindowFocus: !isReviewMode,
+    refetchOnReconnect: !isReviewMode,
     refetchInterval: ({ state }) =>
       !isReviewMode &&
       state.data?.studentAssignmentId &&
@@ -280,11 +282,15 @@ export default function StudentExamAttemptPage() {
     );
   }
 
+  if (attemptQuery.isError && normalizeApiError(attemptQuery.error).code === "PLACEMENT_BLANK_EXPIRED") {
+    return <ExamShell backHref="/student/practice?tab=mock"><BlankPlacementNotice /></ExamShell>;
+  }
+
   return (
     <ExamShell backHref="/student/practice">
       <QueryState
         isLoading={attemptQuery.isLoading}
-        isError={attemptQuery.isError}
+        isError={attemptQuery.isError && !attemptQuery.data}
         error={attemptQuery.error}
         isEmpty={!attemptQuery.data}
         emptyTitle="Không tìm thấy phòng thi"
@@ -293,11 +299,15 @@ export default function StudentExamAttemptPage() {
       >
         {attemptQuery.data && (
           <ActiveExamWorkspace
+            key={attemptId}
             attempt={attemptQuery.data}
             isReviewMode={false}
             reviewResult={null}
             reviewData={null}
-            refreshAttempt={async () => (await attemptQuery.refetch()).data}
+            refreshAttempt={async () => {
+              const latest = await attemptQuery.refetch();
+              return latest.isSuccess ? latest.data : undefined;
+            }}
             onCompleted={() => {
               void queryClient.invalidateQueries({ queryKey: examKeys.attemptsRoot });
               void queryClient.invalidateQueries({ queryKey: studentKeys.dashboard });
@@ -311,6 +321,15 @@ export default function StudentExamAttemptPage() {
         )}
       </QueryState>
     </ExamShell>
+  );
+}
+
+function BlankPlacementNotice() {
+  return (
+    <div role="alert" className="bg-amber-50 px-4 py-2 text-center text-sm text-amber-950">
+      Phần thi đã hết giờ và chưa có câu trả lời. Bạn có thể làm lại phần này khi kỳ thi còn mở.{" "}
+      <Link href="/student/practice?tab=mock" className="font-bold underline">Quay lại danh sách thi thử</Link>
+    </div>
   );
 }
 
@@ -355,7 +374,7 @@ function ActiveExamWorkspace({
 
   const notesControlRef = useRef<ReadingNotesControlHandle | null>(null);
   const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
-  const autoExpiredRef = useRef(false);
+  const submittingRef = useRef(false);
 
   const isLocked = isReviewMode || serverLocked || attempt.status !== "IN_PROGRESS";
   const isUntimed = attempt.durationSeconds <= 0;
@@ -382,19 +401,7 @@ function ActiveExamWorkspace({
     initialRemainingSeconds: attempt.remainingSeconds,
     active: !isLocked && !isUntimed,
     onExpire: () => {
-      if (isReviewMode || isUntimed || autoExpiredRef.current) return;
-      autoExpiredRef.current = true;
-      void (async () => {
-        if (attempt.studentAssignmentId) {
-          const latest = await refreshAttempt();
-          if (latest?.status === "IN_PROGRESS" && latest.remainingSeconds > 0) {
-            autoExpiredRef.current = false;
-            return;
-          }
-        }
-        setServerLocked(true);
-        await executeSubmit();
-      })();
+      if (!isReviewMode && !isUntimed) void executeSubmit("expiry");
     },
   });
 
@@ -415,11 +422,13 @@ function ActiveExamWorkspace({
 
   const [advanceMockError, setAdvanceMockError] = useState<string | null>(null);
   const submitMutation = useMutation({
+    networkMode: "always",
     onMutate: () => {
       setIsSubmitPending(true);
       setAdvanceMockError(null);
     },
-    mutationFn: async () => {
+    mutationFn: async (source: "manual" | "expiry") => {
+      if (source === "expiry") return examAttemptsApi.expire(attempt.attemptId);
       let flushed: {
         revision: number;
         answers: ExamAttemptDetail["answers"];
@@ -445,6 +454,7 @@ function ActiveExamWorkspace({
       );
     },
     onSuccess: async (result) => {
+      setServerLocked(true);
       clearCachedExamDraft(attempt.attemptId);
       setSubmitOpen(false);
       const mockSessionId = result.mockExamSessionId ?? attempt.mockExamSessionId ?? null;
@@ -465,17 +475,37 @@ function ActiveExamWorkspace({
     },
   });
 
-  const executeSubmit = useCallback(async () => {
-    if (submitMutation.isPending) return;
+  const blankExpired = submitMutation.isError &&
+    normalizeApiError(submitMutation.error).code === "PLACEMENT_BLANK_EXPIRED";
+
+  const executeSubmit = useCallback(async (source: "manual" | "expiry") => {
+    if (submittingRef.current || isReviewMode) return;
+    submittingRef.current = true;
     try {
-      await submitMutation.mutateAsync();
+      await submitMutation.mutateAsync(source);
     } catch (err) {
-      if (normalizeApiError(err).code === "ATTEMPT_ALREADY_SUBMITTED") {
+      const code = normalizeApiError(err).code;
+      if (source === "expiry" && code === "ATTEMPT_STILL_ACTIVE") {
+        const latest = await refreshAttempt();
+        if (latest?.status === "IN_PROGRESS") {
+          timer.syncServerClock(latest.serverTime, latest.remainingSeconds);
+          submitMutation.reset();
+        }
+        return;
+      }
+      if (code === "PLACEMENT_BLANK" || code === "PLACEMENT_BLANK_EXPIRED") {
+        setSubmitOpen(false);
+        idempotencyKeyRef.current = createIdempotencyKey();
+        if (code === "PLACEMENT_BLANK_EXPIRED") clearCachedExamDraft(attempt.attemptId);
+      }
+      if (code === "ATTEMPT_ALREADY_SUBMITTED") {
         clearCachedExamDraft(attempt.attemptId);
         onCompleted();
       }
+    } finally {
+      submittingRef.current = false;
     }
-  }, [attempt.attemptId, onCompleted, submitMutation]);
+  }, [attempt.attemptId, isReviewMode, onCompleted, refreshAttempt, submitMutation, timer]);
 
   const handleSaveAndExit = async (destination?: "/") => {
     if (!isLocked) {
@@ -734,7 +764,8 @@ function ActiveExamWorkspace({
         )}
       </header>
 
-      {!isReviewMode && isLocked && (
+      {!isReviewMode && blankExpired && <BlankPlacementNotice />}
+      {!isReviewMode && isLocked && !blankExpired && (
         <div
           role="status"
           className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-sm font-medium text-amber-950"
@@ -783,16 +814,17 @@ function ActiveExamWorkspace({
         </div>
       )}
 
-      {submitMutation.isError && (
+      {submitMutation.isError && !blankExpired &&
+        (submitMutation.variables !== "expiry" || timer.isExpired) && (
         <div className="mx-auto mt-3 flex max-w-3xl items-center gap-2 border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-800">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{getFriendlyErrorMessage(submitMutation.error)}</span>
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => void executeSubmit()}
+            onClick={() => void executeSubmit(submitMutation.variables === "expiry" ? "expiry" : "manual")}
           >
-            Thử nộp lại
+            {submitMutation.variables === "expiry" ? "Kiểm tra lại thời gian" : "Thử nộp lại"}
           </Button>
         </div>
       )}
@@ -893,7 +925,7 @@ function ActiveExamWorkspace({
           flaggedCount={autosave.flaggedIds.length}
           isSubmitting={submitMutation.isPending}
           onClose={() => setSubmitOpen(false)}
-          onConfirm={() => void executeSubmit()}
+          onConfirm={() => void executeSubmit("manual")}
         />
       )}
     </div>
