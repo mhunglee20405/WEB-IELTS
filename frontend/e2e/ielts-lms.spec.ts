@@ -124,7 +124,7 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
       }
     }
     const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: /Xuất CSV/ }).click();
+    await page.getByRole("button", { name: "Tải CSV", exact: true }).click();
     expect((await download).suggestedFilename()).toBe("RISE-so-tu-vung.csv");
   });
 
