@@ -1,3 +1,5 @@
+import { StudentProfile, StudentProfileDocument } from 'src/database/schemas/student-profile.schema';
+import { placementResults } from 'src/modules/mock-exams/placement-results';
 import { isBeforeOpening, OPENABLE_STATUSES } from 'src/common/utils/assignment-window';
 import { estimateBandFromPercent } from 'src/common/utils/estimate-band';
 import {
@@ -53,6 +55,7 @@ import {
   ExamQuestionType,
   AssignmentStatus,
   MockExamPhase,
+  MockExamMilestoneType,
 } from 'src/database/schemas/enums';
 import {
   CreateExamAttemptDto,
@@ -91,6 +94,8 @@ export class ExamAttemptsService {
     @Optional()
     @InjectModel(MockExamParticipation.name)
     private mockExamParticipationModel?: Model<MockExamParticipationDocument>,
+    @Optional() @InjectModel(StudentProfile.name)
+    private studentProfileModel?: Model<StudentProfileDocument>,
   ) {}
 
   private async runInTransaction<T>(work: (session?: any) => Promise<T>): Promise<T> {
@@ -634,6 +639,7 @@ export class ExamAttemptsService {
 
   private async resolveLinkedMockSession(
     attempt: ExamAttemptDocument,
+    session?: ClientSession,
   ): Promise<MockExamSessionDocument | null> {
     if (
       !attempt.mockExamSessionId ||
@@ -643,7 +649,7 @@ export class ExamAttemptsService {
       return null;
     }
     return this.execWithOptionalSession<MockExamSessionDocument | null>(
-      this.mockExamSessionModel.findById(attempt.mockExamSessionId),
+      this.mockExamSessionModel.findById(attempt.mockExamSessionId), session,
     );
   }
 
@@ -653,6 +659,7 @@ export class ExamAttemptsService {
     totalQuestions: number,
     scorePercent: number,
     now: Date,
+    session?: ClientSession,
   ): Promise<void> {
     if (
       !this.mockExamParticipationModel ||
@@ -665,14 +672,17 @@ export class ExamAttemptsService {
       : { $or: [{ listeningAttemptId: attempt._id }, { readingAttemptId: attempt._id }] };
 
     const participation = await this.execWithOptionalSession<MockExamParticipationDocument | null>(
-      this.mockExamParticipationModel.findOne(queryFilter),
+      this.mockExamParticipationModel.findOne(queryFilter), session,
     );
     if (!participation) {
       return;
     }
 
+    const linkedId = attempt.skill === ExamSkill.READING ? participation.readingAttemptId : participation.listeningAttemptId;
+    if (linkedId && String(linkedId) !== String(attempt._id)) return;
     const band = estimateBandFromPercent(scorePercent);
     const updateSet: Record<string, any> = {};
+    let placement = false;
 
     if (attempt.skill === ExamSkill.LISTENING) {
       updateSet.listeningCorrectCount = correctCount;
@@ -690,11 +700,9 @@ export class ExamAttemptsService {
       }
       const listeningBand =
         typeof participation.listeningBand === 'number' ? participation.listeningBand : null;
-      if (listeningBand !== null) {
-        updateSet.overallBand = Math.round(((listeningBand + band) / 2) * 2) / 2;
-      } else {
-        updateSet.overallBand = band;
-      }
+      const exam = await this.resolveLinkedMockSession(attempt, session);
+      placement = exam?.milestoneType === MockExamMilestoneType.PLACEMENT;
+      updateSet.overallBand = listeningBand === null ? null : Math.round(listeningBand + band) / 2;
       updateSet.phase = MockExamPhase.SUBMITTED;
       updateSet.completedAt = now;
     }
@@ -709,11 +717,22 @@ export class ExamAttemptsService {
           { _id: participation._id },
           { $set: updateSet },
           { new: true },
-        ),
+        ), session,
       );
     } else if (typeof (participation as any).save === 'function') {
       Object.assign(participation, updateSet);
-      await (participation as any).save();
+      await (participation as any).save({ session });
+    }
+    if (placement && this.studentProfileModel) {
+      const results = await placementResults(this.connection, [attempt.studentId], session);
+      const entryBand = results.byParticipation.get(String(participation._id));
+      if (entryBand !== undefined && results.latestParticipation.get(String(attempt.studentId)) === String(participation._id)) {
+        await this.studentProfileModel.updateOne(
+          { userId: attempt.studentId },
+          { $set: { entryBand, entryBandSessionId: participation.sessionId } },
+          { session, upsert: true, runValidators: true },
+        ).exec();
+      }
     }
   }
 
@@ -1646,6 +1665,9 @@ export class ExamAttemptsService {
         }
       }
 
+      if (updated.mockExamSessionId) {
+        await this.syncMockParticipationOnSubmit(updated, correctCount, questionCount, scorePercent, now, session);
+      }
       return { updatedAttempt: updated, submissionDoc: createdSubmission, lostRace: false };
     });
 
@@ -1679,16 +1701,6 @@ export class ExamAttemptsService {
     attempt.passed = isPassed;
     if (Array.isArray(mergeFlaggedQuestionIds)) {
       attempt.flaggedQuestionIds = mergeFlaggedQuestionIds;
-    }
-
-    if (attempt.mockExamSessionId && this.mockExamParticipationModel) {
-      await this.syncMockParticipationOnSubmit(
-        updatedAttempt || attempt,
-        correctCount,
-        questionCount,
-        scorePercent,
-        now,
-      );
     }
 
     return this.buildResultPayload(

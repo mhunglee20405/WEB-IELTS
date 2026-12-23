@@ -1239,75 +1239,10 @@ describe('UsersService', () => {
   });
 
   describe('entryBand & getTeacherStudentRoster', () => {
-    it('validates entryBand 0..9 in 0.5 steps on UpdateUserDto and persists entryBand onto StudentProfile without writing to User doc', async () => {
-      const badBand = plainToInstance(UpdateUserDto, { entryBand: 5.3 } as any);
-      expect((await validate(badBand)).map((e) => e.property)).toContain('entryBand');
-
-      const outOfRange = plainToInstance(UpdateUserDto, { entryBand: 9.5 } as any);
-      expect((await validate(outOfRange)).map((e) => e.property)).toContain('entryBand');
-
-      const goodBand = plainToInstance(UpdateUserDto, { entryBand: 5.5 } as any);
-      expect(await validate(goodBand)).toEqual([]);
-
-      const targetId = '507f1f77bcf86cd799439011';
-      const studentUpsertSpy = jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({}) });
-      const localUserModel: any = {
-        findByIdAndUpdate: jest.fn().mockReturnValue({
-          select: jest.fn().mockReturnValue({
-            exec: jest.fn().mockResolvedValue(mockUser),
-          }),
-        }),
-      };
-
-      const mod = await Test.createTestingModule({
-        providers: [
-          UsersService,
-          { provide: getModelToken(User.name), useValue: localUserModel },
-          {
-            provide: getModelToken(StudentProfile.name),
-            useValue: { updateOne: studentUpsertSpy },
-          },
-          { provide: getModelToken(TeacherProfile.name), useValue: {} },
-        ],
-      }).compile();
-      const entryBandService = mod.get<UsersService>(UsersService);
-
-      await entryBandService.update(targetId, { entryBand: 5.5 } as any);
-      const userUpdateArg = localUserModel.findByIdAndUpdate.mock.calls[0][1];
-      expect(userUpdateArg.$set.entryBand).toBeUndefined();
-      expect(studentUpsertSpy).toHaveBeenCalledWith(
-        { userId: new Types.ObjectId(targetId) },
-        {
-          $set: { entryBand: 5.5 },
-          $setOnInsert: { userId: new Types.ObjectId(targetId) },
-        },
-        { upsert: true },
-      );
-
-      await expect(
-        entryBandService.update(targetId, { entryBand: 5.3 } as any),
-      ).rejects.toThrow(BadRequestException);
-
-      await entryBandService.update(targetId, { entryBand: null } as any);
-      expect(studentUpsertSpy).toHaveBeenLastCalledWith(
-        { userId: new Types.ObjectId(targetId) },
-        { $unset: { entryBand: '' } },
-        { upsert: false },
-      );
-
-      // Non-student user should NOT get a phantom StudentProfile upserted when numeric entryBand is sent
-      studentUpsertSpy.mockClear();
-      localUserModel.findByIdAndUpdate.mockReturnValueOnce({
-        select: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue({
-            ...mockUser,
-            role: UserRole.TEACHER,
-            roles: [UserRole.TEACHER],
-          }),
-        }),
-      });
-      await entryBandService.update(targetId, { entryBand: 6.5 } as any);
-      expect(studentUpsertSpy).not.toHaveBeenCalled();
+    it('rejects manual entry band changes', async () => {
+      for (const entryBand of [5.5, null]) {
+        await expect(service.update(String(new Types.ObjectId()), { entryBand } as any)).rejects.toThrow('completed placement test');
+      }
     });
 
     it('returns 7-column TeacherStudentRosterItem metrics scoped to teacher courses', async () => {
@@ -1482,7 +1417,7 @@ describe('UsersService', () => {
           fullName: 'Le Minh C',
           email: 'c@test.com',
           currentStreakDays: 3,
-          entryBand: 5.0,
+          entryBand: null,
           currentBand: 6.0,
           targetBand: 7.0,
           monthPassedAssignments: 1,

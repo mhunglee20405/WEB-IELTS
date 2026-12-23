@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Script from "next/script";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -26,6 +27,7 @@ import {
   Tabs,
 } from "@/components/ui";
 import { notebookCsv } from "./notebook-export";
+import { exportToSheets, SheetsError } from "./google-sheets";
 import { collectPages } from "@/lib/api/collect-pages";
 import { vocabularyApi } from "@/lib/api/endpoints/vocabulary";
 import { getFriendlyErrorMessage } from "@/lib/api/error";
@@ -70,6 +72,12 @@ function getDateGroupLabel(dateKey: string, todayKey: string, yesterdayKey: stri
   return formatted;
 }
 
+async function loadNotebook() {
+  const { items, total } = await collectPages(page => vocabularyApi.listNotebook({ page, limit: 100 }));
+  if (!items.length || items.length !== total) throw new Error("Danh sách đã thay đổi. Vui lòng thử lại.");
+  return items;
+}
+
 export default function StudentVocabNotebookPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
@@ -78,7 +86,7 @@ export default function StudentVocabNotebookPage() {
   const [page, setPage] = useState(1);
   const limit = 15;
 
-  const [banner, setBanner] = useState<{ type: "success" | "error"; text: string } | null>(
+  const [banner, setBanner] = useState<{ type: "success" | "error"; text: string; url?: string } | null>(
     null,
   );
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -100,10 +108,27 @@ export default function StudentVocabNotebookPage() {
     personalNote: "",
     status: "learning",
   });
+  const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim();
+  const [googleStatus, setGoogleStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [creatingSheet, setCreatingSheet] = useState(false);
+  async function createSheet() {
+    if (!googleClientId || creatingSheet || googleStatus !== "ready") return;
+    setBanner(null);
+    setCreatingSheet(true);
+    try {
+      const { count, url } = await exportToSheets(googleClientId, loadNotebook);
+      setBanner({ type: "success", text: `Đã tạo bảng tính gồm ${count} từ.`, url });
+    } catch (error) {
+      setBanner({ type: "error", text: error instanceof SheetsError ? error.message :
+        "Không thể xuất đủ sổ từ vựng. Hãy tải lại trang và thử lại." });
+    } finally {
+      setCreatingSheet(false);
+    }
+  }
+
   const exportNotebook = useMutation({
     mutationFn: async () => {
-      const { items, total } = await collectPages(page => vocabularyApi.listNotebook({ page, limit: 100 }));
-      if (!items.length || items.length !== total) throw new Error("Danh sách đã thay đổi. Vui lòng thử lại.");
+      const items = await loadNotebook();
       const file = new Blob([notebookCsv(items)], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
@@ -280,9 +305,25 @@ export default function StudentVocabNotebookPage() {
           <p className="text-sm text-[var(--text-secondary)]"><span>Lưu hôm nay</span> {summary.savedTodayCount} từ · Đã thuộc {masteryPercent}%</p>
         </div>
         <div className="space-y-2 sm:text-right">
-          <Button variant="primary" size="lg" disabled={!summary.totalCount} loading={exportNotebook.isPending}
-            onClick={() => exportNotebook.mutate()}>Xuất CSV cho Google Sheets</Button>
-          <p className="text-xs text-[var(--text-muted)]">Tải toàn bộ sổ từ vựng để nhập vào bảng tính.</p>
+          {googleClientId && (
+            <Script src="https://accounts.google.com/gsi/client" onReady={() => setGoogleStatus("ready")}
+              onError={() => setGoogleStatus("error")} />
+          )}
+          <div className="flex flex-wrap gap-2 sm:justify-end">
+            {googleClientId && (
+              <Button variant="primary" size="lg" loading={creatingSheet}
+                disabled={!summary.totalCount || googleStatus !== "ready" || exportNotebook.isPending}
+                onClick={createSheet}>Tạo Google Sheets</Button>
+            )}
+            <Button variant={googleClientId ? "secondary" : "primary"} size="lg"
+              disabled={!summary.totalCount || creatingSheet} loading={exportNotebook.isPending}
+              onClick={() => exportNotebook.mutate()}>Tải CSV</Button>
+          </div>
+          <p className="max-w-md text-xs text-[var(--text-muted)]">
+            {!googleClientId ? "Tải toàn bộ sổ từ vựng để nhập vào Google Sheets hoặc Excel."
+              : googleStatus === "error" ? "Không tải được Google. Bạn vẫn có thể tải CSV."
+              : "Mỗi lần xuất sẽ tạo bảng tính mới trong Google Drive với toàn bộ từ vựng và ghi chú cá nhân."}
+          </p>
         </div>
       </section>
 
@@ -302,7 +343,14 @@ export default function StudentVocabNotebookPage() {
             ) : (
               <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
             )}
-            {banner.text}
+            <span>
+              {banner.text}{" "}
+              {banner.url && (
+                <a href={banner.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
+                  Mở Google Sheets
+                </a>
+              )}
+            </span>
           </span>
           <button
             type="button"

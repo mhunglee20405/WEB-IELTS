@@ -1,0 +1,90 @@
+.shell > header, .shell > footer {
+  padding-inline: max(6vw, (100% - 1180px) / 2);
+}
+.shell > footer a, .note a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.shell :is(a, button):focus-visible { outline: 3px solid #907aff; outline-offset: 3px; }
+.home {
+  background: #09090c;
+  color: #faf9fc;
+  min-height: calc(100svh - 4rem);
+  display: grid;
+  align-items: center;
+  padding: clamp(3rem, 7vh, 7rem) 6vw;
+}
+.layout {
+  width: min(100%, 1180px);
+  margin: auto;
+  display: grid;
+  grid-template-columns: 1.08fr 1fr;
+  gap: 7vw;
+  align-items: center;
+}
+.layout h1 {
+  font-size: clamp(3rem, 5.4vw, 5rem);
+  font-weight: 700;
+  line-height: 1.16;
+  letter-spacing: -.048em;
+}
+.layout h1 span { color: #b3a3ff; }
+.intro { margin: 1.5rem 0; line-height: 1.65; font-size: 1.125rem; color: #e2dfe9; }
+.login, .controls button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 48px;
+  min-width: 48px;
+  background: #5434db;
+  font-weight: 600;
+  color: white;
+  transition: transform .2s, background .2s;
+  cursor: pointer;
+}
+.login { gap: 2.5rem; padding: .5rem 1.6rem; }
+.login:hover, .controls button:hover { transform: translateY(-2px); background: #4323bf; }
+.login:active, .controls button:active { transform: translateY(1px); }
+.note { margin-top: 2.5rem; border-top: 1px solid #393740; padding-top: 1.5rem; }
+.note h2, .strip h2 { font-weight: 600; font-size: 1.1rem; }
+.note p { color: #c9c7d1; line-height: 1.65; margin: .6rem 0 1rem; }
+.note nav { display: flex; gap: .8rem 1.4rem; flex-wrap: wrap; }
+.note a { color: #c2b8ff; text-decoration: underline; text-underline-offset: 4px; }
+.note a:hover { color: white; }
+.preview {
+  background: #faf9f5;
+  color: #171521;
+  padding: clamp(1.25rem, 3vw, 3rem);
+  border-top: 10px solid #7454ff;
+  box-shadow: 10px 10px #9782fc, 20px 20px #4425bb;
+}
+.strip, .strip h2, .controls { display: flex; align-items: center; gap: .6rem; }
+.strip { justify-content: space-between; border-bottom: 1px solid #d7d4de; padding-bottom: 1.4rem; }
+.strip span { font-variant-numeric: tabular-nums; font-size: .875rem; }
+.word h3 { font: 500 clamp(3.5rem, 6vw, 6rem)/1.2 Georgia, serif; letter-spacing: -.045em; margin: 2rem 0 .35rem; }
+.word p { color: #575264; }
+.word blockquote { font: 1.4rem/1.55 Georgia, serif; margin: 2rem 0 1rem; min-height: 3.1em; }
+.word mark { background: #e1dbff; color: #331f9c; padding: 0 .12em; }
+.word .meaning { min-height: 2.5rem; color: #4323bf; font-size: 1.2rem; font-weight: 600; }
+.controls { margin-top: 1.5rem; }
+.controls button:first-child { margin-right: auto; padding: 0 1.15rem; }
+.controls button:not(:first-child) { background: transparent; border: 1px solid #bab5c5; color: #171521; }
+.controls button:not(:first-child):hover { background: #ebe6ff; }
+@media (max-width: 840px) {
+  .shell > header, .shell > footer { padding-inline: max(6vw, (100% - 560px) / 2); }
+  .note nav { row-gap: 0; }
+  .layout { grid-template-columns: minmax(0, 1fr); max-width: 560px; gap: 3rem; }
+  .preview { box-shadow: 6px 6px #9782fc, 12px 12px #4425bb; }
+}
+@media (max-width: 430px) {
+  .layout h1 { font-size: 12vw; }
+  .strip h2 { font-size: .95rem; }
+  .controls { gap: .4rem; }
+  .controls button:first-child { padding: 0 .7rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .layout, .word { animation: enter .4s ease-out both; }
+  .preview { animation: enter .55s .12s ease-out both; }
+}
+@keyframes enter { from { opacity: 0; transform: translateY(14px); } }

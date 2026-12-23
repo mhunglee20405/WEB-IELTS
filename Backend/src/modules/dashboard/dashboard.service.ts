@@ -1,3 +1,4 @@
+import { placementResults } from 'src/modules/mock-exams/placement-results';
 import { OPENABLE_STATUSES, canAttemptAssignment, canExtendAssignment, displayScore } from 'src/common/utils/assignment-window';
 import { courseStatusFilter, effectiveCourseStatus } from 'src/common/utils/course-status';
 import { estimateBandFromPercent } from 'src/common/utils/estimate-band';
@@ -537,6 +538,7 @@ export class DashboardService {
         studyDailyDocs,
       ],
       todayDailyGoals,
+      placements,
     ] = await Promise.all([
       fetchAssignmentsBranch(),
       fetchLessonsAndCoursesBranch(),
@@ -544,6 +546,7 @@ export class DashboardService {
       this.dailyGoalsService
         ? this.dailyGoalsService.getStudentTodayGoals(student, now)
         : Promise.resolve([]),
+      placementResults(this.studentProfileModel.db, [student._id as Types.ObjectId]),
     ]);
 
     const submittedAtBySaId = new Map<string, string>();
@@ -716,57 +719,22 @@ export class DashboardService {
           gradedAssignments.length,
         )
         : null;
-    const entryBand =
-      typeof studentProfile?.entryBand === 'number'
-        ? studentProfile.entryBand
-        : typeof primaryCourse?.startBand === 'number'
-          ? primaryCourse.startBand
-          : typeof studentProfile?.currentBand === 'number'
-            ? studentProfile.currentBand
-            : 5.0;
-    const currentBand =
-      typeof studentProfile?.currentBand === 'number'
-        ? studentProfile.currentBand
-        : overallGradedBand ?? entryBand;
-    const targetBand =
-      typeof studentProfile?.targetBand === 'number'
-        ? studentProfile.targetBand
-        : typeof primaryCourse?.targetBand === 'number'
-          ? primaryCourse.targetBand
-          : Number(Math.min(9.0, currentBand + 1.0).toFixed(1));
-
+    const entryBand = placements.byStudent.get(String(student._id)) ?? null;
+    const currentBand = studentProfile?.currentBand ?? overallGradedBand;
+    const targetBand = studentProfile?.targetBand ?? primaryCourse?.targetBand ?? null;
     const bandJourney = {
-      entryBand,
-      currentBand,
-      targetBand,
+      entryBand, currentBand, targetBand,
       ...(primaryCourse?.title ? { courseTitle: primaryCourse.title } : {}),
     };
-
-    const roadmapEntryBand =
-      typeof studentProfile?.entryBand === 'number'
-        ? studentProfile.entryBand
-        : typeof primaryCourse?.startBand === 'number'
-          ? primaryCourse.startBand
-          : null;
-    const roadmapCurrentBand =
-      typeof studentProfile?.currentBand === 'number'
-        ? studentProfile.currentBand
-        : overallGradedBand ?? roadmapEntryBand;
-    const roadmapTargetBand =
-      typeof studentProfile?.targetBand === 'number'
-        ? studentProfile.targetBand
-        : typeof primaryCourse?.targetBand === 'number'
-          ? primaryCourse.targetBand
-          : null;
     const listeningBand =
       skillAverages.find((s) => s.skill === 'listening')?.estimatedBand ?? null;
     const readingBand =
       skillAverages.find((s) => s.skill === 'reading')?.estimatedBand ?? null;
 
     const bandRoadmap = {
-      entryBand: roadmapEntryBand,
-      currentBand: roadmapCurrentBand,
-      targetBand: roadmapTargetBand,
+      entryBand,
+      currentBand,
+      targetBand,
       listeningBand,
       readingBand,
     };
@@ -1291,6 +1259,7 @@ export class DashboardService {
       }
     }
 
+    const placements = await placementResults(this.studentProfileModel.db, studentObjectIds);
     const profileMap = new Map<string, any>();
     for (const p of profiles || []) {
       const uid = extractObjectId(p?.userId);
@@ -1435,7 +1404,8 @@ export class DashboardService {
 
       for (const sid of sids) {
         const p = profileMap.get(sid);
-        if (typeof p?.entryBand === 'number') entryVals.push(p.entryBand);
+        const entry = placements.byStudent.get(sid);
+        if (entry !== undefined) entryVals.push(entry);
         if (typeof p?.currentBand === 'number') {
           currentVals.push(p.currentBand);
           if (p.currentBand < 5.0) bucketCounts['< 5.0'] += 1;
@@ -1447,12 +1417,7 @@ export class DashboardService {
         if (typeof p?.targetBand === 'number') targetVals.push(p.targetBand);
       }
 
-      const entryAvg =
-        entryVals.length > 0
-          ? avgOrNull(entryVals)
-          : typeof c?.startBand === 'number'
-            ? c.startBand
-            : null;
+      const entryAvg = avgOrNull(entryVals);
       const currentAvg = avgOrNull(currentVals);
       const targetAvg =
         targetVals.length > 0
@@ -1484,8 +1449,9 @@ export class DashboardService {
   async getStudentProfile(student: UserDocument) {
     const now = new Date();
 
-    const [profile, enrolledCoursesCount, activePenaltiesCount, extensionsUsedThisMonth] =
+    const [placements, profile, enrolledCoursesCount, activePenaltiesCount, extensionsUsedThisMonth] =
       await Promise.all([
+        placementResults(this.studentProfileModel.db, [student._id as Types.ObjectId]),
         leanIfAvailable(this.studentProfileModel.findOne({ userId: student._id })).exec(),
         this.enrollmentModel.countDocuments({
           studentId: student._id,
@@ -1509,8 +1475,8 @@ export class DashboardService {
         status: student.status,
         timezone: 'Asia/Ho_Chi_Minh',
       },
-      targetBand: profile?.targetBand ?? 7.0,
-      entryBand: profile?.entryBand ?? null,
+      targetBand: profile?.targetBand ?? null,
+      entryBand: placements.byStudent.get(String(student._id)) ?? null,
       currentBand: profile?.currentBand ?? null,
       enrolledCoursesCount,
       activePenaltiesCount,

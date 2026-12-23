@@ -104,14 +104,13 @@ export interface UpdateUserRequest {
   roles?: UserRole[];
   status?: UserStatus;
   timezone?: string;
-  entryBand?: number | null;
 }
 
 export interface StudentProfile {
   user: AuthUser;
   entryBand?: number | null;
   currentBand?: number | null;
-  targetBand?: number;
+  targetBand?: number | null;
   enrolledCoursesCount: number;
   activePenaltiesCount: number;
   extensionsUsedThisMonth: number;
@@ -927,9 +926,9 @@ export interface StudentRecentScore {
 }
 
 export interface StudentBandJourney {
-  entryBand: number;
-  currentBand: number;
-  targetBand: number;
+  entryBand: number | null;
+  currentBand: number | null;
+  targetBand: number | null;
   courseTitle?: string;
 }
 

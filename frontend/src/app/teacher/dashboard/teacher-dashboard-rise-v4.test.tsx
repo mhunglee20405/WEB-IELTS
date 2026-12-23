@@ -326,7 +326,7 @@ describe("RISE 4.0 Teacher Dashboard, Courses & Student Roster Drawer", () => {
     expect(headers.map((h) => h.textContent?.trim())).toEqual([
       "Học viên",
       "Lớp",
-      "Band",
+      "Đầu vào → Hiện tại",
       "Bài tháng",
       "Vắng cả khóa",
       "Điểm phạt",

@@ -102,9 +102,6 @@ export const usersApi = {
       status: payload.status,
       timezone: payload.timezone,
     };
-    if (payload.entryBand !== undefined) {
-      body.entryBand = payload.entryBand;
-    }
     if (normalizedRoles && normalizedRoles.length > 0) {
       body.role = normalizedRoles[0];
       body.roles = normalizedRoles;

@@ -1,3 +1,4 @@
+import { placementResults } from 'src/modules/mock-exams/placement-results';
 import {
   BadRequestException,
   ConflictException,
@@ -131,6 +132,15 @@ export class MockExamsService {
       return;
     }
     throw new ForbiddenException('You do not have permission to monitor this mock exam session');
+  }
+
+  private async verifyPlacementBands(sessions: MockExamSessionDocument[], rows: MockExamParticipationDocument[]) {
+    const ids = new Set(sessions.filter(s => s.milestoneType === MockExamMilestoneType.PLACEMENT)
+      .map(s => String(s._id)));
+    const placements = rows.filter(p => ids.has(String(p.sessionId)));
+    if (!placements.length) return;
+    const results = await placementResults(this.participationModel.db, placements.map(p => p.studentId));
+    for (const p of placements) p.overallBand = results.byParticipation.get(String(p._id));
   }
 
   private serializeParticipation(p: any) {
@@ -371,6 +381,7 @@ export class MockExamsService {
         : Promise.resolve([]),
     ]);
 
+    await this.verifyPlacementBands(sessions, participations || []);
     const partBySession = new Map<string, MockExamParticipationDocument>();
     for (const p of participations || []) {
       partBySession.set(extractObjectId(p.sessionId), p);
@@ -841,6 +852,7 @@ export class MockExamsService {
       enrolledByCourse.get(cid)!.add(sid);
     }
 
+    await this.verifyPlacementBands(sessions, participations || []);
     const partsBySession = new Map<string, MockExamParticipationDocument[]>();
     for (const p of participations || []) {
       const sessId = extractObjectId(p.sessionId);
@@ -941,6 +953,7 @@ export class MockExamsService {
       ),
     ]);
 
+    await this.verifyPlacementBands([session], participations || []);
     const partByStudent = new Map<string, MockExamParticipationDocument>();
     const allStudentIds = new Set<string>();
     for (const enr of enrollments || []) {

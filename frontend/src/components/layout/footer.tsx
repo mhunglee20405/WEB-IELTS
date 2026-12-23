@@ -37,8 +37,13 @@ export function Footer({ className }: FooterProps) {
             </a>
           </li>
           <li>
+            <a href="/privacy" className="rise-link font-medium hover:text-white">
+              Chính sách quyền riêng tư
+            </a>
+          </li>
+          <li>
             <a
-              href="#terms"
+              href="/terms"
               className="rise-link font-medium hover:text-white"
             >
               Điều khoản dịch vụ
@@ -51,9 +56,6 @@ export function Footer({ className }: FooterProps) {
       </p>
       <p id="support" className="mt-4 hidden max-w-prose leading-5 target:block">
         Khi cần hỗ trợ, hãy gửi tên trang và mô tả lỗi cho quản trị viên RISE IELTS. Đừng gửi mật khẩu hoặc mã xác thực.
-      </p>
-      <p id="terms" className="mt-4 hidden max-w-prose leading-5 target:block">
-        Vui lòng liên hệ RISE IELTS để nhận điều khoản áp dụng cho khóa học của bạn.
       </p>
     </footer>
   );

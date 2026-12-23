@@ -79,11 +79,14 @@ export default function StudentDashboardPage() {
 
   const overdueTodayCount =
     data?.todayExercises.filter((item) => item.status === "overdue").length ?? 0;
-  const completedTodayCount =
+  const todayGoals = data?.todayDailyGoals ?? [];
+  const pendingGoals = todayGoals.filter(goal => !goal.completed && !goal.waivedToday);
+  const completedExercises =
     data?.todayExercises.filter(
       (item) => item.passed || item.status === "passed" || item.status === "submitted",
     ).length ?? 0;
-  const totalTodayCount = data?.todayExercises.length ?? 0;
+  const completedTodayCount = completedExercises + todayGoals.length - pendingGoals.length;
+  const totalTodayCount = (data?.todayExercises.length ?? 0) + todayGoals.length;
   // Bài giao hôm nay có thể đến hạn lúc 06:00 ngày mai.
   const dueTodayCount = Math.max(0, totalTodayCount - completedTodayCount);
 
@@ -103,7 +106,7 @@ export default function StudentDashboardPage() {
     sortedTodayExercises.find(item => !item.passed && item.status !== "passed" && canAttemptAssignment(item, nowMs));
   const primaryActionHref = firstPendingAssignment
     ? `/student/assignments/${encodeURIComponent(firstPendingAssignment.studentAssignmentId)}`
-    : "/student/practice";
+    : pendingGoals[0] ? getDailyGoalHref(pendingGoals[0]) : "/student/practice";
 
   const nextLessonData = data?.nextLesson ?? null;
   const fallbackFirstLesson = data?.upcomingLessons?.[0] ?? null;
@@ -122,7 +125,7 @@ export default function StudentDashboardPage() {
     nextLessonData?.upcomingAfter ?? data?.upcomingLessons.slice(1) ?? []
   ).slice(0, 4);
 
-  const entryBand = data?.bandRoadmap?.entryBand ?? data?.bandJourney?.entryBand ?? null;
+  const entryBand = (data?.bandRoadmap ?? data?.bandJourney)?.entryBand ?? null;
   const currentBand = data?.bandRoadmap?.currentBand ?? data?.bandJourney?.currentBand ?? null;
   const targetBand = data?.bandRoadmap?.targetBand ?? data?.bandJourney?.targetBand ?? null;
   const targetMarkerPercent =
@@ -314,14 +317,14 @@ export default function StudentDashboardPage() {
                   </Link>
                 </div>
 
-                {data.todayDailyGoals && data.todayDailyGoals.length > 0 ? (
+                {todayGoals.length > 0 ? (
                   <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3.5">
                     <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
                       <Target className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden={true} />
                       <span>Mục tiêu hôm nay</span>
                     </div>
                     <ul className="space-y-1.5">
-                      {data.todayDailyGoals.map((goal) => (
+                      {todayGoals.map((goal) => (
                         <li
                           key={goal.id}
                           className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]"
@@ -348,11 +351,11 @@ export default function StudentDashboardPage() {
                   </div>
                 ) : null}
 
-                {sortedTodayExercises.length === 0 ? (
+                {totalTodayCount === 0 ? (
                   <div className="rounded-none border border-dashed border-[var(--border-subtle)] p-5 text-sm text-[var(--text-secondary)]">
                     Không có bài tập nào được giao trong ngày hôm nay.
                   </div>
-                ) : (
+                ) : sortedTodayExercises.length > 0 ? (
                   <div className="space-y-3">
                     {sortedTodayExercises.map((item) => (
                       <AssignmentCard
@@ -362,7 +365,7 @@ export default function StudentDashboardPage() {
                       />
                     ))}
                   </div>
-                )}
+                ) : null}
               </section>
 
               <section
@@ -590,7 +593,7 @@ export default function StudentDashboardPage() {
                   <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] p-3.5">
                     <p className="text-xs text-[var(--text-muted)]">Đầu vào</p>
                     <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
-                      {formatBandValue(entryBand)}
+                      {entryBand == null ? <span className="text-sm">Chưa có kết quả</span> : formatBandValue(entryBand)}
                     </p>
                   </div>
                   <div className="rise-chamfer-8 rounded-none bg-[var(--brand-primary)] p-3.5 text-white">

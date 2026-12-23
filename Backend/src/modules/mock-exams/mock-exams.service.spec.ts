@@ -1,3 +1,4 @@
+import { StudentProfile } from 'src/database/schemas/student-profile.schema';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import {
@@ -134,6 +135,7 @@ describe('MockExamsService & Review Focus #5 (answersUnlockAt Fence)', () => {
   let sessionStore: any[];
   let participationStore: any[];
   let attemptStore: any[];
+  let updateProfile: jest.Mock;
   let enrollmentStore: any[];
   let userStore: any[];
   let courseDoc: any;
@@ -273,6 +275,15 @@ describe('MockExamsService & Review Focus #5 (answersUnlockAt Fence)', () => {
     const userModel = buildModelMock(() => userStore);
     const emptyModel = buildModelMock(() => []);
 
+    updateProfile = jest.fn(() => ({ exec: async () => ({}) }));
+    const db = { collection: () => ({ aggregate: () => ({
+      toArray: async () => participationStore.map(p => ({
+        ...p,
+        session: sessionStore.find(s => String(s._id) === String(p.sessionId)),
+        listening: attemptStore.find(a => String(a._id) === String(p.listeningAttemptId)),
+        reading: attemptStore.find(a => String(a._id) === String(p.readingAttemptId)),
+      })),
+    }) }) };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         MockExamsService,
@@ -287,7 +298,8 @@ describe('MockExamsService & Review Focus #5 (answersUnlockAt Fence)', () => {
         { provide: getModelToken(Course.name), useValue: courseModel },
         { provide: getModelToken(Enrollment.name), useValue: enrollmentModel },
         { provide: getModelToken(User.name), useValue: userModel },
-        { provide: getConnectionToken(), useValue: {} },
+        { provide: getConnectionToken(), useValue: db },
+        { provide: getModelToken(StudentProfile.name), useValue: { updateOne: updateProfile } },
       ],
     }).compile();
 
@@ -436,6 +448,7 @@ describe('MockExamsService & Review Focus #5 (answersUnlockAt Fence)', () => {
       studentA,
     );
 
+    expect(updateProfile).not.toHaveBeenCalled();
     // Advance to 60-min Reading leg
     const readingLeg = await service.advanceToReading(placementSessionId.toHexString(), studentA);
     expect(readingLeg.participation?.phase).toBe(MockExamPhase.READING);
@@ -459,6 +472,12 @@ describe('MockExamsService & Review Focus #5 (answersUnlockAt Fence)', () => {
     expect(p.listeningBand).toBe(7.5);
     expect(p.readingBand).toBe(8.0);
     expect(p.overallBand).toBe(8.0);
+    expect(updateProfile).toHaveBeenCalledTimes(1);
+    expect(updateProfile).toHaveBeenCalledWith(
+      { userId: studentAId },
+      { $set: { entryBand: 8, entryBandSessionId: placementSessionId } },
+      expect.objectContaining({ upsert: true }),
+    );
     expect(p.completedAt).toBeDefined();
 
     // Calling start again after submission throws 409 MOCK_EXAM_ALREADY_SUBMITTED

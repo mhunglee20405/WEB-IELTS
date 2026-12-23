@@ -199,7 +199,9 @@ export function sanitizeNextPath(
 const APP_TITLE_SUFFIX = "IELTS Academic LMS";
 
 const EXACT_ROUTE_TITLES: Record<string, string> = {
-  "/": "Điều hướng cổng học tập",
+  "/": "Luyện thi IELTS trực tuyến",
+  "/privacy": "Chính sách quyền riêng tư",
+  "/terms": "Điều khoản dịch vụ",
   "/login": "Đăng nhập hệ thống",
   "/change-password": "Đổi mật khẩu bảo mật",
   "/unauthorized": "Không đủ quyền truy cập",

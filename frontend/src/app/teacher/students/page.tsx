@@ -175,11 +175,11 @@ export default function TeacherStudentsPage() {
     },
     {
       key: "band",
-      header: "Band",
+      header: "Đầu vào → Hiện tại",
       renderCell: (row) => (
         <div className="leading-tight tabular-nums">
           <p className="font-semibold text-[var(--text-primary)]">
-            {formatBandVal(row.entryBand)} → {formatBandVal(row.currentBand)}
+            {row.entryBand == null ? "Chưa có kết quả" : formatBandVal(row.entryBand)} → {formatBandVal(row.currentBand)}
           </p>
           {row.targetBand != null ? (
             <p className="text-[11px] text-[var(--text-muted)]">
@@ -415,7 +415,7 @@ export default function TeacherStudentsPage() {
                 <div className="rounded-none border border-[var(--border-subtle)] bg-[var(--surface-page)] px-3 py-2">
                   <dt className="text-[var(--text-muted)]">Đầu vào</dt>
                   <dd className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--text-primary)]">
-                    {formatBandVal(selectedStudent.entryBand)}
+                    {selectedStudent.entryBand == null ? "Chưa có kết quả" : formatBandVal(selectedStudent.entryBand)}
                   </dd>
                 </div>
                 <div className="rounded-none border border-[var(--brand-primary)] bg-[var(--brand-primary)] px-3 py-2 text-white">

@@ -240,6 +240,17 @@ describe("RISE 4.0 Screen 4 (DanhSachBai) & Screen 17 (GVGiaoBai)", () => {
     vi.useRealTimers();
   });
 
+  it("counts dictation as the only assignment today", async () => {
+    vi.spyOn(assignmentsApi, "listMine").mockResolvedValue({
+      items: [], page: 1, limit: 100, total: 0, totalPages: 1,
+      counts: { all: 0, today: 0, open: 0, upcoming: 0, passed: 0, failed: 0, overdue: 0 },
+    });
+    vi.spyOn(dailyGoalsApi, "getStudentToday").mockResolvedValue([mockTodayGoals[0]!]);
+    renderWithQuery(<StudentAssignmentsPage />);
+    expect(await screen.findByText(/1\/1 đã hoàn thành/)).toBeInTheDocument();
+    expect(screen.queryByText(/Không có bài tập bắt buộc/)).not.toBeInTheDocument();
+  });
+
   it("renders DanhSachBai hero card with segmented progress bar (X/Y đã hoàn thành), daily goals, Xin gia hạn cả ngày CTA, Quá hạn Làm lại (Cách A), Sắp tới grouped by date, and collapsible past items", async () => {
     const items = buildStudentAssignments();
     vi.spyOn(assignmentsApi, "listMine").mockResolvedValue({

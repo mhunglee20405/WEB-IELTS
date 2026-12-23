@@ -19,6 +19,9 @@ export class StudentProfile {
   @Prop({ min: 0, max: 9, validate: IELTS_HALF_BAND_VALIDATOR })
   entryBand?: number;
 
+  @Prop({ type: Types.ObjectId, ref: 'MockExamSession' })
+  entryBandSessionId?: Types.ObjectId;
+
   @Prop({ min: 0, max: 9, validate: IELTS_HALF_BAND_VALIDATOR })
   currentBand?: number;
 

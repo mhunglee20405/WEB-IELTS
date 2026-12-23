@@ -494,9 +494,21 @@ export default function StudentProfilePage() {
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">
+                    <dt className="text-[var(--text-muted)]">Band đầu vào</dt>
+                    <dd className="font-semibold tabular-nums text-[var(--text-primary)]">
+                      {profile.entryBand == null ? "Chưa có kết quả" : profile.entryBand.toFixed(1)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <dt className="text-[var(--text-muted)]">Band hiện tại</dt>
+                    <dd className="font-semibold tabular-nums text-[var(--text-primary)]">
+                      {profile.currentBand == null ? "Chưa cập nhật" : profile.currentBand.toFixed(1)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between">
                     <dt className="text-[var(--text-muted)]">Mục tiêu IELTS Band</dt>
                     <dd className="font-semibold text-[var(--text-primary)]">
-                      {profile.targetBand ? `Band ${profile.targetBand.toFixed(1)}` : "Chưa đặt"}
+                      {profile.targetBand != null ? `Band ${profile.targetBand.toFixed(1)}` : "Chưa đặt"}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">

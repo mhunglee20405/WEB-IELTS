@@ -269,9 +269,9 @@ export default function StudentAssignmentsPage() {
 
       <TabPanel idPrefix={tabsPrefix} value={activeTab} activeValue={activeTab}>
         <QueryState
-          isLoading={assignmentsQuery.isLoading}
-          isError={assignmentsQuery.isError}
-          error={assignmentsQuery.error}
+          isLoading={assignmentsQuery.isLoading || (isOverview && dailyGoalsQuery.isLoading)}
+          isError={assignmentsQuery.isError || (isOverview && dailyGoalsQuery.isError)}
+          error={assignmentsQuery.error ?? (isOverview ? dailyGoalsQuery.error : null)}
           isEmpty={!isOverview && items.length === 0}
           onRetry={() => {
             void assignmentsQuery.refetch();
@@ -486,11 +486,11 @@ export default function StudentAssignmentsPage() {
                       );
                     })}
                   </ul>
-                ) : (
+                ) : todayGoals.length === 0 ? (
                   <p className="mt-4 text-sm text-[var(--text-secondary)]">
                     Không có bài tập bắt buộc nào được giao trong ngày hôm nay.
                   </p>
-                )}
+                ) : null}
               </section>
 
               {/* Quá hạn (Cách A — still retryable) */}

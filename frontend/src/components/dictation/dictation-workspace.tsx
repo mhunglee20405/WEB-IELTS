@@ -28,7 +28,7 @@ import { Badge, Button, Card } from "@/components/ui";
 import { resolveBackendMediaUrl } from "@/lib/api/client";
 import { dictationApi, mediaApi } from "@/lib/api/endpoints";
 import { getFriendlyErrorMessage, normalizeApiError } from "@/lib/api/error";
-import { dictationKeys } from "@/lib/api/query-keys";
+import { dictationKeys, studentKeys } from "@/lib/api/query-keys";
 import { tokenStore } from "@/lib/api/token-store";
 import type {
   DailyGoalStudentTodayItem,
@@ -1395,6 +1395,7 @@ export function DictationWorkspace({
         void queryClient.invalidateQueries({
           queryKey: ["student", "daily-goals", "today"],
         });
+        void queryClient.invalidateQueries({ queryKey: studentKeys.dashboard });
 
         if (isCheckpointBarrierFlush) {
           // Always follow up immediately with the post-checkpoint (e.g. 50-listen replay) snapshot!
@@ -1986,6 +1987,8 @@ export function DictationWorkspace({
         ...activeEx,
         progress: resetRes,
       });
+      void queryClient.invalidateQueries({ queryKey: studentKeys.dashboard });
+      void queryClient.invalidateQueries({ queryKey: ["student", "daily-goals", "today"] });
       void queryClient.invalidateQueries({
         queryKey: [...dictationKeys.root, "student", "list"],
       });

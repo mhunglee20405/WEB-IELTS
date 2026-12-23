@@ -1,3 +1,4 @@
+import { StudentProfile, StudentProfileSchema } from 'src/database/schemas/student-profile.schema';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ExamAttempt, ExamAttemptSchema } from 'src/database/schemas/exam-attempt.schema';
@@ -24,6 +25,7 @@ import { ExamAttemptsService } from './exam-attempts.service';
 @Module({
   imports: [
     MongooseModule.forFeature([
+      { name: StudentProfile.name, schema: StudentProfileSchema },
       { name: ExamAttempt.name, schema: ExamAttemptSchema },
       { name: ExamTest.name, schema: ExamTestSchema },
       { name: Assignment.name, schema: AssignmentSchema },

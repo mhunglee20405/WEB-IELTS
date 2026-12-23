@@ -28,7 +28,7 @@ import { createIdempotencyKey } from "@/lib/api/client";
 import { examAttemptsApi } from "@/lib/api/endpoints/exam-attempts";
 import { mockExamsApi } from "@/lib/api/endpoints/mock-exams";
 import { ApiError, getFriendlyErrorMessage, normalizeApiError } from "@/lib/api/error";
-import { examKeys } from "@/lib/api/query-keys";
+import { examKeys, studentKeys, mockExamKeys } from "@/lib/api/query-keys";
 import type {
   ExamAnswerValue,
   ExamAttemptDetail,
@@ -300,6 +300,11 @@ export default function StudentExamAttemptPage() {
             refreshAttempt={async () => (await attemptQuery.refetch()).data}
             onCompleted={() => {
               void queryClient.invalidateQueries({ queryKey: examKeys.attemptsRoot });
+              void queryClient.invalidateQueries({ queryKey: studentKeys.dashboard });
+              if (attemptQuery.data?.mockExamSessionId) {
+                void queryClient.invalidateQueries({ queryKey: studentKeys.profile });
+                void queryClient.invalidateQueries({ queryKey: mockExamKeys.studentList });
+              }
               router.replace(`/student/exam/${encodeURIComponent(attemptId)}/result`);
             }}
           />

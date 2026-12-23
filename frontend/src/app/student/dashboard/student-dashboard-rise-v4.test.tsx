@@ -249,7 +249,7 @@ describe("RISE 4.0 Student Dashboard, Streak Heatmap & Courses", () => {
 
     // Dark hero greeting & quick CTAs
     expect(
-      await screen.findByRole("heading", { name: /Chào Cường, hôm nay còn 2 bài/i }),
+      await screen.findByRole("heading", { name: /Chào Cường, hôm nay còn 3 bài/i }),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Làm bài tiếp/i })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Còn 2 \/ 3 lượt gia hạn/i })).toHaveAttribute(
@@ -300,6 +300,41 @@ describe("RISE 4.0 Student Dashboard, Streak Heatmap & Courses", () => {
     expect(roadmapSection).toHaveTextContent("Mục tiêu");
     expect(roadmapSection).toHaveTextContent("Listening");
     expect(roadmapSection).toHaveTextContent("Reading");
+  });
+
+  it("keeps the placement result empty when current and target bands exist", async () => {
+    vi.spyOn(dashboardApi, "getStudentDashboard").mockResolvedValue({
+      ...baseStudentDashboard,
+      bandRoadmap: { ...baseStudentDashboard.bandRoadmap!, entryBand: null },
+    });
+    vi.spyOn(studySessionsApi, "getStreakHeatmap").mockResolvedValue(mockHeatmapDec);
+    renderWithQuery(<StudentDashboardPage />);
+    const section = (await screen.findByRole("heading", { name: /Lộ trình đến band/i })).closest("section");
+    expect(section).toHaveTextContent("Chưa có kết quả");
+    expect(section).toHaveTextContent("6.0");
+    expect(section).toHaveTextContent("6.5");
+  });
+
+  it.each([
+    { completed: false, waivedToday: false, remaining: 1 },
+    { completed: true, waivedToday: false, remaining: 0 },
+    { completed: false, waivedToday: true, remaining: 0 },
+  ])("counts a standalone dictation goal with $remaining left (completed=$completed, waived=$waivedToday)", async ({ completed, waivedToday, remaining }) => {
+    vi.spyOn(dashboardApi, "getStudentDashboard").mockResolvedValue({
+      ...baseStudentDashboard,
+      todayExercises: [],
+      todayDailyGoals: [{
+        id: "goal", type: "DICTATION", title: "Nghe chép 5 câu", dictationExerciseId: "ex",
+        completed, waivedToday, targetValue: 5, progressValue: completed ? 5 : 2,
+      }],
+    });
+    vi.spyOn(studySessionsApi, "getStreakHeatmap").mockResolvedValue(mockHeatmapDec);
+    renderWithQuery(<StudentDashboardPage />);
+    expect(await screen.findByRole("heading", { name: new RegExp(`hôm nay còn ${remaining} bài`) })).toBeInTheDocument();
+    expect(screen.queryByText(/Không có bài tập nào được giao/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Làm bài tiếp/i })).toHaveAttribute(
+      "href", remaining ? "/student/dictation/ex" : "/student/practice",
+    );
   });
 
   it("enables the Google Meet link when nextLesson.meetUnlocked is true", async () => {

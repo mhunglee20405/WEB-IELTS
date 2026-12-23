@@ -472,7 +472,7 @@ describe('DashboardService & DashboardController', () => {
       const res = await service.getStudentDashboard(studentActor);
 
       expect(res.bandJourney).toEqual({
-        entryBand: 5.0,
+        entryBand: null,
         currentBand: 5.5,
         targetBand: 6.5,
         courseTitle: 'IELTS Intensive 6.5',
@@ -581,7 +581,7 @@ describe('DashboardService & DashboardController', () => {
         jest.setSystemTime(new Date(lessonStart.getTime() - 16 * 60_000));
         const beforeRes: any = await service.getStudentDashboard(studentActor);
         expect(beforeRes.bandRoadmap).toEqual({
-          entryBand: 5.0,
+          entryBand: null,
           currentBand: 6.0,
           targetBand: 7.5,
           listeningBand: 6.5,
@@ -1045,14 +1045,14 @@ describe('DashboardService & DashboardController', () => {
             expect.objectContaining({
               courseId: courseId.toHexString(),
               courseTitle: 'Class A',
-              entryAvg: 5.0,
+              entryAvg: null,
               currentAvg: 5.5,
               targetAvg: 6.5,
             }),
             expect.objectContaining({
               courseId: course2Id.toHexString(),
               courseTitle: 'Class B',
-              entryAvg: 6.0,
+              entryAvg: null,
               currentAvg: 6.5,
               targetAvg: 7.5,
             }),

@@ -534,9 +534,9 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       gradedMine.length > 0
         ? gradedMine.reduce((sum, sa) => sum + (sa.bestScore ?? 0), 0) / gradedMine.length
         : null;
-    const entryBand = activeCourse?.startBand ?? 5.0;
-    const currentBand = avgAll !== null ? estimateBand(avgAll) : entryBand;
-    const targetBand = activeCourse?.targetBand ?? 6.5;
+    const entryBand = null;
+    const currentBand = avgAll !== null ? estimateBand(avgAll) : null;
+    const targetBand = activeCourse?.targetBand ?? null;
 
     const studentStudyProfile = mockState.studyProfiles[user.id];
     const studyActiveDates = Array.from(
@@ -620,7 +620,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         ...(activeCourse?.title ? { courseTitle: activeCourse.title } : {}),
       },
       bandRoadmap: {
-        entryBand: activeCourse?.startBand ?? null,
+        entryBand,
         currentBand,
         targetBand: activeCourse?.targetBand ?? null,
         listeningBand,
@@ -682,7 +682,6 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
     const atRiskStudents: TeacherAtRiskStudent[] = [];
     const classBandOverview: TeacherClassBandOverview[] = assignableCourses.map((c) => {
       const roster = (mockState.courseStudents[c.id] ?? []).filter((s) => s.status === "active");
-      const entryVals: number[] = [];
       const currentVals: number[] = [];
       const targetVals: number[] = [];
       const buckets: Record<string, number> = {
@@ -739,9 +738,6 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         if (typeof st.targetBand === "number") {
           targetVals.push(st.targetBand);
         }
-        if (typeof c.startBand === "number") {
-          entryVals.push(c.startBand);
-        }
       }
       const avg = (vals: number[]) =>
         vals.length === 0
@@ -750,7 +746,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
       return {
         courseId: c.id,
         courseTitle: c.title,
-        entryAvg: avg(entryVals) ?? c.startBand ?? null,
+        entryAvg: null,
         currentAvg: avg(currentVals),
         targetAvg: avg(targetVals) ?? c.targetBand ?? null,
         buckets: Object.entries(buckets).map(([bandLabel, count]) => ({ bandLabel, count })),
@@ -880,8 +876,7 @@ export async function dispatchMockRequest<T>(options: MockDispatchOptions): Prom
         status: user.status,
         courses,
         currentStreakDays,
-        entryBand:
-          mockState.courses.find((c) => c.id === courses[0]?.id)?.startBand ?? null,
+        entryBand: null,
         currentBand: meta?.currentBand ?? null,
         targetBand: meta?.targetBand ?? null,
         monthPassedAssignments,

@@ -2,10 +2,34 @@ import { notebookCsv } from "./notebook-export";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StudentVocabNotebookPage from "@/app/student/vocab-notebook/page";
 import { vocabularyApi } from "@/lib/api/endpoints/vocabulary";
 import type { UserVocabNotebookListResponse } from "@/lib/api/types";
+
+vi.mock("next/script", async () => {
+  const { useEffect } = await import("react");
+  return { default: function GoogleScript({ onReady }: { onReady: () => void }) {
+    useEffect(() => { onReady(); }, [onReady]);
+    return null;
+  } };
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+function mockGoogle(approved: boolean) {
+  vi.stubEnv("NEXT_PUBLIC_GOOGLE_CLIENT_ID", "test.apps.googleusercontent.com");
+  const initTokenClient = vi.fn(options => ({
+    requestAccessToken: () => options.callback(approved
+      ? { access_token: "test-token", scope: "https://www.googleapis.com/auth/drive.file" }
+      : { error: "access_denied" }),
+  }));
+  vi.stubGlobal("google", { accounts: { oauth2: { initTokenClient } } });
+  return initTokenClient;
+}
 
 function renderWithQuery(ui: ReactNode) {
   const qc = new QueryClient({
@@ -95,7 +119,7 @@ describe("Screen 5 SoTuVung — Web-Native RISE 4.0 Vocabulary Notebook", () => 
     expect(screen.getAllByText("Đang học").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("Đã thuộc").length).toBeGreaterThanOrEqual(1);
 
-    expect(screen.getByRole("button", { name: /Xuất CSV cho Google Sheets/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Tải CSV/i })).toBeInTheDocument();
     expect(screen.queryByText(/Đã xuất/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Xuất Google|Thêm từ thủ công/i })).not.toBeInTheDocument();
 
@@ -130,6 +154,46 @@ describe("Screen 5 SoTuVung — Web-Native RISE 4.0 Vocabulary Notebook", () => 
       );
     });
   });
+});
+
+it("creates a new Google Sheet with all notebook pages and literal text cells", async () => {
+  const init = mockGoogle(true);
+  const data = buildMockNotebookResponse();
+  data.items[0]!.personalNote = "=1+2";
+  vi.spyOn(vocabularyApi, "listNotebook").mockImplementation(async query =>
+    query?.limit === 100 ? { ...data, totalPages: 2, items: [data.items[query.page! - 1]!] } : data);
+  const send = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ spreadsheetId: "sheet-1" }) });
+  vi.stubGlobal("fetch", send);
+  renderWithQuery(<StudentVocabNotebookPage />);
+  await screen.findAllByText("mitigation");
+  fireEvent.click(screen.getByRole("button", { name: "Tạo Google Sheets" }));
+  expect(await screen.findByRole("link", { name: "Mở Google Sheets" })).toHaveAttribute(
+    "href", "https://docs.google.com/spreadsheets/d/sheet-1/edit",
+  );
+  expect(init).toHaveBeenCalledWith(expect.objectContaining({
+    client_id: "test.apps.googleusercontent.com", scope: "https://www.googleapis.com/auth/drive.file",
+  }));
+  expect(send).toHaveBeenCalledTimes(1);
+  const [url, request] = send.mock.calls[0]!;
+  expect(url).toBe("https://sheets.googleapis.com/v4/spreadsheets?fields=spreadsheetId");
+  expect(request.headers.Authorization).toBe("Bearer test-token");
+  const rows = JSON.parse(request.body).sheets[0].data[0].rowData;
+  expect(rows).toHaveLength(3);
+  expect(rows[1].values[5].userEnteredValue).toEqual({ stringValue: "=1+2" });
+  expect(rows[2].values[0].userEnteredValue.stringValue).toBe("estuary");
+});
+
+it("leaves CSV available and sends nothing when consent is refused", async () => {
+  mockGoogle(false);
+  vi.spyOn(vocabularyApi, "listNotebook").mockResolvedValue(buildMockNotebookResponse());
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  renderWithQuery(<StudentVocabNotebookPage />);
+  await screen.findAllByText("mitigation");
+  fireEvent.click(screen.getByRole("button", { name: "Tạo Google Sheets" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Chưa được cấp quyền");
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Tải CSV" })).toBeEnabled();
 });
 
 it("quotes exported vocabulary and protects spreadsheet cells", () => {

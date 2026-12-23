@@ -798,9 +798,9 @@ export const StudentRecentScoreSchema = z.object({
 });
 
 export const StudentBandJourneySchema = z.object({
-  entryBand: z.number(),
-  currentBand: z.number(),
-  targetBand: z.number(),
+  entryBand: z.number().nullable(),
+  currentBand: z.number().nullable(),
+  targetBand: z.number().nullable(),
   courseTitle: z.string().optional(),
 });
 

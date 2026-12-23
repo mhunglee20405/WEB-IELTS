@@ -1,3 +1,4 @@
+import { placementResults } from 'src/modules/mock-exams/placement-results';
 import {
   Injectable,
   ConflictException,
@@ -449,20 +450,8 @@ export class UsersService {
     const isSelf = Boolean(actorId && actorId === id);
 
     const updatePayload: Record<string, unknown> = { ...updateDto };
-    const requestedEntryBand = updateDto.entryBand as number | null | undefined;
-    delete updatePayload.entryBand;
-    if (requestedEntryBand !== undefined && requestedEntryBand !== null) {
-      if (
-        typeof requestedEntryBand !== 'number' ||
-        !Number.isFinite(requestedEntryBand) ||
-        requestedEntryBand < 0 ||
-        requestedEntryBand > 9 ||
-        Math.abs(requestedEntryBand * 2 - Math.round(requestedEntryBand * 2)) >= 1e-9
-      ) {
-        throw new BadRequestException(
-          'entryBand must be a valid IELTS band between 0 and 9 in 0.5 increments',
-        );
-      }
+    if ('entryBand' in updateDto) {
+      throw new BadRequestException('Entry band is calculated from a completed placement test');
     }
     const normalizedRoles =
       Array.isArray(updateDto.roles) && updateDto.roles.length > 0
@@ -561,33 +550,6 @@ export class UsersService {
       const resolvedUserId =
         user._id instanceof Types.ObjectId ? user._id : new Types.ObjectId(id);
       await this.ensureRoleProfiles(resolvedUserId, normalizedRoles);
-    }
-
-    if (
-      requestedEntryBand !== undefined &&
-      this.studentProfileModel &&
-      typeof this.studentProfileModel.updateOne === 'function'
-    ) {
-      const resolvedUserId =
-        user._id instanceof Types.ObjectId ? user._id : new Types.ObjectId(id);
-      if (requestedEntryBand === null) {
-        const profileUpdate = this.studentProfileModel.updateOne(
-          { userId: resolvedUserId },
-          { $unset: { entryBand: '' } },
-          { upsert: false },
-        );
-        await this.execOptionalQuery(profileUpdate);
-      } else if (getEffectiveRoles(user).includes(UserRole.STUDENT)) {
-        const profileUpdate = this.studentProfileModel.updateOne(
-          { userId: resolvedUserId },
-          {
-            $set: { entryBand: requestedEntryBand },
-            $setOnInsert: { userId: resolvedUserId },
-          },
-          { upsert: true },
-        );
-        await this.execOptionalQuery(profileUpdate);
-      }
     }
 
     if (shouldRevokeSessions) {
@@ -1103,6 +1065,7 @@ export class UsersService {
           )) || []
         : [];
 
+    const placements = await placementResults(this.studentProfileModel.db, pageStudentObjectIds);
     const profileMap = new Map<string, any>();
     for (const p of profiles || []) {
       const sid = extractId(p?.userId);
@@ -1171,7 +1134,7 @@ export class UsersService {
         status: (u?.status ?? UserStatus.ACTIVE) as UserStatus,
         courses: coursesByStudent.get(sid) ?? [],
         currentStreakDays,
-        entryBand: typeof profile?.entryBand === 'number' ? profile.entryBand : null,
+        entryBand: placements.byStudent.get(sid) ?? null,
         currentBand: typeof profile?.currentBand === 'number' ? profile.currentBand : null,
         targetBand: typeof profile?.targetBand === 'number' ? profile.targetBand : null,
         monthPassedAssignments: passedByStudent.get(sid) ?? 0,
