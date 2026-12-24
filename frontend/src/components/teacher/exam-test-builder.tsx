@@ -69,6 +69,7 @@ export function ExamTestBuilder({
     initialTest?.difficulty ?? "TARGET_65",
   );
   const [tagsText, setTagsText] = useState((initialTest?.tags ?? []).join(", "));
+  const [retryMinutes, setRetryMinutes] = useState((initialTest?.retryDurationSeconds ?? 0) / 60);
   const [durationMinutes, setDurationMinutes] = useState(
     initialTest ? Math.max(0, Math.round(initialTest.totalDurationSeconds / 60)) : 20,
   );
@@ -86,7 +87,17 @@ export function ExamTestBuilder({
       : [createEmptyDraftPart(initialTest?.skill ?? "READING", 0)],
   );
 
-  const [dirty, setDirty] = useState(false);
+  const [contentDirty, setDirty] = useState(false);
+  const publishedPartTimings = parts.flatMap((part) => {
+    if (skill !== "LISTENING" || !part.id) return [];
+    const original = initialTest?.parts.find((p) => p.id === part.id);
+    if (!original || Math.round((original.durationSeconds ?? 1200) / 60) === part.durationMinutes) return [];
+    return [{ id: part.id, durationSeconds: part.durationMinutes * 60 }];
+  });
+  const dirty = contentDirty || publishedPartTimings.length > 0 || (skill === "LISTENING" && (
+    retryMinutes * 60 !== (initialTest?.retryDurationSeconds ?? 0) ||
+    durationMinutes !== (initialTest ? Math.round(initialTest.totalDurationSeconds / 60) : 20)
+  ));
   const [uploadPercent, setUploadPercent] = useState<Record<number, number>>({});
   const [previewAudioUrl, setPreviewAudioUrl] = useState<Record<number, string>>(() => {
     const initial: Record<number, string> = {};
@@ -173,8 +184,36 @@ export function ExamTestBuilder({
     setVocabSyncWarning(null);
   };
 
+  const validateTiming = () => {
+    if (!Number.isInteger(durationMinutes) || durationMinutes < 0 || durationMinutes > 180) {
+      throw new Error("Thời gian làm bài phải là số phút nguyên từ 0 đến 180.");
+    }
+    if (skill !== "LISTENING") return;
+    if (!Number.isInteger(retryMinutes) || retryMinutes < 0 || retryMinutes > 1440) {
+      throw new Error("Thời gian làm lại phải là số phút nguyên từ 0 đến 1440.");
+    }
+    if (parts.some(({ durationMinutes: value }) => !Number.isInteger(value) || value < 0 || value > 180)) {
+      throw new Error("Thời gian mỗi phần phải là số phút nguyên từ 0 đến 180.");
+    }
+  };
+
+  const timingMutation = useMutation({
+    mutationFn: async () => {
+      validateTiming();
+      if (!initialTest) throw new Error("Chưa có đề đã xuất bản.");
+      await teacherExamTestsApi.update(initialTest.id, {
+        fullDurationSeconds: durationMinutes * 60,
+        retryDurationSeconds: retryMinutes * 60,
+        publishedPartTimings,
+      });
+      await queryClient.invalidateQueries({ queryKey: examKeys.teacherTestDetail(initialTest.id) });
+      void queryClient.invalidateQueries({ queryKey: examKeys.teacherBankRoot });
+    },
+  });
+
   const saveDraftMutation = useMutation({
     mutationFn: async () => {
+      validateTiming();
       setVocabSyncWarning(null);
       if (title.trim().length < 3) {
         throw new Error("Tiêu đề đề thi phải có tối thiểu 3 ký tự.");
@@ -213,6 +252,7 @@ export function ExamTestBuilder({
           difficulty: difficulty as ExamDifficulty,
           tags: parsedTags,
           totalDurationSeconds: durationMinutes * 60,
+          retryDurationSeconds: skill === "LISTENING" ? retryMinutes * 60 : undefined,
           allowedModes,
           instructions: instructions.trim() || undefined,
         });
@@ -233,6 +273,7 @@ export function ExamTestBuilder({
           difficulty,
           tags: parsedTags,
           totalDurationSeconds: durationMinutes * 60,
+          retryDurationSeconds: skill === "LISTENING" ? retryMinutes * 60 : undefined,
           allowedModes,
           instructions: instructions.trim() || undefined,
         });
@@ -601,7 +642,8 @@ export function ExamTestBuilder({
         }}
         onDurationMinutesChange={(v) => {
           setDurationMinutes(v);
-          markDirty();
+          timingMutation.reset();
+          if (skill !== "LISTENING") markDirty();
         }}
         onAllowPartModeChange={(checked) => {
           setAllowPartMode(checked);
@@ -616,6 +658,38 @@ export function ExamTestBuilder({
           markDirty();
         }}
       />
+
+      {skill === "LISTENING" && (
+        <Card className="space-y-3 p-4">
+          <label className="block text-sm font-semibold" htmlFor="retry-minutes">
+            Thời gian từ lượt thứ hai (phút)
+          </label>
+          <input id="retry-minutes" type="number" min={0} max={1440}
+            className="lms-input w-32 rounded-lg border px-3 py-2"
+            value={retryMinutes}
+            onChange={(e) => {
+              setRetryMinutes(Math.max(0, Number(e.target.value)));
+              timingMutation.reset();
+            }}
+          />
+          <p className="text-sm text-slate-600">
+            Nhập 0 để bỏ giới hạn thời gian. Hạn nộp bài vẫn áp dụng.
+            Lượt đầu ưu tiên thời gian khi giao bài, sau đó là thời gian của phần nghe hoặc cả đề.
+            Khi làm lại bài chưa đạt, học viên chỉ cần sửa câu sai và câu bỏ trống.
+          </p>
+          {initialTest?.status === "PUBLISHED" && (
+            <>
+              <Button variant="secondary" loading={timingMutation.isPending}
+                disabled={saveDraftMutation.isPending || validateAndPublishMutation.isPending}
+                onClick={() => timingMutation.mutate()}>
+                Áp dụng thời gian cho lượt bắt đầu sau
+              </Button>
+              {timingMutation.isSuccess && <p role="status">Đã lưu thời gian. Các lượt đang làm giữ nguyên đồng hồ.</p>}
+              {timingMutation.isError && <p role="alert">{getFriendlyErrorMessage(timingMutation.error)}</p>}
+            </>
+          )}
+        </Card>
+      )}
 
       {/* Parts (Reading Passages / Listening Recordings / Vocabulary & Grammar Quiz) */}
       {skill === "LISTENING" ? (
@@ -632,6 +706,12 @@ export function ExamTestBuilder({
           }
           onError={(msg) => setStatusBanner({ type: "error", text: msg })}
           markDirty={markDirty}
+          onDurationChange={(index, minutes) => {
+            setParts((prev) => prev.map((part, i) =>
+              i === index ? { ...part, durationMinutes: minutes } : part,
+            ));
+            timingMutation.reset();
+          }}
           savedPreviewHref={
             initialTest
               ? `/teacher/question-bank/${encodeURIComponent(initialTest.id)}/preview`
@@ -713,6 +793,7 @@ export function ExamTestBuilder({
       <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-end gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs">
         <Button
           variant="secondary"
+          disabled={timingMutation.isPending}
           loading={saveDraftMutation.isPending}
           onClick={() => saveDraftMutation.mutate()}
           data-testid="teacher-save-draft-btn"
@@ -722,6 +803,7 @@ export function ExamTestBuilder({
         </Button>
         <Button
           variant="primary"
+          disabled={timingMutation.isPending}
           loading={validateAndPublishMutation.isPending}
           onClick={() => validateAndPublishMutation.mutate(true)}
           data-testid="teacher-publish-exam-btn"

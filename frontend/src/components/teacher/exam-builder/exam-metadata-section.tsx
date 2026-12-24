@@ -125,19 +125,19 @@ export function ExamMetadataSection({
           >
             {isQuizSkill
               ? "Thời gian làm bài (phút, nhập 0 nếu không giới hạn)"
-              : "Thời gian (phút)"}
+              : skill === "LISTENING" ? "Lượt đầu cả đề (phút)" : "Thời gian (phút)"}
           </label>
           <input
             id="exam-dur-input"
             type="number"
-            min={isQuizSkill ? 0 : 1}
+            min={isQuizSkill || skill === "LISTENING" ? 0 : 1}
             max={180}
             disabled={isPublishedLocked}
             value={durationMinutes}
             onChange={(e) => {
               const raw = Number(e.target.value);
               onDurationMinutesChange(
-                isQuizSkill ? Math.max(0, Number.isFinite(raw) ? raw : 0) : raw || 20,
+                isQuizSkill || skill === "LISTENING" ? Math.max(0, Number.isFinite(raw) ? raw : 0) : raw || 20,
               );
             }}
             className="lms-input h-10 w-full rounded-none border border-[var(--border-input)] px-3 text-sm tabular-nums"

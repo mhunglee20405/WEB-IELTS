@@ -127,6 +127,35 @@ describe('ExamTestsService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
+    it('saves live Listening timers without publishing draft content or bumping the version', async () => {
+      const id = new Types.ObjectId();
+      const test = {
+        _id: new Types.ObjectId(), skill: ExamSkill.LISTENING, status: ExamTestStatus.PUBLISHED,
+        title: 'Live', createdBy: teacherAId, version: 3, parts: [{ _id: id, durationSeconds: 400 }],
+        draft: { title: 'Pending', parts: [{ _id: id, durationSeconds: 300 }] },
+        markModified: jest.fn(), save: jest.fn(),
+      };
+      test.save.mockResolvedValue(test);
+      examTestModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(test) });
+      const timing = { fullDurationSeconds: 2400, retryDurationSeconds: 0, publishedPartTimings: [] };
+      await expect(service.update(test._id.toHexString(), { ...timing, fullDurationSeconds: 181 * 60 }, teacherA)).rejects.toThrow();
+      await expect(service.update(test._id.toHexString(), { ...timing,
+        publishedPartTimings: [{ id: id.toHexString(), durationSeconds: 181 * 60 }] }, teacherA)).rejects.toThrow();
+      await expect(service.update(test._id.toHexString(), { ...timing,
+        publishedPartTimings: [{ id: new Types.ObjectId().toHexString(), durationSeconds: 0 }] }, teacherA))
+        .rejects.toThrow('Phần nghe chưa được xuất bản.');
+      expect(test.save).not.toHaveBeenCalled();
+      await service.update(test._id.toHexString(), {
+        fullDurationSeconds: 2400, retryDurationSeconds: 0,
+        publishedPartTimings: [{ id: id.toHexString(), durationSeconds: 0 }],
+      }, teacherA);
+      expect(test).toMatchObject({
+        title: 'Live', version: 3, fullDurationSeconds: 2400, retryDurationSeconds: 0,
+        parts: [{ durationSeconds: 0 }],
+        draft: { title: 'Pending', parts: [{ durationSeconds: 0 }], retryDurationSeconds: 0 },
+      });
+    });
+
     it('routes metadata update and replaceStructure on PUBLISHED tests into draft, preserving part/group IDs until publish bumps version', async () => {
       const existingPartId = new Types.ObjectId();
       const existingGroupId = new Types.ObjectId();

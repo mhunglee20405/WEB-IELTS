@@ -6,11 +6,9 @@ import {
   IsBoolean,
   IsNumber,
   Min,
-  Max,
   IsEnum,
   IsArray,
   MaxLength,
-  Matches,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';

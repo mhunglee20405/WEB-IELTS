@@ -50,19 +50,13 @@ return { hits, hitsTtl, isBlocked, blockTtl }
 @Injectable()
 export class RedisThrottlerStorage implements ThrottlerStorage, OnApplicationShutdown {
   private redisClient: Redis | null = null;
-  private readonly ownsClient: boolean;
   private readonly fallbackStorage = new ThrottlerStorageService();
 
   constructor(
     @Optional() private readonly configService?: ConfigService,
     injectedRedisClient?: Redis,
   ) {
-    if (injectedRedisClient) {
-      this.redisClient = injectedRedisClient;
-      this.ownsClient = false;
-    } else {
-      this.ownsClient = true;
-    }
+    this.redisClient = injectedRedisClient ?? null;
   }
 
   private getOrCreateRedis(): Redis | null {

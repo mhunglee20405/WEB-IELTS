@@ -177,10 +177,11 @@ describe("IELTS Listening Template Sync & Builder / Student CBT Views", () => {
 
     function StudentHarness() {
       const [activePartId, setActivePartId] = useState("rec-1");
-      const [answers, setAnswers] = useState<Record<string, ExamAnswerValue | undefined>>({});
+      const [answers, setAnswers] = useState<Record<string, ExamAnswerValue | undefined>>({ "q-2": "May" });
       return (
         <ListeningExamView
           parts={mockParts}
+          lockedQuestionIds={new Set(["2"])}
           activePartId={activePartId}
           onSelectPart={setActivePartId}
           answers={answers}
@@ -206,6 +207,8 @@ describe("IELTS Listening Template Sync & Builder / Student CBT Views", () => {
     const q1Input = screen.getByPlaceholderText(/Nhập đáp án câu 1/i) as HTMLInputElement;
     fireEvent.change(q1Input, { target: { value: "Henderson" } });
     expect(q1Input.value).toBe("Henderson");
+    expect(screen.getByDisplayValue("May")).toBeDisabled();
+    expect(screen.getByTestId("locked-correct-badge-2")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /Recording 2/i }));
     expect(screen.getByPlaceholderText(/Nhập đáp án câu 3/i)).toBeInTheDocument();

@@ -207,7 +207,7 @@ export function ExamResultBreakdowns({
             <section
               aria-label="Phân tích theo dạng câu hỏi"
               className={cn(
-                "flex flex-[3_1_460px] flex-col gap-4 bg-white p-6 text-black dark:border dark:border-[#2B2936] dark:bg-[#17161C] dark:text-white",
+                "flex min-w-0 max-w-full flex-[3_1_460px] flex-col gap-4 bg-white p-6 text-black dark:border dark:border-[#2B2936] dark:bg-[#17161C] dark:text-white",
                 CHAMFER_16,
               )}
             >
@@ -220,7 +220,7 @@ export function ExamResultBreakdowns({
                     key={row.name}
                     className="flex items-center gap-4 text-sm tabular-nums"
                   >
-                    <span className="w-[170px] shrink-0 truncate font-medium sm:w-[196px]">
+                    <span className="w-2/5 shrink-0 font-medium [overflow-wrap:anywhere] sm:w-[196px]">
                       {row.name}
                     </span>
                     <div className="h-2.5 flex-1 bg-[#E2E0E8] dark:bg-[#2B2936]">
@@ -242,7 +242,7 @@ export function ExamResultBreakdowns({
             <section
               aria-label={partSectionHeading}
               className={cn(
-                "flex flex-[2_1_340px] flex-col gap-4 bg-white p-6 text-black dark:border dark:border-[#2B2936] dark:bg-[#17161C] dark:text-white",
+                "flex min-w-0 max-w-full flex-[2_1_340px] flex-col gap-4 bg-white p-6 text-black dark:border dark:border-[#2B2936] dark:bg-[#17161C] dark:text-white",
                 CHAMFER_16,
               )}
             >
@@ -255,7 +255,7 @@ export function ExamResultBreakdowns({
                     key={part.key}
                     className="flex items-center gap-4 text-sm tabular-nums"
                   >
-                    <div className="w-[116px] shrink-0">
+                    <div className="w-2/5 shrink-0 sm:w-[116px]">
                       <div className="truncate font-semibold" title={part.fullTitle}>
                         {part.label}
                       </div>
@@ -345,7 +345,7 @@ export function ExamResultBreakdowns({
                 </div>
               </div>
 
-              <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+              <div className="flex min-w-0 flex-1 basis-full flex-wrap gap-2 sm:basis-0">
                 {group.cells.map((cell) => {
                   const ariaLabel = `Câu ${cell.questionNumber} ${statusAriaWord(cell.status)}`;
                   const baseCellClass = cn(

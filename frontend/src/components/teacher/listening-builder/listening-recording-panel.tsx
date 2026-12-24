@@ -122,6 +122,7 @@ export interface ListeningRecordingAudioPanelProps {
   isPublishedLocked: boolean;
   uploadPercent?: number;
   previewAudioSrc?: string;
+  onDurationChange?: (minutes: number) => void;
   onUpdatePart: (updater: (part: DraftPart) => DraftPart) => void;
   onDeletePart: () => void;
   onAudioFileChange: (file: File | undefined) => void;
@@ -136,6 +137,7 @@ export function ListeningRecordingAudioPanel({
   isPublishedLocked,
   uploadPercent,
   previewAudioSrc,
+  onDurationChange,
   onUpdatePart,
   onDeletePart,
   onAudioFileChange,
@@ -186,18 +188,20 @@ export function ListeningRecordingAudioPanel({
           />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">
-            Thời lượng riêng (phút)
+          <label htmlFor="listening-part-duration" className="mb-1 block text-xs font-semibold text-slate-700">
+            Lượt đầu khi làm riêng phần này (phút, 0 = không giới hạn)
           </label>
           <input
             type="number"
-            min={1}
-            max={120}
+            min={0}
+            max={180}
             disabled={isPublishedLocked}
+            id="listening-part-duration"
             value={activePart.durationMinutes}
             onChange={(e) => {
-              const v = Number(e.target.value) || 10;
-              onUpdatePart((item) => ({ ...item, durationMinutes: v }));
+              const v = Math.max(0, Number(e.target.value));
+              if (onDurationChange) onDurationChange(v);
+              else onUpdatePart((item) => ({ ...item, durationMinutes: v }));
             }}
             className="lms-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />

@@ -270,6 +270,9 @@ export class ReadingTranslationsService {
       throw new NotFoundException('Exam test not found');
     }
 
+    if (test.translationEnabled === false) {
+      throw new ForbiddenException('Đề này đã tắt chức năng dịch.');
+    }
     const part = (test.parts || []).find((p: any) => extractObjectId(p._id) === passageId);
     if (!part) {
       throw new NotFoundException('Passage not found in this test');
@@ -453,6 +456,7 @@ export class ReadingTranslationsService {
     studentAssignmentId?: string,
     resolvedPassScore?: number,
   ): Promise<{ unlocked: boolean; sourceAttemptId: string | null; isRetranslationGoal?: boolean }> {
+    if (test.translationEnabled === false) return { unlocked: false, sourceAttemptId: null };
     if (!studentAssignmentId && await this.hasActiveRetranslationGoal(studentId, test._id as Types.ObjectId, passageId)) {
       return { unlocked: true, sourceAttemptId: null, isRetranslationGoal: true };
     }
@@ -1601,6 +1605,11 @@ export class ReadingTranslationsService {
     }
 
     await this.assertTeacherCanReview(sub, teacher);
+    if (sub.status === TranslationSubmissionStatus.REVIEWED) {
+      throw new ConflictException('Bài dịch đã được duyệt. Hãy tải lại danh sách.');
+    }
+    // Reject a concurrent decision even if both reviewers loaded the same submission.
+    sub.$where = { status: sub.status, __v: sub.__v };
 
     if (
       !sub.dailyPending && String(sub.status).toLowerCase() === TranslationSubmissionStatus.DRAFT
@@ -1640,7 +1649,14 @@ export class ReadingTranslationsService {
       sub.status = partialGoal ? TranslationSubmissionStatus.DRAFT : TranslationSubmissionStatus.REVIEWED;
     }
 
-    await sub.save();
+    try {
+      await sub.save();
+    } catch (error) {
+      if (error instanceof Error && ['DocumentNotFoundError', 'VersionError'].includes(error.name)) {
+        throw new ConflictException('Bài dịch đã thay đổi. Hãy tải lại danh sách.');
+      }
+      throw error;
+    }
 
     return {
       id: extractObjectId(sub._id),

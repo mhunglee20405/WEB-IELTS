@@ -2680,7 +2680,9 @@ export function dispatchExamV2MockRequest<T>(
     const lockedCorrectQuestionIds: string[] = [];
     const initialAnswers: Record<string, ExamAnswerValue> = {};
     let retryFromAttemptId: string | null = null;
-    if (req.retryWrongOnly) {
+    const listeningRetry = test.skill === "LISTENING" && priorSubmitted.length > 0 &&
+      (priorSubmitted[0]?.exerciseVersion ?? test.version) === test.version;
+    if (req.retryWrongOnly || listeningRetry) {
       const latestPrior = priorSubmitted[0];
       if (
         latestPrior &&
@@ -2704,12 +2706,15 @@ export function dispatchExamV2MockRequest<T>(
       }
     }
 
-    const allowUntimed = Boolean(req.untimed && (!req.studentAssignmentId || !isStrictHomework));
-    const durationSeconds = allowUntimed
+    const allowUntimed = Boolean(req.untimed && (!req.studentAssignmentId || (test.skill !== "LISTENING" && !isStrictHomework)));
+    const durationSeconds = listeningRetry && !allowUntimed ? (test.retryDurationSeconds ?? 0) : allowUntimed
       ? 0
       : req.mode === "PART"
         ? (selectedParts[0]?.durationSeconds ?? Math.round(test.totalDurationSeconds / Math.max(1, test.parts.length)))
         : test.totalDurationSeconds;
+    const deadline = test.skill === "LISTENING" && !isLateAttempt && linkedSa?.effectiveDueAt
+      ? Date.parse(linkedSa.effectiveDueAt) : Infinity;
+    const expiry = Math.min(deadline, durationSeconds > 0 ? nowMs + durationSeconds * 1000 : Infinity);
     const attemptId = `att-${nowMs}-${Math.random().toString(36).slice(2, 6)}`;
     const attempt: StoredMockExamAttempt = {
       attemptId,
@@ -2724,7 +2729,7 @@ export function dispatchExamV2MockRequest<T>(
       strictExamMode: isStrictHomework,
       revision: 1,
       startedAt: new Date(nowMs).toISOString(),
-      expiresAt: durationSeconds > 0 ? new Date(nowMs + durationSeconds * 1000).toISOString() : null,
+      expiresAt: Number.isFinite(expiry) ? new Date(expiry).toISOString() : null,
       durationSeconds,
       partsAuthoring: selectedParts,
       answers: initialAnswers,
@@ -3500,6 +3505,7 @@ export function dispatchExamV2MockRequest<T>(
       editRevision: 1,
       partCount: 0,
       totalQuestions: 0,
+      retryDurationSeconds: req.retryDurationSeconds,
       totalDurationSeconds: req.totalDurationSeconds ?? (req.skill === "READING" ? 3600 : 1800),
       difficulty: req.difficulty ?? "TARGET_65",
       tags: req.tags ?? [],
@@ -3956,6 +3962,18 @@ export function dispatchExamV2MockRequest<T>(
         });
       }
       const patch = body as UpdateTeacherExamTestRequest;
+      if (patch.publishedPartTimings && test.status === "PUBLISHED") {
+        for (const target of [test, state.drafts?.[test.id]]) {
+          if (!target) continue;
+          target.totalDurationSeconds = patch.fullDurationSeconds ?? test.totalDurationSeconds;
+          target.retryDurationSeconds = patch.retryDurationSeconds;
+          for (const timing of patch.publishedPartTimings) {
+            const part = target.parts?.find((p) => p.id === timing.id);
+            if (part) part.durationSeconds = timing.durationSeconds;
+          }
+        }
+        return { handled: true, data: test as T };
+      }
       const nowIso = new Date().toISOString();
       if (test.status === "PUBLISHED") {
         state.drafts ??= {};

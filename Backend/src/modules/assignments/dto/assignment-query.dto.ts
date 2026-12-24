@@ -1,6 +1,5 @@
 import {
   IsOptional,
-  IsEnum,
   IsIn,
   IsInt,
   Min,

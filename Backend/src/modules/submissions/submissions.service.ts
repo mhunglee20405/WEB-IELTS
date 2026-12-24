@@ -21,7 +21,6 @@ import { UserDocument } from 'src/database/schemas/user.schema';
 import {
   AssignmentStatus,
   EnrollmentStatus,
-  QuestionType,
   StudentAssignmentStatus,
   UserRole,
 } from 'src/database/schemas/enums';

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { examAttemptsApi } from "@/lib/api/endpoints/exam-attempts";
 import { normalizeApiError } from "@/lib/api/error";
-import type { ExamAnswerValue } from "@/lib/api/types";
+import type { ExamAnswerValue, ExamAttemptDetail } from "@/lib/api/types";
 import { isAnsweredValue, serializeAttemptAnswers } from "./question-meta";
 
 export type ExamAutosaveStatus = "idle" | "saving" | "saved" | "unsynced" | "conflict";
@@ -23,6 +23,7 @@ interface CachedExamDraft {
   answers?: Record<string, ExamAnswerValue>;
   flaggedQuestionIds?: string[];
   dirtyQuestionIds?: string[];
+  baseAnswers?: Record<string, ExamAnswerValue>;
   dirtyFlagged?: boolean;
   revision?: number;
   updatedAt?: number;
@@ -48,6 +49,7 @@ function writeCachedDraft(
   dirtyQuestionIds: string[],
   dirtyFlagged: boolean,
   revision: number,
+  baseAnswers: Record<string, ExamAnswerValue>,
 ): void {
   if (typeof window === "undefined") return;
   try {
@@ -59,6 +61,7 @@ function writeCachedDraft(
         dirtyQuestionIds,
         dirtyFlagged,
         revision,
+        baseAnswers: Object.fromEntries(dirtyQuestionIds.map(id => [id, baseAnswers[id]])),
         updatedAt: Date.now(),
       }),
     );
@@ -86,7 +89,22 @@ export function useExamAutosave({
   onServerSync,
   onAttemptLocked,
 }: UseExamAutosaveOptions) {
-  const initialCached = readCachedDraft(attemptId);
+  const [cached] = useState(() => readCachedDraft(attemptId));
+  const [initialCached] = useState(() => {
+    if (!cached || cached.revision === initialRevision) return cached;
+    // Restore unrelated offline edits, but never replay a stale answer over a newer one.
+    const dirtyQuestionIds = cached.dirtyQuestionIds?.filter(id =>
+      cached.baseAnswers && JSON.stringify(cached.baseAnswers[id]) === JSON.stringify(initialAnswers[id]),
+    );
+    return dirtyQuestionIds?.length ? { ...cached, dirtyQuestionIds, dirtyFlagged: false } : null;
+  });
+  const savedAnswersRef = useRef(initialAnswers);
+  const [conflictNotice, setConflictNotice] = useState<string | null>(() =>
+    cached?.dirtyQuestionIds?.length !== initialCached?.dirtyQuestionIds?.length
+      ? "Bài đã thay đổi ở tab khác. Đã giữ đáp án máy chủ ở các câu trùng, hãy kiểm tra lại."
+      : null,
+  );
+  const conflictCount = useRef(0);
 
   const [answers, setAnswers] = useState<Record<string, ExamAnswerValue>>(() => {
     const merged: Record<string, ExamAnswerValue> = { ...initialAnswers };
@@ -128,9 +146,11 @@ export function useExamAutosave({
     ),
   );
   const dirtyFlaggedRef = useRef<boolean>(Boolean(initialCached?.dirtyFlagged));
+  // Keep the unsent snapshot recoverable if another edit occurs while the request is in flight.
+  const pendingKeysRef = useRef(new Set<string>());
+  const pendingFlagsRef = useRef(false);
   const inFlightPromiseRef = useRef<Promise<number> | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
-  const saveSeqRef = useRef(0);
   const remainingSecondsRef = useRef<number | null | undefined>(remainingSeconds);
   const flushed5sRef = useRef(false);
   const flushed2sRef = useRef(false);
@@ -143,18 +163,6 @@ export function useExamAutosave({
   }, [remainingSeconds]);
 
   useEffect(() => {
-    answersRef.current = answers;
-  }, [answers]);
-
-  useEffect(() => {
-    flaggedRef.current = flaggedIds;
-  }, [flaggedIds]);
-
-  useEffect(() => {
-    revisionRef.current = revision;
-  }, [revision]);
-
-  useEffect(() => {
     onServerSyncRef.current = onServerSync;
   }, [onServerSync]);
 
@@ -162,10 +170,59 @@ export function useExamAutosave({
     onAttemptLockedRef.current = onAttemptLocked;
   }, [onAttemptLocked]);
 
+  const mergeLatest = useCallback((latest: ExamAttemptDetail) => {
+    revisionRef.current = latest.revision;
+    setRevision(latest.revision);
+
+    // Three-way merge: retry only edits whose server value has not changed.
+    const mergedAnswers = { ...latest.answers };
+    const conflicts: string[] = [];
+    for (const key of dirtyQuestionIdsRef.current) {
+      const remote = JSON.stringify(latest.answers[key]);
+      const local = answersRef.current[key];
+      if (remote !== JSON.stringify(savedAnswersRef.current[key])) {
+        if (remote !== JSON.stringify(local)) conflicts.push(key);
+        dirtyQuestionIdsRef.current.delete(key);
+        clearedQuestionIdsRef.current.delete(key);
+      } else if (local !== undefined) {
+        mergedAnswers[key] = local;
+      }
+    }
+    savedAnswersRef.current = latest.answers;
+    if (!dirtyFlaggedRef.current) {
+      flaggedRef.current = latest.flaggedQuestionIds ?? [];
+      setFlaggedIds(flaggedRef.current);
+    }
+    if (conflicts.length) {
+      conflictCount.current++;
+      setConflictNotice("Câu " + conflicts.join(", ") + " đã được sửa ở tab khác. Đã giữ đáp án trên máy chủ. Hãy kiểm tra lại trước khi nộp.");
+    }
+    answersRef.current = mergedAnswers;
+    setAnswers(mergedAnswers);
+    writeCachedDraft(
+      attemptId,
+      mergedAnswers,
+      flaggedRef.current,
+      Array.from(dirtyQuestionIdsRef.current),
+      dirtyFlaggedRef.current,
+      latest.revision,
+      savedAnswersRef.current,
+    );
+  }, [attemptId]);
+
+  const syncRejectedSubmit = useCallback((latest: ExamAttemptDetail) => {
+    if (inFlightPromiseRef.current || latest.revision <= revisionRef.current) return false;
+    mergeLatest(latest);
+    setConflictNotice("Bài đã thay đổi ở tab khác. Hãy kiểm tra lại đáp án trước khi nộp.");
+    setSyncStatus("idle");
+    setErrorMessage(null);
+    return true;
+  }, [mergeLatest]);
+
   const persistDraftToServer = useCallback(async (): Promise<number> => {
     if (disabled) return revisionRef.current;
 
-    if (inFlightPromiseRef.current) {
+    while (inFlightPromiseRef.current) {
       await inFlightPromiseRef.current.catch(() => revisionRef.current);
     }
 
@@ -175,7 +232,6 @@ export function useExamAutosave({
       return revisionRef.current;
     }
 
-    const seq = ++saveSeqRef.current;
     setSyncStatus("saving");
     setErrorMessage(null);
 
@@ -190,6 +246,8 @@ export function useExamAutosave({
       // Clear dirty markers prior to network call; any edits during the request re-add themselves
       const savingDirtyKeys = new Set(dirtyQuestionIdsRef.current);
       const savingDirtyFlagged = dirtyFlaggedRef.current;
+      pendingKeysRef.current = savingDirtyKeys;
+      pendingFlagsRef.current = savingDirtyFlagged;
       dirtyQuestionIdsRef.current.clear();
       dirtyFlaggedRef.current = false;
 
@@ -200,6 +258,9 @@ export function useExamAutosave({
           flaggedQuestionIds: snapshotFlags,
         });
 
+        pendingKeysRef.current.clear();
+        pendingFlagsRef.current = false;
+        savedAnswersRef.current = serialized;
         revisionRef.current = res.revision;
         setRevision(res.revision);
         writeCachedDraft(
@@ -209,19 +270,20 @@ export function useExamAutosave({
           Array.from(dirtyQuestionIdsRef.current),
           dirtyFlaggedRef.current,
           res.revision,
+          savedAnswersRef.current,
         );
         onServerSyncRef.current?.({
           serverTime: res.serverTime,
           remainingSeconds: res.remainingSeconds,
         });
 
-        if (seq === saveSeqRef.current) {
-          setLastSavedAt(res.savedAt);
-          setSyncStatus("saved");
-          setErrorMessage(null);
-        }
+        setLastSavedAt(res.savedAt);
+        setSyncStatus("saved");
+        setErrorMessage(null);
         return res.revision;
       } catch (err) {
+        pendingKeysRef.current = new Set();
+        pendingFlagsRef.current = false;
         const normalized = normalizeApiError(err);
 
         if (normalized.code === "ATTEMPT_EXPIRED") {
@@ -250,40 +312,24 @@ export function useExamAutosave({
           Array.from(dirtyQuestionIdsRef.current),
           dirtyFlaggedRef.current,
           revisionRef.current,
+          savedAnswersRef.current,
         );
 
         if (normalized.code === "ANSWERS_REVISION_CONFLICT" && attemptRetry) {
           setSyncStatus("conflict");
           setErrorMessage("Phiên thi vừa có cập nhật mới, đang tự đồng bộ lại...");
           const latest = await examAttemptsApi.getById(attemptId);
-          revisionRef.current = latest.revision;
-          setRevision(latest.revision);
-
-          // Preserve local dirty question answers on top of latest server answers
-          const mergedAnswers: Record<string, ExamAnswerValue> = { ...latest.answers };
-          for (const key of dirtyQuestionIdsRef.current) {
-            const localVal = answersRef.current[key];
-            if (localVal !== undefined) {
-              mergedAnswers[key] = localVal;
-            }
+          mergeLatest(latest);
+          if (!dirtyQuestionIdsRef.current.size && !dirtyFlaggedRef.current) {
+            setSyncStatus("idle");
+            setErrorMessage(null);
+            return latest.revision;
           }
-          answersRef.current = mergedAnswers;
-          setAnswers(mergedAnswers);
-          writeCachedDraft(
-            attemptId,
-            mergedAnswers,
-            flaggedRef.current,
-            Array.from(dirtyQuestionIdsRef.current),
-            dirtyFlaggedRef.current,
-            latest.revision,
-          );
           return runSave(false);
         }
 
-        if (seq === saveSeqRef.current) {
-          setSyncStatus("unsynced");
-          setErrorMessage(normalized.message || "Không thể lưu nháp lên máy chủ.");
-        }
+        setSyncStatus("unsynced");
+        setErrorMessage(normalized.message || "Không thể lưu nháp lên máy chủ.");
         throw normalized;
       }
     };
@@ -297,7 +343,7 @@ export function useExamAutosave({
         inFlightPromiseRef.current = null;
       }
     }
-  }, [attemptId, disabled]);
+  }, [attemptId, disabled, mergeLatest]);
 
   const flush = useCallback(async (): Promise<number> => {
     if (debounceTimerRef.current !== null) {
@@ -367,6 +413,25 @@ export function useExamAutosave({
     }
   }, [disabled, scheduleAutosave]);
 
+  useEffect(() => {
+    if (disabled) return;
+    const reconnect = () => { void flush(); };
+    window.addEventListener("online", reconnect);
+    return () => window.removeEventListener("online", reconnect);
+  }, [disabled, flush]);
+
+  const cacheLocalEdit = useCallback(() => {
+    writeCachedDraft(
+      attemptId,
+      answersRef.current,
+      flaggedRef.current,
+      [...new Set([...dirtyQuestionIdsRef.current, ...pendingKeysRef.current])],
+      dirtyFlaggedRef.current || pendingFlagsRef.current,
+      revisionRef.current,
+      savedAnswersRef.current,
+    );
+  }, [attemptId]);
+
   const setAnswer = useCallback(
     (questionId: string, value: ExamAnswerValue) => {
       if (disabled) return;
@@ -376,47 +441,27 @@ export function useExamAutosave({
       } else {
         clearedQuestionIdsRef.current.add(questionId);
       }
-      setAnswers((prev) => {
-        const next = { ...prev, [questionId]: value };
-        answersRef.current = next;
-        writeCachedDraft(
-          attemptId,
-          next,
-          flaggedRef.current,
-          Array.from(dirtyQuestionIdsRef.current),
-          dirtyFlaggedRef.current,
-          revisionRef.current,
-        );
-        return next;
-      });
+      answersRef.current = { ...answersRef.current, [questionId]: value };
+      setAnswers(answersRef.current);
+      cacheLocalEdit();
       scheduleAutosave();
     },
-    [attemptId, disabled, scheduleAutosave],
+    [cacheLocalEdit, disabled, scheduleAutosave],
   );
 
   const toggleFlag = useCallback(
     (questionId: string) => {
       if (disabled) return;
       dirtyFlaggedRef.current = true;
-      setFlaggedIds((prev) => {
-        const exists = prev.includes(questionId);
-        const next = exists
-          ? prev.filter((id) => id !== questionId)
-          : [...prev, questionId];
-        flaggedRef.current = next;
-        writeCachedDraft(
-          attemptId,
-          answersRef.current,
-          next,
-          Array.from(dirtyQuestionIdsRef.current),
-          dirtyFlaggedRef.current,
-          revisionRef.current,
-        );
-        return next;
-      });
+      const prev = flaggedRef.current;
+      flaggedRef.current = prev.includes(questionId)
+        ? prev.filter(id => id !== questionId)
+        : [...prev, questionId];
+      setFlaggedIds(flaggedRef.current);
+      cacheLocalEdit();
       scheduleAutosave();
     },
-    [attemptId, disabled, scheduleAutosave],
+    [cacheLocalEdit, disabled, scheduleAutosave],
   );
 
   const flushBeforeSubmit = useCallback(async (): Promise<{
@@ -428,7 +473,15 @@ export function useExamAutosave({
       window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
-    const finalRev = await persistDraftToServer().catch(() => revisionRef.current);
+    const before = conflictCount.current;
+    let finalRev = await persistDraftToServer();
+    // The student may keep typing while Save and exit waits for the network.
+    while (!disabled && (dirtyQuestionIdsRef.current.size || dirtyFlaggedRef.current)) {
+      finalRev = await persistDraftToServer();
+    }
+    if (before !== conflictCount.current) {
+      throw new Error("Đáp án đã thay đổi ở tab khác. Hãy kiểm tra lại trước khi nộp.");
+    }
     const explicitKeys = new Set([
       ...dirtyQuestionIdsRef.current,
       ...clearedQuestionIdsRef.current,
@@ -438,7 +491,7 @@ export function useExamAutosave({
       answers: serializeAttemptAnswers(answersRef.current, explicitKeys),
       flaggedQuestionIds: [...flaggedRef.current],
     };
-  }, [persistDraftToServer]);
+  }, [disabled, persistDraftToServer]);
 
   useEffect(() => {
     return () => {
@@ -455,10 +508,11 @@ export function useExamAutosave({
     syncStatus,
     lastSavedAt,
     errorMessage,
+    conflictNotice,
+    syncRejectedSubmit,
     setAnswer,
     toggleFlag,
     flush,
-    retrySave: persistDraftToServer,
     flushBeforeSubmit,
   };
 }

@@ -312,9 +312,11 @@ function TranslationReviewPane({
 }
 
 function PassageTranslationReviewPane({
+  readOnly,
   item,
   onReviewed,
 }: {
+  readOnly: boolean;
   item: TeacherReadingTranslationItem;
   onReviewed: (message: string) => void;
 }) {
@@ -428,90 +430,97 @@ function PassageTranslationReviewPane({
         passageTitle={`Passage ${partNumber}: ${passageTitle}`}
       />
 
-      <form
-        onSubmit={handleSubmit}
-        noValidate
-        className="rise-chamfer-8 space-y-4 border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6"
-      >
-        <h2 className="border-b border-[var(--border-subtle)] pb-3 text-base font-semibold text-[var(--text-primary)]">
-          Chấm bài dịch theo Passage
-        </h2>
-        {reviewMutation.isError ? (
-          <div
-            role="alert"
-            className="rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] p-3 text-sm text-[var(--semantic-error)]"
-          >
-            {getFriendlyErrorMessage(reviewMutation.error)}
-          </div>
-        ) : null}
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[240px_minmax(0,1fr)] xl:items-start">
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-[var(--text-primary)]">
-              Kết luận chấm bài
-            </legend>
-            <label className="lms-choice-label rounded-none">
-              <input
-                type="radio"
-                name={`v2-verdict-${item.translationId}`}
-                value="APPROVED"
-                checked={verdict === "APPROVED"}
-                onChange={() => setVerdict("APPROVED")}
-              />
-              <span className="text-sm font-medium text-[var(--semantic-pass)]">Đạt</span>
-            </label>
-            <label className="lms-choice-label rounded-none">
-              <input
-                type="radio"
-                name={`v2-verdict-${item.translationId}`}
-                value="NEEDS_REVISION"
-                checked={verdict === "NEEDS_REVISION"}
-                onChange={() => setVerdict("NEEDS_REVISION")}
-              />
-              <span className="text-sm font-medium text-[var(--semantic-warn)]">
-                Cần dịch lại
-              </span>
-            </label>
-          </fieldset>
-
-          <div className="space-y-3">
-            <div>
-              <label
-                htmlFor={`v2-tr-feedback-${item.translationId}`}
-                className="block text-sm font-medium text-[var(--text-primary)]"
-              >
-                Nhận xét cho học viên{" "}
-                <span className="text-xs font-normal text-[var(--text-muted)]">(tùy chọn)</span>
+      {readOnly ? (
+        <Card as="section" aria-label="Kết quả chấm dịch">
+          <h2 className="font-semibold">Nhận xét của giảng viên</h2>
+          <p className="whitespace-pre-wrap">{item.teacherFeedback || "Chưa có nhận xét."}</p>
+        </Card>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          noValidate
+          className="rise-chamfer-8 space-y-4 border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6"
+        >
+          <h2 className="border-b border-[var(--border-subtle)] pb-3 text-base font-semibold text-[var(--text-primary)]">
+            Chấm bài dịch theo Passage
+          </h2>
+          {reviewMutation.isError ? (
+            <div
+              role="alert"
+              className="rounded-none border border-[var(--semantic-error)]/30 bg-[var(--semantic-error-bg)] p-3 text-sm text-[var(--semantic-error)]"
+            >
+              {getFriendlyErrorMessage(reviewMutation.error)}
+            </div>
+          ) : null}
+          <div className="grid grid-cols-1 gap-5 xl:grid-cols-[240px_minmax(0,1fr)] xl:items-start">
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium text-[var(--text-primary)]">
+                Kết luận chấm bài
+              </legend>
+              <label className="lms-choice-label rounded-none">
+                <input
+                  type="radio"
+                  name={`v2-verdict-${item.translationId}`}
+                  value="APPROVED"
+                  checked={verdict === "APPROVED"}
+                  onChange={() => setVerdict("APPROVED")}
+                />
+                <span className="text-sm font-medium text-[var(--semantic-pass)]">Đạt</span>
               </label>
-              <textarea
-                id={`v2-tr-feedback-${item.translationId}`}
-                rows={3}
-                value={feedback}
-                onChange={(e) => {
-                  setFeedback(e.target.value);
-                  setFieldError(null);
-                }}
-                placeholder="Ghi chú sửa lỗi từ vựng, cấu trúc câu hoặc đoạn cần dịch lại..."
-                className="lms-input mt-1.5 min-h-[96px] rounded-none text-sm"
-              />
-              {fieldError ? (
-                <p className="mt-1 text-xs font-medium text-[var(--semantic-error)]">
-                  {fieldError}
-                </p>
-              ) : null}
-            </div>
-            <div className="flex justify-end">
-              <Button type="submit" variant="primary" disabled={reviewMutation.isPending}>
-                {verdict === "APPROVED" ? (
-                  <CheckCircle2 className="h-4 w-4" aria-hidden={true} />
-                ) : (
-                  <RotateCcw className="h-4 w-4" aria-hidden={true} />
-                )}
-                {reviewMutation.isPending ? "Đang lưu..." : "Gửi kết quả chấm dịch"}
-              </Button>
+              <label className="lms-choice-label rounded-none">
+                <input
+                  type="radio"
+                  name={`v2-verdict-${item.translationId}`}
+                  value="NEEDS_REVISION"
+                  checked={verdict === "NEEDS_REVISION"}
+                  onChange={() => setVerdict("NEEDS_REVISION")}
+                />
+                <span className="text-sm font-medium text-[var(--semantic-warn)]">
+                  Cần dịch lại
+                </span>
+              </label>
+            </fieldset>
+
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor={`v2-tr-feedback-${item.translationId}`}
+                  className="block text-sm font-medium text-[var(--text-primary)]"
+                >
+                  Nhận xét cho học viên{" "}
+                  <span className="text-xs font-normal text-[var(--text-muted)]">(tùy chọn)</span>
+                </label>
+                <textarea
+                  id={`v2-tr-feedback-${item.translationId}`}
+                  rows={3}
+                  value={feedback}
+                  onChange={(e) => {
+                    setFeedback(e.target.value);
+                    setFieldError(null);
+                  }}
+                  placeholder="Ghi chú sửa lỗi từ vựng, cấu trúc câu hoặc đoạn cần dịch lại..."
+                  className="lms-input mt-1.5 min-h-[96px] rounded-none text-sm"
+                />
+                {fieldError ? (
+                  <p className="mt-1 text-xs font-medium text-[var(--semantic-error)]">
+                    {fieldError}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex justify-end">
+                <Button type="submit" variant="primary" disabled={reviewMutation.isPending}>
+                  {verdict === "APPROVED" ? (
+                    <CheckCircle2 className="h-4 w-4" aria-hidden={true} />
+                  ) : (
+                    <RotateCcw className="h-4 w-4" aria-hidden={true} />
+                  )}
+                  {reviewMutation.isPending ? "Đang lưu..." : "Gửi kết quả chấm dịch"}
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
-      </form>
+        </form>
+      )}
     </div>
   );
 }
@@ -715,6 +724,7 @@ export default function TeacherTranslationsPage() {
                 {activePassageItem ? (
                   <PassageTranslationReviewPane
                     key={`${activePassageItem.translationId}-${activePassageItem.status}-${activePassageItem.verdict ?? ""}`}
+                    readOnly={filter === "reviewed" || activePassageItem.status === "REVIEWED"}
                     item={activePassageItem}
                     onReviewed={(msg) => setBannerFeedback(msg)}
                   />

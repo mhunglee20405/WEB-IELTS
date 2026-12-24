@@ -4,7 +4,6 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
-  ConflictException,
   UnprocessableEntityException,
   Optional,
 } from '@nestjs/common';
@@ -16,7 +15,6 @@ import {
   ExamTestDraftSnapshot,
   ExamTestVersionSnapshot,
   ExamPart,
-  QuestionGroup,
 } from 'src/database/schemas/exam-test.schema';
 import { ExamAttempt, ExamAttemptDocument } from 'src/database/schemas/exam-attempt.schema';
 import { Assignment, AssignmentDocument } from 'src/database/schemas/assignment.schema';
@@ -341,6 +339,7 @@ export class ExamTestsService {
       allowedModes:
         dto.allowedModes || (isQuizSkill ? [ExamMode.FULL] : [ExamMode.PART, ExamMode.FULL]),
       passScore: dto.passScore ?? getRuntimeAcademicSettings().passScorePercent,
+      retryDurationSeconds: dto.retryDurationSeconds,
       fullDurationSeconds:
         dto.fullDurationSeconds !== undefined && dto.fullDurationSeconds !== null
           ? dto.fullDurationSeconds
@@ -563,6 +562,34 @@ export class ExamTestsService {
     }
 
     if (test.status === ExamTestStatus.PUBLISHED) {
+      // Explicit timing-only save. Keep the live version so prior correct answers remain valid.
+      if (dto.publishedPartTimings) {
+        if (test.skill !== ExamSkill.LISTENING ||
+            !Number.isInteger(dto.fullDurationSeconds) || dto.fullDurationSeconds! > 10800 || dto.fullDurationSeconds! < 0 ||
+            dto.retryDurationSeconds == null ||
+            Object.keys(dto).some(key => (dto as any)[key] !== undefined &&
+              !['publishedPartTimings', 'fullDurationSeconds', 'retryDurationSeconds'].includes(key))) {
+          throw new BadRequestException('Invalid Listening timing update');
+        }
+        for (const timing of dto.publishedPartTimings) {
+          if (!Number.isInteger(timing.durationSeconds) || timing.durationSeconds < 0 || timing.durationSeconds > 10800) {
+            throw new BadRequestException('Thời gian mỗi phần phải từ 0 đến 180 phút.');
+          }
+          const part = test.parts.find(p => extractObjectId(p) === timing.id);
+          if (!part) throw new BadRequestException('Phần nghe chưa được xuất bản.');
+          part.durationSeconds = timing.durationSeconds;
+          const draftPart = test.draft?.parts?.find(p => extractObjectId(p) === timing.id);
+          if (draftPart) draftPart.durationSeconds = timing.durationSeconds;
+        }
+        const timing = { fullDurationSeconds: dto.fullDurationSeconds, retryDurationSeconds: dto.retryDurationSeconds };
+        Object.assign(test, timing);
+        if (test.draft) {
+          Object.assign(test.draft, timing);
+          test.markModified('draft');
+        }
+        test.editRevision = (test.editRevision || 1) + 1;
+        return ExamTestMapper.toTeacherDetailedTest(await test.save());
+      }
       const existingDraft: ExamTestDraftSnapshot =
         test.draft && typeof test.draft === 'object' ? { ...test.draft } : {};
       if (dto.title !== undefined) existingDraft.title = dto.title;
@@ -573,6 +600,7 @@ export class ExamTestsService {
       if (dto.examPreset !== undefined) existingDraft.examPreset = dto.examPreset;
       if (dto.allowedModes !== undefined) existingDraft.allowedModes = dto.allowedModes;
       if (dto.passScore !== undefined) existingDraft.passScore = dto.passScore;
+      if (dto.retryDurationSeconds !== undefined) existingDraft.retryDurationSeconds = dto.retryDurationSeconds;
       if (dto.fullDurationSeconds !== undefined) {
         existingDraft.fullDurationSeconds = dto.fullDurationSeconds;
       }
@@ -640,6 +668,7 @@ export class ExamTestsService {
     if (dto.examPreset !== undefined) test.examPreset = dto.examPreset;
     if (dto.allowedModes !== undefined) test.allowedModes = dto.allowedModes;
     if (dto.passScore !== undefined) test.passScore = dto.passScore;
+    if (dto.retryDurationSeconds !== undefined) test.retryDurationSeconds = dto.retryDurationSeconds;
     if (dto.fullDurationSeconds !== undefined) test.fullDurationSeconds = dto.fullDurationSeconds;
     if (dto.translationEnabled !== undefined) test.translationEnabled = dto.translationEnabled;
     if (dto.purpose !== undefined) test.purpose = dto.purpose;
@@ -1228,6 +1257,7 @@ export class ExamTestsService {
       examPreset: test.examPreset,
       allowedModes: Array.isArray(test.allowedModes) ? [...test.allowedModes] : [],
       passScore: test.passScore,
+      retryDurationSeconds: test.retryDurationSeconds,
       fullDurationSeconds: test.fullDurationSeconds,
       translationEnabled: test.translationEnabled,
       purpose: test.purpose ?? ExamTestPurpose.PRACTICE,
@@ -1427,6 +1457,7 @@ export class ExamTestsService {
         if (d.examPreset !== undefined) test.examPreset = d.examPreset;
         if (d.allowedModes !== undefined) test.allowedModes = d.allowedModes;
         if (d.passScore !== undefined) test.passScore = d.passScore;
+        if (d.retryDurationSeconds !== undefined) test.retryDurationSeconds = d.retryDurationSeconds;
         if (d.fullDurationSeconds !== undefined) test.fullDurationSeconds = d.fullDurationSeconds;
         if (d.translationEnabled !== undefined) test.translationEnabled = d.translationEnabled;
         if (d.purpose !== undefined) test.purpose = d.purpose;

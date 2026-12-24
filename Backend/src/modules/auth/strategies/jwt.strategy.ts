@@ -27,7 +27,7 @@ const MUST_CHANGE_PASSWORD_ALLOWED_SUFFIXES = [
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
   constructor(
-    private configService: ConfigService,
+    configService: ConfigService,
     @InjectModel(User.name) private userModel: Model<UserDocument>,
   ) {
     super({

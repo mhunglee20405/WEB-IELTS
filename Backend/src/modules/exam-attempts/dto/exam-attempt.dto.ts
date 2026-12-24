@@ -7,10 +7,8 @@ import {
   IsArray,
   IsNumber,
   Min,
-  ValidateNested,
   IsDefined,
 } from 'class-validator';
-import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ExamMode } from 'src/database/schemas/enums';
 

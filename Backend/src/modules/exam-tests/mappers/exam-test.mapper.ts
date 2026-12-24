@@ -1,4 +1,4 @@
-import { ExamTestDocument, ExamPart, QuestionGroup } from 'src/database/schemas/exam-test.schema';
+import { ExamTestDocument } from 'src/database/schemas/exam-test.schema';
 import { Types } from 'mongoose';
 
 export function extractObjectId(ref: unknown): string {
@@ -344,6 +344,7 @@ export class ExamTestMapper {
 
     return {
       id: extractObjectId(raw._id),
+      retryDurationSeconds: working.retryDurationSeconds,
       title: working.title,
       subtitle: working.subtitle,
       skill: working.skill,

@@ -404,7 +404,7 @@ export function ExamListeningReviewSplit({
       </div>
 
       {/* 2-Column Split: Questions (11fr) | Sticky Player + Transcript (9fr) */}
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]">
+      <div className="grid grid-cols-1 items-start gap-6 [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]">
         {/* Left: Question Rows */}
         <div className="flex flex-col" data-testid="answer-review-list">
           {filteredItems.length === 0 ? (
@@ -438,7 +438,7 @@ export function ExamListeningReviewSplit({
                       "bg-[#F5F5F5] shadow-[inset_3px_0_0_#000000] dark:bg-[#22202B] dark:shadow-[inset_3px_0_0_#A998FF]",
                   )}
                 >
-                  <div className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-start gap-3">
+                  <div className="grid grid-cols-[28px_minmax(0,1fr)] items-start gap-3 sm:grid-cols-[28px_minmax(0,1fr)_auto]">
                     <span
                       className={cn(
                         "inline-flex h-7 w-7 items-center justify-center text-[13px] font-bold tabular-nums",
@@ -450,7 +450,7 @@ export function ExamListeningReviewSplit({
                       {qNo}
                     </span>
 
-                    <div className="flex min-w-0 flex-col gap-1.5">
+                    <div className="col-span-2 row-start-2 flex min-w-0 flex-col gap-1.5 sm:col-span-1 sm:row-start-auto">
                       <div className="whitespace-pre-line text-[15px] leading-6 font-semibold">
                         {item.prompt}
                       </div>
@@ -517,7 +517,7 @@ export function ExamListeningReviewSplit({
 
                     <span
                       className={cn(
-                        "px-2.5 py-1 text-[13px] font-medium whitespace-nowrap",
+                        "justify-self-end px-2.5 py-1 text-[13px] font-medium whitespace-nowrap",
                         CHAMFER_6,
                         item.isCorrect
                           ? "bg-[#ECE9FD] text-[#3A22C4] dark:bg-[#5538EE]/25 dark:text-[#A998FF]"
@@ -536,7 +536,7 @@ export function ExamListeningReviewSplit({
         </div>
 
         {/* Right: Sticky Audio Bar + Transcript */}
-        <div className="flex max-h-[calc(100vh-48px)] flex-col border border-black bg-white lg:sticky lg:top-6 dark:border-[#3E3B4D] dark:bg-[#17161C]">
+        <div className="flex min-w-0 max-h-[calc(100vh-48px)] flex-col border border-black bg-white lg:sticky lg:top-6 dark:border-[#3E3B4D] dark:bg-[#17161C]">
           {/* Section Switcher Tabs (when multiple sections exist) */}
           {parts.length > 1 && (
             <div
@@ -571,7 +571,7 @@ export function ExamListeningReviewSplit({
 
           {/* Black Control Bar */}
           <div className="flex shrink-0 flex-col gap-2.5 bg-black px-4 py-3 text-white">
-            <div className="flex items-baseline justify-between gap-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
               <span className="truncate text-[15px] font-semibold">
                 Transcript · {activePart?.title ?? "Listening"}
               </span>
@@ -583,7 +583,7 @@ export function ExamListeningReviewSplit({
             </div>
 
             {showAudioControls && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => seekToTime(currentTime - 5, false)}
@@ -615,7 +615,7 @@ export function ExamListeningReviewSplit({
                   value={Math.min(totalDuration > 0 ? totalDuration : 100, currentTime)}
                   onChange={(e) => seekToTime(Number(e.target.value), false)}
                   aria-label="Tua audio"
-                  className="min-w-0 flex-1 cursor-pointer accent-[#A998FF]"
+                  className="min-w-16 flex-1 cursor-pointer accent-[#A998FF]"
                 />
               </div>
             )}

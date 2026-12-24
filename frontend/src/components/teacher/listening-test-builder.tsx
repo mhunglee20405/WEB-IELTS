@@ -31,6 +31,7 @@ export interface ListeningTestBuilderProps {
   onSetPreviewAudioUrl: (partIdx: number, url: string) => void;
   onError: (msg: string) => void;
   markDirty: () => void;
+  onDurationChange?: (index: number, minutes: number) => void;
   savedPreviewHref?: string;
 }
 
@@ -45,6 +46,7 @@ export function ListeningTestBuilder({
   onSetPreviewAudioUrl,
   onError,
   markDirty,
+  onDurationChange,
 }: ListeningTestBuilderProps) {
   const [activePartIdx, setActivePartIdx] = useState(0);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
@@ -140,6 +142,7 @@ export function ListeningTestBuilder({
           isPublishedLocked={isPublishedLocked}
           uploadPercent={uploadPercent[safePartIdx]}
           previewAudioSrc={previewAudioUrl[safePartIdx]}
+          onDurationChange={onDurationChange ? (minutes) => onDurationChange(safePartIdx, minutes) : undefined}
           onUpdatePart={(updater) => {
             applyPartsUpdate((prev) =>
               prev.map((item, i) => (i === safePartIdx ? updater(item) : item)),

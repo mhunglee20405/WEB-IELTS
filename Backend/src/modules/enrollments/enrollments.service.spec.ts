@@ -100,6 +100,11 @@ describe('EnrollmentsService', () => {
   });
 
   describe('enroll', () => {
+    it('blocks enrollment before course approval', async () => {
+      courseModel.findById.mockReturnValue({ exec: async () => ({ ...groupCourse, status: CourseStatus.PENDING_APPROVAL }) });
+      await expect(service.enroll(courseId.toHexString(), studentId.toHexString(), teacherAActor))
+        .rejects.toThrow(/chờ duyệt/);
+    });
     it('should enroll an active student into an owned GROUP course', async () => {
       const result = await service.enroll(
         courseId.toHexString(),

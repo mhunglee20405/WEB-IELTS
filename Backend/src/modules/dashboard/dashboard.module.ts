@@ -36,7 +36,6 @@ import {
   StudentProfile,
   StudentProfileSchema,
 } from 'src/database/schemas/student-profile.schema';
-import { TeacherProfile, TeacherProfileSchema } from 'src/database/schemas/teacher-profile.schema';
 import { Exercise, ExerciseSchema } from 'src/database/schemas/exercise.schema';
 import { ExamTest, ExamTestSchema } from 'src/database/schemas/exam-test.schema';
 import { ExamAttempt, ExamAttemptSchema } from 'src/database/schemas/exam-attempt.schema';
@@ -61,7 +60,6 @@ import { DailyGoalsModule } from 'src/modules/daily-goals/daily-goals.module';
       { name: Notification.name, schema: NotificationSchema },
       { name: TranslationSubmission.name, schema: TranslationSubmissionSchema },
       { name: StudentProfile.name, schema: StudentProfileSchema },
-      { name: TeacherProfile.name, schema: TeacherProfileSchema },
       { name: Exercise.name, schema: ExerciseSchema },
       { name: ExamTest.name, schema: ExamTestSchema },
       { name: ExamAttempt.name, schema: ExamAttemptSchema },

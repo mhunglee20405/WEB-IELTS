@@ -270,6 +270,7 @@ export class ExamAttemptsService {
         ? { studentAssignmentId }
         : {
           studentAssignmentId: null,
+          mockExamSessionId: null,
           testId,
           mode,
           partId: mode === ExamMode.PART ? partId : null,
@@ -1158,7 +1159,11 @@ export class ExamAttemptsService {
     const initialSavedAnswers = new Map<string, unknown>();
     let retryFromAttemptId: string | null = null;
 
-    if (dto.retryWrongOnly) {
+    const listeningRetry =
+      test.skill === ExamSkill.LISTENING &&
+      priorScopedAttempts.length > 0 &&
+      priorScopedAttempts[0].exerciseVersion === test.version;
+    if (dto.retryWrongOnly || listeningRetry) {
       const latestPrior = priorScopedAttempts[0];
       let priorFailed = false;
       if (latestPrior) {
@@ -1197,7 +1202,8 @@ export class ExamAttemptsService {
 
     // Calculate duration (0 = unlimited / untimed quiz)
     const allowUntimedToggle = Boolean(
-      dto.untimed && (!linkedAssignment || !linkedAssignment.strictExamMode),
+      dto.untimed && (!linkedAssignment ||
+        (test.skill !== ExamSkill.LISTENING && !linkedAssignment.strictExamMode)),
     );
     const configuredDuration = this.resolveConfiguredDurationSeconds(
       test,
@@ -1206,7 +1212,10 @@ export class ExamAttemptsService {
       linkedAssignment,
     );
     let durationSeconds = 3600;
-    if (allowUntimedToggle) {
+    if (listeningRetry && !allowUntimedToggle) {
+      // Replay can take longer than the recording. The assignment deadline still applies.
+      durationSeconds = test.retryDurationSeconds ?? 0;
+    } else if (allowUntimedToggle) {
       durationSeconds = 0;
     } else if (configuredDuration !== undefined) {
       durationSeconds = configuredDuration;
@@ -1228,12 +1237,13 @@ export class ExamAttemptsService {
 
     const startedAt = new Date();
     const effectiveDeadline = linkedStudentAssignment?.effectiveDeadlineAt || linkedAssignment?.deadlineAt;
-    const expiresAt =
-      allowUntimedToggle
+    const expiresAt = this.expiry(
+      startedAt,
+      durationSeconds,
+      isLateAttempt || allowUntimedToggle
         ? undefined
-        : isLateAttempt
-          ? this.expiry(startedAt, durationSeconds, undefined)
-          : this.expiry(startedAt, durationSeconds, effectiveDeadline);
+        : effectiveDeadline,
+    );
 
     const attempt = new this.examAttemptModel({
       studentId: student._id,
@@ -1301,6 +1311,21 @@ export class ExamAttemptsService {
     });
   }
 
+  private async assertMockEnrollment(attempt: ExamAttemptDocument) {
+    if (!attempt.mockExamSessionId || attempt.status !== AttemptStatus.IN_PROGRESS) return;
+    const exam = await this.resolveLinkedMockSession(attempt);
+    if (!exam) throw new NotFoundException('Mock exam session not found');
+    if (!exam.courseId) return;
+    const enrollment = await this.enrollmentModel?.findOne({
+      courseId: exam.courseId,
+      studentId: attempt.studentId,
+      status: EnrollmentStatus.ACTIVE,
+    }).exec();
+    if (enrollment?.status !== EnrollmentStatus.ACTIVE) {
+      throw new ForbiddenException('Bạn không còn tham gia lớp học này.');
+    }
+  }
+
   private async checkExpiredPlacement(attempt: ExamAttemptDocument) {
     if (attempt.status === AttemptStatus.EXPIRED && attempt.mockExamSessionId &&
         !hasPlacementAnswer(attempt) &&
@@ -1329,6 +1354,9 @@ export class ExamAttemptsService {
       'You cannot access another student’s attempt',
     );
 
+    if (extractObjectId(actor._id) === extractObjectId(attempt.studentId)) {
+      await this.assertMockEnrollment(attempt);
+    }
     await this.checkExpiredPlacement(attempt);
     await this.restoreUntimedWindow(attempt, test);
     return this.formatAttemptResponse(attempt, test, linkedAsn);
@@ -1346,6 +1374,7 @@ export class ExamAttemptsService {
     if (extractObjectId(attempt.studentId) !== extractObjectId(actor._id)) {
       throw new ForbiddenException('You cannot modify another student’s attempt');
     }
+    await this.assertMockEnrollment(attempt);
 
     if (attempt.status !== AttemptStatus.IN_PROGRESS) {
       throw new ConflictException({
@@ -1605,12 +1634,14 @@ export class ExamAttemptsService {
         _id: attempt._id,
         status: expectedStatus,
       };
+      if (expectedStatus === AttemptStatus.IN_PROGRESS && attempt.answersRevision != null) {
+        attemptFilter.answersRevision = attempt.answersRevision;
+      }
       if (finalStatus === AttemptStatus.SUBMITTED && attempt.expiresAt) {
         attemptFilter.expiresAt = { $gt: now };
       }
       if (expectedStatus === AttemptStatus.IN_PROGRESS && finalStatus === AttemptStatus.AUTO_SUBMITTED && attempt.expiresAt) {
         attemptFilter.expiresAt = attempt.expiresAt;
-        if (attempt.answersRevision != null) attemptFilter.answersRevision = attempt.answersRevision;
       }
       if (expectedStatus === AttemptStatus.AUTO_SUBMITTED) {
         attemptFilter.$or = [{ submittedAt: null }, { submittedAt: { $exists: false } }];
@@ -1782,6 +1813,7 @@ export class ExamAttemptsService {
     if (extractObjectId(attempt.studentId) !== extractObjectId(actor._id)) {
       throw new ForbiddenException('You cannot submit another student’s attempt');
     }
+    await this.assertMockEnrollment(attempt);
 
     const test = await this.examTestModel.findById(attempt.testId).exec();
     if (!test) {
@@ -1828,6 +1860,14 @@ export class ExamAttemptsService {
     const now = new Date();
     await this.restoreUntimedWindow(attempt, test);
     const isExpired = await this.isExpired(attempt, now);
+    if (!isExpired && dto?.expectedRevision != null &&
+        dto.expectedRevision !== (attempt.answersRevision ?? 0)) {
+      throw new ConflictException({
+        code: 'ANSWERS_REVISION_CONFLICT',
+        message: 'Đáp án đã thay đổi ở tab khác. Hãy tải lại và kiểm tra trước khi nộp.',
+        currentRevision: attempt.answersRevision ?? 0,
+      });
+    }
     if (!dto && !isExpired) {
       throw new ConflictException({
         code: 'ATTEMPT_STILL_ACTIVE',
@@ -2226,7 +2266,7 @@ export class ExamAttemptsService {
     let unlockedPassageIds: string[] = [];
     const isReading = attempt.skill === ExamSkill.READING;
     const translationEligible =
-      isReading &&
+      isReading && test.translationEnabled !== false &&
       (mockSession ? !isMockBeforeUnlock && Boolean(isPassed) : Boolean(isPassed));
 
     if (translationEligible) {
@@ -2452,6 +2492,7 @@ export class ExamAttemptsService {
       answerReviewAvailable,
       canViewAnswers: answerReviewAvailable,
       answerReviewLockedReason,
+      translationEnabled: test.translationEnabled,
       translationEligible,
       translationEligibilityHint: translationEligible ? 'Đã mở khóa dịch bài đọc tiếng Việt' : null,
       translation: {
@@ -2689,7 +2730,7 @@ export class ExamAttemptsService {
       : raw.expiresAt && raw.startedAt
         ? Math.max(0, Math.floor((new Date(raw.expiresAt).getTime() - new Date(raw.startedAt).getTime()) / 1000))
         : 3600);
-    const resolvedRemainingSeconds = isUntimed ? 0 : remainingSeconds;
+    const resolvedRemainingSeconds = isUntimed && raw.skill !== ExamSkill.LISTENING ? 0 : remainingSeconds;
 
     const id = extractObjectId(raw._id);
     const testId = extractObjectId(raw.testId);

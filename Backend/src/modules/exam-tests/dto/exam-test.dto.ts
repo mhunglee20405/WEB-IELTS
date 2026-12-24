@@ -170,7 +170,14 @@ export class CreateExamTestDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
+  @Max(10800)
   fullDurationSeconds?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(86400)
+  retryDurationSeconds?: number;
 
   @ApiPropertyOptional({ default: false })
   @IsOptional()
@@ -194,7 +201,23 @@ export class CreateExamTestDto {
   forecastImageUrls?: string[];
 }
 
+class PartTimingDto {
+  @IsString()
+  id: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(10800)
+  durationSeconds: number;
+}
+
 export class UpdateExamTestDto {
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => PartTimingDto)
+  publishedPartTimings?: PartTimingDto[];
+
   @ApiPropertyOptional({ example: 'Updated title' })
   @IsOptional()
   @IsString()
@@ -243,7 +266,14 @@ export class UpdateExamTestDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
+  @Max(10800)
   fullDurationSeconds?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(86400)
+  retryDurationSeconds?: number;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -336,6 +366,7 @@ export class CreateExamPartDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
+  @Max(10800)
   durationSeconds?: number;
 }
 
@@ -401,6 +432,7 @@ export class UpdateExamPartDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
+  @Max(10800)
   durationSeconds?: number;
 }
 

@@ -1431,6 +1431,7 @@ export const ExamResultResponseSchema = z.object({
   ieltsBandEstimate: z.number().nullable().optional(),
   answerReviewAvailable: z.boolean().optional().default(false),
   answerReviewLockedReason: z.string().nullable().optional(),
+  translationEnabled: z.boolean().optional(),
   translationEligible: z.boolean().optional().default(false),
   translationEligibilityHint: z.string().nullable().optional(),
   partBreakdown: z

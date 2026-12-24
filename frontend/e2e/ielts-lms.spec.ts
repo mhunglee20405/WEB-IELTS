@@ -75,6 +75,10 @@ async function assertZeroAxeViolations(page: Page, contextLabel: string) {
 
 test.describe("IELTS LMS Frontend End-to-End Verification", () => {
   test("opens assigned CBT in one click and resumes the same attempt", async ({ page }) => {
+    // Start the mock school day at noon in Vietnam, safely inside the assignment window.
+    const noon = new Date();
+    noon.setUTCHours(5, 0, 0, 0);
+    await page.clock.install({ time: noon });
     await loginAs(page, "teacher@ielts.vn", /\/teacher\/dashboard/);
     await page.goto("/teacher/assignments/new");
     await page.getByRole("group", { name: /Chọn khóa học/i }).getByRole("checkbox").first().check();
@@ -87,6 +91,8 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     await logoutViaUi(page);
     await submitLoginForm(page, "student@ielts.vn", /\/student\/dashboard/);
     await page.locator('aside a[href="/student/assignments"]').click();
+    // Dashboard also has this link. Wait for the list before entering the room.
+    await expect(page).toHaveURL(/\/student\/assignments$/);
     const action = page.locator(`main a[href^="/student/assignments/sa-${id}-"]`).first();
     await action.click();
     await expect(page).toHaveURL(/\/student\/exam\/[^/]+$/);
@@ -429,9 +435,8 @@ test.describe("IELTS LMS Frontend End-to-End Verification", () => {
     // 1:1 Course Limit check on crs-02 (Coaching 1:1 owned by adm-01 already has stu-01)
     await page.goto("/teacher/courses/crs-02/students");
     await expect(page.getByText(/Khóa học 1:1 đã đủ 1 học viên/i)).toBeVisible();
-    await page.getByLabel(/Chọn học viên cần ghi danh/i).selectOption("stu-02");
-    await page.getByRole("button", { name: /Thêm vào lớp/i }).click();
-    await expect(page.getByRole("main").getByRole("alert")).toContainText(/1:1|tối đa 1/i);
+    await expect(page.getByLabel(/Chọn học viên cần ghi danh/i)).toBeDisabled();
+    await expect(page.getByRole("button", { name: /Thêm vào lớp/i })).toBeDisabled();
 
     // Switch back to Admin Audit -> reverse active penalty pen-01
     await page.getByRole("navigation", { name: "Chuyển cổng vai trò" }).getByRole("link", { name: "Quản trị viên" }).click();

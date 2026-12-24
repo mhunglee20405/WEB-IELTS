@@ -766,8 +766,32 @@ describe('ExamAttemptsService', () => {
       expect(res.translation.unlockedPassageIds).toEqual([part1Id.toHexString()]);
     });
 
+    it('rejects an old tab submitting an earlier answer revision', async () => {
+      const attempt = { _id: new Types.ObjectId(), studentId, testId, answersRevision: 2,
+        status: AttemptStatus.IN_PROGRESS, savedAnswers: new Map([['1', 'correct']]) };
+      examAttemptModel.findById.mockReturnValue({ exec: async () => attempt });
+      examTestModel.findById.mockReturnValue({ exec: async () => ({ _id: testId }) });
+      await expect(service.submitAttempt(attempt._id.toHexString(),
+        { expectedRevision: 1, answers: { '1': 'old' } }, student)).rejects.toThrow(ConflictException);
+      expect(examAttemptModel.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('rejects reads, saves and submissions for a dropped mock exam participant', async () => {
+      const attempt = { _id: new Types.ObjectId(), studentId, testId,
+        status: AttemptStatus.IN_PROGRESS, mockExamSessionId: new Types.ObjectId() };
+      examAttemptModel.findById.mockReturnValue({ exec: async () => attempt });
+      examTestModel.findById.mockReturnValue({ exec: async () => ({ _id: testId }) });
+      (service as any).mockExamSessionModel = { findById: () => ({ exec: async () => ({ courseId: new Types.ObjectId() }) }) };
+      const id = attempt._id.toHexString();
+      await expect(service.getAttempt(id, student)).rejects.toThrow(ForbiddenException);
+      await expect(service.saveAnswers(id, { baseRevision: 0, answers: { '1': 'a' } }, student)).rejects.toThrow(ForbiddenException);
+      await expect(service.submitAttempt(id, {}, student)).rejects.toThrow(ForbiddenException);
+      expect(examAttemptModel.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
     it('merges answers and flaggedQuestionIds passed in submit dto before grading', async () => {
       const attemptDoc = {
+        answersRevision: 5,
         _id: new Types.ObjectId(),
         studentId,
         testId,
@@ -2502,6 +2526,55 @@ describe('ExamAttemptsService', () => {
           student,
         ),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('keeps the assignment deadline on untimed Listening retries', async () => {
+      const test = { ...build40QTest(), skill: ExamSkill.LISTENING };
+      const assignmentId = new Types.ObjectId();
+      const studentAssignmentId = new Types.ObjectId();
+      const deadlineAt = new Date(Date.now() + 7200_000);
+      examTestModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(test) });
+      studentAssignmentModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue({
+        _id: studentAssignmentId, studentId, assignmentId, attemptsCount: 1,
+      }) });
+      assignmentModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue({
+        _id: assignmentId, examTestId: test._id, status: 'published', allowRetake: true,
+        durationSecondsOverride: 2400, deadlineAt,
+      }) });
+      examAttemptModel.findOne.mockReturnValue({ exec: jest.fn().mockResolvedValue(null) });
+      examAttemptModel.find.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([{
+          _id: new Types.ObjectId(), studentAssignmentId, exerciseVersion: 1, passed: false,
+          savedAnswers: { '1': 'TRUE' },
+        }]) }),
+      });
+      const retry = await service.createAttempt({
+        studentAssignmentId: studentAssignmentId.toHexString(), mode: ExamMode.FULL, untimed: true,
+      }, student);
+      expect(retry.durationSeconds).toBe(0);
+      expect(retry.expiresAt).toBe(deadlineAt.toISOString());
+      expect(retry.remainingSeconds).toBeGreaterThan(7100);
+      expect(retry.lockedCorrectQuestionIds).toEqual(['1']);
+    });
+
+    it.each([undefined, 0, 4200])('Listening auto-carries correct answers on normal retry with limit %s', async (retryDurationSeconds) => {
+      const test = { ...build40QTest(), skill: ExamSkill.LISTENING, retryDurationSeconds };
+      examTestModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(test) });
+      examAttemptModel.findOne.mockReturnValue({ exec: jest.fn().mockResolvedValue(null) });
+      const prior = {
+        _id: new Types.ObjectId(), exerciseVersion: 1, passed: false,
+        savedAnswers: { '1': 'TRUE', '2': 'TRUE' },
+      };
+      examAttemptModel.find.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([prior]) }),
+      });
+      const retry = await service.createAttempt({
+        testId: test._id.toHexString(), mode: ExamMode.FULL,
+      }, student);
+      expect(retry.lockedCorrectQuestionIds).toEqual(['1']);
+      expect(retry.answers).toEqual({ '1': 'TRUE' });
+      expect(retry.durationSeconds).toBe(retryDurationSeconds ?? 0);
+      expect(Boolean(retry.expiresAt)).toBe(Boolean(retryDurationSeconds));
     });
 
     it('retryWrongOnly: locks 18/40 correct answers without leaking wrong keys, blocks overwrite in saveAnswers/submit, grades all 40, isolates scope, and resets on version bump', async () => {

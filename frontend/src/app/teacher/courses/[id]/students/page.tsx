@@ -43,7 +43,16 @@ export default function TeacherCourseStudentsPage() {
     queryFn: () => coursesApi.listStudents(courseId, { limit: 100 }),
   });
 
+  const course = courseQuery.data;
+  const roster = rosterQuery.data?.items ?? [];
+  const activeRosterCount = roster.filter((s) => s.status === "active").length;
+  const isOneOnOneAtLimit = course?.courseType === "1:1" && activeRosterCount >= 1;
+  const awaitingApproval = course?.status === "pending_approval";
+  const canEnroll = courseQuery.isSuccess && rosterQuery.isSuccess &&
+    !awaitingApproval && course?.status !== "archived" && !isOneOnOneAtLimit;
+
   const availableStudentsQuery = useQuery({
+    enabled: canEnroll,
     queryKey: ["teacher", "student-picker-users", trimmedStudentSearch],
     queryFn: async () => {
       try {
@@ -60,16 +69,20 @@ export default function TeacherCourseStudentsPage() {
     placeholderData: keepPreviousData,
   });
 
+  const refreshRoster = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: teacherKeys.courseStudents(courseId, 1) }),
+    queryClient.invalidateQueries({ queryKey: teacherKeys.courseDetail(courseId) }),
+    queryClient.invalidateQueries({ queryKey: teacherKeys.coursesRoot }),
+    queryClient.invalidateQueries({ queryKey: adminKeys.coursesRoot }),
+    queryClient.invalidateQueries({ queryKey: teacherKeys.studentsDirectory }),
+  ]);
+
   const addMutation = useMutation({
     mutationFn: (studentId: string) => coursesApi.addStudent(courseId, { studentId }),
     onSuccess: async (added) => {
       setFeedback(`Đã ghi danh học viên "${added.fullName}" vào khóa học.`);
       setSelectedStudentId("");
-      await queryClient.invalidateQueries({ queryKey: teacherKeys.courseStudents(courseId, 1) });
-      await queryClient.invalidateQueries({ queryKey: teacherKeys.courseDetail(courseId) });
-      await queryClient.invalidateQueries({ queryKey: teacherKeys.coursesRoot });
-      await queryClient.invalidateQueries({ queryKey: adminKeys.coursesRoot });
-      await queryClient.invalidateQueries({ queryKey: teacherKeys.studentsDirectory });
+      await refreshRoster();
     },
   });
 
@@ -78,20 +91,13 @@ export default function TeacherCourseStudentsPage() {
     onSuccess: async () => {
       setFeedback("Đã rút học viên khỏi khóa học.");
       setRemovingStudent(null);
-      await queryClient.invalidateQueries({ queryKey: teacherKeys.courseStudents(courseId, 1) });
-      await queryClient.invalidateQueries({ queryKey: teacherKeys.courseDetail(courseId) });
-      await queryClient.invalidateQueries({ queryKey: teacherKeys.coursesRoot });
-      await queryClient.invalidateQueries({ queryKey: adminKeys.coursesRoot });
-      await queryClient.invalidateQueries({ queryKey: teacherKeys.studentsDirectory });
+      await refreshRoster();
     },
   });
 
-  const course = courseQuery.data;
-  const roster = rosterQuery.data?.items ?? [];
-  const activeRosterCount = roster.filter((s) => s.status === "active").length;
-  const isOneOnOneAtLimit = course?.courseType === "1:1" && activeRosterCount >= 1;
-
-  const pickerUsers = availableStudentsQuery.data;
+  const pickerUsers = canEnroll && availableStudentsQuery.data !== undefined
+    ? availableStudentsQuery.data
+    : [];
   const enrolledSet = new Set(roster.filter((r) => r.status === "active").map((r) => r.studentId));
   const normalizedStudentSearch = trimmedStudentSearch.toLowerCase();
   const candidateStudents =
@@ -111,7 +117,7 @@ export default function TeacherCourseStudentsPage() {
   const handleEnrollSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setFeedback(null);
-    if (!selectedStudentId.trim()) {
+    if (!canEnroll || !selectedStudentId.trim()) {
       return;
     }
     addMutation.mutate(selectedStudentId.trim());
@@ -199,7 +205,7 @@ export default function TeacherCourseStudentsPage() {
           <button
             type="button"
             onClick={() => addMutation.mutate(row.studentId)}
-            disabled={addMutation.isPending || isOneOnOneAtLimit}
+            disabled={addMutation.isPending || !canEnroll}
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 text-xs font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50"
           >
             <UserPlus className="h-3.5 w-3.5" aria-hidden={true} />
@@ -270,13 +276,16 @@ export default function TeacherCourseStudentsPage() {
           </div>
         ) : null}
 
+        {awaitingApproval && (
+          <p role="status">Lớp đang chờ duyệt. Bạn có thể ghi danh sau khi quản trị viên phê duyệt.</p>
+        )}
         {pickerUsers !== null ? (
           <SearchInput
             id="enroll-student-search"
             label="Tìm kiếm học viên theo tên hoặc email"
             placeholder="Tìm học viên theo tên hoặc email..."
             value={studentSearch}
-            onChange={setStudentSearch}
+            onChange={(value) => { setStudentSearch(value); setSelectedStudentId(""); }}
             className="sm:max-w-sm"
           />
         ) : null}
@@ -289,6 +298,7 @@ export default function TeacherCourseStudentsPage() {
             {pickerUsers ? (
               <select
                 id="enroll-student"
+                disabled={!canEnroll}
                 value={selectedStudentId}
                 onChange={(e) => setSelectedStudentId(e.target.value)}
                 className="mt-1.5 min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950"
@@ -303,6 +313,7 @@ export default function TeacherCourseStudentsPage() {
             ) : (
               <input
                 id="enroll-student"
+                disabled={!canEnroll}
                 type="text"
                 value={selectedStudentId}
                 onChange={(e) => setSelectedStudentId(e.target.value)}
@@ -314,7 +325,7 @@ export default function TeacherCourseStudentsPage() {
 
           <button
             type="submit"
-            disabled={addMutation.isPending || !selectedStudentId.trim()}
+            disabled={!canEnroll || addMutation.isPending || !selectedStudentId.trim()}
             className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-blue-700 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
           >
             <UserPlus className="h-4 w-4" aria-hidden={true} />
@@ -325,9 +336,9 @@ export default function TeacherCourseStudentsPage() {
 
       <QueryState
         isLoading={courseQuery.isLoading || rosterQuery.isLoading}
-        isError={rosterQuery.isError}
-        error={rosterQuery.error}
-        onRetry={() => void rosterQuery.refetch()}
+        isError={courseQuery.isError || rosterQuery.isError}
+        error={courseQuery.error ?? rosterQuery.error}
+        onRetry={() => void Promise.all([courseQuery.refetch(), rosterQuery.refetch()])}
         loadingLabel="Đang tải danh sách học viên..."
       >
         <DataTable

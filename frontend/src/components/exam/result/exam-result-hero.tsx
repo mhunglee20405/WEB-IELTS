@@ -207,7 +207,7 @@ export function ExamResultHero({
         <section
           aria-label="Thẻ điểm"
           className={cn(
-            "relative flex flex-[3_1_460px] flex-col gap-8 overflow-hidden bg-[var(--night-card)] p-7 text-white sm:p-8 dark:border dark:border-[#2B2936]",
+            "relative flex min-w-0 max-w-full flex-[3_1_460px] [overflow-wrap:anywhere] flex-col gap-8 overflow-hidden bg-[var(--night-card)] p-4 text-white sm:p-8 dark:border dark:border-[#2B2936]",
             CHAMFER_32,
           )}
         >
@@ -246,7 +246,7 @@ export function ExamResultHero({
             </span>
           </div>
 
-          <div className="grid grid-cols-3 border-t border-white/16 pt-4">
+          <div className="grid grid-cols-2 gap-y-4 border-t sm:grid-cols-3 border-white/16 pt-4">
             <div className="pr-4">
               {showBandAsHero ? (
                 <>
@@ -284,7 +284,7 @@ export function ExamResultHero({
               <div className="mt-2 text-[13px] text-[#C9C7D1]">Thời gian làm</div>
             </div>
 
-            <div className="border-l border-white/16 pl-4 sm:pl-6">
+            <div className="col-span-2 border-white/16 sm:col-span-1 sm:border-l sm:pl-6">
               <div className="text-xl leading-none font-semibold tracking-[-0.045em] tabular-nums sm:text-[26px]">
                 {formatShortDateVi(result.submittedAt)}
               </div>
@@ -313,7 +313,7 @@ export function ExamResultHero({
         <section
           aria-label="Trạng thái và hành động tiếp theo"
           className={cn(
-            "flex flex-[2_1_340px] flex-col gap-7 bg-[var(--surface-card)] p-7 text-[var(--text-primary)] sm:p-8",
+            "flex min-w-0 max-w-full flex-[2_1_340px] [overflow-wrap:anywhere] flex-col gap-7 bg-[var(--surface-card)] p-4 text-[var(--text-primary)] sm:p-8",
             CHAMFER_16,
           )}
         >
@@ -429,7 +429,7 @@ export function ExamResultHero({
             )}
 
             {/* Additional Unlocked Passage Translation Pills (Multi-passage Reading) */}
-            {eligiblePassages.length > 1 && (
+            {result.translationEnabled !== false && eligiblePassages.length > 1 && (
               <div className="flex flex-wrap gap-1.5">
                 {eligiblePassages.map((p) => (
                   <Link
@@ -478,7 +478,7 @@ export function ExamResultHero({
                 </span>
               </div>
 
-              {result.skill === "READING" && (
+              {result.skill === "READING" && result.translationEnabled !== false && (
                 <div className="flex items-center justify-between gap-4 border-b border-[#E2E0E8] py-3.5 text-sm dark:border-[#2B2936]">
                   <span className="text-[#66636F] dark:text-[#A5A2B2]">Bài dịch</span>
                   <span className="text-right font-semibold tabular-nums">

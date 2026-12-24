@@ -1,6 +1,6 @@
 import { placementResults } from 'src/modules/mock-exams/placement-results';
 import { OPENABLE_STATUSES, canAttemptAssignment, canExtendAssignment, displayScore } from 'src/common/utils/assignment-window';
-import { courseStatusFilter, effectiveCourseStatus } from 'src/common/utils/course-status';
+import { effectiveCourseStatus } from 'src/common/utils/course-status';
 import { estimateBandFromPercent } from 'src/common/utils/estimate-band';
 import {
   Injectable,
@@ -39,10 +39,6 @@ import {
   StudentProfile,
   StudentProfileDocument,
 } from 'src/database/schemas/student-profile.schema';
-import {
-  TeacherProfile,
-  TeacherProfileDocument,
-} from 'src/database/schemas/teacher-profile.schema';
 import { Exercise, ExerciseDocument } from 'src/database/schemas/exercise.schema';
 import { ExamTest, ExamTestDocument } from 'src/database/schemas/exam-test.schema';
 import { ExamAttempt, ExamAttemptDocument } from 'src/database/schemas/exam-attempt.schema';
@@ -104,8 +100,6 @@ export class DashboardService {
     private readonly translationModel: Model<TranslationSubmissionDocument>,
     @InjectModel(StudentProfile.name)
     private readonly studentProfileModel: Model<StudentProfileDocument>,
-    @InjectModel(TeacherProfile.name)
-    private readonly teacherProfileModel: Model<TeacherProfileDocument>,
     @Optional()
     @InjectModel(ExamTest.name)
     private readonly examTestModel?: Model<ExamTestDocument>,

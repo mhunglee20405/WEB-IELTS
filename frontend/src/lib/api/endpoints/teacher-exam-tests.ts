@@ -242,6 +242,7 @@ interface RawExamTestPayload {
   totalQuestions?: number;
   totalDurationSeconds?: number;
   fullDurationSeconds?: number;
+  retryDurationSeconds?: number;
   difficulty?: ExamDifficulty | string;
   tags?: string[];
   allowedModes?: ExamMode[];
@@ -512,6 +513,7 @@ export function normalizeTeacherTestDetail(rawInput: unknown): ExamTestDetailAut
     activeVersion: raw.activeVersion ?? raw.version ?? 1,
     hasDraft: Boolean(raw.hasDraft),
     draftVersion: raw.draftVersion ?? null,
+    retryDurationSeconds: raw.retryDurationSeconds,
     editRevision: raw.editRevision ?? 1,
     partCount: raw.partCount ?? parts.length,
     totalQuestions:
@@ -596,6 +598,7 @@ export const teacherExamTestsApi = {
       skill: payload.skill,
       description: payload.description || payload.instructions || payload.subtitle || undefined,
       allowedModes: payload.allowedModes ?? (isQuiz ? ["FULL"] : ["PART", "FULL"]),
+      retryDurationSeconds: payload.retryDurationSeconds,
       passScore: payload.passScore ?? 70,
       fullDurationSeconds:
         payload.fullDurationSeconds ?? payload.totalDurationSeconds ?? defaultDuration,
@@ -646,6 +649,8 @@ export const teacherExamTestsApi = {
       body.description = payload.description || payload.instructions || payload.subtitle;
     }
     if (payload.allowedModes) body.allowedModes = payload.allowedModes;
+    if (payload.publishedPartTimings) body.publishedPartTimings = payload.publishedPartTimings;
+    if (payload.retryDurationSeconds !== undefined) body.retryDurationSeconds = payload.retryDurationSeconds;
     if (payload.passScore !== undefined) body.passScore = payload.passScore;
     if (payload.fullDurationSeconds !== undefined) {
       body.fullDurationSeconds = payload.fullDurationSeconds;

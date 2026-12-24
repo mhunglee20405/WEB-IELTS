@@ -145,13 +145,23 @@ describe("Phase 5 Teacher & Admin Portals", () => {
       await screen.findByText(/Khóa học 1:1 đã đủ 1 học viên đang theo học/i),
     ).toBeInTheDocument();
 
-    const picker = screen.getByLabelText(/Chọn học viên cần ghi danh/i);
-    fireEvent.change(picker, { target: { value: "stu-03" } });
-    fireEvent.click(screen.getByRole("button", { name: /Thêm vào lớp/i }));
+    expect(screen.getByLabelText(/Chọn học viên cần ghi danh/i)).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Thêm vào lớp/i })).toBeDisabled();
+  });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      /Khóa học 1:1 chỉ cho phép tối đa 1 học viên/i,
-    );
+  it("does not allow enrollment until a pending course is approved", async () => {
+    const course = await coursesApi.getById("crs-01");
+    mockRouteParams = { id: course.id };
+    vi.spyOn(coursesApi, "getById").mockResolvedValueOnce({ ...course, status: "pending_approval" });
+    const add = vi.spyOn(coursesApi, "addStudent");
+    try {
+      renderWithQuery(<TeacherCourseStudentsPage />);
+      expect(await screen.findByText(/Lớp đang chờ duyệt/)).toBeVisible();
+      expect(screen.getByRole("button", { name: /Thêm vào lớp/i })).toBeDisabled();
+      expect(add).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("validates start < end time and HTTPS Meet URL in /teacher/calendar lesson modal", async () => {

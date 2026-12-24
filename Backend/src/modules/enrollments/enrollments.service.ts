@@ -95,6 +95,9 @@ export class EnrollmentsService {
       }
     }
 
+    if (course.status === CourseStatus.PENDING_APPROVAL) {
+      throw new UnprocessableEntityException('Lớp đang chờ duyệt, chưa thể ghi danh học viên.');
+    }
     if (course.status === CourseStatus.ARCHIVED) {
       throw new UnprocessableEntityException('Cannot enroll students into an archived course');
     }

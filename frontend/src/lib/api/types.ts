@@ -1349,6 +1349,7 @@ export interface ExamTestSummary {
   partCount: number;
   totalQuestions: number;
   totalDurationSeconds: number;
+  retryDurationSeconds?: number;
   difficulty?: ExamDifficulty | string;
   tags: string[];
   allowedModes: ExamMode[];
@@ -1492,6 +1493,7 @@ export interface ExamResultResponse {
   ieltsBandEstimate?: number | null;
   answerReviewAvailable: boolean;
   answerReviewLockedReason?: string | null;
+  translationEnabled?: boolean;
   translationEligible: boolean;
   translationEligibilityHint?: string | null;
   partBreakdown: ExamPartBreakdown[];
@@ -1687,6 +1689,7 @@ export interface CreateTeacherExamTestRequest {
   allowedModes?: ExamMode[];
   passScore?: number;
   fullDurationSeconds?: number;
+  retryDurationSeconds?: number;
   translationEnabled?: boolean;
   subtitle?: string;
   difficulty?: ExamDifficulty | string;
@@ -1699,11 +1702,13 @@ export interface CreateTeacherExamTestRequest {
 }
 
 export interface UpdateTeacherExamTestRequest {
+  publishedPartTimings?: { id: string; durationSeconds: number }[];
   title?: string;
   description?: string;
   allowedModes?: ExamMode[];
   passScore?: number;
   fullDurationSeconds?: number;
+  retryDurationSeconds?: number;
   translationEnabled?: boolean;
   subtitle?: string;
   difficulty?: ExamDifficulty | string;

@@ -38,7 +38,7 @@ import type {
   ExamReviewPart,
   ExamReviewResponse,
 } from "@/lib/api/types";
-import { countAnsweredQuestions, serializeAttemptAnswers } from "@/lib/exam/question-meta";
+import { countAnsweredQuestions } from "@/lib/exam/question-meta";
 import { clearCachedExamDraft, useExamAutosave } from "@/lib/exam/use-exam-autosave";
 import { useExamTimer } from "@/lib/exam/use-exam-timer";
 import { cn } from "@/lib/utils/cn";
@@ -377,7 +377,7 @@ function ActiveExamWorkspace({
   const submittingRef = useRef(false);
 
   const isLocked = isReviewMode || serverLocked || attempt.status !== "IN_PROGRESS";
-  const isUntimed = attempt.durationSeconds <= 0;
+  const isUntimed = attempt.durationSeconds <= 0 && !(attempt.skill === "LISTENING" && attempt.expiresAt);
   const attemptOrdinal = attempt.attemptOrdinal ?? 1;
 
   const lockedCorrectQuestionIds = useMemo(
@@ -429,20 +429,7 @@ function ActiveExamWorkspace({
     },
     mutationFn: async (source: "manual" | "expiry") => {
       if (source === "expiry") return examAttemptsApi.expire(attempt.attemptId);
-      let flushed: {
-        revision: number;
-        answers: ExamAttemptDetail["answers"];
-        flaggedQuestionIds: string[];
-      };
-      try {
-        flushed = await autosave.flushBeforeSubmit();
-      } catch {
-        flushed = {
-          revision: autosave.revision,
-          answers: serializeAttemptAnswers(autosave.answers),
-          flaggedQuestionIds: [...autosave.flaggedIds],
-        };
-      }
+      const flushed = await autosave.flushBeforeSubmit();
       return examAttemptsApi.submit(
         attempt.attemptId,
         {
@@ -478,13 +465,22 @@ function ActiveExamWorkspace({
   const blankExpired = submitMutation.isError &&
     normalizeApiError(submitMutation.error).code === "PLACEMENT_BLANK_EXPIRED";
 
-  const executeSubmit = useCallback(async (source: "manual" | "expiry") => {
+  async function executeSubmit(source: "manual" | "expiry") {
     if (submittingRef.current || isReviewMode) return;
     submittingRef.current = true;
     try {
       await submitMutation.mutateAsync(source);
     } catch (err) {
       const code = normalizeApiError(err).code;
+      if (source === "manual" && code === "ANSWERS_REVISION_CONFLICT") {
+        setSubmitOpen(false);
+        idempotencyKeyRef.current = createIdempotencyKey();
+        const latest = await refreshAttempt();
+        if (latest?.status === "IN_PROGRESS" && autosave.syncRejectedSubmit(latest)) {
+          submitMutation.reset();
+        }
+        return;
+      }
       if (source === "expiry" && code === "ATTEMPT_STILL_ACTIVE") {
         const latest = await refreshAttempt();
         if (latest?.status === "IN_PROGRESS") {
@@ -505,17 +501,26 @@ function ActiveExamWorkspace({
     } finally {
       submittingRef.current = false;
     }
-  }, [attempt.attemptId, isReviewMode, onCompleted, refreshAttempt, submitMutation, timer]);
+  }
 
+  const [exitError, setExitError] = useState(false);
   const handleSaveAndExit = async (destination?: "/") => {
+    if (submittingRef.current) return;
+    setExitError(false);
     if (!isLocked) {
       try {
         await autosave.flushBeforeSubmit();
       } catch {
-        // Best effort save before leaving
+        setExitError(true);
+        return;
       }
     }
-    router.push(destination ?? `/student/practice/${encodeURIComponent(attempt.testId)}`);
+    const backHref = attempt.mockExamSessionId
+      ? "/student/practice?tab=mock"
+      : attempt.studentAssignmentId
+        ? "/student/assignments"
+        : `/student/practice/${encodeURIComponent(attempt.testId)}`;
+    router.push(destination ?? backHref);
   };
 
   useEffect(() => {
@@ -757,13 +762,23 @@ function ActiveExamWorkspace({
                 status={autosave.syncStatus}
                 lastSavedAt={autosave.lastSavedAt}
                 errorMessage={autosave.errorMessage}
-                onRetry={() => void autosave.retrySave()}
+                onRetry={() => void autosave.flush()}
               />
             </div>
           </div>
         )}
       </header>
 
+      {exitError && !isLocked && (
+        <p role="alert" className="bg-amber-50 px-4 py-2 text-sm text-amber-950">
+          Bạn vẫn đang ở trong bài. Hãy kiểm tra trạng thái lưu và bấm “Lưu và thoát” lần nữa.
+        </p>
+      )}
+      {!isReviewMode && autosave.conflictNotice && (
+        <p role="alert" className="bg-amber-50 px-4 py-2 text-sm text-amber-950">
+          {autosave.conflictNotice}
+        </p>
+      )}
       {!isReviewMode && blankExpired && <BlankPlacementNotice />}
       {!isReviewMode && isLocked && !blankExpired && (
         <div

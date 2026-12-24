@@ -14,7 +14,6 @@ import { PenaltyTransaction } from 'src/database/schemas/penalty-transaction.sch
 import { Notification } from 'src/database/schemas/notification.schema';
 import { TranslationSubmission } from 'src/database/schemas/translation-submission.schema';
 import { StudentProfile } from 'src/database/schemas/student-profile.schema';
-import { TeacherProfile } from 'src/database/schemas/teacher-profile.schema';
 import { ExamTest } from 'src/database/schemas/exam-test.schema';
 import { ExamAttempt } from 'src/database/schemas/exam-attempt.schema';
 import { StudentStudyDaily } from 'src/database/schemas/student-study-daily.schema';
@@ -55,7 +54,6 @@ describe('DashboardService & DashboardController', () => {
   let notificationModel: any;
   let translationModel: any;
   let studentProfileModel: any;
-  let teacherProfileModel: any;
   let examTestModel: any;
   let examAttemptModel: any;
   let studyDailyModel: any;
@@ -129,9 +127,6 @@ describe('DashboardService & DashboardController', () => {
       findOne: jest.fn().mockReturnValue(chain({ targetBand: 7.5 })),
       find: jest.fn().mockReturnValue(chain([])),
     };
-    teacherProfileModel = {
-      findOne: jest.fn().mockReturnValue(chain(null)),
-    };
     examTestModel = {
       find: jest.fn().mockReturnValue(chain([])),
     };
@@ -156,7 +151,6 @@ describe('DashboardService & DashboardController', () => {
         { provide: getModelToken(Notification.name), useValue: notificationModel },
         { provide: getModelToken(TranslationSubmission.name), useValue: translationModel },
         { provide: getModelToken(StudentProfile.name), useValue: studentProfileModel },
-        { provide: getModelToken(TeacherProfile.name), useValue: teacherProfileModel },
         { provide: getModelToken(ExamTest.name), useValue: examTestModel },
         { provide: getModelToken(ExamAttempt.name), useValue: examAttemptModel },
         { provide: getModelToken(StudentStudyDaily.name), useValue: studyDailyModel },

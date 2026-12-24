@@ -799,7 +799,7 @@ function StudentPracticeLibraryContent() {
                               <span>·</span>
                               <span className="inline-flex items-center gap-1">
                                 <Clock className="h-3.5 w-3.5" aria-hidden={true} />
-                                {Math.round(test.totalDurationSeconds / 60)} phút
+                                {test.totalDurationSeconds ? Math.round(test.totalDurationSeconds / 60) + " phút" : "Không giới hạn"}
                               </span>
                             </p>
                           </div>
@@ -944,7 +944,7 @@ function StudentPracticeLibraryContent() {
         title={selectedTest ? `Chi tiết đề — ${selectedTest.title}` : "Chi tiết đề"}
         description={
           selectedTest
-            ? `${formatSkillLabel(selectedTest.skill)} · ${selectedTest.totalQuestions} câu · ${Math.round(selectedTest.totalDurationSeconds / 60)} phút`
+            ? `${formatSkillLabel(selectedTest.skill)} · ${selectedTest.totalQuestions} câu · ${selectedTest.totalDurationSeconds ? Math.round(selectedTest.totalDurationSeconds / 60) + " phút" : "Không giới hạn"}`
             : undefined
         }
         size="drawer-right"

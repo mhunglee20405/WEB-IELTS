@@ -468,6 +468,9 @@ export class AssignmentsService implements OnModuleInit {
       if (!course) {
         errors.push('Target course does not exist');
       } else {
+        if (course.status === CourseStatus.PENDING_APPROVAL) {
+          errors.push('Lớp đang chờ duyệt, chưa thể giao bài.');
+        }
         if (course.status === CourseStatus.ARCHIVED) {
           errors.push('Cannot assign exercises to an archived course');
         }
@@ -765,6 +768,9 @@ export class AssignmentsService implements OnModuleInit {
     const course = await this.courseModel.findById(dto.courseId).exec();
     if (!course) {
       throw new NotFoundException('Course not found');
+    }
+    if (course.status === CourseStatus.PENDING_APPROVAL) {
+      throw new BadRequestException('Lớp đang chờ duyệt, chưa thể giao bài.');
     }
     if (course.status === CourseStatus.ARCHIVED) {
       throw new BadRequestException('Cannot assign exercises to an archived course');
@@ -2010,6 +2016,9 @@ export class AssignmentsService implements OnModuleInit {
       }
     }
 
+    if (course?.status === CourseStatus.PENDING_APPROVAL) {
+      throw new BadRequestException('Lớp đang chờ duyệt, chưa thể giao bài.');
+    }
     if (!OPENABLE_STATUSES.includes(assignment.status) || assignment.deadlineAt <= new Date()) {
       throw new BadRequestException('Bài tập chưa được giao hoặc đã hết hạn');
     }

@@ -24,6 +24,7 @@ import {
   ExamQuestionType,
   StudentAssignmentStatus,
   TranslationSubmissionStatus,
+  TranslationVerdict,
   UserRole,
   UserStatus,
 } from 'src/database/schemas/enums';
@@ -187,6 +188,17 @@ describe('ReadingTranslationsService', () => {
   });
 
   describe('getEligibility', () => {
+    it('keeps disabled translations locked across eligibility, reading, draft and submission', async () => {
+      examTestModel.findById.mockReturnValue({ exec: async () => ({ ...sampleReadingTest, translationEnabled: false }) });
+      translationModel.findOne.mockReturnValue({ exec: async () => null });
+      const id = testId.toHexString(), part = passage1Id.toHexString();
+      const dto = { testId: id, textVi: 'Test' };
+      const info = await service.getEligibility(id, undefined, studentA);
+      expect(info.passages.map(p => p.unlocked)).toEqual([false, false]);
+      await expect(service.getPassageTranslation(part, id, undefined, studentA)).rejects.toThrow(ForbiddenException);
+      await expect(service.saveDraft(part, dto, studentA)).rejects.toThrow(ForbiddenException);
+      await expect(service.submitTranslation(part, dto, studentA)).rejects.toThrow(ForbiddenException);
+    });
     it('returns LOCKED for both passages when student has no passed attempts', async () => {
       examAttemptModel.find.mockReturnValue({
         sort: jest.fn().mockReturnValue({
@@ -565,6 +577,9 @@ describe('ReadingTranslationsService', () => {
 
       expect(res.status).toBe('REVIEWED');
       expect(res.teacherComment).toBe('Rất tốt');
+      await expect(service.reviewTranslation(subDoc._id.toHexString(),
+        { verdict: TranslationVerdict.NEEDS_REVISION, teacherComment: 'Old tab' }, teacher)).rejects.toMatchObject({ status: 409 });
+      expect(subDoc.save).toHaveBeenCalledTimes(1);
     });
 
     it('rejects reviewing a DRAFT translation with BadRequestException', async () => {

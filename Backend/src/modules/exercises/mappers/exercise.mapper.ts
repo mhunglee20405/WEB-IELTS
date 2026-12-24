@@ -1,4 +1,3 @@
-import { ExerciseDocument } from 'src/database/schemas/exercise.schema';
 import { ExerciseStatus, ExerciseType, QuestionType } from 'src/database/schemas/enums';
 import { Types } from 'mongoose';
 import {

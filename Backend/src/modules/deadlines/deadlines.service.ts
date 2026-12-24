@@ -28,7 +28,6 @@ import { courseStatusFilter, effectiveCourseStatus } from 'src/common/utils/cour
 import { OPENABLE_STATUSES } from 'src/common/utils/assignment-window';
 import {
   Injectable,
-  NotFoundException,
   ForbiddenException,
   BadRequestException,
   Optional,

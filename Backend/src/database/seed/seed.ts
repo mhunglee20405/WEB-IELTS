@@ -23,7 +23,6 @@ import {
   ExamTestStatus,
   ExamQuestionType,
   PartType,
-  AttemptStatus,
 } from '../schemas/enums';
 import { applyDnsServersOverride } from '../dns-resolver';
 import {
@@ -64,7 +63,6 @@ async function seed() {
   const StudentAssignmentModel = allModels.student_assignments;
   const SubmissionModel = allModels.submissions;
   const ExamTestModel = allModels.exam_tests;
-  const ExamAttemptModel = allModels.exam_attempts;
   const TranslationModel = allModels.translation_submissions;
   const ExtensionModel = allModels.extension_requests;
   const PenaltyModel = allModels.penalty_transactions;
@@ -363,7 +361,6 @@ async function seed() {
   const courseFound = courses[1];
   const courseRead = courses[2];
   const courseList = courses[3];
-  const courseAdv = courses[4];
 
   // ─────────────────────────────────────────────────────────────────────────────
   // 5. SEED ENROLLMENTS (24 relationships)
@@ -767,7 +764,6 @@ async function seed() {
   // 8. SEED ASSIGNMENTS & STUDENT ASSIGNMENTS (35 assignments)
   // ─────────────────────────────────────────────────────────────────────────────
   console.log('👉 Seeding Assignments & Student Assignment states...');
-  const todayStr = new Date().toISOString().slice(0, 10);
 
   // We create 8 assignments for Course 0 (Master), 4 for Course 1, 4 for Course 2, 4 for Course 3
   const assignmentConfigs = [

@@ -85,6 +85,21 @@ describe("Sprint 1 — Teacher Exam Builder Data Integrity & Atomic Save", () =>
     vi.restoreAllMocks();
   });
 
+  it("updates published Listening timers without publishing a new version", async () => {
+    const test = await teacherExamTestsApi.getById("exam-list-full-01");
+    renderWithQuery(<ExamTestBuilder initialTest={test} />);
+    fireEvent.change(screen.getByLabelText(/Lượt đầu khi làm riêng/), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText(/Lượt đầu cả đề/), { target: { value: "40" } });
+    fireEvent.change(screen.getByLabelText(/Thời gian từ lượt thứ hai/), { target: { value: "65" } });
+    fireEvent.click(screen.getByRole("button", { name: /Áp dụng thời gian/ }));
+    await screen.findByText(/Đã lưu thời gian/);
+    const updated = await teacherExamTestsApi.getById(test.id);
+    expect(updated.parts[0]?.durationSeconds).toBe(0);
+    expect(updated).toMatchObject({
+      version: test.version, retryDurationSeconds: 3900, totalDurationSeconds: 2400,
+    });
+  });
+
   it("buildAcceptedKeys preserves primary correctAnswer alongside acceptedAnswers, trimmed & deduplicated", () => {
     expect(buildAcceptedKeys("colour", ["color"])).toEqual(["colour", "color"]);
     expect(buildAcceptedKeys("  colour ", ["colour", " color ", ""])).toEqual([

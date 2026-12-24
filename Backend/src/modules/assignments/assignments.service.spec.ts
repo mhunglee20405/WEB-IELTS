@@ -202,11 +202,11 @@ describe('AssignmentsService', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('throws BadRequestException if course is ARCHIVED', async () => {
+    it.each([CourseStatus.ARCHIVED, CourseStatus.PENDING_APPROVAL])('rejects assignments for %s courses', async (status) => {
       courseModel.findById.mockReturnValue({
         exec: jest.fn().mockResolvedValue({
           ...sampleCourse,
-          status: CourseStatus.ARCHIVED,
+          status,
         }),
       });
 

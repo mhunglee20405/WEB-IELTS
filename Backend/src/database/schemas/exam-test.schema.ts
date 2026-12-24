@@ -214,6 +214,7 @@ export interface ExamTestDraftSnapshot {
   allowedModes?: ExamMode[];
   passScore?: number;
   fullDurationSeconds?: number;
+  retryDurationSeconds?: number;
   translationEnabled?: boolean;
   purpose?: ExamTestPurpose;
   forecastQuarter?: string;
@@ -234,6 +235,7 @@ export interface ExamTestVersionSnapshot {
   allowedModes?: ExamMode[];
   passScore?: number;
   fullDurationSeconds?: number;
+  retryDurationSeconds?: number;
   translationEnabled?: boolean;
   purpose?: ExamTestPurpose;
   forecastQuarter?: string;
@@ -296,6 +298,10 @@ export class ExamTest {
   /** Total duration in seconds for FULL mode */
   @Prop()
   fullDurationSeconds?: number;
+
+  /** Listening replays, 0 or omitted means no per-attempt timer. */
+  @Prop({ min: 0 })
+  retryDurationSeconds?: number;
 
   /** Whether passage-translation feature is enabled */
   @Prop({ default: false })

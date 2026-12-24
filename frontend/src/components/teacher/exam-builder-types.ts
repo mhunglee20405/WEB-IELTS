@@ -265,7 +265,7 @@ export function toDraftPart(part: ExamPartAuthoring): DraftPart {
     minTranslationWords: part.minTranslationWords ?? 30,
     instructions: part.instructions ?? "",
     durationMinutes: Math.max(
-      1,
+      0,
       Math.round(
         ((part.durationSeconds ?? rawPart.fullDurationSeconds) ?? 1200) / 60,
       ),

@@ -343,6 +343,9 @@ describe("Phase 9 IELTS Practice, CBT Exam Engine, Question Bank & Translation W
     expect(
       await screen.findByText(/Đã chấm Đạt cho Passage 1/i),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Đã chấm" }));
+    expect(await screen.findByText("Dịch chính xác khái niệm urban heat islands.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Gửi kết quả chấm dịch/i })).toBeNull();
     unmountTrans();
 
     // Verify result recorded on student translation eligibility API cleanly
@@ -372,6 +375,72 @@ describe("Phase 9 IELTS Practice, CBT Exam Engine, Question Bank & Translation W
     await waitFor(() => {
       expect(mockPush).toHaveBeenCalledWith(expect.stringMatching(/\/teacher\/assignments\/asg-/));
     });
+  });
+
+  it("keeps both edits in the local draft if the tab closes during an autosave", async () => {
+    const attemptId = "save-in-flight";
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    const save = vi.spyOn(examAttemptsApi, "saveAnswers").mockImplementationOnce(async () => {
+      await delay;
+      throw new Error("interrupted");
+    });
+    try {
+      const options = { attemptId, initialAnswers: {}, initialRevision: 1 };
+      const first = renderHook(() => useExamAutosave(options));
+      act(() => first.result.current.setAnswer("1", "first"));
+      let request!: Promise<number>;
+      act(() => { request = first.result.current.flush(); });
+      act(() => first.result.current.setAnswer("2", "second"));
+      first.unmount();
+      const next = renderHook(() => useExamAutosave(options));
+      expect(next.result.current.answers).toEqual({ "1": "first", "2": "second" });
+      next.unmount();
+      release();
+      await request;
+    } finally {
+      release();
+      save.mockRestore();
+    }
+  });
+
+  it("restores unrelated offline edits without overwriting changes from another tab", () => {
+    const attemptId = "offline-merge";
+    const first = renderHook(() => useExamAutosave({
+      attemptId, initialAnswers: { "1": "A" }, initialRevision: 1,
+    }));
+    act(() => {
+      first.result.current.setAnswer("1", "old");
+      first.result.current.setAnswer("2", "offline");
+    });
+    first.unmount();
+    const next = renderHook(() => useExamAutosave({
+      attemptId, initialAnswers: { "1": "new" }, initialRevision: 2,
+    }));
+    expect(next.result.current.answers).toEqual({ "1": "new", "2": "offline" });
+    expect(next.result.current.conflictNotice).toBeTruthy();
+    next.unmount();
+  });
+
+  it("keeps a newer answer when a stale tab edits the same question", async () => {
+    const started = await examAttemptsApi.start({
+      testId: "exam-read-part-02", mode: "PART", partId: "part-r2-p1",
+    });
+    const { result } = renderHook(() => useExamAutosave({
+      attemptId: started.attemptId, initialAnswers: {}, initialRevision: started.revision,
+    }));
+    await examAttemptsApi.saveAnswers(started.attemptId, {
+      baseRevision: started.revision, answers: { "q-r2-1": "YES" }, flaggedQuestionIds: [],
+    });
+    act(() => result.current.setAnswer("q-r2-1", "NO"));
+    await act(async () => {
+      await expect(result.current.flushBeforeSubmit()).rejects.toThrow(/tab khác/);
+    });
+    const current = await examAttemptsApi.getById(started.attemptId);
+    expect(current.revision).toBe(started.revision + 1);
+    expect(current.answers["q-r2-1"]).toBe("YES");
+    expect(result.current.answers["q-r2-1"]).toBe("YES");
+    expect(result.current.conflictNotice).toContain("q-r2-1");
   });
 
   it("recovers gracefully from 409 ANSWERS_REVISION_CONFLICT without losing local edits", async () => {

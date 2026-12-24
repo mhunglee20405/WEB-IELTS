@@ -650,6 +650,52 @@ describe("RISE 4.0 CBT Room 2.0 (PhongThi) & Screen 20 (GVKhoDe)", () => {
     );
   });
 
+  it("refreshes a stale tab after a rejected submit and waits for confirmation again", async () => {
+    const attempt = buildListeningAttempt({ attemptId: "att-stale-submit" });
+    mockParams = { attemptId: attempt.attemptId };
+    vi.spyOn(examAttemptsApi, "getById").mockResolvedValueOnce(attempt)
+      .mockResolvedValue({ ...attempt, revision: 2, answers: { "q-l-1": "SH7492" } });
+    const submit = vi.spyOn(examAttemptsApi, "submit").mockRejectedValue(
+      new ApiError({ statusCode: 409, code: "ANSWERS_REVISION_CONFLICT", message: "Conflict" }),
+    );
+    renderWithQuery(<StudentExamAttemptPage />);
+    fireEvent.click(await screen.findByTestId("exam-submit-open-btn"));
+    fireEvent.click(await screen.findByRole("button", { name: /Xác nhận nộp bài/i }));
+    expect(await screen.findByText(/Bài đã thay đổi ở tab khác/)).toBeVisible();
+    expect(screen.getByRole("textbox")).toHaveValue("SH7492");
+    expect(submit).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("exam-submit-open-btn"));
+    fireEvent.click(await screen.findByRole("button", { name: /Xác nhận nộp bài/i }));
+    await waitFor(() => expect(submit.mock.calls[1]?.[1]).toMatchObject({
+      expectedRevision: 2, answers: { "q-l-1": "SH7492" },
+    }));
+  });
+
+  it("stays in the room after a failed save, syncs on reconnect and returns to assignments", async () => {
+    const attempt = buildListeningAttempt({ attemptOrdinal: 1 });
+    mockParams = { attemptId: attempt.attemptId };
+    vi.spyOn(examAttemptsApi, "getById").mockResolvedValue(attempt);
+    const save = vi.spyOn(examAttemptsApi, "saveAnswers")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({
+        attemptId: attempt.attemptId, revision: 2, answeredCount: 1,
+        savedAt: attempt.serverTime, serverTime: attempt.serverTime, remainingSeconds: 1100,
+      });
+    renderWithQuery(<StudentExamAttemptPage />);
+    const answer = within(await screen.findByTestId("exam-question-1")).getByRole("textbox");
+    fireEvent.change(answer, { target: { value: "SH7492" } });
+    const exit = screen.getByRole("button", { name: "Lưu và thoát" });
+    fireEvent.click(exit);
+    expect(await screen.findByText(/Bạn vẫn đang ở trong bài/)).toBeVisible();
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(answer).toHaveValue("SH7492");
+    fireEvent(window, new Event("online"));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]?.[1].answers).toEqual(save.mock.calls[0]?.[1].answers);
+    fireEvent.click(exit);
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/student/assignments"));
+  });
+
   it("5. Listening attemptOrdinal === 1 hides seek/±5s in strict mode, while attemptOrdinal === 2 exposes -5s, +5s, and range scrubber", async () => {
     vi.spyOn(examAttemptsApi, "getById").mockResolvedValueOnce(
       buildListeningAttempt({ attemptOrdinal: 1, strictExamMode: true }),
